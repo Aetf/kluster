@@ -1329,7 +1329,7 @@ each sits where the fact it compares against is declared:
 
 | Piece | Lives in | Runs | Compares the device against |
 | --- | --- | --- | --- |
-| `gateway-health` | this repository, rendered onto the device as `/data/custom/bin/gateway-health` | on demand, over the homelab host's SSH | what `Gateway` declares: its machines and the bridge each attaches to, the units the persistence layer delivers, the BGP daemon's hold on the declared peer, the /64 of the delegated prefix that each network of reading 9 holds, and the PD lease's line for it, the networks the controller's UPnP answers, the public records the gateway keeps, the offline package cache, the base the program is written for, what `networkd` is told, and the settings the console updates UniFi OS by; the kernel's record of the WAN port's carrier since before the last daily run; and the release of UniFi OS the console is offered |
+| `gateway-health` | this repository, rendered onto the device as `/data/custom/bin/gateway-health` | on demand, over the homelab host's SSH | what `Gateway` declares: its machines and the bridge each attaches to, the units the persistence layer delivers, the BGP daemon's hold on the declared peer, the PD lease's shape, delegated prefix length and live bridge match for each network of reading 9, the networks the controller's UPnP answers, the public records the gateway keeps, the offline package cache, the base the program is written for, what `networkd` is told, and the settings the console updates UniFi OS by; the kernel's record of the WAN port's carrier since before the last daily run; and the release of UniFi OS the console is offered |
 | `check-gateway` | homelab-ops, behind a yadm timer on the homelab host | daily | `gateway-health`'s verdict, the proxy's certificates as a LAN host sees them, and how fresh the copies of the backups are; it mails each finding with its playbook, and checks in to a Home Assistant timer of its own after every run that delivered its findings or had none |
 | `gateway-backup-pull` | homelab-ops, behind a yadm timer on the homelab host | weekly | nothing: it copies the controller's autobackups into `~/.config/gw-backups` |
 
@@ -1492,28 +1492,36 @@ What it reads:
     `vb-adguard-alice` is one such name. The finding quotes the name the
     device gives the port. A machine that is not running is reading 1's
     finding, and its port is not read.
-9.  **Every declared network holds its /64 of the delegated prefix**,
-    read two ways for each network on the prefix that this program
-    declares or names a host's global address on
-    (`NETWORK_BRIDGES`; the cluster network, on `br7`, and the server LAN,
-    on `br0`). The /64 is
-    rendered in: the one the last `physical` run read for the bridge
-    (§1).
+9.  **The PD lease and every declared network's bridge agree**, read
+    for each network on the site's delegated prefix that this program
+    declares or names a host's global address on (`NETWORK_BRIDGES`;
+    the cluster network, on `br7`, and the server LAN, on `br0`).
+    No delegated prefix or /64 value is rendered into the executable;
+    a routine ISP prefix rotation leaves the reading silent and
+    changes no file on the device:
+    -   *the lease*: `/data/udapi-config/pd.leases` exists and holds
+        one line for the bridge on `eth8`, with six fields — a valid
+        IPv6 network no longer than `/64` with zero host bits in the
+        third field, a valid IPv6 `/64` network address inside that
+        prefix with zero host bits in the fourth, and integer lifetimes
+        in the fifth and sixth, which is the shape the `physical` run's
+        read of the lease knows. A missing file, a missing or duplicate
+        line, or a line of another shape is the finding "The PD lease no
+        longer reads as declared", quoting the offending line or lines.
+    -   *the delegated prefix length*: the third field's prefix length
+        equals `conventions.DELEGATED_PREFIX_LEN` (`/60`), regardless
+        of which prefix value the ISP delegated. Another length is the
+        finding "The site's delegated prefix length changed", quoting
+        the delegated prefix from the lease and the declared length.
     -   *the bridge*: `ip -6 -o addr show dev <bridge> scope global`
-        holds the gateway's address on that /64, its first address,
-        which is where the firmware puts the gateway on every bridge
-        the prefix numbers. A bridge that holds another is the finding
-        "The site's delegated prefix rotated", quoting what the bridge
-        holds. This one reads the kernel, and stays when the lease
-        read below goes.
-    -   *the lease*: while the bridge holds its /64, the line of
-        `/data/udapi-config/pd.leases` for the bridge on `eth8` names
-        that /64, with six fields and integer lifetimes, which is the
-        shape the `physical` run's read of the lease knows. A file
-        missing, a line missing, and a line of another shape or another
-        /64 are each the finding "The PD lease no longer reads as
-        declared", quoting the line. This reading belongs to the lease
-        read's layer (§4.2) and leaves with it.
+        holds the gateway's first address (`::1/64`) on the `/64`
+        named in the lease's fourth field, compared canonically. A
+        bridge holding both an old deprecated `/64` and the new `/64`
+        during rotation overlap passes; a missing bridge or one
+        lacking that gateway address is the finding "The PD lease no
+        longer reads as declared", quoting what the bridge holds (or
+        what `ip` printed). This reading belongs to the lease read's
+        layer (§4.2) and leaves with it.
 10. **UPnP answers the networks §4.2 rule 8 names, and no other**: the
     controller's database, read with the device's own client, lists the
     network objects that opt in to the controller's UPnP and NAT-PMP
@@ -4130,44 +4138,33 @@ unless the entry says otherwise.
     lease read. Step 12 of [operations.md](../operations.md) §2.10 has
     the command that looks for it, and takes it after a release of the
     Network application too.
--   **The site's delegated prefix rotated** — trigger: `gateway-health`
-    reports a bridge that does not hold the gateway's address on the
-    /64 the last run read for it (§1.6), or a `physical` plan whose
-    diff is confined to the read of the prefix and what derives from
-    it. Read the bridge's
-    line in `/data/udapi-config/pd.leases`, which tells the two causes
-    apart:
-    -   **The lease names a new prefix**: the ISP moved it. The firmware
-        has renumbered every network; the external IPv6 allows (§4.2 rules
-        5, 9 and 10) follow by themselves, `kluster-ddns` moves the
-        public `AAAA` records automatically, and `worker-gua-sync`
-        updates `CiliumLoadBalancerIPPool/worker-v6`, `Gateway/wan-gw`,
-        each `SiteForward` Service, and
-        `CiliumCIDRGroup/home-delegated-prefix` in the cluster
-        automatically (declarative/cluster-infra.md §2). Only the
-        `worker_gua` and `host_guas` stack outputs still name the old
-        addresses until `physical` runs (`dns`, `k8s-base`, and `apps`
-        need no apply). Dispatch the deploy chain and approve
-        `up-physical`; from a workstation it is an `up` of `physical`.
-    -   **The lease names the old prefix at another /64**: the firmware
-        numbered the bridge anew, which is its own decision (§1). The
-        external IPv6 allows, `kluster-ddns`, and `worker-gua-sync`
-        follow automatically, while `worker_gua` (for `br7`) or
-        `host_guas` (for `br0`) moves on the next `physical` run, which
-        reads the bridge's new line (`dns`, `k8s-base`, and `apps` need
-        no apply).
+-   **The site's delegated prefix length changed** — trigger:
+    `gateway-health` reports that `/data/udapi-config/pd.leases`
+    delegates a prefix whose length differs from
+    `conventions.DELEGATED_PREFIX_LEN` (`/60`, §1.6). Confirm the new
+    length in `/data/udapi-config/pd.leases` and in the gateway's WAN
+    DHCPv6-PD settings. If the ISP changed the delegated prefix size
+    (for example, to `/56` or `/64`), update `DELEGATED_PREFIX_LEN` in
+    `src/kluster/conventions/site.py`, verify that the new length still
+    numbers every site network (`tests/test_conventions.py`), and
+    deploy `physical` and `k8s-base` so `gateway-health` and
+    `worker-gua-sync` (declarative/cluster-infra.md §2) follow the new
+    length.
 -   **The PD lease no longer reads as declared** — trigger:
-    `gateway-health` reports the lease missing, or the bridge's line
-    missing or of another shape or /64, while the bridge holds the /64
-    the last run read for it (§1.6); or a `physical` preview refuses at the read,
-    naming the file and the line. The read is the workaround of §4.2,
-    and its parser knows one format. Compare the file with the shape
-    §4.2 records and with the suite's copy of it
-    (`tests/data/pd.leases`); a changed format is a fix to
-    `kluster.providers.pd_lease`'s parser, with the copy replaced by
-    the new file's lines, its prefix rewritten under `2001:db8::/32`,
-    and the provider's version moved. Until it lands every `physical`
-    run stops at the read.
+    `gateway-health` reports the lease missing, a bridge's line missing,
+    duplicate or malformed, or a bridge missing or off the `::1/64`
+    gateway address of the `/64` its lease line names (§1.6); or a
+    `physical` preview refuses at the read, naming the file and the
+    line. If the
+    lease line is well-formed and the bridge itself lacks its `::1/64`,
+    check `ip -6 addr show dev <bridge>` and the gateway's DHCPv6-PD
+    client. Otherwise, the read is the workaround of §4.2, and its
+    parser knows one format. Compare the file with the shape §4.2
+    records and with the suite's copy of it (`tests/data/pd.leases`); a
+    changed format is a fix to `kluster.providers.pd_lease`'s parser,
+    with the copy replaced by the new file's lines, its prefix
+    rewritten under `2001:db8::/32`, and the provider's version moved.
+    Until it lands every `physical` run stops at the read.
 -   **The firmware's policy rules exposed to removal** — trigger:
     `gateway-health` reports `ip -4 rule` or `ip -6 rule` holding no
     rule that looks up `main`, a link `networkd` manages, or an option
@@ -4882,9 +4879,12 @@ discipline: dedicated local admin + API key, throttled retries —
 declarative/physical.md §4).
 
 **Beside it, one observation that is not a controller object: the
-site's delegated prefix.** The stack's `worker_gua` and `host_guas`
-exports derive from it, and the ISP decides it and moves it, so the run
-reads it instead of holding it.
+site's delegated prefix.** The stack exports it as `delegated_prefix`
+for `drill` and site-level consumers, and the ISP decides it and moves
+it, so the run reads it instead of holding it; a routine prefix
+rotation requires no deploy because the external IPv6 allows (§4.2
+rules 5, 9 and 10), `kluster-ddns`, `worker-gua-sync`, and
+`gateway-health` all follow the live prefix on their own.
 The controller reports only the per-network /64s, with no field that
 carries the delegated prefix or its length (read 2026-11-15, Network
 10.6.109); the device's DHCPv6 client holds both, in
@@ -4893,7 +4893,8 @@ preview and every update, over the device's own SSH
 session with the transport's read verb alone, through
 `kluster.providers.pd_lease`, a dynamic resource that writes nothing
 and makes its observation in `check`: a prefix the ISP moved is a diff
-a plain preview shows, with no refresh. A missing file, a lease with no
+a plain preview shows, with no refresh, without rewriting any file on
+the device. A missing file, a lease with no
 line for `eth8`, and a line of a shape the parser does not know refuse
 the run by name, with the path and the line number. The lease is
 internal to UBIOS, and its format is an observation read on UniFi OS
@@ -4903,11 +4904,7 @@ internal to UBIOS, and its format is an observation read on UniFi OS
 milliseconds and equal on every line read. The read is a workaround
 layer that comes out whole once a controller field carries the held
 prefix with its length (declarative/physical.md §6). What leaves it is
-the prefix, the /64s the site's networks hold, and the /64 each declared
-network holds, which is the line for its bridge (§1). From the cluster
-network's /64 the run derives the worker's GUA: that /64 with the EUI-64
-of the worker's MAC. A lease with no line for a declared network's
-bridge refuses the run, naming the bridge and the network.
+the prefix and the sorted /64s the site's networks hold on it.
 
 **What the controller takes, refuses or predefines is a reading of one
 release of it**, and is owed again when the first number of the Network
@@ -5368,11 +5365,9 @@ leg itself, and the controller stores the shape with the flag off (read
     zone's sole network, the controller compiles the allow onto
     `UBIOS_ALL_NETv6_br7`, the bridge's live address set, so ISP delegated
     prefix rotations leave inbound IPv6 in force with no apply — the same
-    network-scoped pattern rule 10 uses on the server LAN. The `physical`
-    stack's `worker_gua` export still derives the worker's GUA from the
-    read lease for `drill`, while `k8s-base` and `apps` follow the
-    worker's live GUA through `worker-gua-sync` (§3, "The site's
-    delegated prefix rotated"; declarative/cluster-infra.md §2).
+    network-scoped pattern rule 10 uses on the server LAN. In the cluster,
+    `worker-gua-sync` follows the worker's live global address over
+    `AF_NETLINK` (declarative/cluster-infra.md §2).
 6.  **qbittorrent v4 peer-port forward** — target the worker at
     `192.168.70.10`, on the same row's port and transports as the
     pinhole. The census's other forwards are those of
@@ -5664,8 +5659,7 @@ leg itself, and the controller stores the shape with the flag off (read
 
     **The name** is the host's own, `homelab.h.ucw.phd`: `kluster-ddns`
     keeps both its `A` and its `AAAA` from `eth8` and `br0` as it keeps the
-    front's (rule 9), and `dns` declares neither (declarative/dns.md §2);
-    `physical` also exports `host_guas`.
+    front's (rule 9), and `dns` declares neither (declarative/dns.md §2).
 
 Nothing else is declared. The WAN address also answers on whatever a
 device on the server LAN maps for itself through rule 8, and such a

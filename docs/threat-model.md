@@ -1034,18 +1034,18 @@ cluster's objects. A deny of that address would be no simple
 configuration change: the address is not reserved, so a rule naming it
 goes stale when the balancer is replaced.
 
-**That the public deploy log holds the home's delegated IPv6 prefix, and
-the global addresses of the worker and of the homelab host in it, is
+**That the public deploy log holds the home's delegated IPv6 prefix is
 accepted** by the operator's
 ruling, and it answers to anyone on the internet (§2.8). The repository
-is public, so the logs of its runs are. A run of `physical` prints them
-as stack outputs, `delegated_prefix`, `worker_gua` and `host_guas`, and a
-run that
-reads a new prefix off the gateway prints the old and the new in its
-diff. Whoever reads the log learns which prefix the home's networks are
-numbered from, and the two machines' addresses on it. That fails the second
-clause: the prefix is no credential and opens nothing, and no control
-here rests on being unknown (§1). The control is the gateway's firewall.
+is public, so the logs of its runs are. A run of `physical` prints it as
+the `delegated_prefix` stack output, and a run that reads a new prefix
+off the gateway prints the old and the new in its diff. Whoever reads
+the log learns which prefix the home's networks are numbered from, and
+with the declared MAC addresses in the repository can compute the
+modified EUI-64 addresses of the home machines on its /64s. That fails
+the second clause: the prefix is no credential and opens nothing, and no
+control here rests on being unknown (§1). The control is the gateway's
+firewall.
 A connection the internet opens toward a home network meets a drop
 there, in IPv6 as in IPv4: the end of the controller's predefined
 policies, which admit replies alone. That is read off the rules the
@@ -1057,10 +1057,9 @@ in IPv4 once it is declared), and what a device
 on the server LAN opens for itself: the accepts of the gateway's
 port-mapping daemon stand ahead of the drop, each for one address and port of the device that asked, as many as it
 asks for, its global IPv6 address included (§2.8). What is open at the
-gateway's own addresses is in §2.8 as well. Keeping both the prefix and
-the addresses out of the log would take more than marking the
-outputs secret: the read of the prefix, its refusals, some of which
-quote the lease, and the stack outputs derived from it would have to be
+gateway's own addresses is in §2.8 as well. Keeping the prefix out of
+the log would take more than marking the output secret: the read of the
+prefix and its refusals, some of which quote the lease, would have to be
 masked as well.
 
 **That a pod on the worker reaches the gateway's own listeners at its WAN

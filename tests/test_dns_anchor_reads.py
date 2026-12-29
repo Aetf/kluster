@@ -253,19 +253,3 @@ async def test_each_output_takes_only_its_records_family(output: str) -> None:
     assert str(run.refused) == refusal(output, other)
     assert other not in str(run.refused)
     assert non_addresses(run) == {}
-
-
-@pytest.mark.parametrize('preview', [True, False], ids=['preview', 'update'])
-@pytest.mark.asyncio
-async def test_dns_reads_neither_worker_gua_nor_host_guas_from_physical(preview: bool) -> None:
-    """`kluster-ddns` owns home-site `A`/`AAAA` records, so unusable or absent `worker_gua`/`host_guas` never stop `dns`."""
-    published = {name: address for name, (_, address) in ANCHOR_OUTPUTS.items()}
-
-    absent = await declare(published, preview=preview)
-    assert absent.refused is None
-    assert non_addresses(absent) == {}
-
-    with reading_back({OUTPUTS.worker_gua: 'not-an-address', OUTPUTS.host_guas: 'not-a-mapping'}):
-        poisoned = await declare(published, preview=preview)
-    assert poisoned.refused is None
-    assert non_addresses(poisoned) == {}

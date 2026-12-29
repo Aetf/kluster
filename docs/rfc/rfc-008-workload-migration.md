@@ -1545,8 +1545,8 @@ Two things the rows need of the platform:
     > `worker-gua-sync` maintains `CiliumLoadBalancerIPPool/worker-v6`
     > and Server-Side Apply address bindings on `Gateway/wan-gw` and
     > `SiteForward` Services live from the worker's host interface over
-    > `AF_NETLINK`; neither `k8s-base` nor `apps` reads `worker_gua` from
-    > `physical`
+    > `AF_NETLINK`; `physical` exports `delegated_prefix` alone rather
+    > than a worker GUA output
     > ([declarative/cluster-infra.md](../declarative/cluster-infra.md)
     > §2).
 

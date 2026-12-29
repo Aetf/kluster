@@ -2,13 +2,13 @@
 
 A case about declared hosts holds no real host's name, address or port: it
 stands this table in with `standing_in` and reads what it expects off `HOSTS`,
-`SSH_HOSTS`, `OVERLAY_ONLY_HOSTS` and `GUAS`. Two `Host` entries open to the
-internet, so that a case holding for one host and not for each is caught, and
-a third `Host` without `internet_ssh`, all on the server LAN (the network
-whose controller object's id the gateway records); beside them sit a
-`FixedHost` with documentation addresses and a `RoamingHost` with two
-`SiteDevice` interfaces so all three shapes and both public-record rules are
-exercised.
+`SSH_HOSTS` and `OVERLAY_ONLY_HOSTS`. `alpha` and `beta` are `Host` entries
+open to the internet so a case holding for a single host and not for each is
+caught, and `gamma` is a `Host` without `internet_ssh`, all on the server LAN
+(the network whose controller object's id the gateway records); beside them
+sit `delta`, a `FixedHost` with documentation addresses, and `epsilon`, a
+`RoamingHost` with multiple `SiteDevice` interfaces, exercising every host
+shape and each public-record rule.
 """
 
 from __future__ import annotations
@@ -96,10 +96,6 @@ SSH_HOSTS: tuple[conventions.hosts.Host, ...] = tuple(
 
 #: The subset of `HOSTS` published publicly at their overlay address alone.
 OVERLAY_ONLY_HOSTS: tuple[conventions.hosts.HostEntry, ...] = tuple(host for host in HOSTS if host.internet_ssh is None)
-
-#: What `physical` publishes as `host_guas` for the table: a global address for
-#: each host the internet reaches by ssh, by its label.
-GUAS = {host.label: f'2001:db8:71::{index + 10}' for index, host in enumerate(SSH_HOSTS)}
 
 
 @contextmanager

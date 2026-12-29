@@ -39,13 +39,12 @@ from kluster.components.gateway import (
     access,
     container,
     ddns,
-    gateway_address,
     nspawn,
     persistence,
     routing,
     unifi,
 )
-from kluster.components.gateway.prefix import WAN_INTERFACE, network_subnets
+from kluster.components.gateway.prefix import WAN_INTERFACE
 from kluster.lib.versions import ImagePin
 from kluster.providers import pd_lease
 
@@ -62,19 +61,25 @@ DIGEST = f'sha256:{"e" * 64}'
 
 #: The lease as the gateway held it, its prefix rewritten under the
 #: documentation prefix (`tests/data/pd.leases`), and what the read reports of it.
-LEASE = pd_lease.parse((Path(__file__).parent / 'data' / 'pd.leases').read_text(), WAN_INTERFACE)
+LEASE_TEXT = (Path(__file__).parent / 'data' / 'pd.leases').read_text()
+LEASE = pd_lease.parse(LEASE_TEXT, WAN_INTERFACE)
+ROTATED_LEASE = pd_lease.parse(LEASE_TEXT.replace('2001:db8:83:171', '2001:db8:84:2'), WAN_INTERFACE)
 PREFIX_READ = stated_type(pd_lease.DelegatedPrefixLease)
 
 
 class Site(Controller):
     """The controller's stand-in, and the device's lease as the read reports it: what `check` adds to its inputs."""
 
+    def __init__(self, *, site: str, lease: pd_lease.Lease = LEASE) -> None:
+        super().__init__(site=site)
+        self.lease = lease
+
     @override
     def computed(self, args: pulumi.runtime.MockResourceArgs) -> dict[str, Any]:
         if args.typ == PREFIX_READ:
             return {
-                pd_lease.PREFIX: str(LEASE.prefix),
-                pd_lease.SUBNETS: {bridge: str(subnet) for bridge, subnet in LEASE.subnets.items()},
+                pd_lease.PREFIX: str(self.lease.prefix),
+                pd_lease.SUBNETS: {bridge: str(subnet) for bridge, subnet in self.lease.subnets.items()},
             }
         return super().computed(args)
 
@@ -505,14 +510,40 @@ def test_the_health_reading_reads_every_machine_and_every_unit_the_program_deliv
         conventions.FRONT_HOME.name,
         *(host.name for host in invented_hosts.SSH_HOSTS),
     }
-    # And no bridge here holds the gateway's address on the /64 the read gives
-    # each declared network, so every declared bridge is reported, each
-    # against the address on its line of the lease.
-    assert {subject for subject, title in read if title == PLAYBOOKS.prefix} == set(NETWORK_BRIDGES.values())
-    for bridge in NETWORK_BRIDGES.values():
-        subnet = LEASE.subnets[bridge]
-        (line,) = (line for line in reading.stdout.splitlines() if line.startswith(f'{bridge}: '))
-        assert f'not {gateway_address(subnet)}/{subnet.prefixlen} ' in line, line
+    # No PD lease exists on the test host, so every declared bridge reports the
+    # lease finding without embedding any static prefix or /64 from the lease.
+    assert {subject for subject, title in read if title == PLAYBOOKS.lease} == set(NETWORK_BRIDGES.values())
+    content = str(delivered['content'])
+    assert str(LEASE.prefix) not in content
+    for subnet in LEASE.subnets.values():
+        assert str(subnet) not in content
+
+
+@pytest.mark.asyncio
+async def test_the_health_program_is_identical_across_delegated_prefix_rotations(monitor: Site) -> None:
+    """`Gateway.health` embeds no prefix or /64 value, so rotating the delegated /60 rewrites zero bytes on the device."""
+    try:
+        monitor.lease = LEASE
+        async with declaring():
+            with invented_hosts.standing_in():
+                before = declare('rot-a', HOST)
+        monitor.lease = ROTATED_LEASE
+        async with declaring():
+            with invented_hosts.standing_in():
+                after = declare('rot-b', HOST)
+    finally:
+        monitor.lease = LEASE
+
+    assert await before.delegated_prefix.future() == str(LEASE.prefix)
+    assert await after.delegated_prefix.future() == str(ROTATED_LEASE.prefix)
+    assert await before.delegated_prefix.future() != await after.delegated_prefix.future()
+    content_before = str(monitor.inputs_of(f'rot-a-bin-{HEALTH_PROGRAM}', DEVICE_FILE)['content'])
+    content_after = str(monitor.inputs_of(f'rot-b-bin-{HEALTH_PROGRAM}', DEVICE_FILE)['content'])
+    assert content_before == content_after
+    for lease in (LEASE, ROTATED_LEASE):
+        assert str(lease.prefix) not in content_before
+        for subnet in lease.subnets.values():
+            assert str(subnet) not in content_before
 
 
 @pytest.mark.asyncio
@@ -534,20 +565,15 @@ async def test_an_ipv6_host_is_bracketed_in_the_controller_url_and_an_ipv4_host_
 
 
 @pytest.mark.asyncio
-async def test_the_worker_address_is_on_the_bridges_read_subnet_and_external_v6_rules_target_the_cluster_zone(
+async def test_external_v6_rules_target_the_cluster_zone_and_delegated_prefix_is_exposed(
     gateway: Gateway,
 ) -> None:
-    """The cluster network's /64 is the lease's line for its bridge; external IPv6 allows target the cluster zone whole.
+    """External IPv6 allows target the cluster zone whole, and `Gateway` still exposes `delegated_prefix` and `held_subnets`.
 
-    The firmware numbers each bridge's /64 itself. The recorded lease holds the
-    cluster network's bridge at `2001:db8:83:1713::/64`, id 3 of the prefix,
-    which is not its VLAN id, so the component's `worker_gua` output is the
-    address below. Both `peer-v6` and `front-v6` target the cluster zone without
-    a literal IP so delegated prefix rotations leave them in force.
+    Both `peer-v6` and `front-v6` target the cluster zone without a literal IP
+    so delegated prefix rotations leave them in force, while `delegated_prefix`
+    and `held_subnets` carry what the PD lease read observed.
     """
-    worker = await gateway.worker_gua.future()
-    assert worker == '2001:db8:83:1713:5054:ff:fe07:a'
-
     for policy_key in ('peer-v6', 'front-v6'):
         destination = await gateway.firewall.policies[policy_key].destination.future()
         assert destination is not None
@@ -580,17 +606,6 @@ async def test_the_gateway_delivers_kluster_ddns_with_a_secret_token_file(
 
 
 @pytest.mark.asyncio
-async def test_a_hosts_global_address_is_on_the_subnet_of_the_network_it_is_on(gateway: Gateway) -> None:
-    """Each ssh-reachable host's GUA is on `br0`'s `/64` (`2001:db8:83:1710::/64`) and its EUI-64, and a host without `internet_ssh` gets none."""
-    guas = await gateway.host_guas.future()
-
-    assert guas == {
-        'alpha': '2001:db8:83:1710:0:5eff:fe00:a1',
-        'beta': '2001:db8:83:1710:0:5eff:fe00:b2',
-    }
-
-
-@pytest.mark.asyncio
 async def test_the_read_runs_over_the_devices_own_session_on_the_wan(gateway: Gateway, monitor: Controller) -> None:
     """The read dials the device the other device resources dial, with the same pin, on the WAN the prefix is on."""
     read = monitor.inputs_of(f'{NAME}-prefix', PREFIX_READ)
@@ -599,21 +614,3 @@ async def test_the_read_runs_over_the_devices_own_session_on_the_wan(gateway: Ga
     connection = ('host', 'port', 'username', 'host_key')
     assert {key: read[key] for key in connection} == {key: health[key] for key in connection}
     assert read['wan'] == WAN_INTERFACE
-
-
-def test_a_declared_network_whose_bridge_the_read_does_not_name_is_refused_naming_both() -> None:
-    """A lease with no line for the cluster network's bridge stops the run at the read, rather than deriving a /64.
-
-    The other bridges' lines are no stand-in for it: the firmware numbers each
-    bridge itself, so nothing else the read holds says which /64 the bridge
-    would advertise.
-    """
-    bridge = NETWORK_BRIDGES[conventions.CLUSTER_VLAN]
-    held = {other: str(subnet) for other, subnet in LEASE.subnets.items() if other != bridge}
-
-    with pytest.raises(ValueError) as refused:
-        _ = network_subnets(held, NETWORK_BRIDGES)
-    assert bridge in str(refused.value)
-    assert conventions.CLUSTER_VLAN.name in str(refused.value)
-    whole = {other: str(subnet) for other, subnet in LEASE.subnets.items()}
-    assert network_subnets(whole, NETWORK_BRIDGES) == {name: LEASE.subnets[name] for name in NETWORK_BRIDGES.values()}

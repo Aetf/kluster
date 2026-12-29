@@ -41,9 +41,9 @@ import os
 import re
 import textwrap
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
-from ipaddress import IPv6Network
+from ipaddress import IPv6Address, IPv6Network
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -58,7 +58,7 @@ from gateway_services import caddy, pin
 from kluster import conventions
 from kluster.components import gateway
 from kluster.components.gateway import container, ddns, nspawn, persistence
-from kluster.components.gateway.prefix import WAN_INTERFACE, network_subnets
+from kluster.components.gateway.prefix import WAN_INTERFACE
 from kluster.providers import pd_lease
 
 #: What the BGP daemon answers `vtysh -c 'show bgp neighbors <peer> json'` with for
@@ -139,10 +139,8 @@ IFNAME_MAX = 15
 RECORDED_LEASE = (Path(__file__).parent / 'data' / 'pd.leases').read_text()
 
 #: Each declared network's bridge, and the /64 that read gave it.
-DELEGATED = network_subnets(
-    {bridge: str(subnet) for bridge, subnet in pd_lease.parse(RECORDED_LEASE, WAN_INTERFACE).subnets.items()},
-    gateway.NETWORK_BRIDGES,
-)
+_RECORDED_SUBNETS = pd_lease.parse(RECORDED_LEASE, WAN_INTERFACE).subnets
+DELEGATED: dict[str, IPv6Network] = {bridge: _RECORDED_SUBNETS[bridge] for bridge in gateway.NETWORK_BRIDGES.values()}
 
 #: The names whose records `kluster-ddns` keeps, as a client away from home asks
 #: for them, and one of them, the home site's front.
@@ -313,9 +311,14 @@ def _addresses(bridge: str, *held: str) -> str:
     )
 
 
+def _gateway_address(subnet: IPv6Network) -> IPv6Address:
+    """The gateway's own first address (`::1`) on `subnet`."""
+    return subnet.network_address + 1
+
+
 def _holding(bridge: str, subnet: IPv6Network) -> str:
     """A bridge's global addresses while it holds `subnet`: the gateway's address there, beside its ULA."""
-    return _addresses(bridge, f'{gateway.gateway_address(subnet)}/{subnet.prefixlen}', 'fd1a:665f:8bcb:70::1/64')
+    return _addresses(bridge, f'{_gateway_address(subnet)}/{subnet.prefixlen}', 'fd1a:665f:8bcb:70::1/64')
 
 
 def _leasing(address: str) -> str:
@@ -763,7 +766,7 @@ def _device(tmp_path: Path, *, legacy: tuple[conventions.gateway.LegacyVhost, ..
             resolvers=RESOLVERS,
             overlay_daemon=OVERLAY,
             peer=PEER,
-            delegated=DELEGATED,
+            bridges=tuple(gateway.NETWORK_BRIDGES.values()),
             uplinks=ddns.uplink_targets(gateway.NETWORK_BRIDGES),
             packages_script=str(packages),
             root=str(root),
@@ -988,6 +991,55 @@ def _rotate_the_prefix(device: _Device) -> None:
         )
 
 
+def _overlap_the_rotation(device: _Device) -> None:
+    """Rotation overlap: every bridge holds both its old deprecated /64 and its new preferred /64 beside its ULA."""
+    moved_subnets: dict[str, IPv6Network] = {}
+    for bridge, old_subnet in DELEGATED.items():
+        moved = IPv6Network(str(old_subnet).replace('2001:db8:83:171', '2001:db8:84:2'))
+        moved_subnets[bridge] = moved
+        deprecated = (
+            f'9: {bridge}    inet6 {_gateway_address(old_subnet)}/{old_subnet.prefixlen} '
+            'scope global deprecated dynamic noprefixroute \\       '
+            'valid_lft 3600sec preferred_lft 0sec\n'
+        )
+        _ = (device.addresses / bridge).write_text(deprecated + _holding(bridge, moved))
+    _ = device.leases.write_text(LEASE.replace('2001:db8:83:171', '2001:db8:84:2'))
+    for target in UPLINKS:
+        _ = (device.published / f'{target.name}.AAAA').write_text(
+            _answered(_expected_v6(target, moved_subnets), rtype='AAAA', name=target.name)
+        )
+
+
+def _change_prefix_length(prefix: str, *, bridge: str | None = None) -> Callable[[_Device], None]:
+    """Rewrite `$3` in `pd.leases` to `prefix` (another length than `/60`) for one bridge or all, keeping `$4` matching."""
+
+    def mutate(device: _Device) -> None:
+        lines: list[str] = []
+        for line in LEASE.splitlines():
+            fields = line.split(' ')
+            if bridge is None or fields[1] == bridge:
+                fields[2] = prefix
+            lines.append(' '.join(fields))
+        _ = device.leases.write_text(''.join(f'{line}\n' for line in lines))
+
+    return mutate
+
+
+def _rewrite_bridges_lease_field(index: int, value: str) -> Callable[[_Device], None]:
+    """Replace field `index` (0-based) on `BRIDGE`'s line in `pd.leases` with `value`."""
+
+    def mutate(device: _Device) -> None:
+        lines: list[str] = []
+        for line in LEASE.splitlines():
+            fields = line.split(' ')
+            if fields[1] == BRIDGE:
+                fields[index] = value
+            lines.append(' '.join(fields))
+        _ = device.leases.write_text(''.join(f'{line}\n' for line in lines))
+
+    return mutate
+
+
 def _take_the_bridge_away(device: _Device) -> None:
     (device.addresses / BRIDGE).unlink()
     for target in UPLINKS:
@@ -1001,6 +1053,18 @@ def _remove_the_lease(device: _Device) -> None:
 
 def _drop_the_bridges_lease_line(device: _Device) -> None:
     _ = device.leases.write_text(''.join(line for line in LEASE.splitlines(keepends=True) if f' {BRIDGE} ' not in line))
+
+
+def _duplicate_the_bridges_lease_line(
+    extra_prefix: str = '2001:db8:83:1710::/60', extra_subnet: str = '2001:db8:83:1714::/64'
+) -> Callable[[_Device], None]:
+    """Append a second `(eth8, BRIDGE)` line to `pd.leases`."""
+
+    def mutate(device: _Device) -> None:
+        extra = f'{WAN_INTERFACE} {BRIDGE} {extra_prefix} {extra_subnet} 1794796588156 1794796588156\n'
+        _ = device.leases.write_text(LEASE + extra)
+
+    return mutate
 
 
 def _name_another_subnet_in_the_lease(device: _Device) -> None:
@@ -1187,11 +1251,28 @@ def _fetching_the_record_at(at: datetime) -> Callable[[_Device], None]:
         (_losing_the_main_rule('6'), 'ip -6 rule', gateway.PLAYBOOKS.networkd),
         (_let_networkd_manage_a_port, PORT, gateway.PLAYBOOKS.networkd),
         (_turn_an_option_back_on_in_a_later_drop_in, GUARDED, gateway.PLAYBOOKS.networkd),
-        (_renumber_the_bridge, BRIDGE, gateway.PLAYBOOKS.prefix),
-        (_take_the_bridge_away, BRIDGE, gateway.PLAYBOOKS.prefix),
+        (_change_prefix_length('2001:db8:83:1700::/56', bridge=BRIDGE), BRIDGE, gateway.PLAYBOOKS.prefix_len),
+        (_change_prefix_length('2001:db8:83:1713::/64', bridge=BRIDGE), BRIDGE, gateway.PLAYBOOKS.prefix_len),
+        (_take_the_bridge_away, BRIDGE, gateway.PLAYBOOKS.lease),
         (_drop_the_bridges_lease_line, BRIDGE, gateway.PLAYBOOKS.lease),
+        (_duplicate_the_bridges_lease_line(), BRIDGE, gateway.PLAYBOOKS.lease),
+        (
+            _duplicate_the_bridges_lease_line('2001:db8:83:1700::/56', '2001:db8:83:1713::/64'),
+            BRIDGE,
+            gateway.PLAYBOOKS.lease,
+        ),
         (_name_another_subnet_in_the_lease, BRIDGE, gateway.PLAYBOOKS.lease),
         (_misshape_the_bridges_lease_line, BRIDGE, gateway.PLAYBOOKS.lease),
+        (_rewrite_bridges_lease_field(2, 'not-a-prefix'), BRIDGE, gateway.PLAYBOOKS.lease),
+        (_rewrite_bridges_lease_field(2, '2001:db8::/129'), BRIDGE, gateway.PLAYBOOKS.lease),
+        (_rewrite_bridges_lease_field(2, '2001:db8:83:1713::/80'), BRIDGE, gateway.PLAYBOOKS.lease),
+        (_rewrite_bridges_lease_field(2, '2001:db8:83:1713::/60'), BRIDGE, gateway.PLAYBOOKS.lease),
+        (_rewrite_bridges_lease_field(2, '2001:db8:83:1710::1/60'), BRIDGE, gateway.PLAYBOOKS.lease),
+        (_rewrite_bridges_lease_field(2, '2001:db8:83:1720::/60'), BRIDGE, gateway.PLAYBOOKS.lease),
+        (_rewrite_bridges_lease_field(2, '2001:db8:9999::/60'), BRIDGE, gateway.PLAYBOOKS.lease),
+        (_rewrite_bridges_lease_field(3, '2001:db8:83:1713::/80'), BRIDGE, gateway.PLAYBOOKS.lease),
+        (_rewrite_bridges_lease_field(3, '2001:db8:83:1713::1/64'), BRIDGE, gateway.PLAYBOOKS.lease),
+        (_rewrite_bridges_lease_field(4, 'soon'), BRIDGE, gateway.PLAYBOOKS.lease),
         (_opt_the_server_lan_out, str(conventions.SERVER_LAN.v4), gateway.PLAYBOOKS.upnp),
         (_opt_another_network_in, str(conventions.IOT_VLAN.v4), gateway.PLAYBOOKS.upnp),
         (_stop_the_controller_database, 'networkconf', gateway.PLAYBOOKS.upnp),
@@ -1257,11 +1338,24 @@ def _fetching_the_record_at(at: datetime) -> Callable[[_Device], None]:
         'no-main-rule-v6',
         'managed-link',
         'option-on',
-        'bridge-renumbered',
+        'prefix-len-56',
+        'prefix-len-64',
         'no-bridge',
         'no-lease-line',
+        'lease-duplicate-line',
+        'lease-duplicate-line-other-length',
         'lease-elsewhere',
         'lease-misshapen',
+        'lease-bad-prefix',
+        'lease-prefix-len-overflow',
+        'lease-prefix-longer-than-64',
+        'lease-host-bits-in-prefix-boundary',
+        'lease-host-bits-in-prefix-low',
+        'lease-subnet-outside-prefix-boundary',
+        'lease-subnet-outside-prefix-high',
+        'lease-non-64-subnet',
+        'lease-host-bits-in-subnet',
+        'lease-non-integer-lifetime',
         'upnp-server-lan-out',
         'upnp-other-network-in',
         'upnp-no-database',
@@ -1341,8 +1435,6 @@ def test_an_answer_after_a_retry_is_read_as_the_answer_it_is(tmp_path: Path) -> 
 
 def test_reading_14_ignores_deprecated_and_ula_and_accepts_uncanonicalized_aaaa(tmp_path: Path) -> None:
     """Flagged /64s and ULAs are ignored even with higher preferred_lft; highest preferred_lft wins; expanded AAAA matches."""
-    from ipaddress import IPv6Address
-
     device = _device(tmp_path)
     rejected = (
         f'9: {BRIDGE}    inet6 2001:db8:83:1700::1/64 scope global deprecated dynamic noprefixroute \\       '
@@ -1381,7 +1473,7 @@ def test_reading_14_rejects_non_preferred_bridge_addresses_when_alone(
 ) -> None:
     """When the bridge holds only a flagged or zero-preferred-lifetime /64, reading 14 derives nothing."""
     device = _device(tmp_path)
-    addr = f'{gateway.gateway_address(DELEGATED[BRIDGE])}/{DELEGATED[BRIDGE].prefixlen}'
+    addr = f'{_gateway_address(DELEGATED[BRIDGE])}/{DELEGATED[BRIDGE].prefixlen}'
     _ = (device.addresses / BRIDGE).write_text(
         f'9: {BRIDGE}    inet6 {addr} scope global {flags}dynamic noprefixroute \\       '
         f'valid_lft 86313sec preferred_lft {preferred_lft}\n'
@@ -1407,14 +1499,14 @@ def test_reading_14_reports_stale_aaaa_when_bridge_has_no_global_prefix_and_is_s
     # Bridge lacks global /64 -> reading 9 reports the bridge AND reading 14 reports stale AAAA.
     findings = _findings(_read(device))
     assert {(f['subject'], f['title']) for f in findings} == {
-        (BRIDGE, gateway.PLAYBOOKS.prefix),
+        (BRIDGE, gateway.PLAYBOOKS.lease),
         (FRONT, gateway.PLAYBOOKS.uplink),
     }
 
     # Once kluster-ddns deletes AAAA after grace, reading 14 is silent and only reading 9 reports the bridge.
     _ = (device.published / f'{FRONT}.AAAA').write_text(_answered(rtype='AAAA'))
     findings = _findings(_read(device))
-    assert [(f['subject'], f['title']) for f in findings] == [(BRIDGE, gateway.PLAYBOOKS.prefix)]
+    assert [(f['subject'], f['title']) for f in findings] == [(BRIDGE, gateway.PLAYBOOKS.lease)]
 
 
 def test_reading_14_combines_a_and_aaaa_mismatches_into_one_finding_per_name(tmp_path: Path) -> None:
@@ -1432,13 +1524,16 @@ def test_reading_14_combines_a_and_aaaa_mismatches_into_one_finding_per_name(tmp
 
 @pytest.mark.parametrize(
     ('deviation', 'playbook'),
-    [(_rotate_the_prefix, gateway.PLAYBOOKS.prefix), (_remove_the_lease, gateway.PLAYBOOKS.lease)],
-    ids=['prefix-rotated', 'no-lease'],
+    [
+        (_change_prefix_length('2001:db8:83:1700::/56'), gateway.PLAYBOOKS.prefix_len),
+        (_remove_the_lease, gateway.PLAYBOOKS.lease),
+    ],
+    ids=['prefix-length-changed', 'no-lease'],
 )
 def test_what_moves_every_network_is_a_finding_for_each(
     tmp_path: Path, deviation: Callable[[_Device], None], playbook: str
 ) -> None:
-    """The internet provider moves the whole prefix and the lease is one file, so each network's bridge is named."""
+    """A changed delegated prefix length or missing lease affects every bridge, so each declared bridge is named."""
     device = _device(tmp_path)
     deviation(device)
 
@@ -1447,6 +1542,57 @@ def test_what_moves_every_network_is_a_finding_for_each(
     assert [(finding['subject'], finding['title']) for finding in findings] == [
         (bridge, playbook) for bridge in DELEGATED
     ]
+
+
+@pytest.mark.parametrize(
+    'event',
+    [_rotate_the_prefix, _renumber_the_bridge, _overlap_the_rotation],
+    ids=['prefix-rotated', 'bridge-renumbered', 'rotation-overlap'],
+)
+def test_routine_prefix_changes_and_rotation_overlap_are_no_finding(
+    tmp_path: Path, event: Callable[[_Device], None]
+) -> None:
+    """Routine `/60` rotations, bridge renumbers, and overlap windows with deprecated + new `/64`s produce zero findings."""
+    device = _device(tmp_path)
+    event(device)
+
+    reading = _read(device)
+
+    assert (reading.status, reading.lines) == (0, [])
+
+
+def test_non_canonical_ipv6_spellings_in_lease_and_bridge_match(tmp_path: Path) -> None:
+    """Expanded IPv6 spellings in `pd.leases` and `ip -6 -o addr show` compare canonically."""
+    device = _device(tmp_path)
+    subnet = DELEGATED[BRIDGE]
+    expanded_net = f'{subnet.network_address.exploded}/64'
+    expanded_gw = f'{_gateway_address(subnet).exploded}/64'
+    _rewrite_bridges_lease_field(3, expanded_net)(device)
+    _ = (device.addresses / BRIDGE).write_text(_addresses(BRIDGE, expanded_gw, 'fd1a:665f:8bcb:70::1/64'))
+
+    reading = _read(device)
+
+    assert (reading.status, reading.lines) == (0, [])
+
+
+def test_delegated_prefix_length_change_quotes_prefix_and_declared_length(tmp_path: Path) -> None:
+    """A changed delegated prefix length emits only `prefix_len` per bridge, quoting the lease prefix and `/60`."""
+    device = _device(tmp_path)
+    _change_prefix_length('2001:db8:83:1700::/56')(device)
+
+    findings = _findings(_read(device))
+
+    assert [(finding['subject'], finding['title']) for finding in findings] == [
+        (bridge, gateway.PLAYBOOKS.prefix_len) for bridge in DELEGATED
+    ]
+    for finding in findings:
+        assert '2001:db8:83:1700::/56' in finding['state']
+        assert f'/{conventions.DELEGATED_PREFIX_LEN}' in finding['state']
+
+
+def test_every_declared_playbook_title_exists_in_gateway_md_section_3() -> None:
+    """Every title on `Playbooks` resolves to a bullet in `gateway.md §3`."""
+    assert set(asdict(gateway.PLAYBOOKS).values()) <= playbook_titles()
 
 
 def test_a_host_off_the_wan_address_is_the_one_name_reported(tmp_path: Path) -> None:
@@ -1935,7 +2081,8 @@ def _healthy(_: _Device) -> None:
         _turn_an_option_back_on_in_a_later_drop_in,
         _stop_the_suite,
         _peer_at_another_as,
-        _renumber_the_bridge,
+        _rotate_the_prefix,
+        _change_prefix_length('2001:db8:83:1700::/56'),
         _name_another_subnet_in_the_lease,
         _opt_another_network_in,
         _lease_another_address,
@@ -1983,21 +2130,18 @@ def test_the_reading_writes_nothing(tmp_path: Path, deviation: Callable[[_Device
     assert (_tree(device.root), device.systemd.enabled, device.systemd.active) == before
 
 
-def test_a_bridge_off_its_read_subnet_is_reported_with_what_it_holds(tmp_path: Path) -> None:
-    """The finding quotes the bridge's own addresses beside the one the run read, which tells the two causes apart.
-
-    Its playbook reads the lease next: the old prefix at another /64 is the
-    firmware numbering the bridge anew, a new prefix is a rotation.
-    """
+def test_a_bridge_off_its_lease_subnet_is_reported_with_what_it_holds(tmp_path: Path) -> None:
+    """When the bridge and its `pd.leases` line disagree, the finding quotes what the bridge holds beside the lease's `::1/64`."""
     device = _device(tmp_path)
-    _renumber_the_bridge(device)
-    declared = DELEGATED[BRIDGE]
+    _name_another_subnet_in_the_lease(device)
+    held = DELEGATED[BRIDGE]
 
     (finding,) = _findings(_read(device))
 
+    assert finding['title'] == gateway.PLAYBOOKS.lease
     assert finding['state'] == (
-        f'holds {gateway.gateway_address(RENUMBERED_SUBNET)}/64 fd1a:665f:8bcb:70::1/64, '
-        f'not {gateway.gateway_address(declared)}/{declared.prefixlen}'
+        f'holds {_gateway_address(held)}/{held.prefixlen} fd1a:665f:8bcb:70::1/64, '
+        f'not {_gateway_address(RENUMBERED_SUBNET)}/{RENUMBERED_SUBNET.prefixlen}'
     )
 
 
@@ -2007,17 +2151,19 @@ def test_a_bridge_the_device_does_not_have_is_reported_with_what_ip_said(tmp_pat
 
     (finding,) = _findings(_read(device))
 
+    assert finding['title'] == gateway.PLAYBOOKS.lease
     assert f'Device "{BRIDGE}" does not exist.' in finding['state']
 
 
-def test_a_lease_line_of_another_subnet_is_quoted_whole(tmp_path: Path) -> None:
+def test_a_malformed_lease_line_is_quoted_whole(tmp_path: Path) -> None:
     device = _device(tmp_path)
-    _name_another_subnet_in_the_lease(device)
+    _misshape_the_bridges_lease_line(device)
 
     (finding,) = _findings(_read(device))
 
     (line,) = (line for line in device.leases.read_text().splitlines() if f' {BRIDGE} ' in line)
-    assert finding['state'] == f"{device.leases} reads '{line}', not {DELEGATED[BRIDGE]}"
+    assert finding['title'] == gateway.PLAYBOOKS.lease
+    assert finding['state'] == f"{device.leases} reads '{line}', which is not a valid PD lease line"
 
 
 def test_what_the_database_client_writes_to_stderr_is_not_read_as_a_network(tmp_path: Path) -> None:

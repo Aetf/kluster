@@ -323,12 +323,12 @@ def history_predates(reading: Reading[Metrics], moment: dt.datetime) -> bool:
 
 
 #: The outputs of `physical` a consumer outside the cluster holds: the
-#: balancer's two addresses, the reserved VIP and the worker's GUA.
+#: balancer's two addresses, the reserved VIP and the site's delegated prefix.
 OUTPUTS = (
     conventions.PHYSICAL_OUTPUTS.cluster_endpoint,
     conventions.PHYSICAL_OUTPUTS.cluster_endpoint_v6,
     conventions.PHYSICAL_OUTPUTS.vip1,
-    conventions.PHYSICAL_OUTPUTS.worker_gua,
+    conventions.PHYSICAL_OUTPUTS.delegated_prefix,
 )
 
 

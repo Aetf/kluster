@@ -27,7 +27,6 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Any
 
-import invented_hosts
 import mock_monitor
 import pulumi
 import pytest
@@ -53,8 +52,6 @@ PUBLISHED: dict[str, object] = {
     OUTPUTS.vip1: '203.0.113.20',
     OUTPUTS.node_private_ips: {node: f'10.0.1.{11 + index}' for index, node in enumerate(conventions.CLOUD_NODES)},
     OUTPUTS.node_guas: {node: f'2001:db8:1::{11 + index}' for index, node in enumerate(conventions.CLOUD_NODES)},
-    OUTPUTS.worker_gua: '2001:db8:70::10',
-    OUTPUTS.host_guas: invented_hosts.GUAS,
     OUTPUTS.volume_ids: {
         node: {
             conventions.BOOT_VOLUME: f'ocid1.bootvolume.oc1.phx.{node}',

@@ -1044,10 +1044,10 @@ away.
     address"). `kluster-ddns` on the gateway keeps both `A` and `AAAA`
     current automatically after a lease or prefix change.
 -   **It answers over IPv4 and not over IPv6**: check `kluster-ddns` on
-    the gateway (`journalctl -u kluster-ddns -n 50 --no-pager`) and
-    whether the home's delegated prefix rotated (gateway.md §3, "A public
-    name of the home off the WAN address" and "The site's delegated prefix
-    rotated").
+    the gateway (`journalctl -u kluster-ddns -n 50 --no-pager`) and the
+    gateway's PD lease and bridge addresses (gateway.md §3, "A public
+    name of the home off the WAN address" and "The PD lease no longer
+    reads as declared").
 -   **The connection is refused**: `systemctl status sshd-internet`.
 -   **It is dropped or hangs, and works again after some minutes**: either
     sshd is turning the source away for its failed logins, for up to ten

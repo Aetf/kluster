@@ -2372,12 +2372,54 @@ def _documents(ctx: Context, done: Completed, what: str) -> list[object] | None:
         return None
 
 
+#: Interface address flags that disqualify a global IPv6 address as preferred
+#: in a Talos `AddressStatus` spec (comma-separated flag names from
+#: `nethelpers.AddressFlags`).
+_UNPREFERRED_ADDRESS_FLAGS = frozenset({'deprecated', 'tentative', 'dadfailed'})
+_LOW_64 = (1 << 64) - 1
+
+
+def _address_flags(spec: Mapping[str, Any]) -> frozenset[str]:
+    """The flag names a Talos `AddressStatus` spec carries, empty where none are present."""
+    raw = spec.get('flags')
+    if isinstance(raw, str):
+        return frozenset(part.strip().lower() for part in raw.split(',') if part.strip())
+    return frozenset()
+
+
+def _eui64_gua(spec: Mapping[str, Any], delegated: ipaddress.IPv6Network, iid: int) -> ipaddress.IPv6Address | None:
+    """The preferred global IPv6 address `spec` holds if it lies in `delegated` with interface identifier `iid`."""
+    if spec.get('family') != 'inet6' or spec.get('scope') != 'global':
+        return None
+    if _address_flags(spec) & _UNPREFERRED_ADDRESS_FLAGS:
+        return None
+    raw = spec.get('address')
+    if not isinstance(raw, str):
+        return None
+    try:
+        ip = ipaddress.IPv6Interface(raw).ip
+    except ValueError:
+        return None
+    if ip not in delegated or (int(ip) & _LOW_64) != iid:
+        return None
+    return ip
+
+
 def _link(ctx: Context) -> Verdict:
     worker = str(conventions.HOMELAB_NODE_IPV4)
     done = ctx.talosctl('-n', worker, 'get', 'addresses', '-o', 'json')
-    gua = ctx.output(conventions.PHYSICAL_OUTPUTS.worker_gua)
+    prefix_out = ctx.output(conventions.PHYSICAL_OUTPUTS.delegated_prefix)
     documents = _documents(ctx, done, "the worker's addresses")
-    if documents is None or not gua.ok:
+    if documents is None:
+        return NO_READING
+    if not prefix_out.ok:
+        ctx.note(f'the read of {conventions.PHYSICAL_OUTPUTS.delegated_prefix} failed: {prefix_out.said}')
+        return NO_READING
+    raw_prefix = prefix_out.out.strip()
+    try:
+        delegated = ipaddress.IPv6Network(raw_prefix, strict=True)
+    except ValueError:
+        ctx.note(f'{conventions.PHYSICAL_OUTPUTS.delegated_prefix} reads {raw_prefix!r}, not an IPv6 network')
         return NO_READING
     specs = [readings.specification(document) for document in documents]
     link_local = f'{conventions.HOMELAB_NODE_LINK_LOCAL}/64'
@@ -2385,8 +2427,11 @@ def _link(ctx: Context) -> Verdict:
         spec.get('family') == 'inet6' and spec.get('scope') == 'link' and spec.get('address') == link_local
         for spec in specs
     )
-    holds = any(str(spec.get('address', '')).split('/')[0] == gua.out.strip() for spec in specs)
-    ctx.note(f'the worker forms {link_local}: {forms}; it holds {gua.out.strip()}: {holds}')
+    iid = int(conventions.eui64_address(ipaddress.IPv6Network('::/64'), conventions.HOMELAB_NODE_MAC))
+    matched = [ip for spec in specs if (ip := _eui64_gua(spec, delegated, iid)) is not None]
+    holds = bool(matched)
+    found = ', '.join(str(ip) for ip in matched) if matched else 'none'
+    ctx.note(f'the worker forms {link_local}: {forms}; preferred EUI-64 GUA inside {delegated}: {found}')
     return _verdict(forms and holds)
 
 

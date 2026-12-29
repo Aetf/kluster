@@ -448,9 +448,8 @@ async def main() -> None:
     # components, because the overlay is a network several machines belong to
     # and the gateway is one of them: what may join and what the rules are is
     # not the gateway's business (rfc-002 §6). The gateway's own outputs are on
-    # the device, apart from two values of its read of the delegated prefix,
-    # which are exported below: the prefix itself, and the worker's global
-    # address, which derives from the cluster network's /64 of it.
+    # the device, apart from the site's delegated prefix read off its PD lease,
+    # which is exported below.
     gateway = _gateway(config)
     overlay = Overlay(
         conventions.CLUSTER_NAME,
@@ -515,20 +514,12 @@ async def main() -> None:
     # pool from (rfc-007 §4.4). The dedicated VIP is the reserved address on
     # its node's private address, so the pool needs no member for it.
     pulumi.export(outputs.node_guas, nodes.guas)
-    # The worker's GUA, derived from the cluster network's /64 this run read:
-    # `drill` reads it during rebuild checks. Cluster pools and `SiteForward`
-    # Services track the worker's live GUA via `worker-gua-sync` rather than
-    # reading this output.
-    pulumi.export(outputs.worker_gua, gateway.worker_gua)
-    # The global IPv6 address of each host the internet reaches by ssh, derived
-    # from the /64 of the host's own network.
-    pulumi.export(outputs.host_guas, gateway.host_guas)
-    # The prefix that address is in, with the length the ISP delegates, which
-    # the address does not say. It leaves plain, as the address does: a secret
-    # reaches no reader whose stack is under another passphrase
-    # (framework/pulumi.md §3.1), and that the public deploy log prints both is
-    # accepted (threat-model.md §4). A run whose read refuses leaves both
-    # exports as they were (declarative/physical.md §0).
+    # The site's delegated IPv6 prefix with the length the ISP delegates, read
+    # off the gateway's PD lease on every run (physical/gateway.md §4.2). It
+    # leaves plain: a secret reaches no reader whose stack is under another
+    # passphrase (framework/pulumi.md §3.1), and that the public deploy log
+    # prints it is accepted (threat-model.md §4). A run whose read refuses
+    # leaves the export as it was (declarative/physical.md §0).
     pulumi.export(outputs.delegated_prefix, gateway.delegated_prefix)
     # Every cloud node's volumes by name, each to the OCID OCI generated for
     # it: the boot volume off the instance, and each block volume on the node

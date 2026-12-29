@@ -26,9 +26,10 @@ that speaks the k8s API, consumed by `apps`.
     GUA (`node_guas`) and the balancer's public IPv4 and IPv6
     (`cluster_endpoint`, `cluster_endpoint_v6`), each read so that
     anything but an address of its family stops the run naming the
-    output (`kluster.lib.stack_addresses`). Neither `worker_gua` nor
-    `delegated_prefix` is read from `physical`; `worker-gua-sync` reads
-    both live off the worker's host interface over `AF_NETLINK` (§2). And the OCID of each cloud
+    output (`kluster.lib.stack_addresses`). `delegated_prefix` is not read
+    from `physical`; `worker-gua-sync` reads the worker's live global
+    address and delegated prefix off the worker's host interface over
+    `AF_NETLINK` (§2). And the OCID of each cloud
     node's volume (`volume_ids`) and of its primary VNIC (`vnic_ids`),
     which the pull of OCI's volume and VNIC series names its series by
     (§1 item 6), read so that anything but a map from each node's

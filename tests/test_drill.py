@@ -436,10 +436,15 @@ def _pci(at: str = '0000:03:00.0', *, device: str = '56a5', driver: str | None =
     )
 
 
+_DELEGATED_PREFIX = '2001:db8:83:1710::/60'
+
+
 def estate() -> Estate:
     """The estate as a rebuild meets it: every read answers whole, every write succeeds."""
     stand = Estate()
-    outputs = dict(zip(readings.OUTPUTS, ('203.0.113.10', '2001:db8::10', '203.0.113.20', '2001:db8::a'), strict=True))
+    outputs = dict(
+        zip(readings.OUTPUTS, ('203.0.113.10', '2001:db8::10', '203.0.113.20', _DELEGATED_PREFIX), strict=True)
+    )
     stand.answer('gh', reply=done())
     stand.answer('pulumi', reply=done())
     for name, value in outputs.items():
@@ -3709,6 +3714,124 @@ def test_an_empty_outside_never_compares_equal_to_an_empty_baseline() -> None:
 
     assert all(isinstance(each, NoReading) for each in readings_taken)
     assert not any(readings.same(baseline, now) for baseline in readings_taken for now in readings_taken)
+
+
+# --------------------------------------------------------------------------
+# Step 7's link-local and EUI-64 global address item.
+# --------------------------------------------------------------------------
+
+
+def _worker_addresses(*entries: dict[str, Any]) -> str:
+    """A concatenated JSON stream of Talos `AddressStatus` resources, as `talosctl get addresses -o json` prints it."""
+    return '\n'.join(json.dumps({'spec': entry}) for entry in entries) + '\n'
+
+
+_WORKER_LINK_LOCAL_SPEC: dict[str, Any] = {
+    'family': 'inet6',
+    'scope': 'link',
+    'address': f'{conventions.HOMELAB_NODE_LINK_LOCAL}/64',
+}
+_WORKER_EUI64_GUA = '2001:db8:83:1713:5054:ff:fe07:a/64'
+_WORKER_EUI64_GUA_SPEC: dict[str, Any] = {
+    'family': 'inet6',
+    'scope': 'global',
+    'address': _WORKER_EUI64_GUA,
+    'flags': 'noprefixroute',
+}
+
+
+def _link_step_7(drill: Drill, addresses: Completed, prefix: Completed | None = None) -> None:
+    """Steps 0 to 6 and step 7's `versions` passed, ready to run step 7's `link-local` part."""
+    drill.passed('0', '1', '2', '3', '4', '5', '6', parts={'7': ['versions']})
+    drill.stand.answer(
+        'talosctl', '-n', str(conventions.HOMELAB_NODE_IPV4), 'get', 'addresses', '-o', 'json', reply=addresses
+    )
+    if prefix is not None:
+        drill.stand.answer('pulumi', 'stack', 'output', conventions.PHYSICAL_OUTPUTS.delegated_prefix, reply=prefix)
+
+
+def test_step_7_link_passes_with_link_local_and_preferred_eui64_gua_inside_delegated_prefix(drill: Drill) -> None:
+    """Link-local plus a preferred EUI-64 GUA inside `delegated_prefix` passes, even beside ULA and a deprecated GUA."""
+    _link_step_7(
+        drill,
+        done(
+            _worker_addresses(
+                _WORKER_LINK_LOCAL_SPEC,
+                {'family': 'inet6', 'scope': 'global', 'address': 'fd1a:665f:8bcb:70:5054:ff:fe07:a/64'},
+                {
+                    'family': 'inet6',
+                    'scope': 'global',
+                    'address': '2001:db8:83:1712:5054:ff:fe07:a/64',
+                    'flags': 'deprecated,noprefixroute',
+                },
+                _WORKER_EUI64_GUA_SPEC,
+            )
+        ),
+    )
+
+    _ = drill.run()
+
+    assert 'link-local' in drill.record().passed_parts('7')
+
+
+@pytest.mark.parametrize(
+    'specs',
+    [
+        # GUA inside delegated_prefix with wrong (non-EUI-64) IID.
+        [_WORKER_LINK_LOCAL_SPEC, {'family': 'inet6', 'scope': 'global', 'address': '2001:db8:83:1713::42/64'}],
+        # EUI-64 GUA outside delegated_prefix.
+        [
+            _WORKER_LINK_LOCAL_SPEC,
+            {'family': 'inet6', 'scope': 'global', 'address': '2001:db8:84:23:5054:ff:fe07:a/64'},
+        ],
+        # EUI-64 GUA inside delegated_prefix marked deprecated.
+        [_WORKER_LINK_LOCAL_SPEC, {**_WORKER_EUI64_GUA_SPEC, 'flags': 'deprecated,noprefixroute'}],
+        # EUI-64 GUA inside delegated_prefix marked tentative.
+        [_WORKER_LINK_LOCAL_SPEC, {**_WORKER_EUI64_GUA_SPEC, 'flags': 'tentative'}],
+        # EUI-64 GUA inside delegated_prefix marked dadfailed.
+        [_WORKER_LINK_LOCAL_SPEC, {**_WORKER_EUI64_GUA_SPEC, 'flags': 'dadfailed'}],
+        # Missing link-local even when preferred EUI-64 GUA is present.
+        [_WORKER_EUI64_GUA_SPEC],
+    ],
+    ids=[
+        'wrong-iid',
+        'outside-delegated-prefix',
+        'deprecated-gua',
+        'tentative-gua',
+        'dadfailed-gua',
+        'missing-link-local',
+    ],
+)
+def test_step_7_link_fails_when_link_local_or_preferred_eui64_gua_is_missing(
+    drill: Drill, specs: list[dict[str, Any]]
+) -> None:
+    _link_step_7(drill, done(_worker_addresses(*specs)))
+
+    assert drill.run() == cli.STOPPED
+
+    assert drill.record().verdict('7') is Verdict.FAIL
+    assert 'link-local' not in drill.record().passed_parts('7')
+
+
+@pytest.mark.parametrize(
+    'prefix_reply',
+    [
+        done(exit=1, err='stack output failed'),
+        done('not-a-prefix\n'),
+        done('2001:db8:83:1713::1/60\n'),
+        done('192.0.2.0/24\n'),
+    ],
+    ids=['output-failed', 'not-a-network', 'host-bits-set', 'ipv4-network'],
+)
+def test_step_7_link_returns_no_reading_when_delegated_prefix_output_is_unusable(
+    drill: Drill, prefix_reply: Completed
+) -> None:
+    _link_step_7(drill, done(_worker_addresses(_WORKER_LINK_LOCAL_SPEC, _WORKER_EUI64_GUA_SPEC)), prefix=prefix_reply)
+
+    assert drill.run() == cli.STOPPED
+
+    assert drill.record().verdict('7') is Verdict.NO_READING
+    assert 'link-local' not in drill.record().passed_parts('7')
 
 
 # --------------------------------------------------------------------------

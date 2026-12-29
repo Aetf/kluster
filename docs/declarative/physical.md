@@ -56,15 +56,9 @@ release the nodes' configurations name (`kubernetes_version`, §2), each cloud
 node's private IP (`node_private_ips`, the name a Talos call gives
 the node, §2), each cloud node's GUA (`node_guas` — with the
 private IPv4s and the NLB's two addresses, the `internet` pool's
-members, which `k8s-base` and `apps` read; rfc-007 §4.4), the worker's GUA (`worker_gua`, derived on every run from the
-cluster network's /64 of the site's delegated prefix, which the run
-reads off the gateway, §4, and so
-always present — `drill` reads it), each ssh-reachable
-host's global IPv6 address (`host_guas`, derived on every run from the
-/64 of the host's network, which the same read gives, with no stack
-reader), the
-site's delegated prefix with its length (`delegated_prefix`, from the
-same read, §4), each
+members, which `k8s-base` and `apps` read; rfc-007 §4.4), the
+site's delegated IPv6 prefix with its length (`delegated_prefix`, read
+off the gateway's PD lease on every run, §4), each
 cloud node's volumes by name to the OCID OCI generated for each
 (`volume_ids` — the node's boot volume under `boot`, and each row of
 `conventions.NODE_VOLUMES` under its own name on the node it is
@@ -85,10 +79,10 @@ credential (`ci_zerotier_identity_physical`,
 (`overlay_network_id`).
 
 **A run whose read of the delegated prefix refuses writes no output**:
-`worker_gua`, `host_guas` and `delegated_prefix` stay at what the last completed
-apply read, and the other outputs stay with them. What a reader receives
-for an output no apply has written yet is
-[framework/pulumi.md](../framework/pulumi.md) §3.1.
+`delegated_prefix` stays at what the last completed apply read, and the
+other outputs stay with them. What a reader receives for an output no
+apply has written yet is [framework/pulumi.md](../framework/pulumi.md)
+§3.1.
 
 ## 1. OCI (pulumi-oci)
 
@@ -1600,10 +1594,9 @@ which the ISP decides and moves, and which the controller does not report.
 update, and writes nothing anywhere; it uses the transport's read verb
 alone, and the same pinned key and client credential as every device
 resource. `Gateway` declares it once, through
-`components/gateway/prefix.py`, which gives the prefix and the /64
-the lease names for each declared network's bridge, the firmware's
-assignment. From the cluster network's /64 it derives the worker's
-GUA, which the stack exports as `worker_gua` (physical/gateway.md §4.2).
+`components/gateway/prefix.py`, which gives the prefix (exported as
+`delegated_prefix`) and the sorted /64s the lease names across the
+site's networks (physical/gateway.md §4.2).
 
 A root filesystem is a tree rather than bytes in state, so
 `DeviceArtifact`'s surface is `root` — the directory the tree is

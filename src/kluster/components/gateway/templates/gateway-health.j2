@@ -4,9 +4,10 @@
 # The device read against what the physical stack declares for it: every
 # declared machine running, every machine on a bridge attached to it, every
 # unit the persistence layer delivers enabled
-# and active, the BGP daemon holding the declared peer, every network on the
-# site's delegated prefix on the /64 the last run read for it, the PD
-# lease naming that /64, the controller's UPnP answering the networks the
+# and active, the BGP daemon holding the declared peer, the PD lease holding one
+# valid line at the declared delegated prefix length for every network on the
+# site's delegated prefix and each bridge holding its lease line's ::1/64
+# gateway address, the controller's UPnP answering the networks the
 # census names and no other, the WAN port holding its carrier since before the
 # last daily run, the home's public names at that port's address and each
 # target's live global IPv6 address, the overlay member online, an offline
@@ -272,46 +273,150 @@ else
     fi
 fi
 
-# Every network on the site's delegated prefix, by its bridge: the bridge holds
-# the gateway's address on the /64 the last run read for it. A bridge that
-# holds another is a prefix the ISP moved since that run, or the bridge
-# numbered anew by the firmware under the same prefix; the lease, which the
-# finding's playbook reads, tells the two apart. While the
-# bridge holds it, the PD lease's line for the bridge on the WAN names the
-# same /64 in the shape the program's read knows, six fields with integer
-# lifetimes: a lease that does not is a format the program's read would
-# refuse, read here first.
+# Shared IPv6 parser and canonical RFC 5952 formatter for awk programs that
+# compare addresses from the PD lease, `ip -6 -o addr show`, and `dig`.
+v6_awk='
+function hexval(s,   i, c, v, pos) {
+    if (length(s) == 0 || length(s) > 4) return -1
+    v = 0
+    s = tolower(s)
+    for (i = 1; i <= length(s); i++) {
+        c = substr(s, i, 1)
+        pos = index("0123456789abcdef", c)
+        if (pos == 0) return -1
+        v = v * 16 + (pos - 1)
+    }
+    return v
+}
+function parse_v6(addr, out,   halves, left, right, nl, nr, z, i, v) {
+    if (index(addr, "::") > 0) {
+        if (index(substr(addr, index(addr, "::") + 2), "::") > 0) return 0
+        split(addr, halves, "::")
+        nl = (halves[1] == "") ? 0 : split(halves[1], left, ":")
+        nr = (halves[2] == "") ? 0 : split(halves[2], right, ":")
+        z = 8 - nl - nr
+        if (z < 1) return 0
+        for (i = 1; i <= nl; i++) { v = hexval(left[i]); if (v < 0 || v > 65535) return 0; out[i] = v }
+        for (i = 1; i <= z; i++) out[nl + i] = 0
+        for (i = 1; i <= nr; i++) { v = hexval(right[i]); if (v < 0 || v > 65535) return 0; out[nl + z + i] = v }
+    } else {
+        nl = split(addr, left, ":")
+        if (nl != 8) return 0
+        for (i = 1; i <= 8; i++) { v = hexval(left[i]); if (v < 0 || v > 65535) return 0; out[i] = v }
+    }
+    return 1
+}
+function format_v6(h,   best_s, best_l, cur_s, cur_l, i, res) {
+    best_s = 0; best_l = 0; cur_s = 0; cur_l = 0
+    for (i = 1; i <= 8; i++) {
+        if (h[i] == 0) {
+            if (cur_l == 0) cur_s = i
+            cur_l++
+            if (cur_l > best_l) { best_s = cur_s; best_l = cur_l }
+        } else {
+            cur_l = 0
+        }
+    }
+    if (best_l < 2) { best_s = 0; best_l = 0 }
+    res = ""
+    for (i = 1; i <= 8; i++) {
+        if (best_l > 0 && i == best_s) {
+            res = res "::"
+            i += best_l - 1
+            continue
+        }
+        if (res != "" && substr(res, length(res), 1) != ":") res = res ":"
+        res = res sprintf("%x", h[i])
+    }
+    return res
+}
+'
+
+# Every network on the site's delegated prefix, by its bridge: the PD lease
+# exists and holds one well-formed 6-field line for the bridge on the WAN with
+# a valid IPv6 network no longer than /64 (and zero host bits) in $3, a valid
+# /64 network address inside $3 (low 64 bits zero) in $4, and integer lifetimes
+# in $5 and $6; the delegated prefix length of $3 equals the declared length
+# (regardless of the prefix value itself); and the bridge holds the gateway's
+# ::1/64 address on $4, compared canonically. No prefix or /64 value is
+# embedded here, so routine ISP prefix rotations pass silently, including
+# overlap windows where the bridge holds both the old deprecated /64 and the
+# new /64.
 delegation() {
     bridge=$1
-    address=$2
-    subnet=$3
+    if [ ! -f {{ pd_leases }} ]; then
+        finding "$bridge" {{ pd_leases }}" is missing" {{ playbooks.lease }}
+        return 0
+    fi
+    matches=$(awk -v wan={{ wan }} -v bridge="$bridge" '{ sub(/\r$/, "") } $1 == wan && $2 == bridge { print }' {{ pd_leases }})
+    if [ -z "$matches" ]; then
+        finding "$bridge" {{ pd_leases }}" holds no line for it on "{{ wan }} {{ playbooks.lease }}
+        return 0
+    fi
+    count=$(printf '%s\n' "$matches" | awk 'END { print NR }')
+    if [ "$count" -gt 1 ]; then
+        quoted=$(printf '%s\n' "$matches" | oneline '; ')
+        finding "$bridge" {{ pd_leases }}" holds $count lines for it on "{{ wan }}": '$quoted'" {{ playbooks.lease }}
+        return 0
+    fi
+    line=$matches
+    parsed=$(printf '%s\n' "$line" | awk "$v6_awk"'
+        NF == 6 && $5 ~ /^[0-9]+$/ && $6 ~ /^[0-9]+$/ {
+            if (split($3, p, "/") != 2 || p[2] !~ /^(0|[1-9][0-9]*)$/) next
+            plen = p[2] + 0
+            if (plen < 0 || plen > 64 || !parse_v6(p[1], ph)) next
+            if (split($4, s, "/") != 2 || s[2] != "64" || !parse_v6(s[1], sh)) next
+            if (sh[5] != 0 || sh[6] != 0 || sh[7] != 0 || sh[8] != 0) next
+            bad = 0
+            for (i = 1; i <= 8; i++) {
+                if (plen <= (i - 1) * 16) {
+                    if (ph[i] != 0) { bad = 1; break }
+                } else if (plen >= i * 16) {
+                    if (sh[i] != ph[i]) { bad = 1; break }
+                } else {
+                    div = 2 ^ (i * 16 - plen)
+                    if (ph[i] % div != 0 || int(sh[i] / div) != int(ph[i] / div)) { bad = 1; break }
+                }
+            }
+            if (bad) next
+            sh[8] = 1
+            print $3, plen, format_v6(sh) "/64"
+            ok = 1
+        }
+        END { exit !ok }')
+    if [ -z "$parsed" ]; then
+        finding "$bridge" {{ pd_leases }}" reads '$line', which is not a valid PD lease line" {{ playbooks.lease }}
+        return 0
+    fi
+    prefix=${parsed%% *}
+    rest=${parsed#* }
+    plen=${rest%% *}
+    expected=${rest#* }
+    if [ "$plen" -ne {{ delegated_prefix_len }} ]; then
+        finding "$bridge" {{ pd_leases }}" delegates $prefix, not /{{ delegated_prefix_len }}" {{ playbooks.prefix_len }}
+    fi
     apart ip -6 -o addr show dev "$bridge" scope global
-    if ! printf '%s\n' "$out" | awk -v want="$address" '
-        { for (i = 1; i < NF; i++) if ($i == "inet6" && $(i + 1) == want) found = 1 }
+    if ! printf '%s\n' "$out" | awk -v want="$expected" "$v6_awk"'
+        {
+            for (i = 1; i < NF; i++) {
+                if ($i == "inet6") {
+                    if (split($(i + 1), c, "/") == 2 && parse_v6(c[1], h)) {
+                        if (format_v6(h) "/" c[2] == want) found = 1
+                    }
+                }
+            }
+        }
         END { exit !found }'; then
         held=$(printf '%s\n' "$out" | awk '{ for (i = 1; i < NF; i++) if ($i == "inet6") print $(i + 1) }' | oneline)
         if [ -z "$held" ]; then
             said=$(printf '%s\n' "$err" | oneline)
             held="no global address${said:+ ($said)}"
         fi
-        finding "$bridge" "holds $held, not $address" {{ playbooks.prefix }}
-        return 0
-    fi
-    if [ ! -f {{ pd_leases }} ]; then
-        finding "$bridge" {{ pd_leases }}" is missing" {{ playbooks.lease }}
-        return 0
-    fi
-    line=$(awk -v wan={{ wan }} -v bridge="$bridge" '$1 == wan && $2 == bridge { print; exit }' {{ pd_leases }} | oneline)
-    if [ -z "$line" ]; then
-        finding "$bridge" {{ pd_leases }}" holds no line for it on "{{ wan }} {{ playbooks.lease }}
-    elif ! printf '%s\n' "$line" | awk -v want="$subnet" '
-        NF == 6 && $4 == want && $5 ~ /^[0-9]+$/ && $6 ~ /^[0-9]+$/ { found = 1 }
-        END { exit !found }'; then
-        finding "$bridge" {{ pd_leases }}" reads '$line', not $subnet" {{ playbooks.lease }}
+        finding "$bridge" "holds $held, not $expected" {{ playbooks.lease }}
     fi
 }
-{% for delegation in delegations %}
-delegation {{ delegation }}
+{% for bridge in delegated_bridges %}
+delegation {{ bridge }}
 {%- endfor %}
 
 # The networks the controller's UPnP and NAT-PMP service answers are the ones
@@ -453,61 +558,7 @@ fi
 # nothing of the record. It writes its complaints among the answers, so only
 # rows of the queried type are read as addresses.
 canonical_v6() {
-    awk -v iid="${1:-}" '
-        function hexval(s,   i, c, v, pos) {
-            if (length(s) == 0 || length(s) > 4) return -1
-            v = 0
-            s = tolower(s)
-            for (i = 1; i <= length(s); i++) {
-                c = substr(s, i, 1)
-                pos = index("0123456789abcdef", c)
-                if (pos == 0) return -1
-                v = v * 16 + (pos - 1)
-            }
-            return v
-        }
-        function parse_v6(addr, out,   halves, left, right, nl, nr, z, i, v) {
-            if (index(addr, "::") > 0) {
-                if (index(substr(addr, index(addr, "::") + 2), "::") > 0) return 0
-                split(addr, halves, "::")
-                nl = (halves[1] == "") ? 0 : split(halves[1], left, ":")
-                nr = (halves[2] == "") ? 0 : split(halves[2], right, ":")
-                z = 8 - nl - nr
-                if (z < 1) return 0
-                for (i = 1; i <= nl; i++) { v = hexval(left[i]); if (v < 0 || v > 65535) return 0; out[i] = v }
-                for (i = 1; i <= z; i++) out[nl + i] = 0
-                for (i = 1; i <= nr; i++) { v = hexval(right[i]); if (v < 0 || v > 65535) return 0; out[nl + z + i] = v }
-            } else {
-                nl = split(addr, left, ":")
-                if (nl != 8) return 0
-                for (i = 1; i <= 8; i++) { v = hexval(left[i]); if (v < 0 || v > 65535) return 0; out[i] = v }
-            }
-            return 1
-        }
-        function format_v6(h,   best_s, best_l, cur_s, cur_l, i, res) {
-            best_s = 0; best_l = 0; cur_s = 0; cur_l = 0
-            for (i = 1; i <= 8; i++) {
-                if (h[i] == 0) {
-                    if (cur_l == 0) cur_s = i
-                    cur_l++
-                    if (cur_l > best_l) { best_s = cur_s; best_l = cur_l }
-                } else {
-                    cur_l = 0
-                }
-            }
-            if (best_l < 2) { best_s = 0; best_l = 0 }
-            res = ""
-            for (i = 1; i <= 8; i++) {
-                if (best_l > 0 && i == best_s) {
-                    res = res "::"
-                    i += best_l - 1
-                    continue
-                }
-                if (res != "" && substr(res, length(res), 1) != ":") res = res ":"
-                res = res sprintf("%x", h[i])
-            }
-            return res
-        }
+    awk -v iid="${1:-}" "$v6_awk"'
         BEGIN {
             if (iid != "") {
                 split(iid, iparts, ":")

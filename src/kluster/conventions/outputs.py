@@ -54,24 +54,8 @@ class _PhysicalOutputs(Name):
     The `internet` pool's IPv6 members (rfc-007 §4.4), beside each node's
     private address; the balancer's IPv6 backends name the same addresses.
     """
-    worker_gua = 'worker_gua'
-    """The homelab worker's GUA, derived from the site's delegated prefix as the run reads it.
-
-    `drill` reads it during rebuild checks; cluster LB pools and `SiteForward`
-    Services follow the worker's live kernel GUA via `worker-gua-sync` instead.
-    """
-    host_guas = 'host_guas'
-    """A host's label → its global address, for each host the internet reaches by ssh (`hosts.ssh_entries`).
-
-    Derived as `worker_gua` is, on the /64 of the host's own network.
-    """
     delegated_prefix = 'delegated_prefix'
-    """The site's delegated prefix with its length, as the run reads it off the gateway (physical/gateway.md §4.2).
-
-    A reader that needs the prefix asks for this and derives none from
-    `worker_gua`, which says which /64 the worker is on and nothing of the
-    length the ISP delegates.
-    """
+    """The site's delegated IPv6 prefix with its length, as the run reads it off the gateway (physical/gateway.md §4.2)."""
     volume_ids = 'volume_ids'
     """Cloud node name → volume name → that volume's OCID, for every volume the node holds.
 

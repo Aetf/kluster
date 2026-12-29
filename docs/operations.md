@@ -4702,8 +4702,9 @@ With the setup above:
     **Step 7: the readings that need no network plugin,**
     physical/gateway-cutover.md §8.1 on the rebuilt cluster. `drill
     rebuild 7` reads: `version` answers from every node at the pin; the
-    worker's link-local is the convention's, and the worker holds
-    `worker_gua`; the etcd fsync item reads every control plane, every
+    worker's link-local is the convention's, and the worker holds a
+    preferred modified EUI-64 global address inside `delegated_prefix`;
+    the etcd fsync item reads every control plane, every
     boot volume being new, and prints each one's figures, a diagnostic
     recorded on the rebuild's issue beside its baseline: no figure fails
     the item, and a control plane it did not read is no reading

@@ -97,7 +97,6 @@ __all__ = (
     'ResolverService',
     'RoutingSession',
     'UplinkTarget',
-    'gateway_address',
     'health_program',
     'uplink_targets',
 )
@@ -167,22 +166,13 @@ _MAIN_TABLE = 'main'
 
 #: Every network on the site's delegated prefix that this program declares or
 #: names a host's global address on, and the bridge the device carries it on.
-#: Each one's /64 is the firmware's assignment, which the run reads off the
-#: device with the prefix (`prefix`), and the health reading holds its bridge
-#: to that /64 (physical/gateway.md §1.6, reading 9).
+#: `kluster-ddns` reads each bridge's live /64 for the names on that network,
+#: and the health reading holds the PD lease and each bridge to agree
+#: (physical/gateway.md §1.6, reading 9).
 NETWORK_BRIDGES: Mapping[conventions.SiteNetwork, str] = {
     conventions.CLUSTER_VLAN: 'br7',
     conventions.SERVER_LAN: 'br0',
 }
-
-
-def gateway_address(subnet: IPv6Network) -> IPv6Address:
-    """The address the gateway gives itself on a /64 of the delegated prefix: the subnet's first.
-
-    That is the firmware's choice rather than this program's, read on the
-    device on every bridge the prefix numbers (physical/gateway.md §1.6).
-    """
-    return subnet.network_address + 1
 
 
 #: Where the overlay image installs its client, which the health reading runs in
@@ -312,7 +302,7 @@ class Playbooks:
     packages: str = 'The offline cache would not carry an offline boot'
     base: str = "The device's base moved"
     networkd: str = "The firmware's policy rules exposed to removal"
-    prefix: str = "The site's delegated prefix rotated"
+    prefix_len: str = "The site's delegated prefix length changed"
     lease: str = 'The PD lease no longer reads as declared'
     upnp: str = 'UPnP answers other networks than rule 8 names'
     carrier: str = 'The WAN port lost carrier'
@@ -336,7 +326,7 @@ def health_program(
     resolvers: Sequence[ResolverService],
     overlay_daemon: OverlayDaemon,
     peer: IPv4Address,
-    delegated: Mapping[str, IPv6Network],
+    bridges: Sequence[str],
     uplinks: Sequence[UplinkTarget],
     packages_script: str = on_boot_path(PACKAGES_SCRIPT),
     root: str = '',
@@ -347,8 +337,10 @@ def health_program(
     §1.6. It is rendered from: the declarations `Gateway` builds its machines
     from; `DELIVERED_UNITS`; `peer`, the routing session's neighbor, held at
     the cluster's AS; `DEVICE_BASE`; `nspawn.FOREIGN_MANAGEMENT`, so the
-    networkd drop-in and its reading cannot part; `delegated`, each bridge on
-    the site's delegated prefix with the /64 the run read for it; the
+    networkd drop-in and its reading cannot part; `bridges`, each bridge on
+    the site's delegated prefix whose PD lease line, declared delegated prefix
+    length (`conventions.DELEGATED_PREFIX_LEN`) and live gateway address
+    reading 9 holds in agreement without embedding any prefix value; the
     networks the census's port-mapping row names (`port_mapping`);
     `WAN_INTERFACE`, the port whose losses of carrier it reads, and whose
     address it holds each of `uplinks` to; `DEFERRED`,
@@ -415,14 +407,10 @@ def health_program(
         networkd_settings=tuple(
             shlex.quote(f'{option}={value}') for option, value in nspawn.foreign_management_settings()
         ),
-        # Each network on the delegated prefix as three words: its bridge, the
-        # gateway's address on the /64 the run read for it, and that /64.
-        delegations=tuple(
-            ' '.join(
-                shlex.quote(word) for word in (bridge, f'{gateway_address(subnet)}/{subnet.prefixlen}', str(subnet))
-            )
-            for bridge, subnet in delegated.items()
-        ),
+        # Each network on the delegated prefix by its bridge alone, with the
+        # declared delegated prefix length and no static prefix value.
+        delegated_bridges=tuple(shlex.quote(bridge) for bridge in bridges),
+        delegated_prefix_len=conventions.DELEGATED_PREFIX_LEN,
         pd_leases=shlex.quote(f'{root}{pd_lease.LEASES}'),
         wan=shlex.quote(WAN_INTERFACE),
         # Each public home name as three words: FQDN, bridge interface, and EUI-64 IID hextets.
@@ -514,13 +502,9 @@ class Gateway(Component, pulumi_type='kluster:gateway:Gateway'):
         program's own among them (physical/gateway.md §1.4).
 
         The site's delegated prefix is read off the device on every run
-        (`prefix`), and four values leave the component from it:
-        `delegated_prefix`, the prefix with its length; `held_subnets`, the
-        /64s the site's networks hold on it; `worker_gua`, the cluster
-        network's /64 with the EUI-64 of the worker's MAC; and `host_guas`, by
-        its label the global address of each host the internet reaches by ssh,
-        formed the same way on the host's own network. A lease with no line for
-        a declared network's bridge refuses the run, naming both.
+        (`prefix`), and two values leave the component from it:
+        `delegated_prefix`, the prefix with its length, and `held_subnets`, the
+        sorted /64s the site's networks hold on it.
 
         `peer_on_worker` says the bulk-transfer application runs on the worker,
         and declares the IPv4 forward of its peer port; `False`, the default,
@@ -575,26 +559,14 @@ class Gateway(Component, pulumi_type='kluster:gateway:Gateway'):
         # from the address the shell dials rather than recorded beside it.
         api_url = f'https://{url_host(host)}'
 
-        # The prefix the ISP delegates and the /64 the firmware gave each
-        # declared network on it, read over the same session on every run, and
-        # the worker's address on the cluster network's.
-        held = held_prefix(f'{name}-prefix', connection=connection, bridges=NETWORK_BRIDGES, opts=self.child_opts())
+        # The prefix the ISP delegates and the /64s the firmware gave the site's
+        # networks on it, read over the same session on every run.
+        held = held_prefix(f'{name}-prefix', connection=connection, opts=self.child_opts())
         self.prefix_read = held.read
         self.delegated_prefix: pulumi.Output[str] = held.prefix
         self.held_subnets: pulumi.Output[list[str]] = held.subnets
-        cluster_bridge = NETWORK_BRIDGES[conventions.CLUSTER_VLAN]
-        self.worker_gua: pulumi.Output[str] = held.declared.apply(
-            lambda subnets: str(conventions.eui64_address(subnets[cluster_bridge], conventions.HOMELAB_NODE_MAC))
-        )
 
-        ssh_hosts = tuple(host for host, _ in conventions.hosts.ssh_entries())
         targets = uplink_targets(NETWORK_BRIDGES)
-        self.host_guas: pulumi.Output[dict[str, str]] = held.declared.apply(
-            lambda subnets: {
-                host.label: str(conventions.eui64_address(subnets[NETWORK_BRIDGES[host.at.network]], host.at.mac))
-                for host in ssh_hosts
-            }
-        )
 
         # The site's routing, which the controller holds (physical/gateway.md
         # §1.3), who may open a session on the device (§1.4), and the dynamic
@@ -629,18 +601,17 @@ class Gateway(Component, pulumi_type='kluster:gateway:Gateway'):
 
         # The device read against this declaration (physical/gateway.md §1.6),
         # delivered before the overlay member for the reason that member is
-        # last.
+        # last. Static with respect to the delegated prefix value, so routine
+        # prefix rotations rewrite no file on the device.
         self.health: DeviceFile = self.persistence.executable(
             HEALTH_PROGRAM,
-            held.declared.apply(
-                lambda subnets: health_program(
-                    caddy=caddy,
-                    resolvers=resolvers,
-                    overlay_daemon=overlay_daemon,
-                    peer=routing.neighbor,
-                    delegated=subnets,
-                    uplinks=targets,
-                )
+            health_program(
+                caddy=caddy,
+                resolvers=resolvers,
+                overlay_daemon=overlay_daemon,
+                peer=routing.neighbor,
+                bridges=tuple(NETWORK_BRIDGES.values()),
+                uplinks=targets,
             ),
             opts=self.child_opts(),
         )
