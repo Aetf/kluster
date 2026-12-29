@@ -23,7 +23,7 @@ import json
 from typing import cast
 
 from kluster.lib import Refused, pulumi_engine
-from kluster.lib.state_only import CHANGES_NO_RESOURCE
+from kluster.lib.state_only import CHANGES_NO_RESOURCE, default_provider
 
 
 def refused(plan: str) -> list[str]:
@@ -54,9 +54,3 @@ def refused(plan: str) -> list[str]:
             if operation not in CHANGES_NO_RESOURCE
         ]
     return found
-
-
-def default_provider(urn: str) -> bool:
-    """The engine's own reading, by type and name (`IsDefaultProvider`, sdk/go/common/providers/reference.go)."""
-    *_, types, name = urn.split('::', 3)
-    return types.startswith('pulumi:providers:') and name.startswith('default')

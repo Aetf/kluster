@@ -1934,7 +1934,7 @@ are:
     `test_a_state_only_plan_is_applied_unattended_and_lands_in_the_state`
     and
     `test_a_resource_step_that_appears_after_the_verdict_is_refused_with_the_state_as_it_was`,
-    which run `deploy.yml`'s plan step and `up-physical-state`'s steps
+    which run `deploy.yml`'s `plan-physical` plan and state-only apply steps
     against a scratch stack, at its `ENGINE_COMMAND_TIMEOUT` and
     `ENGINE_CASE_TIMEOUT`.
 

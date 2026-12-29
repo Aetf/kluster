@@ -1,6 +1,7 @@
 """`stack-plan --stack <name>`: the command line, and the runs of the pinned CLI behind it.
 
     stack-plan --stack physical
+    stack-plan --stack physical --save-state-only-plan physical.plan.json
     stack-plan --stack physical --save-plan physical.plan.json
     stack-plan --stack physical --save-plan physical.plan.json --refresh --run-program
     python3 -I -S src/kluster/scripts/stack_plan/cli.py --stack dns --save-plan dns.plan.json
@@ -11,37 +12,42 @@ runs in the process that gives the answer.
 
 It runs in the current directory, under the environment it is started
 with, as `pulumi preview` itself would: the checkout holding `Pulumi.yaml`,
-with the stack's backend and passphrase already set. The answer takes at
-most two runs:
+with the stack's backend and passphrase already set. The answer takes one
+run on the common path and a second only on a resource step:
 
-1.  `pulumi preview --diff --show-replacement-steps --expect-no-changes`,
-    its output on the terminal unchanged and an event log beside it.
-    `REFUSED` is a step, and the answer is `STEP` with nothing more run.
-2.  After a 0 only: the second preview of `kluster.lib.state_only`, its
-    output kept off the terminal. A step it plans is `STEP` too, whether
-    the exit of the first does not count it, as a replaced resource's
-    left-over old copy, or the two runs disagree, since a step is the
-    answer that asks the most of its caller; any field it finds is
-    `STATE_ONLY`, printed under the section it writes.
+1.  The JSON + event-log preview of `kluster.lib.state_only`, its output
+    kept off the terminal (passing `--save-plan <file>` too when
+    `--save-state-only-plan` is given). When it plans no resource step:
+    with no state fields changed the answer is `NOTHING` (removing any
+    saved plan file); with state fields changed the answer is `STATE_ONLY`,
+    printed under the section it writes, after verifying any saved plan
+    file against `guard` (removing it if refused or unreadable).
+2.  Only when the first run plans a resource step -- whether counted
+    (`REFUSED`), uncounted (such as a replaced resource's left-over old
+    copy), or allowed by a saved plan `guard` refuses -- a second run of
+    `pulumi preview --diff --show-replacement-steps --expect-no-changes`
+    prints the native diff to the terminal for a human reviewer, and the
+    answer is `STEP` (any saved plan file removed).
 
 With `--save-plan` the command answers whether an `up` held to the plan it
-saves could change a resource, and says nothing of state: the first run alone,
-given `--save-plan` too, and then the operations the file allows (`guard`). It
+saves could change a resource, and says nothing of state: one terminal run
+with `--save-plan`, and then the operations the file allows (`guard`). It
 is `STEP` where the run or the file holds one that changes a resource, and
 `HELD` where neither does. `--refresh` and `--run-program` are the preview's
 own, which then plans against what the providers read. They come only with
-`--save-plan`: after a refresh the second preview's old states are the
+`--save-plan`: after a refresh the JSON preview's old states are the
 providers' readings, so the fields that differ are not only an `up`'s to
 write.
 
-Any other exit of either run is `NO_ANSWER`, and so is a run stopped at its
-bound and a document or an event log that does not say what an `up` would
-write. A JSON preview that fails writes its error into the document's
+Any other exit is `NO_ANSWER`, and so is a run stopped at its bound and a
+document, an event log or a saved plan file that does not say what an `up`
+would write. A JSON preview that fails writes its error into the document's
 `diagnostics` and nothing on standard error, so those are printed. Each run
 is bounded, and ends with the command whatever signal ends it (`preview`).
 On GitHub Actions, a plan that makes a resource step or rewrites state is
 also an annotation on the run's page (`GITHUB_ACTIONS_ENV`): the step's is
-the plan's digest (`digest`), and one that cannot be written changes no answer.
+the plan's digest (`digest`), read from the first run's event log, and one
+that cannot be written changes no answer.
 """
 
 from __future__ import annotations
@@ -66,7 +72,7 @@ from kluster.scripts.stack_plan import digest, guard, preview
 log = logging.getLogger(__name__)
 
 #: An `up` would write nothing, short of the secret written with no step
-#: whose value alone changed, which the second preview prints as a
+#: whose value alone changed, which the JSON preview prints as a
 #: placeholder on both sides (`kluster.lib.state_only` says which that is).
 NOTHING = 0
 #: No answer: a preview failed, or what it recorded does not say. Python
@@ -105,11 +111,18 @@ def build_parser() -> argparse.ArgumentParser:
         f'failed. With --save-plan: {HELD} an up held to the saved plan changes no resource; {STEP} it could.',
     )
     _ = parser.add_argument('--stack', required=True, help='the stack to preview, as `pulumi --stack` takes it')
-    _ = parser.add_argument(
+    plan_file = parser.add_mutually_exclusive_group()
+    _ = plan_file.add_argument(
         '--save-plan',
         type=Path,
         metavar='FILE',
         help='save the update plan `pulumi up --plan` takes, and refuse one that could change a resource',
+    )
+    _ = plan_file.add_argument(
+        '--save-state-only-plan',
+        type=Path,
+        metavar='FILE',
+        help='on a state-only plan, save and guard the update plan `pulumi up --plan` takes',
     )
     for flag, does in {
         '--refresh': 'with --save-plan: refresh the state first, as `pulumi preview --refresh` does',
@@ -125,10 +138,16 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     stack: str = args.stack
     saved: Path | None = args.save_plan
+    save_state_only: Path | None = args.save_state_only_plan
     refreshing: list[str] = args.refreshing
     if refreshing and saved is None:
         parser.error(f'{" ".join(refreshing)} without --save-plan')
-    return answered(stack, lambda: plan(stack) if saved is None else save_plan(stack, saved, *refreshing))
+    return answered(
+        stack,
+        lambda: (
+            plan(stack, save_state_only_plan=save_state_only) if saved is None else save_plan(stack, saved, *refreshing)
+        ),
+    )
 
 
 def answered(stack: str, answer: Callable[[], int]) -> int:
@@ -177,69 +196,91 @@ def save_plan(stack: str, saved: Path, *refreshing: str) -> int:
     return HELD
 
 
-def plan(stack: str, *, env: Mapping[str, str] | None = None, cwd: Path | None = None) -> int:
+def _discard(saved: Path | None) -> None:
+    if saved is not None:
+        saved.unlink(missing_ok=True)
+
+
+def plan(
+    stack: str,
+    *,
+    save_state_only_plan: Path | None = None,
+    env: Mapping[str, str] | None = None,
+    cwd: Path | None = None,
+) -> int:
     """Print `stack`'s plan and return what an `up` would write: `NOTHING`, `STEP`, `STATE_ONLY` or `NO_ANSWER`.
 
-    The previews run in `cwd`, under `env`; None is this process's own.
+    Runs the JSON + event-log preview first; only when it plans a resource
+    step does a second `--diff` preview run for human review. When
+    `save_state_only_plan` is given, the update plan is saved and guarded on
+    `STATE_ONLY`, and removed on every other outcome. The previews run in
+    `cwd`, under `env`; None is this process's own.
     """
     recording = {**(os.environ if env is None else env), **state_only.ENVIRONMENT}
     with tempfile.TemporaryDirectory(prefix='stack-plan-') as directory:
         events = Path(directory) / 'events.jsonl'
-        answer = _shown(stack, '--event-log', str(events), env=recording, cwd=cwd)
-        if answer == NOTHING:
-            # A second preview that writes no log is not read by the first's.
-            events.unlink(missing_ok=True)
-            answer = _beside_the_steps(stack, events, env=recording, cwd=cwd)
-        if answer == STEP and _on_actions():
-            _annotate(stack, events)
-    return answer
-
-
-def _beside_the_steps(stack: str, events: Path, *, env: Mapping[str, str], cwd: Path | None) -> int:
-    """The second preview's answer, for a stack whose first preview plans no counted step; its event log is `events`."""
-    log.info(
-        'previewing %s again, as JSON with an event log, for the state an `up` would write beside its steps; '
-        'it takes about as long as the preview above',
-        stack,
-    )
-    status, printed = preview.run(
-        [*state_only.arguments(events), '--stack', stack],
-        env=env,
-        cwd=cwd,
-        captured=True,
-    )
-    try:
-        written = state_only.answer(status, printed, events)
-    except state_only.Failed as failed:
-        log.error('the JSON preview of %s failed (exit %d), so there is no answer', stack, failed.status)
-        _print_diagnostics(failed)
-        return NO_ANSWER
-    match written:
-        case state_only.Stepped(uncounted=()):
-            log.warning(
-                'the JSON preview of %s plans a step the first preview did not, so an `up` would make a resource step',
-                stack,
-            )
-            return STEP
-        case state_only.Stepped(uncounted=found):
-            for step in found:
-                # An old copy shares its URN with the live resource, and its id tells it apart.
-                log.warning(
-                    'the preview of %s plans a step its exit does not count: %s %s, id %s',
-                    stack,
-                    step.op,
-                    step.urn,
-                    step.old.get('id'),
-                )
-            return STEP
-        case state_only.Fields(changes=()):
-            print(f'An `up` of {stack} would write nothing.', flush=True)
-            return NOTHING
-        case state_only.Fields(changes=found):
-            print(state_only.section(stack, found), flush=True)
-    if _on_actions():
-        print(f"::notice::the plan of {stack} changes no resource and rewrites the stack's state", flush=True)
-    return STATE_ONLY
+        command = [
+            *state_only.arguments(events),
+            *(('--save-plan', str(save_state_only_plan)) if save_state_only_plan is not None else ()),
+            '--stack',
+            stack,
+        ]
+        try:
+            status, printed = preview.run(command, env=recording, cwd=cwd, captured=True)
+            written = state_only.answer(status, printed, events)
+        except state_only.Failed as failed:
+            _discard(save_state_only_plan)
+            log.error('the JSON preview of %s failed (exit %d), so there is no answer', stack, failed.status)
+            _print_diagnostics(failed)
+            return NO_ANSWER
+        except BaseException:
+            _discard(save_state_only_plan)
+            raise
+        match written:
+            case state_only.Stepped(uncounted=found):
+                _discard(save_state_only_plan)
+                for step in found:
+                    # An old copy shares its URN with the live resource, and its id tells it apart.
+                    log.warning(
+                        'the preview of %s plans a step its exit does not count: %s %s, id %s',
+                        stack,
+                        step.op,
+                        step.urn,
+                        step.old.get('id'),
+                    )
+                if _shown(stack, env=env, cwd=cwd) == NO_ANSWER:
+                    return NO_ANSWER
+                if _on_actions():
+                    _annotate(stack, events)
+                return STEP
+            case state_only.Fields(changes=()):
+                _discard(save_state_only_plan)
+                print(f'An `up` of {stack} would write nothing.', flush=True)
+                return NOTHING
+            case state_only.Fields(changes=found):
+                if save_state_only_plan is not None:
+                    try:
+                        refused = guard.refused(save_state_only_plan.read_text())
+                    except (Refused, OSError) as exc:
+                        _discard(save_state_only_plan)
+                        log.error('no answer for %s: %s', stack, exc)
+                        return NO_ANSWER
+                    if refused:
+                        _discard(save_state_only_plan)
+                        for operation in refused:
+                            log.error('the saved plan of %s allows an `up` to %s', stack, operation)
+                        if _shown(stack, env=env, cwd=cwd) == NO_ANSWER:
+                            return NO_ANSWER
+                        if _on_actions():
+                            _annotate(stack, events)
+                        return STEP
+                print(state_only.section(stack, found), flush=True)
+                if _on_actions():
+                    print(
+                        f"::notice::the plan of {stack} changes no resource and rewrites the stack's state",
+                        flush=True,
+                    )
+                return STATE_ONLY
 
 
 def _on_actions() -> bool:

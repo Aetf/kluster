@@ -2750,10 +2750,11 @@ No merge starts a `deploy` run while the workflow is disabled, that of the
 checkpoint's pull request included. One that started all the same fails at
 the backend and changes nothing: a backend that is empty has `no stack
 named` for it. An `up --force` is refused until it is over. **With the
-old box gone, each run the refusal lists is cancelled**, with an `up-…`
-job going or not, by the number its page ends in. First read whether one
-is going, by the command of [framework/ci.md](../framework/ci.md) §3.3,
-"What a run of the chain is doing". Then:
+old box gone, each run the refusal lists is cancelled**, with
+`plan-physical` or an `up-…` job going or not, by the number its page ends
+in. First read whether one is going, by the command of
+[framework/ci.md](../framework/ci.md) §3.3, "What a run of the chain is
+doing". Then:
 
     mise x -- gh run cancel <number> --force --repo Aetf/kluster
 
@@ -2774,9 +2775,9 @@ came to:
     no restore is owed, so go on as after a `0`. `plan` exits 3 until the
     stack's first `pulumi stack init`.
 
-**An `up-…` job that was going when the old box went** still holds its
-stack's state, and its `pulumi` can write that into the new box, even
-after the cancel, while the run already reads as over. The new box then
+**A `plan-physical` or `up-…` job that was going when the old box went**
+still holds its stack's state, and its `pulumi` can write that into the new
+box, even after the cancel, while the run already reads as over. The new box then
 serves that one stack, and `plan` exits 3 and names the others. For such a
 run:
 

@@ -33,8 +33,8 @@ evaluates a job's `if:`, and evaluated over every result the jobs up the
 chain can end in and every output `detect` can write, so a condition written
 another way is held to what it does rather than to how it is spelled.
 Downstream applies (`up-dns`, `up-k8s-base`,
-`up-apps`) pass `--skip-preview`, while `up-physical` and `up-physical-state`
-do not.
+`up-apps`) pass `--skip-preview`, while `up-physical` and `plan-physical`'s
+`Apply state-only` omit it.
 
 And every refresh of `physical` that a workflow or a composite action runs
 puts the program first (physical/homelab-host.md §6), read off the `pulumi`
@@ -481,7 +481,6 @@ def test_only_physical_environment_jobs_deny_the_actions_cache() -> None:
     assert {
         'workflows/deploy.yml: plan-physical',
         'workflows/deploy.yml: up-physical',
-        'workflows/deploy.yml: up-physical-state',
         'workflows/drift.yml: drift-physical',
     } <= set(physical_jobs), physical_jobs
     assert non_physical_jobs, 'no non-physical jobs found'
@@ -1023,7 +1022,7 @@ DETECT_OUTPUTS: tuple[str, ...] = ('true', 'false', '')
 
 def _physical_gate_passed(results: Mapping[str, str]) -> bool:
     """The physical gate (framework/ci.md §3): skipped when unaffected, or planned and applied without error."""
-    return all(results[job] in {'success', 'skipped'} for job in ('plan-physical', 'up-physical', 'up-physical-state'))
+    return all(results[job] in {'success', 'skipped'} for job in ('plan-physical', 'up-physical'))
 
 
 def test_detect_job_grants_actions_read_for_effective_base_widening() -> None:
@@ -1092,7 +1091,7 @@ def test_up_apps_runs_behind_detect_physical_and_k8s_base_without_waiting_on_dns
     """`up-apps` gates on `detect`, `physical`, and `up-k8s-base`, skip-tolerating unaffected upstream stacks (framework/ci.md §3)."""
     apps_needs, apps_chain, _ = _deploy_job('up-apps')
 
-    assert set(apps_needs) == {'detect', 'plan-physical', 'up-physical', 'up-physical-state', 'up-k8s-base'}, apps_needs
+    assert set(apps_needs) == {'detect', 'plan-physical', 'up-physical', 'up-k8s-base'}, apps_needs
     assert 'up-dns' not in apps_chain, apps_chain
     assert (
         _runs_exactly_on(
@@ -1482,22 +1481,40 @@ def _reading_step() -> dict[str, object]:
 
 
 def _routed(verdict: str) -> dict[str, str]:
-    """The jobs of `deploy.yml` the plan step's `verdict` runs, each with the Environment it runs in.
+    """The jobs and `plan-physical` steps of `deploy.yml` that `verdict` runs, each with the Environment it runs in.
 
     A job runs on the verdict when its condition, evaluated with the verdict
-    holding that value and `plan-physical` succeeded, runs it. Every condition
-    that names a verdict, in any case, is evaluated, so one that reads
-    anything beside this verdict fails here, since this read could not say
-    which verdicts run it.
+    holding that value and `plan-physical` succeeded, runs it. A step inside
+    `plan-physical` runs when its condition, evaluated with the Kubernetes
+    reading step's `verdict` holding that value, runs it. Every condition that
+    names a verdict, in any case, is evaluated, so one that reads anything
+    beside this verdict fails here, since this read could not say which
+    verdicts run it.
     """
     where = github_name(DEPLOY)
+    jobs = workflow_jobs(read_workflow(DEPLOY), where)
     routed: dict[str, str] = {}
-    for name, job in workflow_jobs(read_workflow(DEPLOY), where).items():
+    for name, job in jobs.items():
         text = str(job.get('if', ''))
         if 'verdict' not in text.casefold():
             continue
         if Condition(text, f'{where}: {name}').runs({VERDICT: verdict}, succeeded=True):
             routed[name] = str(job.get('environment'))
+    plan_steps = _plan_physical_steps()
+    reading_step = _reading_step()
+    reading_id = reading_step.get('id')
+    assert isinstance(reading_id, str), reading_id
+    reading_index = plan_steps.index(reading_step)
+    step_verdict = f'steps.{reading_id}.outputs.verdict'
+    plan_env = str(jobs['plan-physical'].get('environment'))
+    for index, step in enumerate(plan_steps):
+        text = str(step.get('if', ''))
+        if 'verdict' not in text.casefold():
+            continue
+        step_name = str(step.get('name'))
+        assert index > reading_index, f'{where}: plan-physical {step_name} must run after {reading_step.get("name")}'
+        if Condition(text, f'{where}: plan-physical {step_name}').runs({step_verdict: verdict}, succeeded=True):
+            routed[f'plan-physical: {step_name}'] = plan_env
     return routed
 
 
@@ -1516,8 +1533,15 @@ def _run_plan_step(
     bin_dir = _stand_ins_on_path(tmp_path, stand_ins)
     outputs = tmp_path / 'outputs'
     outputs.touch()
+    runner_temp = tmp_path / 'runner-temp'
+    runner_temp.mkdir(exist_ok=True)
     path = env.get('PATH', os.environ['PATH'])
-    full = {**env, 'PATH': f'{bin_dir}:{path}', 'GITHUB_OUTPUT': str(outputs)}
+    full = {
+        **env,
+        'PATH': f'{bin_dir}:{path}',
+        'GITHUB_OUTPUT': str(outputs),
+        'RUNNER_TEMP': str(env.get('RUNNER_TEMP', runner_temp)),
+    }
     # A step that names no shell runs as `bash -e {0}` on a Linux runner.
     done = process_sessions.run(['bash', '-e', '-c', run], cwd=cwd, env=full, text=True, timeout=timeout)
     written = dict(line.split('=', 1) for line in outputs.read_text().splitlines())
@@ -1738,7 +1762,7 @@ def test_a_plan_with_no_answer_fails_its_job_by_name_and_proposes_nothing(tmp_pa
 
     Read as a verdict, it would leave `up-physical` waiting for an approval
     with nothing to approve, holding the deploy group, or
-    hand `up-physical-state` a plan nobody read.
+    let `Apply state-only` run with a plan nobody read.
     """
     code, output, written = _run_plan_step_on_a_verdict(tmp_path, verdict)
 
@@ -1806,11 +1830,11 @@ exec {uv} "$@"
 """
 
 #: The bound of a case that runs the pinned CLI: its project's set-up, the
-#: stack's creation, a baseline `up`, the plan step, whose command runs two
-#: previews, and in some cases the steps of an apply job, a preview and an
-#: `up`. On 24 cores at a load average under 10, each case took under 10 s. A
-#: stop-loss, which nothing asserts on, set as `tests/test_stack_plan_engine.py`
-#: sets its own, which runs the same command against a larger program.
+#: stack's creation, a baseline `up`, the plan step, and in some cases the
+#: guarded state-only `up`. On 24 cores at a load average under 10, each case
+#: took under 10 s. A stop-loss, which nothing asserts on, set as
+#: `tests/test_stack_plan_engine.py` sets its own, which runs the same command
+#: against a larger program.
 ENGINE_CASE_TIMEOUT = 240
 #: `stack-up`, its release answered with success, for `UV_RUNS_THE_PROJECTS_SCRIPT`.
 STACK_UP_RELEASED = (
@@ -1919,19 +1943,14 @@ def _verdict(tmp_path: Path, launched: Launched, program: Mapping[str, str]) -> 
     return written['verdict']
 
 
-def _program_steps(job: str) -> list[dict[str, object]]:
-    """The steps of a `deploy.yml` job that run the program on every run of the job, in their order."""
-    where = f'{github_name(DEPLOY)}: {job}'
-    steps = [
-        mapping(step, f'{where} step')
-        for step in cast('list[object]', workflow_jobs(read_workflow(DEPLOY), github_name(DEPLOY))[job]['steps'])
-    ]
-    return [
-        step
-        for step in steps
-        if 'if' not in step
-        and any(command.subcommand in PROGRAM_SUBCOMMANDS for command in _step_pulumi_commands(step, where))
-    ]
+def _state_only_steps() -> list[dict[str, object]]:
+    """`plan-physical`'s plan step and state-only apply step, in order."""
+    (target,) = _routed('state-only')
+    prefix = 'plan-physical: '
+    assert target.startswith(prefix), target
+    apply_name = target.removeprefix(prefix)
+    (apply_step,) = [step for step in _plan_physical_steps() if step.get('name') == apply_name]
+    return [_plan_step(), apply_step]
 
 
 def _run_steps(
@@ -1939,13 +1958,15 @@ def _run_steps(
 ) -> list[tuple[int, str]]:
     """Run each step in turn over `launched`, the program under the matching entry of `programs`, until one fails.
 
-    The steps share a `RUNNER_TEMP`, as a job's do, and each takes the
-    variables its own `env:` writes out; a secret it reads is the scratch
-    stack's own, which `launched` carries.
+    The steps share a `RUNNER_TEMP` and `GITHUB_OUTPUT`, as a job's do, and
+    each takes the variables its own `env:` writes out; a secret it reads is
+    the scratch stack's own, which `launched` carries.
     """
     bin_dir = _stand_ins_on_path(tmp_path, launched.stand_ins)
     runner_temp = tmp_path / 'runner-temp'
     runner_temp.mkdir()
+    outputs = tmp_path / 'outputs'
+    outputs.touch()
     ran: list[tuple[int, str]] = []
     for step, program in zip(steps, programs, strict=True):
         assert 'shell' not in step, 'a step names a shell, which this case does not model'
@@ -1957,6 +1978,7 @@ def _run_steps(
             **program,
             'PATH': f'{bin_dir}:{launched.env.get("PATH", os.environ["PATH"])}',
             'RUNNER_TEMP': str(runner_temp),
+            'GITHUB_OUTPUT': str(outputs),
         }
         # A step that names no shell runs as `bash -e {0}` on a Linux runner.
         done = process_sessions.run(
@@ -2008,10 +2030,9 @@ def test_the_plan_step_routes_physicals_plan_by_what_an_up_would_write(
 @PINNED_CLI
 @pytest.mark.timeout(ENGINE_CASE_TIMEOUT)
 def test_a_state_only_plan_is_applied_unattended_and_lands_in_the_state(tmp_path: Path) -> None:
-    """The job a `protect`-only plan routes to runs as written, and the `protect` is in the state after it."""
+    """`plan-physical`'s plan and state-only apply steps run as written, and the `protect` is in the state after them."""
     launched = _launched(tmp_path)
-    (job,) = _routed(_verdict(tmp_path, launched, PROTECT_SET))
-    steps = _program_steps(job)
+    steps = _state_only_steps()
 
     ran = _run_steps(tmp_path / 'job', launched, steps, [PROTECT_SET] * len(steps))
 
@@ -2019,37 +2040,27 @@ def test_a_state_only_plan_is_applied_unattended_and_lands_in_the_state(tmp_path
     assert launched.protected()
 
 
-def _first_up(steps: list[dict[str, object]], job: str) -> int:
-    """The index of the first of `steps` that runs `pulumi up`."""
-    where = f'{github_name(DEPLOY)}: {job}'
-    return next(
-        index
-        for index, step in enumerate(steps)
-        if any(command.subcommand == 'up' for command in _step_pulumi_commands(step, where))
-    )
-
-
-@pytest.mark.parametrize('appears', ['before the job runs the program', 'after the job ran it, before its up'])
+@pytest.mark.parametrize('appears', ['before Plan runs', 'after Plan, before Apply state-only'])
 @PINNED_CLI
 @pytest.mark.timeout(ENGINE_CASE_TIMEOUT)
 def test_a_resource_step_that_appears_after_the_verdict_is_refused_with_the_state_as_it_was(
     tmp_path: Path, appears: str
 ) -> None:
-    """The `up` a state-only plan routes to makes no resource step, however late the step appears.
+    """`plan-physical`'s state-only apply makes no resource step, however late the step appears.
 
-    The plan routed to the job changes no resource. The program then changes
-    an input, which is an update: before the job's first run of the program,
-    or between that run and the `up`, the last moment it can. The job fails,
-    and the backend holds every file as it was before the job, byte for byte.
+    When an input changes before `Plan` runs, `Plan` unlinks the saved plan
+    file and routes to the gated job instead, so `Apply state-only` fails even
+    if invoked; when an input changes between `Plan` and `Apply state-only`,
+    `pulumi up --plan` refuses the step before applying. In both cases the
+    backend holds every file as it was before the job, byte for byte.
     """
     launched = _launched(tmp_path)
-    (job,) = _routed(_verdict(tmp_path, launched, PROTECT_SET))
-    steps = _program_steps(job)
-    changed_from = 0 if appears.startswith('before') else _first_up(steps, job)
-    # A job whose `up` is its first run of the program has no moment
-    # between the two, and this case would repeat the one before it.
-    assert appears.startswith('before') or changed_from > 0, f'{job} runs the program first in its up'
-    programs = [PROTECT_SET if index < changed_from else PROTECT_SET_AND_INPUT_CHANGED for index in range(len(steps))]
+    steps = _state_only_steps()
+    programs = (
+        [PROTECT_SET_AND_INPUT_CHANGED, PROTECT_SET_AND_INPUT_CHANGED]
+        if appears.startswith('before')
+        else [PROTECT_SET, PROTECT_SET_AND_INPUT_CHANGED]
+    )
     before = launched.backend_files()
 
     ran = _run_steps(tmp_path / 'job', launched, steps, programs)
@@ -2159,7 +2170,7 @@ def test_downstream_ups_skip_preview_and_physical_ups_keep_it() -> None:
     """Downstream applies skip the duplicate preview; `physical` applies keep theirs (framework/ci.md §3).
 
     `up-dns`, `up-k8s-base` and `up-apps` pass `--skip-preview`, while
-    `up-physical` and `up-physical-state` omit it.
+    `up-physical` and `plan-physical`'s `Apply state-only` omit it.
     """
     where = github_name(DEPLOY)
     physical_jobs: set[str] = set()
@@ -2176,7 +2187,7 @@ def test_downstream_ups_skip_preview_and_physical_ups_keep_it() -> None:
             if not command.skips_preview:
                 findings.append(f'{job}: downstream apply must pass --skip-preview')
 
-    assert physical_jobs == {'up-physical', 'up-physical-state'}, physical_jobs
+    assert physical_jobs == {'plan-physical', 'up-physical'}, physical_jobs
     assert downstream_jobs == {'up-dns', 'up-k8s-base', 'up-apps'}, downstream_jobs
     assert findings == [], findings
 

@@ -27,8 +27,7 @@ from pathlib import Path
 from typing import cast
 
 from kluster.lib import Refused, pulumi_engine
-from kluster.lib.state_only import CHANGES_NO_RESOURCE
-from kluster.scripts.stack_plan import guard
+from kluster.lib.state_only import CHANGES_NO_RESOURCE, default_provider
 
 log = logging.getLogger(__name__)
 
@@ -136,7 +135,7 @@ def changes(events: str) -> list[Change]:
 
     A replacement deletes one old copy, so a second such delete is a copy left
     over from before it, and is said beside it. A default provider is no
-    resource a provider holds (`guard`).
+    resource a provider holds (`kluster.lib.state_only`).
     """
     ops: dict[str, list[str]] = {}
     summarized = False
@@ -149,7 +148,7 @@ def changes(events: str) -> list[Change]:
         if (started := event.get(pulumi_engine.STEP_STARTED)) is None:
             continue
         step = started['metadata']
-        if step['op'] not in CHANGES_NO_RESOURCE and not guard.default_provider(step['urn']):
+        if step['op'] not in CHANGES_NO_RESOURCE and not default_provider(step['urn']):
             ops.setdefault(step['urn'], []).append(step['op'])
     if not summarized:
         raise Refused('the event log ends before the preview summary, so it was cut short')

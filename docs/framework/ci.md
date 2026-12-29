@@ -218,8 +218,8 @@ the engine configures it
 without `--refresh` calls only `configure`, `check` and `diff` on its
 dynamic providers, none of which opens a connection, so it dials
 nothing over the overlay, and `k8s-base` and `apps` reach nothing on
-the LAN. The jobs that join today are therefore `plan-physical`,
-`up-physical` and `up-physical-state` on the merge chain, `up-dns` beside them, `drift-physical`,
+the LAN. The jobs that join today are therefore `plan-physical` and
+`up-physical` on the merge chain, `up-dns` beside them, `drift-physical`,
 the `dns` entry of the drift matrix, and the join proof. A pull
 request's `preview (dns)` and `prove (dns)` do not
 join: they hold no identity's lock, wait on no gateway, and do not fail
@@ -358,10 +358,10 @@ PR      preview.yml:        changes ─→ preview (dns | k8s-base | apps)
                                them, start on their own — see the
                                bridged-SDK bullet)
 
-merge   deploy.yml:         detect ─→ plan-physical ──writes nothing──→ (both ups of physical skipped)
-                              │              ├── resource step ───────→ up-physical [gate]
-                              │              │   or Kubernetes behind its pin
-                              │              └── state, no step ──────→ up-physical-state [guard]
+merge   deploy.yml:         detect ─→ plan-physical ──writes nothing──→ (up-physical skipped)
+                              │              ├── state, no step ──────→ Apply state-only [guard, same job]
+                              │              └── resource step ───────→ up-physical [gate]
+                              │                  or Kubernetes behind its pin
                               ├──→ up-dns
                               └──→ up-k8s-base ──→ up-apps
                             (each stack runs only when detect selects it;
@@ -605,10 +605,10 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     `drift`, and the proofs of noop-automerge — reads its checkout, the
     `.github/actions/stack-tools` composite action, the state-backend
     action, its join where it joins, and then its own steps: the
-    `pulumi` command it runs (`up-physical` runs two, the refresh before
-    its update and the apply, and `up-physical-state` two, the guarding
-    plan and the apply); in `plan-physical` and `up-physical`, the
-    Kubernetes reading (the Kubernetes bullet below); and, in a job that
+    `pulumi` command it runs (`plan-physical` runs its plan and, on
+    state-only, the guarded apply, and `up-physical` runs two, the refresh
+    before its update and the apply); in `plan-physical` and `up-physical`,
+    the Kubernetes reading (the Kubernetes bullet below); and, in a job that
     joined, the join's reading again on failure. The composite holds what
     every such job needs on the runner before the program runs, in one
     place: mise at its pin (the installer bullet below) installing only
@@ -698,21 +698,22 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     `dns`, `k8s-base` and `apps`, each `Up` step runs `stack-up` with
     `--yes --skip-preview`, skipping a duplicate program run since PR
     previews already ran before merge and an `up` with nothing to do is
-    a fast no-op. `up-physical` and `up-physical-state` keep their
-    previews (the gated apply after `refresh-before-update` and the
-    guarded apply constrained by `--plan`), and
+    a fast no-op. `up-physical` and `plan-physical`'s `Apply state-only`
+    keep their previews (the gated apply after `refresh-before-update` and
+    the guarded apply constrained by `--plan`), and
     `tests/test_workflow_shape.py` holds the downstream applies to
     `--skip-preview` and `physical`'s applies to omitting it. `physical`
     differs because its resource changes sit behind
     the approval gate: **`plan-physical`** runs `stack-plan --stack
-    physical` in the ungated `physical-plan` environment first, and its
-    verdict decides which `up` of `physical` runs, if any:
+    physical --save-state-only-plan <file>` in the ungated `physical-plan`
+    environment first, and its verdict decides which `up` of `physical`
+    runs, if any:
 
     | What an `up` would write | What the chain does |
     |---|---|
-    | nothing (the common case: shared-code and lockfile merges) | both `up` jobs of `physical` are skipped, and the chain proceeds with **zero clicks** |
+    | nothing (the common case: shared-code and lockfile merges) | both `Apply state-only` and `up-physical` are skipped, and the chain proceeds with **zero clicks** |
     | a resource step | `up-physical` runs in the gated `physical` environment, and the whole chain waits for the approval (correct: downstream layers may depend on the physical change) |
-    | state, with no resource step | `up-physical-state` applies it in `physical-plan`, unattended, and the chain proceeds |
+    | state, with no resource step | `Apply state-only` inside `plan-physical` applies it in `physical-plan`, unattended, and the chain proceeds |
 
     Whatever the preview found, a cluster that runs a Kubernetes release
     behind its pin is routed as a resource step is, to `up-physical`,
@@ -733,9 +734,9 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     produced it was reviewed in its pull request, and anything it makes
     possible later is a resource step, which waits for the approval
     then: a `protect` it removes, for one, lets a later plan delete the
-    resource, and that delete waits. `physical-plan` already holds
-    `physical`'s credentials (the partitioning bullet below), so
-    `up-physical-state` moves none.
+    resource, and that delete waits. `plan-physical` already runs in
+    `physical-plan`, which holds `physical`'s credentials (the
+    partitioning bullet below), so applying state-only there moves none.
     **A job skips an `up` only on a verdict that the `up` would write
     nothing, and that verdict is `stack-plan`'s, which the Kubernetes
     reading after it only ever turns into `step`; the exit of
@@ -763,84 +764,84 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     could not install or a provider it could not reach, or a record of
     the plan the command could not read, which leaves no plan to
     approve. That one fails `plan-physical` by name and sets no verdict,
-    so neither `up` of `physical` runs on it; every later job's
+    so neither apply of `physical` runs on it; every later job's
     condition admits only `success` or `skipped` for `plan-physical`, so
     the chain stops there, and the `alert` job fires.
-    **`up-physical-state` can make no resource step, and refuses one
-    before it runs.** The verdict is read in
-    one job and acted on in another, and the program can plan
-    differently in between, so `up-physical-state` holds itself to the
-    verdict with a guard of two halves. Its `Plan` step runs
-    `stack-plan --save-plan <file>`, which previews with
-    `--expect-no-changes`, saves the update plan, and fails the job with
-    nothing applied where the exit refuses a step or the file allows an
-    operation that changes a resource, whatever the exit said. A
+    **`plan-physical`'s `Apply state-only` step can make no resource step,
+    and refuses one before it runs.** It holds itself to the verdict with
+    a guard of two halves. `Plan` runs `stack-plan --save-state-only-plan
+    <file>`, which runs the JSON + event-log preview once with
+    `--expect-no-changes --save-plan <file>`: on nothing-to-write it
+    removes `<file>` and exits 0; on a resource step (whether refused by
+    the exit, an uncounted step, or an operation in `<file>` that changes
+    a resource) it removes `<file>`, prints the native `--diff` for the
+    reviewer, and exits 7; on a state-only rewrite it checks `<file>`
+    against the guard and leaves `<file>` on disk in `$RUNNER_TEMP`. A
     state-only plan holds more than `same`: a default provider's
     `create` and `delete`, when its package moves to another version,
     and the operations that only drop an entry from the state, such as
     the `discard` of a resource the program no longer reads
     (`CHANGES_NO_RESOURCE` in `kluster.lib.state_only`). The verdict
     judges a step by the same operations, so what the guard refuses is
-    the reviewer's on the next run. Its `Up` step runs
-    `pulumi up --plan <file>`, an update plan the CLI checks every step
-    against before it runs it, for a resource the program registers and
-    for a delete: a resource the plan names may take only the operations
-    the plan planned for it, and a resource it does not name only a
-    `same`. A read, a refresh and an import are not checked, and ask a
-    provider for a reading and for no change (`ConstrainedTo` and its
-    callers in `pkg/resource/deploy/step.go` and `step_generator.go` at
-    3.281.0).
+    the reviewer's. After `Read Kubernetes against its pin` (so a cluster
+    behind its pin still upgrades `verdict` to `step` and skips the
+    ungated apply), `Apply state-only` runs `pulumi up --plan <file>`, an
+    update plan the CLI checks every step against before it runs it, for a
+    resource the program registers and for a delete: a resource the plan
+    names may take only the operations the plan planned for it, and a
+    resource it does not name only a `same`. A read, a refresh and an
+    import are not checked, and ask a provider for a reading and for no
+    change (`ConstrainedTo` and its callers in
+    `pkg/resource/deploy/step.go` and `step_generator.go` at 3.281.0).
     The `up`'s own preview is checked against the same plan before the
     update starts, and the update against it again, so a step that
-    appears after the job's preview is refused before it runs: in the
-    `up`'s preview, with nothing written, or in its update, where
-    nothing but the state-only rewrites ahead of it has landed. Neither
-    of the CLI's other candidates is a guard: `up --expect-no-changes`
-    checks after the update is applied, as its help says, and `up --strict`
-    constrains an update to its own preview, which may plan a step. The
-    CLI marks `--plan` experimental and leaves it out of its help unless
+    appears after `Plan` is refused before it runs: in the `up`'s
+    preview, with nothing written, or in its update, where nothing but
+    the state-only rewrites ahead of it has landed. Neither of the CLI's
+    other candidates is a guard: `up --expect-no-changes` checks after
+    the update is applied, as its help says, and `up --strict` constrains
+    an update to its own preview, which may plan a step. The CLI marks
+    `--plan` experimental and leaves it out of its help unless
     `PULUMI_EXPERIMENTAL` is set; it takes the flag either way. The
     scratch-stack cases below run in `checks` on every bump of the
     pinned CLI, so a release that drops or loosens the flag fails them
-    before it merges. A
-    refusal fails the job, the chain stops there and the `alert` job
-    fires; the next run of the chain reads the step in `plan-physical`
-    and routes it to `up-physical`. **What the approver reads** is the
-    plan step's log: the preview's `--diff`, as for any change, under
-    `--show-replacement-steps`, without which the CLI does not print the
-    delete of an old copy; each `Up` of the chain runs under it too, and
-    so names what it deletes. A plan that changes no resource prints the
-    command's own section after it, one line per field of the state the
-    `up` would rewrite, with the resource it belongs to and the field's
-    old and new value, a secret
-    printed as the CLI's placeholder, and the run's page carries a
-    notice saying the plan changes no resource and rewrites state; with
-    no approval to ask for, the log and the notice are that rewrite's
-    record. The cost is one more preview on every merge whose first
-    preview plans no step, about as long as the first, and a job of its
-    own for each state-only change to `physical`, which previews and
-    applies with no click.
+    before it merges. A refusal fails `plan-physical`, the chain stops
+    there and the `alert` job fires; the next run of the chain reads the
+    step in `plan-physical` and routes it to `up-physical`. **What the
+    approver reads** is the plan step's log: on a resource step, `Plan`
+    runs a second `--diff` preview under `--show-replacement-steps`,
+    without which the CLI does not print the delete of an old copy; each
+    `Up` of the chain runs under it too, and so names what it deletes. A
+    plan that changes no resource skips that second preview and prints
+    the command's own section from the single JSON + event-log pass, one
+    line per field of the state the `up` would rewrite, with the resource
+    it belongs to and the field's old and new value, a secret printed as
+    the CLI's placeholder, and the run's page carries a notice saying the
+    plan changes no resource and rewrites state; with no approval to ask
+    for, the log and the notice are that rewrite's record. The common
+    case (nothing to write or state-only) runs **one** preview in
+    `plan-physical`, and a state-only change applies in that same job
+    without spinning up a second runner or re-joining ZeroTier.
     `tests/test_workflow_shape.py` runs the plan step against a
     stand-in for the command for each outcome, then the Kubernetes
     reading as written against a recorded cluster at its pin and one
-    behind it, and reads the jobs each verdict the job hands on runs
-    through their conditions. It runs the plan step and
-    `up-physical-state`'s steps as written against the pinned CLI over
-    a scratch stack: a `protect` set with no other change routes to
-    `up-physical-state`, which writes it; a changed input routes to the
-    gated one; and a changed input that appears after the verdict,
-    before the job's preview or between it and the `up`, fails the job
+    behind it, and reads the jobs and steps each verdict runs through
+    their conditions. It runs `plan-physical`'s plan and state-only apply
+    steps as written against the pinned CLI over a scratch stack: a
+    `protect` set with no other change routes to `Apply state-only`,
+    which writes it; a changed input routes to the gated job; and a
+    changed input that appears after `Plan` fails `Apply state-only`
     with every file of the backend as it was. Workflow mechanics on
     record: downstream jobs need skip-tolerant conditions — `always()`,
     `needs.detect.result == 'success'`, their own `detect` output set to
     `'true'`, and the result of each upstream stack job (`plan-physical`,
-    `up-physical`, `up-physical-state`, and for `up-apps` also
-    `up-k8s-base`) either `success` or `skipped` — because `detect` skips
-    unaffected stacks and the verdict skips at least one `up` of
-    `physical`, and a skipped job must not cascade-skip the chain, while
-    any other result — failed, a timed-out apply or a refused state-only
-    `up` included, or cancelled for whatever reason — stands for an
-    upstream job that did not finish and stops it.
+    `up-physical`, and for `up-apps` also `up-k8s-base`) either
+    `success` or `skipped` — because `detect` skips unaffected stacks and
+    the verdict skips `up-physical` when no resource step or Kubernetes
+    upgrade is planned, and a skipped job must not cascade-skip the
+    chain, while any other result — failed, a timed-out apply or a
+    refused state-only `up` included, or cancelled for whatever reason —
+    stands for an upstream job that did not finish and stops it.
 -   **Every `up` of the chain that can make a resource step on
     `physical` is preceded, in its own job, by `refresh-before-update`
     of that stack.** Some providers build an update from a value they
@@ -867,9 +868,10 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     resource of the census the state holds, one literal `--target` each,
     with no refresh at all where it holds none. It belongs to the job
     that applies, immediately ahead of the apply: in `plan-physical` the
-    approval wait would sit between the refresh and the `up`, and
-    `up-physical-state` is held to a plan that changes no resource
-    (above), so it updates nothing. `--run-program` builds the
+    approval wait would sit between the refresh and the gated `up`, and
+    `plan-physical`'s `Apply state-only` step is held to a plan that
+    changes no resource (above), so it updates nothing. `--run-program`
+    builds the
     providers from the program at the commit being applied, as the drift run's refresh
     does (below). **What it writes**: each selected resource takes what
     its provider returns, inputs and outputs; a set whose inputs were
@@ -962,12 +964,11 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     preview and its reading as written.
 -   **`up-dns` runs in parallel with `up-k8s-base` → `up-apps`, directly
     behind `detect` and the physical gate.** Both `up-dns` and
-    `up-k8s-base` list `detect`, `plan-physical`, `up-physical` and
-    `up-physical-state` in `needs` under the skip-tolerant gate
-    condition and neither waits on the other; `up-apps` lists those
-    same jobs plus `up-k8s-base` in `needs`, skip-tolerating unaffected
-    upstream stacks while stopping if any of them fails, cancels, or is
-    abandoned. `src/kluster/components/dns/legacy.py` holds only the
+    `up-k8s-base` list `detect`, `plan-physical` and `up-physical` in
+    `needs` under the skip-tolerant gate condition and neither waits on
+    the other; `up-apps` lists those same jobs plus `up-k8s-base` in
+    `needs`, skip-tolerating unaffected upstream stacks while stopping if
+    any of them fails, cancels, or is abandoned. `src/kluster/components/dns/legacy.py` holds only the
     legacy VPS anchor (`archvps.hosts`, Wave F) and no application
     names, so `k8s-base` and `apps` do not wait on `up-dns` to delete a
     name first, and a slow or failing `dns` job (the stack that reaches
@@ -1019,8 +1020,9 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     ask for, is a red `checks`.
     **A preview is empty where its plan holds no operation that would
     change a resource.** Each proof runs `stack-plan --save-plan <file>`,
-    whose judgment is the one `up-physical-state` guards itself with
-    (above): red over a left-over old copy, which the exit of
+    whose judgment is the one `plan-physical`'s `Apply state-only` step
+    guards itself with (above): red over a left-over old copy, which the
+    exit of
     `pulumi preview --expect-no-changes` passes and the stack's next `up`
     deletes, and green over a plan that only rewrites state. Such a copy
     stands in the state and not in the pull request, so the stack's proof
@@ -1160,8 +1162,8 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     matrix-fed label through the matrix, and holds every matrix-fed
     label to the custom manager's pattern.
 -   **Only jobs running in `physical` or `physical-plan` deny the Actions
-    cache.** Each physical job (`plan-physical`, `up-physical` and
-    `up-physical-state` in `deploy.yml`, and `drift-physical` in
+    cache.** Each physical job (`plan-physical` and `up-physical` in
+    `deploy.yml`, and `drift-physical` in
     `drift.yml`) declares `cache-mode: none` on the job and passes
     `cache: false` to `stack-tools`, so its tools, environment and
     plugins are installed from their locks on every run (threat-model.md
@@ -1529,8 +1531,9 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     **The comparison is red over any step that would change a resource, and
     passes every other plan**: `stack-plan` previews with `--expect-no-changes` and
     then reads the plan that preview saved, by the operations that guard
-    `up-physical-state` (above), so a replaced resource's left-over old
-    copy is red as well, which the exit alone passes. What a clean stack
+    `plan-physical`'s state-only apply (above), so a replaced resource's
+    left-over old copy is red as well, which the exit alone passes. What a
+    clean stack
     plans under a refresh is green: an output the provider alone moved, a
     default provider's new version, an entry only dropped from the state,
     and a rewrite of state alone, which is what merged code has yet to
@@ -1682,7 +1685,8 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
         currently locked`. It removes the lock and nothing else: it
         rolls nothing back, and the pending operations stay where they
         are. It removes a live apply's lock as well, so after a forced
-        cancel that may have met an `up-…` job it waits an hour (below).
+        cancel that may have met `plan-physical` or an `up-…` job it waits
+        an hour (below).
     3.  `mise x uv -- uv run ci-stack <stack> stack export --file
         ".claude/<stack>-$(date +%Y%m%dT%H%M%S).json"` writes the state
         to a file, where `pending_operations` lists what is still
@@ -1767,22 +1771,22 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
 
     It prints `read`, then the name of each job the run has going.
     Without `read` nothing was read, and nothing is cancelled on that:
-    the command is run again. With `read` and no `up-…` job among the
-    names, the run applies nothing at that moment, whether it waits for
-    a runner, for its group or for an approval, and this, entered right
-    after the reading, cancels it:
+    the command is run again. With `read` and neither `plan-physical` nor
+    an `up-…` job among the names, the run applies nothing at that moment,
+    whether it waits for a runner, for its group or for an approval, and
+    this, entered right after the reading, cancels it:
 
         mise x -- gh run cancel <databaseId> --force --repo Aetf/kluster
 
-    The reading holds for its moment alone. An `up-…` job that starts
-    behind it checks out, installs its tools and reaches the backend
-    before it applies anything, so a cancel entered at once stops no
-    apply. Where time has passed, the reading is taken again first:
-    `--force` would stop an apply partway, and the run may read as over
-    before its runner has ended that apply (operations.md §3.6, step 0).
-    Where a forced cancel may have met an `up-…` job all the same, step 2
-    waits until an hour after it, the time §3.4 reckons for a runner that
-    goes on after its run reads as over.
+    The reading holds for its moment alone. A `plan-physical` or `up-…`
+    job that starts behind it checks out, installs its tools and reaches
+    the backend before it applies anything, so a cancel entered at once
+    stops no apply. Where time has passed, the reading is taken again
+    first: `--force` would stop an apply partway, and the run may read as
+    over before its runner has ended that apply (operations.md §3.6, step
+    0). Where a forced cancel may have met `plan-physical` or an `up-…`
+    job all the same, step 2 waits until an hour after it, the time §3.4
+    reckons for a runner that goes on after its run reads as over.
 
     `--force` is for the jobs still to come. At a plain cancel GitHub
     evaluates each job's `if` again and leaves a job whose `if` holds, as
@@ -1807,12 +1811,13 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     giving up partway means adopting or deleting first, as above. Step 1
     then does not wait for a run already made, whose `up` would go ahead
     over the pending operations, but reads what each is doing, as above.
-    A run with an `up-…` job among the names is let end, since a cancel
-    would stop that `up` partway, and where it applied this stack, step
-    3's case of a create whose URN the file also holds under `resources`
-    is what it left. One that applies nothing is cancelled.
+    A run with `plan-physical` or an `up-…` job among the names is let
+    end, since a cancel would stop that `up` partway, and where it applied
+    this stack, step 3's case of a create whose URN the file also holds
+    under `resources` is what it left. One that applies nothing is
+    cancelled.
 
-    Step 2 is run as well where the lock may still be there: the `Up`
+    Step 2 is run as well where the lock may still be there: the apply
     step's annotation says that it may be left, or the `up` was run at a
     workstation, through `ci-stack`, which deletes no lock. Neither is
     sure to hold one, so a run already made is cancelled there too.
@@ -1823,23 +1828,23 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     answering at the end of the run — as the diagnostic `there was a
     problem deleting the lock at <key>`, leaving its exit status as the
     update made it, a success included. A `pulumi` that crashed exits by
-    itself too, and may not have tried the delete. So every `Up` step in
-    `deploy.yml` is one line, `stack-up` with the stack and the arguments
-    its `pulumi up` takes (`src/kluster/scripts/stack_up.py`),
-    which runs `pulumi up` and deletes the run's lock once `pulumi` has
-    exited by itself, failed or not. The proof that a lock is the run's
-    own is what `pulumi` writes into it, the PID, the hostname and the
-    time of the process that took it (`lockContent` in
-    `pkg/backend/diy/lock.go` at the pinned CLI). `stack-up` reads the
-    time before it starts `pulumi` and the PID of the process it starts,
-    which is `pulumi`'s own, and a lock naming that PID and the runner's
-    hostname, taken no earlier than that time, is that process's: a
-    hosted runner runs one job, the commands of a deploy job that take a
-    lock run one after another, each started by the command that
-    releases its lock — the `up`, and in `up-physical` the refresh ahead
-    of it, which `refresh-before-update` releases the same way — and a
-    lock an earlier run left on a machine that happened to share both
-    names was taken before this run started.
+    itself too, and may not have tried the delete. So every `Up` or
+    `Apply state-only` step in `deploy.yml` is one line, `stack-up` with
+    the stack and the arguments its `pulumi up` takes
+    (`src/kluster/scripts/stack_up.py`), which runs `pulumi up` and
+    deletes the run's lock once `pulumi` has exited by itself, failed or
+    not. The proof that a lock is the run's own is what `pulumi` writes
+    into it, the PID, the hostname and the time of the process that took
+    it (`lockContent` in `pkg/backend/diy/lock.go` at the pinned CLI).
+    `stack-up` reads the time before it starts `pulumi` and the PID of
+    the process it starts, which is `pulumi`'s own, and a lock naming
+    that PID and the runner's hostname, taken no earlier than that time,
+    is that process's: a hosted runner runs one job, the commands of a
+    deploy job that take a lock run one after another, each started by
+    the command that releases its lock — the `up`, and in `up-physical`
+    the refresh ahead of it, which `refresh-before-update` releases the
+    same way — and a lock an earlier run left on a machine that happened
+    to share both names was taken before this run started.
     `stack-up` waits a bounded time for the backend to answer, then
     deletes that one row and no other. It does not run `pulumi
     cancel`, which deletes every lock the stack holds: a process taking
@@ -1848,16 +1853,16 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     the backend did not answer in time, the step fails with an
     annotation naming the stack, and that stack's lock is this
     procedure's from step 0. So is the lock of a killed `pulumi`, which
-    `stack-up` leaves alone, and the lock of an `Up` step that timed out
-    or was cancelled, whose `pulumi` and `stack-up` go on until the job's
-    end kills both. `pulumi` traps SIGINT and SIGTERM during an update,
-    cancels and exits by itself, and its lock is released like any
-    other; the signal that ends one is a signal it does not trap, in
-    practice SIGKILL, which leaves the lock to this procedure, and the
-    step then exits as a shell reports such an end, 128 plus the
-    signal's number. A killed apply never tried its own delete, may have
-    stopped where the next one would stop again, and finding where is
-    the first thing this procedure does.
+    `stack-up` leaves alone, and the lock of an `Up` or `Apply state-only`
+    step that timed out or was cancelled, whose `pulumi` and `stack-up`
+    go on until the job's end kills both. `pulumi` traps SIGINT and
+    SIGTERM during an update, cancels and exits by itself, and its lock
+    is released like any other; the signal that ends one is a signal it
+    does not trap, in practice SIGKILL, which leaves the lock to this
+    procedure, and the step then exits as a shell reports such an end,
+    128 plus the signal's number. A killed apply never tried its own
+    delete, may have stopped where the next one would stop again, and
+    finding where is the first thing this procedure does.
 -   **§3.4 `kluster/deploy`: the merge chain failed.** A run of the
     chain failed in one of its jobs, so `main` is not what is deployed:
     the stacks the failed job and every job after it would have applied
@@ -1878,13 +1883,15 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     without the labels other issues need. Read the
     run: the failed job names the stack, and its failed step what
     stopped it.
-    -   **A step that timed out**, an `Up` among them, is §3.3, which
-        also covers an `Up` whose `pulumi` crashed and a lock a step left.
+    -   **A step that timed out**, an `Up` or `Apply state-only` among
+        them, is §3.3, which also covers an apply whose `pulumi` crashed
+        and a lock a step left.
     -   **A job that no runner took** is shown as `cancelled`, with no
         step run. It applied nothing, and the dispatch below is all it
         needs.
-    -   **An `up` job whose `Up` step started and never ended**, its
-        runner lost partway, was cut off in the middle of its apply. It
+    -   **A `plan-physical` or `up-…` job whose apply step started and
+        never ended**, its runner lost partway, was cut off in the middle
+        of its apply. It
         leaves the stack's lock, and the operations that were in flight
         pending in the state, as a killed apply does. What follows is
         §3.3 whole, from step 0, and not the dispatch below alone. Wait
@@ -1898,7 +1905,7 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
         would take the lock from under that apply, which would then write
         its own state over what step 3 wrote. The wait is safe, since the
         lock refuses every `up`.
-    -   **`plan-physical` failed, or `up-physical-state` refused** a
+    -   **`plan-physical` failed, or its `Apply state-only` step refused** a
         resource step: the bullets on the plan job's verdict above say
         what each answer means.
     -   **`plan-physical` failed at *Read Kubernetes against its pin*,
@@ -1937,9 +1944,9 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     token, `apps` never holds the UDM key or OCI admin credentials,
     and the physical credentials (UDM root SSH, OCI, the overlay identity) are
     **main-only, split across two environments**: ungated
-    `physical-plan` for the plan job and for `up-physical-state`, the
-    `up` of a state-only plan, reviewer-gated `physical` for every apply that
-    makes a resource step — the one approval door kept, guarding every
+    `physical-plan` for `plan-physical` (which also applies a state-only
+    plan under `--plan` guard), reviewer-gated `physical` for every apply
+    that makes a resource step — the one approval door kept, guarding every
     resource change (the merge-side bullet above).
     kluster-code deleted its gate for the *apps* cadence, and apps
     stay frictionless here too — but a layer that can root the
@@ -1968,13 +1975,13 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     the approval moment before `up-physical`. Residual, accepted
     2026-08-24 (audit H3): merged main code — noop-automerged
     dependency bumps included — executes with physical credentials
-    in the ungated plan job, and in `up-physical-state`, without
-    per-run human approval; the compensation is that any
+    in the ungated `plan-physical` job, its guarded state-only apply
+    included, without per-run human approval; the compensation is that any
     bump which actually changes physical rendering surfaces as a
     resource step and stalls at the gate for human eyes.
-    `up-physical-state` widens this by nothing a running program could not
-    already do with the same credentials, and its guard refuses a
-    resource step. Previews run only for same-repo branches
+    `plan-physical`'s `Apply state-only` step widens this by nothing a
+    running program could not already do with the same credentials, and
+    its guard refuses a resource step. Previews run only for same-repo branches
     (`pull_request`; fork PRs get no secrets, `pull_request_target` is
     never used): a preview **executes the PR's Python with provider
     credentials**, so who can trigger one is a security boundary, not

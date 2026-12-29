@@ -1,20 +1,20 @@
-"""What an `up` would write that its preview plans no step for: the second preview, and its reading field by field.
+"""What an `up` would write that its preview plans no step for: the JSON preview, and its reading field by field.
 
 A preview's own exit counts only steps, and an `up` that creates, updates,
 replaces and deletes nothing still writes the state the program registers:
 a resource option moved on a `same` step -- `protect`, `retainOnDelete`,
 `dependsOn`, an alias -- and an output a resource registers, a component's
-as well as the stack's. Upstream calls these state-only changes. Where a
-caller's first preview plans no step, a **second preview** reads them
-(`arguments`, `ENVIRONMENT`): `pulumi preview --json --show-sames
---show-replacement-steps --expect-no-changes --event-log <file>`, with no
-refresh, the caller adding the stack in its own form and running it through
+as well as the stack's. Upstream calls these state-only changes. An
+unrefreshed **JSON preview** reads them (`arguments`, `ENVIRONMENT`):
+`pulumi preview --json --show-sames --show-replacement-steps
+--expect-no-changes --event-log <file>`, with no refresh, the caller adding
+the stack (and any `--save-plan`) in its own form and running it through
 its own runner. `answer` reads what it recorded: the fields an `up` writes
 with no step (`Fields`, none being the answer that it writes nothing), or a
-step that would change a resource (`Stepped`): one the first preview did not
-plan, when it exited `REFUSED`, or one its exit does not count. Any other
-exit is `Failed`, carrying the diagnostics its document records, and a
-document or an event log that does not say is `Unreadable`.
+step that would change a resource (`Stepped`): one the preview refused with
+`REFUSED`, or one its exit does not count. Any other exit is `Failed`,
+carrying the diagnostics its document records, and a document or an event
+log that does not say is `Unreadable`.
 
 **The delete of a replaced resource's old copy is such an uncounted step**:
 an exit counts what the engine's summary does, and no summary counts that
@@ -37,11 +37,16 @@ of them:
 **The comparison is a definition, not a list of options.** Every field of a
 step's new state is compared with the same field of its old state, except the
 fields a `same` step does not take from the program (`EXCLUDED`), and every
-resource's old and new outputs are compared. The exclusions are the
-enumerated side, so a field a later release adds to the state is compared by
-default, and the answer errs toward an `up` rather than away from one. The
-lists of a state that hold sets compare by their members
-(`kluster.lib.dependency_sets`).
+non-default-provider resource's old and new outputs are compared. The
+exclusions are the enumerated side, so a field a later release adds to the
+state is compared by default, and the answer errs toward an `up` rather than
+away from one. The lists of a state that hold sets compare by their members
+(`kluster.lib.dependency_sets`). **Default-provider outputs are skipped**
+(`default_provider`): Pulumi mirrors project-level `Pulumi.yaml` `config:`
+entries (such as `versions:*` pins for other stacks) into engine-managed
+default providers such as `pulumi:providers:pulumi-python::default`, which
+hold no user-registered stack, component or resource output; explicit
+providers declared by the program remain fully compared.
 
 **The one change neither caller plans** is a secret an `up` writes with no
 step -- in practice an output the stack or a component registers -- whose
@@ -59,18 +64,19 @@ whatever it holds beside the signature.
 **This module is a layer that stands in for a flag the CLI does not have**
 (style/README.md, "A workaround for an upstream defect is a layer of its
 own"). It has two callers: `stack-plan`, the command the deploy chain reads
-(`kluster.scripts.stack_plan`), and the operator driver
-(`kluster.scripts.operator_stack.driver`), each of which runs the second
-preview through its own runner. **The layer is the reading of the second
+(`kluster.scripts.stack_plan`), which runs this preview first (and alone on
+nothing-to-write and state-only plans), and the operator driver
+(`kluster.scripts.operator_stack.driver`), which runs it as its second
+preview after a refreshed preview. **The layer is the reading of this JSON
 preview, not the preview**: whatever reads its document or its event log,
 or exists only so that they can be read, in either caller. Today that is:
 
 -   this module, but for `REFUSED`, which every route below still reads,
-    `CHANGES_NO_RESOURCE`, and `ENVIRONMENT`, which the digest's event log
-    needs, each of which moves to the reader that survives;
+    `CHANGES_NO_RESOURCE`, `default_provider`, and `ENVIRONMENT`, which the
+    digest's event log needs, each of which moves to the reader that survives;
 -   `src/kluster/scripts/stack_plan/`, but for `--save-plan`, whose answer is
     read from the plan it saves (`kluster.scripts.stack_plan.guard`), and the
-    digest of a plan with a step, which is read off the first preview's event
+    digest of a plan with a step, which is read off the preview's event
     log (`kluster.scripts.stack_plan.digest`); and every step that runs
     `stack-plan` without `--save-plan`;
 -   in `src/kluster/scripts/operator_stack/driver.py`, how `Run._unrefreshed`
@@ -141,7 +147,7 @@ pulumi/pulumi#25423, an update plan that constrains `protect` and not
 **The tripwire is the first route's, and covers both callers**:
 `tests/test_stack_plan_engine.py`'s
 `test_the_bare_preview_still_exits_0_on_a_change_no_step_carries` runs the
-very command both callers' second preview becomes, and is red, for each
+very command both callers' unrefreshed preview becomes, and is red, for each
 change it lists, once the pinned preview refuses that change, so the pin
 bump that brings the fix fails on it. It cannot see the second route: a new
 flag changes no exit that exists today, so that half of the condition
@@ -179,7 +185,7 @@ stands in this docstring alone, where a pin bump's reviewer reads it.
     and the verdict they combine, the rule of pulumi.md §3.3, the driver's
     exit table and its question, its `up --refresh --yes --skip-preview`,
     the deploy chain's verdicts and the jobs that act on them, the guard of
-    `up-physical-state` among them, and the real-engine cases' verdicts,
+    `plan-physical`'s state-only apply among them, and the real-engine cases' verdicts,
     which hold what the driver and the chain plan and apply and not how
     they learn of it.
 
@@ -357,12 +363,21 @@ def _outputs(step: Mapping[str, object], side: str, number: int) -> Mapping[str,
     return cast('dict[str, object]', outputs)
 
 
+def default_provider(urn: str) -> bool:
+    """The engine's own reading, by type and name (`IsDefaultProvider`, sdk/go/common/providers/reference.go)."""
+    parts = urn.split('::', 3)
+    return len(parts) == 4 and parts[2].startswith('pulumi:providers:') and parts[3].startswith('default')
+
+
 def changes(steps: list[States], outputs: list[Outputs]) -> list[Change]:
     """Every field an `up` would rewrite, grouped by resource: the steps' order first, then the outputs'.
 
     Every step's resource has an outputs event: the engine writes one after
     each step it completes, and the logger drops an event it fails to write
-    and goes on, so a resource without one is a log that lost it.
+    and goes on, so a resource without one is a log that lost it. Default
+    providers' outputs are skipped: Pulumi mirrors project-level `Pulumi.yaml`
+    `config:` entries into engine-managed default providers such as
+    `pulumi:providers:pulumi-python::default`, never user-registered outputs.
     """
     unrecorded = [step.urn for step in steps if step.urn not in {resource.urn for resource in outputs}]
     if unrecorded:
@@ -373,6 +388,8 @@ def changes(steps: list[States], outputs: list[Outputs]) -> list[Change]:
             _fields(step.urn, '', by_members(step.old), by_members(step.new), skip=EXCLUDED)
         )
     for resource in outputs:
+        if default_provider(resource.urn):
+            continue
         grouped.setdefault(resource.urn, []).extend(
             _fields(resource.urn, 'outputs.', resource.old, resource.new, skip=frozenset())
         )
@@ -460,7 +477,7 @@ ENVIRONMENT = {pulumi_engine.DEBUG_COMMANDS_ENV: 'true'}
 
 
 def arguments(events: Path) -> list[str]:
-    """The second preview's arguments, its event log written to `events`; the caller adds the stack.
+    """The JSON preview's arguments, its event log written to `events`; the caller adds the stack.
 
     It refreshes nothing: the comparison is the program's registration
     against the state the backend holds. `--show-sames` puts every resource's
@@ -480,25 +497,24 @@ def arguments(events: Path) -> list[str]:
 
 @dataclass(frozen=True)
 class Fields:
-    """The second preview planned no step that would change a resource: each field an `up` would rewrite, none when it writes nothing."""
+    """The preview planned no step that would change a resource: each field an `up` would rewrite, none when it writes nothing."""
 
     changes: tuple[Change, ...]
 
 
 @dataclass(frozen=True)
 class Stepped:
-    """The second preview planned a step that would change a resource.
+    """The preview planned a step that would change a resource.
 
     `uncounted` holds each such step the preview's exit does not count, and
-    is empty where it exited `REFUSED`: a step the caller's first preview did
-    not plan.
+    is empty where it exited `REFUSED`.
     """
 
     uncounted: tuple[States, ...] = ()
 
 
 class Failed(RuntimeError):
-    """The second preview exited with neither 0 nor `REFUSED`, so it said nothing of what an `up` writes.
+    """The preview exited with neither 0 nor `REFUSED`, so it said nothing of what an `up` writes.
 
     `diagnostics` is what the run's document records: the error and warning
     messages, one per line, since a JSON preview that fails writes its error
@@ -535,7 +551,7 @@ def _failed(status: int, printed: str) -> Failed:
 
 
 def answer(status: int, printed: str, events: Path) -> Fields | Stepped:
-    """What the second preview says, from its exit, its standard output and its event log at `events`.
+    """What the JSON preview says, from its exit, its standard output and its event log at `events`.
 
     `Failed` for an exit other than 0 and `REFUSED`; `Unreadable` for a
     document or an event log that does not say what an `up` would write, a

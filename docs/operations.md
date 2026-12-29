@@ -5425,18 +5425,19 @@ With the setup above:
         the recovered etcd. What each run is doing is read by the
         command of framework/ci.md §3.3, "What a run of the chain is
         doing", which prints `read` ahead of the jobs the run has going,
-        and without `read` nothing was read. A run with no `up-…` job
-        among them applies nothing at that moment, and is cancelled by
-        the command given there, with `--force`. That includes a run
-        that waits at `up-physical`'s approval, which is not given. A
-        run with an `up-…` job is let end while steps 1 and 2 are taken:
-        each `Up` step is bounded at two hours, and the upgrade and the
-        refresh ahead of it in `up-physical` at an hour and a quarter
-        together, though the next `up-…` job may begin behind it. Where
-        the recovery cannot wait that long, it is cancelled:
+        and without `read` nothing was read. A run with neither
+        `plan-physical` nor an `up-…` job among them applies nothing at
+        that moment, and is cancelled by the command given there, with
+        `--force`. That includes a run that waits at `up-physical`'s
+        approval, which is not given. A run with `plan-physical` or an
+        `up-…` job is let end while steps 1 and 2 are taken: each `Up`
+        or `Apply state-only` step is bounded at two hours, and the
+        upgrade and the refresh ahead of it in `up-physical` at an hour
+        and a quarter together, though the next `up-…` job may begin
+        behind it. Where the recovery cannot wait that long, it is
+        cancelled:
 
-        -   Inside `up-physical` or `up-physical-state`, without
-            `--force`:
+        -   Inside `plan-physical` or `up-physical`, without `--force`:
             `mise x -- gh run cancel <databaseId> --repo Aetf/kluster`.
             No `up-…` job starts behind either, and the runner reports the
             job over only once it has ended the apply (`JobRunner.cs`

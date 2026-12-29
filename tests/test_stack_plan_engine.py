@@ -216,10 +216,17 @@ class Engine:
         applied = self.pulumi('up', '--yes', '--skip-preview', '--stack', STACK, change=change)
         assert applied.returncode == 0, applied.stdout + applied.stderr
 
-    def stack_plan(self, change: str = '', *flags: str, saved: Path | None = None) -> sp.CompletedProcess[str]:
-        """The command, saving the plan to `saved` where that is given."""
+    def stack_plan(
+        self, change: str = '', *flags: str, saved: Path | None = None, state_only_saved: Path | None = None
+    ) -> sp.CompletedProcess[str]:
+        """The command, saving the plan via `--save-plan` or `--save-state-only-plan` where given."""
+        plan_flags: tuple[str, ...] = ()
+        if saved is not None:
+            plan_flags = ('--save-plan', str(saved))
+        elif state_only_saved is not None:
+            plan_flags = ('--save-state-only-plan', str(state_only_saved))
         return process_sessions.run(
-            [str(STACK_PLAN), '--stack', STACK, *(() if saved is None else ('--save-plan', str(saved))), *flags],
+            [str(STACK_PLAN), '--stack', STACK, *plan_flags, *flags],
             cwd=self.project,
             env=self.env | {'PROBE_CHANGE': change},
             text=True,
@@ -252,6 +259,32 @@ def test_an_unchanged_program_would_write_nothing_whatever_order_its_dependencie
     planned = launched.stack_plan()
 
     assert planned.returncode == cli.NOTHING, _ran(planned)
+
+
+def test_unrelated_project_config_mirror_is_nothing_and_state_only_plan_saves_and_applies(
+    launched: Engine, tmp_path: Path
+) -> None:
+    """Adding an unrelated `Pulumi.yaml` `config: versions:*` entry is `NOTHING`, while `protect` saves and applies."""
+    project_yaml = launched.project / 'Pulumi.yaml'
+    project_yaml.write_text(project_yaml.read_text() + '\nconfig:\n  versions:unrelated-stack:\n    value: "1.2.3"\n')
+    saved = tmp_path / 'state-only.plan.json'
+
+    nothing = launched.stack_plan(state_only_saved=saved)
+
+    assert nothing.returncode == cli.NOTHING, _ran(nothing)
+    assert not saved.exists(), 'a NOTHING plan must not leave a saved plan file behind'
+
+    state_only_plan = launched.stack_plan('protect', state_only_saved=saved)
+
+    assert state_only_plan.returncode == cli.STATE_ONLY, _ran(state_only_plan)
+    assert saved.exists(), 'a STATE_ONLY plan with --save-state-only-plan must keep its guarded plan file'
+
+    applied = launched.pulumi('up', '--yes', '--stack', STACK, '--plan', str(saved), change='protect')
+    again = launched.stack_plan('protect', state_only_saved=saved)
+
+    assert applied.returncode == 0, _ran(applied)
+    assert again.returncode == cli.NOTHING, _ran(again)
+    assert not saved.exists()
 
 
 def test_an_input_change_is_a_resource_step_and_named_in_the_digest(launched: Engine) -> None:
