@@ -596,9 +596,14 @@ def test_the_dyndns_token_edits_the_zone_of_the_home_name_and_no_other(
     zone = api.zones[_vhost_zone(conventions.FRONT_HOME.name)]
     assert policy['resources'] == {f'com.cloudflare.api.account.zone.{zone["id"]}': '*'}
     assert {api.groups[group['id']]['name'] for group in policy['permission_groups']} == {'DNS Write', 'Zone Read'}
-    # It lands under the key the slot map promises, and nothing lands beside it.
-    (promised,) = slot_map.ROWS[derived.GATEWAY_DYNDNS_ROW].targets
-    assert isinstance(promised, slot_map.PulumiConfig)
+    # It lands under the key the slot map promises, with its device-side token
+    # file beside it, and nothing else lands in Pulumi config.
+    config_targets = [
+        target
+        for target in slot_map.ROWS[derived.GATEWAY_DYNDNS_ROW].targets
+        if isinstance(target, slot_map.PulumiConfig)
+    ]
+    (promised,) = config_targets
     assert {key: api.values[value] for key, value in runner.config.items()} == {promised.key: token_id}
 
 

@@ -1,0 +1,16 @@
+[Unit]
+# Managed by the {{ cluster }} physical stack. Local edits are overwritten.
+Description={{ cluster }} dynamic DNS updater
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists={{ config }}
+ConditionPathExists={{ token }}
+
+[Service]
+Type=simple
+ExecStart={{ executable }} --config {{ config }} --token-file {{ token }}
+Restart=always
+RestartSec={{ restart_delay }}
+
+[Install]
+WantedBy=multi-user.target

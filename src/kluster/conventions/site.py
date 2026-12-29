@@ -92,6 +92,12 @@ def eui64_link_local(mac: str) -> IPv6Address:
     return eui64_address(_LINK_LOCAL, mac)
 
 
+#: The prefix length the ISP delegates to the home site over DHCPv6-PD
+#: (physical/gateway.md §1). Every network the gateway numbers on the
+#: delegated prefix takes a /64 under a prefix of this length.
+DELEGATED_PREFIX_LEN = 60
+
+
 def delegated_subnet(prefix: IPv6Network, subnet_id: int) -> IPv6Network:
     """The /64 at `subnet_id` under a delegated prefix: the id is the bits between the prefix and the /64.
 

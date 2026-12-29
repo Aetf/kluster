@@ -29,9 +29,10 @@ visible in a rendered resource. So the suite asserts them directly:
     of its own, and everything that names the worker names that zone;
 -   the peer's IPv4 forward exists only once the application runs on the
     worker;
--   the home site's front is open in both families, at the addresses its
-    Gateway holds, and so is the ssh of each host the internet reaches, at the
-    host; and the gateway keeps their records in the zone its token is for;
+-   the home site's front is open in both families — to the worker's IPv4
+    address on v4 and to the whole cluster zone on v6 — and so is the ssh of
+    each host the internet reaches, at the host; dynamic DNS lives outside the
+    controller;
 -   an allow asks for its return leg wherever the controller lets it:
     everywhere but toward `External`, whose reverse pair already holds the
     controller's return-only policy, and toward `Gateway`, whose reply is the
@@ -73,14 +74,11 @@ from kluster import conventions
 from kluster.components import talos
 from kluster.components.gateway import unifi
 from kluster.providers import unifi_zone_policy_order
-from kluster.scripts.credentials.derived import GATEWAY_DYNDNS_ZONES
 
 NAME = 'kluster'
 API_URL = 'https://gateway.invalid'
 API_KEY = 'unifi-api-key'
 SITE = 'default'
-WORKER_GUA = '2001:db8:1:70::10'
-UPLINK_TOKEN = 'a-parked-zones-token'
 
 
 @pytest_asyncio.fixture(autouse=True)
@@ -131,8 +129,6 @@ def build(
         NAME,
         api_url=API_URL,
         site=SITE,
-        worker_gua=WORKER_GUA,
-        uplink_token=UPLINK_TOKEN,
         peer_on_worker=peer_on_worker,
         static_hosts={} if static_hosts is None else static_hosts,
     )
@@ -185,6 +181,7 @@ async def test_the_census_is_exactly_the_designed_set(mocks: Controller) -> None
         f'{NAME}-{row.key}' for row in declared_census if isinstance(row, unifi.Reservation)
     )
     assert 'unifi:index/dnsRecord:DnsRecord' not in by_type
+    assert 'unifi:index/dynamicDns:DynamicDns' not in by_type
 
 
 @pytest.mark.asyncio
@@ -439,19 +436,21 @@ async def test_the_iot_vlan_is_carved_out_of_the_way_into_the_cluster() -> None:
 
 @pytest.mark.asyncio
 async def test_the_pinhole_lands_in_the_cluster_zone_rather_than_the_internal_one() -> None:
-    """The rule follows the worker, which sits on the cluster VLAN, not the internal side.
+    """The rule targets the cluster zone whole (compiled onto `UBIOS_ALL_NETv6_br7`), not the internal one.
 
-    A pinhole still pointing at the internal zone would be admitted into a
-    zone the destination address is not in — a rule that reads as if the peer
-    port were published and quietly publishes nothing.
+    A rule pointing at the internal zone would admit traffic into a zone the
+    worker is not in; pinning a literal address would go stale on every ISP
+    delegated prefix rotation. Targeting the cluster zone matches every host on
+    the cluster VLAN across rotations without an apply.
     """
     firewall = build()
 
-    # Built with an address, so the conditional half of the census is here.
     assert 'peer-v6' in firewall.policies
     destination = await firewall.policies['peer-v6'].destination.future()
     assert destination is not None
     assert destination.zone_id == f'{NAME}-zone_id'
+    assert destination.ips is None
+    assert destination.ip_group_id is None
 
 
 @pytest.mark.asyncio
@@ -857,9 +856,12 @@ async def test_both_halves_of_the_peer_flow_name_the_same_port_and_host() -> Non
     assert await firewall.policies['peer-v6'].protocol.future() == protocol
     assert await firewall.forwards['peer-v4'].protocol.future() == protocol
 
-    # The same host, in the address each family reaches it at: the worker's
-    # global address on one side, its LAN address on the other.
-    assert pinhole.ips == [WORKER_GUA], 'the pinhole matches a literal address, the prefix rotating'
+    # The v4 half forwards to the worker's static LAN address; the v6 half
+    # admits the cluster zone whole so delegated prefix rotations leave it in force.
+    assert pinhole.zone_id == f'{NAME}-zone_id'
+    assert pinhole.ips is None
+    assert pinhole.ip_group_id is None
+    assert pinhole.network_ids is None
     assert await firewall.policies['peer-v6'].ip_version.future() == 'IPV6'
     assert await firewall.forwards['peer-v4'].fwd_ip.future() == str(
         talos.STATIC_ADDRESSES[conventions.HOMELAB_NODE].address.ip
@@ -954,8 +956,9 @@ def test_no_two_rows_open_the_same_port_at_the_wan_address() -> None:
 async def test_the_peer_ports_forward_waits_for_the_application_to_run_on_the_worker() -> None:
     """With `peer_on_worker` off, the component declares no forward of the peer port (physical/gateway.md §4.2 rule 6).
 
-    The pinhole is untouched by the flag: it names the worker's own address,
-    which nothing else holds.
+    The IPv6 allow (`peer-v6`) is untouched by the flag: it targets the whole
+    `cluster` zone rather than stealing the single WAN IPv4 port from another
+    network.
     """
     async with declaring():
         firewall = build(peer_on_worker=False)
@@ -967,10 +970,12 @@ async def test_the_peer_ports_forward_waits_for_the_application_to_run_on_the_wo
 
 @pytest.mark.asyncio
 async def test_the_home_front_is_open_in_both_families_where_its_gateway_answers(mocks: Controller) -> None:
-    """The forward and the allow lead to the worker's own addresses, where the front's Gateway answers, on its HTTPS port.
+    """The forward targets the worker's IPv4 address and the IPv6 allow admits the cluster zone whole, on HTTPS.
 
     One family opened elsewhere, or not at all, is out for whoever has that
     family alone, and everybody else falls back to the other without a word.
+    Scoping `front-v6` to the cluster zone rather than a literal GUA keeps it
+    in force across ISP delegated prefix rotations without an apply.
     """
     async with declaring():
         firewall = build(peer_on_worker=False)
@@ -978,7 +983,10 @@ async def test_the_home_front_is_open_in_both_families_where_its_gateway_answers
     forward = mocks.by_name(FORWARD)[f'{NAME}-front-v4']
     allow = mocks.by_name(POLICY)[f'{NAME}-front-v6']
     assert forward['fwdIp'] == str(conventions.HOMELAB_NODE_IPV4)
-    assert allow['destination']['ips'] == [WORKER_GUA]
+    assert allow['destination']['zoneId'] == f'{NAME}-zone_id'
+    assert allow['destination'].get('ips') is None
+    assert allow['destination'].get('ipGroupId') is None
+    assert allow['destination'].get('networkIds') is None
     assert int(forward['dstPort']) == int(forward['fwdPort']) == int(allow['destination']['port'])
     assert int(forward['dstPort']) == conventions.GATEWAY_PORTS.https
     # The port is TCP's alone, in either family: the redirect's port and a UDP
@@ -989,25 +997,13 @@ async def test_the_home_front_is_open_in_both_families_where_its_gateway_answers
 
 
 @pytest.mark.asyncio
-async def test_the_gateway_keeps_each_public_name_in_the_zone_its_token_is_for(mocks: Controller) -> None:
-    """The home's front and each host the internet reaches: the client finds a record by the zone it has as a login.
-
-    The token opens that zone alone, so a name outside it is a record the
-    client cannot write, which the device would say in its own log and nowhere
-    else.
-    """
+async def test_the_firewall_declares_no_unifi_dynamic_dns_entries(mocks: Controller) -> None:
+    """Dynamic DNS is handled by `kluster-ddns` outside the controller, never by UniFi's `DynamicDns`."""
     async with declaring():
         with invented_hosts.standing_in():
             _ = build()
 
-    entries = mocks.by_name('unifi:index/dynamicDns:DynamicDns').values()
-    assert {entry['hostName'] for entry in entries} == {
-        conventions.FRONT_HOME.name,
-        *(host.name for host in invented_hosts.SSH_HOSTS),
-    }
-    for entry in entries:
-        assert (entry['login'],) == GATEWAY_DYNDNS_ZONES
-        assert entry['hostName'].endswith(f'.{entry["login"]}')
+    assert mocks.by_name('unifi:index/dynamicDns:DynamicDns') == {}
 
 
 @pytest.mark.asyncio
@@ -1044,8 +1040,8 @@ async def test_a_hosts_ssh_is_open_in_both_families_and_each_leads_to_the_host(m
 
 
 @pytest.mark.asyncio
-async def test_no_host_ssh_entry_declares_no_empty_order_and_keeps_only_the_front(mocks: Controller) -> None:
-    """When no host sets `internet_ssh`, rule 10 declares no empty `host-ssh-order` pair, no ssh rules, and only the front's dynamic DNS."""
+async def test_no_host_ssh_entry_declares_no_empty_order_and_no_ssh_rules(mocks: Controller) -> None:
+    """When no host sets `internet_ssh`, rule 10 declares no empty `host-ssh-order` pair and no ssh rules."""
     closed = tuple(host for host in invented_hosts.HOSTS if host.internet_ssh is None)
     assert closed
 
@@ -1058,7 +1054,6 @@ async def test_no_host_ssh_entry_declares_no_empty_order_and_keeps_only_the_fron
     assert f'{NAME}-host-ssh-order' not in mocks.by_name(ORDER)
     assert not any(key.startswith('ssh-') for key in firewall.forwards)
     assert not any(key.startswith('ssh-') for key in firewall.policies)
-    assert set(firewall.uplinks) == {'uplink'}
 
 
 def test_two_hosts_on_one_port_of_the_home_are_refused() -> None:

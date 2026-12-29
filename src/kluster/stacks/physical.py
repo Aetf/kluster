@@ -622,8 +622,9 @@ def _gateway(config: pulumi.Config) -> Gateway:
     `gatewayPrivateKey` is read there and by nothing else (framework/pulumi.md
     §5.2).
 
-    What is left is a knob, two secrets a file's content is rendered from, and
-    the token the controller's dynamic DNS entries hold.
+    What is left is the bootstrap knob, the peer-forward flag, and the
+    secrets delivered into device files (Caddy's ACME token, the BGP session
+    password, and `kluster-ddns`'s Cloudflare token file).
     Where the device answers and which key it must present are not among them: the pin is a decision and lives in `conventions`, and the
     address derives from the roster unless the ceremony below overrides it.
 
@@ -689,9 +690,9 @@ def _gateway(config: pulumi.Config) -> Gateway:
             neighbor_link_local=conventions.HOMELAB_NODE_LINK_LOCAL,
             password=config.require_secret(GATEWAY_BGP_PASSWORD),
         ),
-        # What the gateway keeps the `A` of the home's public names with, apart
-        # from the token above because the controller keeps it in its database
-        # and its backups (credentials.md §3).
+        # What `kluster-ddns` keeps the `A` and `AAAA` of the home's public
+        # names with, delivered as a root-0600 file on the device and scoped to
+        # the short zone alone (credentials.md §3).
         uplink_token=config.require_secret(GATEWAY_DYNDNS_TOKEN),
         # The key this stack's own sessions present, and the only one this
         # program declares: the operator's own keys are on the device already

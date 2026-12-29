@@ -1037,12 +1037,16 @@ away.
 
 -   **Nothing answers at either address**: the uplink, the gateway or the
     host is down. The overlay to the gateway is the way to tell which.
--   **The name leads to an address that does not answer**: it is off the
-    WAN address, which `gateway-health` reports (gateway.md §3, "A public
-    name of the home off the WAN address").
--   **It answers over IPv4 and not over IPv6**: the home's prefix changed,
-    and the name's `AAAA` waits for a deploy (gateway.md §3, "The site's
-    delegated prefix rotated").
+-   **The name leads to an address that does not answer**: its `A` or
+    `AAAA` record is off the gateway's live address, which `gateway-health`
+    reports (gateway.md §3, "A public name of the home off the WAN
+    address"). `kluster-ddns` on the gateway keeps both `A` and `AAAA`
+    current automatically after a lease or prefix change.
+-   **It answers over IPv4 and not over IPv6**: check `kluster-ddns` on
+    the gateway (`journalctl -u kluster-ddns -n 50 --no-pager`) and
+    whether the home's delegated prefix rotated (gateway.md §3, "A public
+    name of the home off the WAN address" and "The site's delegated prefix
+    rotated").
 -   **The connection is refused**: `systemctl status sshd-internet`.
 -   **It is dropped or hangs, and works again after some minutes**: either
     sshd is turning the source away for its failed logins, for up to ten

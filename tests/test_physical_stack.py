@@ -73,8 +73,9 @@ from kluster.components.backup import (
     family_scope,
 )
 from kluster.components.cloud.guardrails import Guardrails
-from kluster.components.gateway import Gateway, nspawn, persistence
+from kluster.components.gateway import Gateway, ddns, nspawn, persistence
 from kluster.components.gateway.container import CaddyService, Container
+from kluster.components.gateway.ddns import DynamicDns
 from kluster.components.gateway.routing import SiteRouting
 from kluster.components.gateway.unifi import SiteFirewall
 from kluster.components.overlay import Overlay, flow_rules
@@ -164,6 +165,7 @@ async def setup(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Installation
 #: to state, and a copy here would be a mirror (style/testing.md).
 CENSUS_PARAMETERS = (
     (SiteFirewall, 'static_hosts'),
+    (DynamicDns, 'targets'),
     (Gateway, 'static_hosts'),
     (Gateway, 'resolvers'),
     (Gateway, 'keys'),
@@ -700,8 +702,9 @@ async def test_the_peer_forward_waits_for_qbittorrent_to_run_on_the_worker(setup
 
     That is the state of every apply before qbittorrent's own wave, the
     gateway cutover window's included (physical/gateway.md §4.2 rule 6).
-    Nothing else goes with the forward: the pinhole names the worker's own
-    address, which nothing else holds.
+    Nothing else goes with the forward: `peer-v6` is a zone-wide IPv6 allow
+    on `External -> cluster` rather than a per-host forward, so it stays in
+    place while qbittorrent is elsewhere.
     """
     pulumi.runtime.set_all_config(
         {key: value for key, value in STACK_CONFIG.items() if key != f'kluster:{physical.QBITTORRENT_ON_WORKER}'}
@@ -762,18 +765,28 @@ async def test_a_flag_that_is_not_a_boolean_refuses_the_run() -> None:
         await physical.main()
 
 
-def test_the_pinhole_admits_the_address_the_run_derives_from_the_read_prefix(ran: Run) -> None:
-    """The pinhole is declared from the first apply, naming the worker's address under the prefix the run read.
+def test_external_cluster_ipv6_rules_target_the_cluster_zone_and_ddns_lives_on_the_device(ran: Run) -> None:
+    """Both `peer-v6` and `front-v6` admit the cluster zone whole, and dynamic DNS runs as `kluster-ddns` on the device.
 
-    No key holds the address: the read of the delegated prefix is part of the
-    run, so the pinhole carries the derived address, on the port the census
-    holds, into the zone the worker sits in. The port is not configured beside
-    it: two firewall rules name it and they have to agree, so it is the port of
-    the exposure census's row through the site's forward, in `conventions`
-    (rfc-002 §11).
+    Scoping the IPv6 allows to the cluster zone (compiled onto
+    `UBIOS_ALL_NETv6_br7`) leaves them in force across ISP delegated prefix
+    rotations without an apply. Dynamic DNS is delivered via `DevicePersistence`
+    with its Cloudflare token in a root-`0600` secret file rather than in UniFi.
     """
-    destination = ran.recorded.inputs_of(f'{conventions.CLUSTER_NAME}-firewall-peer-v6')['destination']
-    assert destination['ips'] == [WORKER_GUA]
+    for rule in ('peer-v6', 'front-v6'):
+        destination = ran.recorded.inputs_of(f'{conventions.CLUSTER_NAME}-firewall-{rule}')['destination']
+        assert destination['zoneId'] == f'{conventions.CLUSTER_NAME}-firewall-zone_id'
+        assert destination.get('ips') is None
+        assert destination.get('ipGroupId') is None
+
+    assert ran.recorded.of_type('unifi:index/dynamicDns:DynamicDns') == []
+    token_file = ran.recorded.inputs_of(f'{conventions.CLUSTER_NAME}-ddns-token', DEVICE_FILE)
+    assert token_file['path'] == ddns.token_path()
+    assert token_file['mode'] == ddns.SECRET_MODE
+    assert (
+        'content'
+        in ran.recorded.options_of(f'{conventions.CLUSTER_NAME}-ddns-token', DEVICE_FILE).additionalSecretOutputs
+    )
 
 
 @pytest.mark.usefixtures('setup')
@@ -865,11 +878,7 @@ def test_the_program_exports_every_name_the_enumeration_carries_and_nothing_else
 
 @on_the_runs_loop
 async def test_the_workers_gua_is_exported_as_the_run_derives_it(ran: Run) -> None:
-    """The worker's own pool and a `SiteForward` port's Service read it across the reference (rfc-008 §4.1).
-
-    It is the address the gateway's pinhole names too, derived from the prefix
-    the run read, so the pool, the Service and the pinhole agree on one address.
-    """
+    """The worker's own pool and a `SiteForward` port's Service read it across the reference (rfc-008 §4.1)."""
     exported = cast('pulumi.Output[str]', ran.exported[conventions.PHYSICAL_OUTPUTS.worker_gua])
     assert await exported.future() == WORKER_GUA
 

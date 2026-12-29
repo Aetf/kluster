@@ -984,12 +984,12 @@ def build_parser() -> argparse.ArgumentParser:
         derived.GATEWAY_DYNDNS_ROW,
         help="the gateway's dynamic DNS token",
         description=(
-            "The token for the gateway's dynamic DNS client, which keeps the home's public names at the address "
-            'the internet provider leases it. Its scope is the zone those names are in, and no other. Cloudflare '
-            'scopes a token to zones and not to records, so it can edit every record in that zone although it '
-            'needs only those few. It is kept apart from the ACME token because the network controller holds '
-            'this one, in its database and its backups. Which stack takes it is not a choice -- the token is '
-            'named after this row, and minting retires every other token of that name.'
+            "The token for `kluster-ddns` on the gateway, which keeps the `A` and `AAAA` records of the home's "
+            'public names at the addresses the site holds. Its scope is the zone those names are in, and no other. '
+            'Cloudflare scopes a token to zones and not to records, so it can edit every record in that zone '
+            'although it needs only those few. It is kept apart from the ACME token so it reaches no record of '
+            'the primary zone. Which stack takes it is not a choice -- the token is named after this row, and '
+            'minting retires every other token of that name.'
         ),
     )
     gateway_dyndns_verbs = gateway_dyndns.add_subparsers(required=True, metavar='<verb>')

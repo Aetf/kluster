@@ -252,6 +252,14 @@ def test_the_id_of_a_subnet_outside_the_prefix_is_refused(subnet: str) -> None:
         _ = conventions.subnet_id(IPv6Network('2001:db8:83:1710::/60'), IPv6Network(subnet))
 
 
+def test_the_delegated_prefix_length_can_number_every_site_network() -> None:
+    """The ISP delegation length fits a distinct /64 for every network the site census declares."""
+    prefix = IPv6Network(f'2001:db8:83:1710::/{conventions.DELEGATED_PREFIX_LEN}', strict=False)
+    subnets = {conventions.delegated_subnet(prefix, index) for index in range(len(conventions.SITE_NETWORKS))}
+    assert len(subnets) == len(conventions.SITE_NETWORKS)
+    assert all(subnet.subnet_of(prefix) for subnet in subnets)
+
+
 def test_no_two_site_networks_share_a_vlan() -> None:
     """Two networks on one tag would be one broadcast domain on every port that carries it."""
     tags = [network.vlan_id for network in conventions.SITE_NETWORKS]

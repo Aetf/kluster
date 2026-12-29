@@ -57,7 +57,7 @@ from gateway_services import caddy, pin
 
 from kluster import conventions
 from kluster.components import gateway
-from kluster.components.gateway import container, nspawn, persistence, unifi
+from kluster.components.gateway import container, ddns, nspawn, persistence
 from kluster.components.gateway.prefix import WAN_INTERFACE, network_subnets
 from kluster.providers import pd_lease
 
@@ -144,10 +144,18 @@ DELEGATED = network_subnets(
     gateway.NETWORK_BRIDGES,
 )
 
-#: The names whose record the gateway keeps, as a client away from home asks
+#: The names whose records `kluster-ddns` keeps, as a client away from home asks
 #: for them, and one of them, the home site's front.
 FRONT = conventions.FRONT_HOME.name
-PUBLIC_NAMES = (FRONT, *(host.name for host in invented_hosts.SSH_HOSTS))
+with invented_hosts.standing_in():
+    UPLINKS = ddns.uplink_targets(gateway.NETWORK_BRIDGES)
+PUBLIC_NAMES = tuple(target.name for target in UPLINKS)
+FORMER_V6 = '2001:db8:83:1719::5054:ff:fe07:a'
+
+
+def _expected_v6(target: ddns.UplinkTarget, subnets: Mapping[str, IPv6Network] = DELEGATED) -> str:
+    return str(conventions.eui64_address(subnets[target.bridge], target.mac))
+
 
 #: The cluster network's bridge.
 BRIDGE = gateway.NETWORK_BRIDGES[conventions.CLUSTER_VLAN]
@@ -318,9 +326,9 @@ def _leasing(address: str) -> str:
     )
 
 
-def _answered(*addresses: str, status: str = 'NOERROR', name: str = FRONT) -> str:
-    """What `dig +noall +comments +answer` prints of a name's `A`: the resolver's status, and a row for each address."""
-    rows = ''.join(f'{name}.\t300\tIN\tA\t{address}\n' for address in addresses)
+def _answered(*addresses: str, rtype: str = 'A', status: str = 'NOERROR', name: str = FRONT) -> str:
+    """What `dig +noall +comments +answer` prints of a name's `A` or `AAAA`: the resolver's status, and a row per address."""
+    rows = ''.join(f'{name}.\t300\tIN\t{rtype}\t{address}\n' for address in addresses)
     return (
         f';; Got answer:\n;; ->>HEADER<<- opcode: QUERY, status: {status}, id: 17734\n'
         f';; flags: qr rd ra; QUERY: 1, ANSWER: {len(addresses)}, AUTHORITY: 0, ADDITIONAL: 1\n\n'
@@ -376,6 +384,8 @@ class _Device:
     systemd_release: Path
     #: The version `dpkg-query` gives for the `dash` package; absent, it knows no such package.
     dash_version: Path
+    #: The line `python3 --version` prints; absent, `python3` is not installed.
+    python_version: Path
     #: What `ip -<family> rule show` prints, one file per family.
     rules: Path
     #: The directories networkd's configuration is assembled from, most specific first.
@@ -521,6 +531,7 @@ def _device(tmp_path: Path, *, legacy: tuple[conventions.gateway.LegacyVhost, ..
         check_fails=root / 'check-fails',
         systemd_release=root / 'systemd-release',
         dash_version=root / 'dash-version',
+        python_version=root / 'python-version',
         rules=root / 'rules',
         etc_networkd=etc_networkd,
         ports={
@@ -642,21 +653,24 @@ def _device(tmp_path: Path, *, legacy: tuple[conventions.gateway.LegacyVhost, ..
         'esac\n',
     )
     _ = device.leased.write_text(_leasing(WAN_ADDRESS))
-    # `dig +<option>… @<resolver> <name> A`, which prints what a case set and
-    # exits with the status it set; a question for another name or type is not
-    # modeled.
+    # `dig +<option>… @<resolver> <name> A|AAAA`, which prints what a case set
+    # and exits with the status it set; any other name or type is not modeled.
     _stub(
         tools / 'dig',
         'for argument; do case $argument in +*) ;; *) asked="${asked:-} $argument" ;; esac; done\n'
-        'name=${asked#" @"*" "}; name=${name% A}\n'
-        f'if [ "$asked" != " @{gateway.PUBLIC_RESOLVER} $name A" ] || [ ! -e {device.published}/"$name" ]; then\n'
-        '    echo "stand-in dig: modeled for the A record of a public name alone, not$asked" >&2; exit 1\n'
+        'rtype=${asked##* }\n'
+        'name=${asked#" @"*" "}; name=${name% "$rtype"}\n'
+        f'if [ "$asked" != " @{gateway.PUBLIC_RESOLVER} $name $rtype" ] || {{ [ "$rtype" != A ] && [ "$rtype" != AAAA ]; }} || [ ! -e {device.published}/"$name.$rtype" ]; then\n'
+        '    echo "stand-in dig: modeled for the A or AAAA record of a public name alone, not$asked" >&2; exit 1\n'
         'fi\n'
-        f'cat {device.published}/"$name"\n'
+        f'cat {device.published}/"$name.$rtype"\n'
         f'exit "$(cat {device.dig_status} 2>/dev/null || echo 0)"\n',
     )
-    for name in PUBLIC_NAMES:
-        _ = (device.published / name).write_text(_answered(WAN_ADDRESS, name=name))
+    for target in UPLINKS:
+        _ = (device.published / f'{target.name}.A').write_text(_answered(WAN_ADDRESS, rtype='A', name=target.name))
+        _ = (device.published / f'{target.name}.AAAA').write_text(
+            _answered(_expected_v6(target), rtype='AAAA', name=target.name)
+        )
     for bridge, subnet in DELEGATED.items():
         _ = (device.addresses / bridge).write_text(_holding(bridge, subnet))
     _ = device.leases.write_text(LEASE)
@@ -727,9 +741,18 @@ def _device(tmp_path: Path, *, legacy: tuple[conventions.gateway.LegacyVhost, ..
         f'[ -e {device.dash_version} ] || {{ echo "dpkg-query: no packages found matching dash" >&2; exit 1; }}\n'
         f'cat {device.dash_version}\n',
     )
+    _stub(
+        tools / gateway.PYTHON,
+        'if [ "$*" != --version ]; then\n'
+        '    echo "stand-in python3: modeled for --version only, not $*" >&2; exit 1\n'
+        'fi\n'
+        f'[ -e {device.python_version} ] || {{ echo "python3: not found" >&2; exit 127; }}\n'
+        f'cat {device.python_version}\n',
+    )
     base = gateway.DEVICE_BASE
     _ = (root / 'etc' / 'debian_version').write_text(f'{base.debian_release}.11\n')
     _ = device.dash_version.write_text(base.dash_version)
+    _ = device.python_version.write_text('Python 3.13.5\n')
     _link_bin_sh(root, base.shell)
     _ = device.systemd_release.write_text(str(_systemd_release(terminate_signals_nspawn=base.terminate_signals_nspawn)))
 
@@ -741,7 +764,7 @@ def _device(tmp_path: Path, *, legacy: tuple[conventions.gateway.LegacyVhost, ..
             overlay_daemon=OVERLAY,
             peer=PEER,
             delegated=DELEGATED,
-            uplinks=tuple(unifi.uplink_names().values()),
+            uplinks=ddns.uplink_targets(gateway.NETWORK_BRIDGES),
             packages_script=str(packages),
             root=str(root),
         )
@@ -901,6 +924,14 @@ def _move_systemd_across_the_terminate_release(device: _Device) -> None:
     _ = device.systemd_release.write_text(str(_systemd_release(terminate_signals_nspawn=moved)))
 
 
+def _remove_python3(device: _Device) -> None:
+    device.python_version.unlink()
+
+
+def _downgrade_python3(device: _Device) -> None:
+    _ = device.python_version.write_text('Python 3.11.9\n')
+
+
 def _losing_the_main_rule(family: str) -> Callable[[_Device], None]:
     """The deviation in which networkd removed the rules of `family` it did not create, the other family untouched."""
 
@@ -931,21 +962,37 @@ RENUMBERED_SUBNET = IPv6Network('2001:db8:83:1714::/64')
 
 
 def _renumber_the_bridge(device: _Device) -> None:
-    """The firmware numbered the bridge anew since the last run: the bridge and its lease line on another /64."""
+    """The firmware numbered the bridge anew since the last run: the bridge, its lease line, and its AAAA on another /64."""
     _ = (device.addresses / BRIDGE).write_text(_holding(BRIDGE, RENUMBERED_SUBNET))
     _ = device.leases.write_text(_renumbered(LEASE, {BRIDGE: RENUMBERED_SUBNET}))
+    for target in UPLINKS:
+        if target.bridge == BRIDGE:
+            _ = (device.published / f'{target.name}.AAAA').write_text(
+                _answered(
+                    _expected_v6(target, {**DELEGATED, BRIDGE: RENUMBERED_SUBNET}), rtype='AAAA', name=target.name
+                )
+            )
 
 
 def _rotate_the_prefix(device: _Device) -> None:
-    """The ISP moved the prefix since the last run: every bridge and every lease line on the new one."""
+    """The ISP moved the prefix since the last run: every bridge, lease line, and AAAA on the new one."""
+    moved_subnets: dict[str, IPv6Network] = {}
     for bridge, subnet in DELEGATED.items():
         moved = IPv6Network(str(subnet).replace('2001:db8:83:171', '2001:db8:84:2'))
+        moved_subnets[bridge] = moved
         _ = (device.addresses / bridge).write_text(_holding(bridge, moved))
     _ = device.leases.write_text(LEASE.replace('2001:db8:83:171', '2001:db8:84:2'))
+    for target in UPLINKS:
+        _ = (device.published / f'{target.name}.AAAA').write_text(
+            _answered(_expected_v6(target, moved_subnets), rtype='AAAA', name=target.name)
+        )
 
 
 def _take_the_bridge_away(device: _Device) -> None:
     (device.addresses / BRIDGE).unlink()
+    for target in UPLINKS:
+        if target.bridge == BRIDGE:
+            _ = (device.published / f'{target.name}.AAAA').write_text(_answered(rtype='AAAA', name=target.name))
 
 
 def _remove_the_lease(device: _Device) -> None:
@@ -985,30 +1032,51 @@ def _misshape_the_bridges_lease_line(device: _Device) -> None:
 
 
 def _lease_another_address(device: _Device) -> None:
-    """The home has a new address, and the record still names the one before it."""
-    _ = (device.published / FRONT).write_text(_answered(FORMER_ADDRESS))
+    """The home has a new IPv4 address, and the A record still names the one before it."""
+    _ = (device.published / f'{FRONT}.A').write_text(_answered(FORMER_ADDRESS, rtype='A'))
 
 
 def _publish_no_address(device: _Device) -> None:
-    """The record is gone, and the name is still there: it holds the `AAAA`."""
-    _ = (device.published / FRONT).write_text(_answered())
+    """The A record is gone, and the name still exists via its AAAA."""
+    _ = (device.published / f'{FRONT}.A').write_text(_answered(rtype='A'))
 
 
 def _fail_at_the_public_resolver(device: _Device) -> None:
     """The resolver could not find out: `dig` got its answer, so it exits 0."""
-    _ = (device.published / FRONT).write_text(_answered(status='SERVFAIL'))
+    _ = (device.published / f'{FRONT}.A').write_text(_answered(rtype='A', status='SERVFAIL'))
 
 
 def _publish_a_second_address(device: _Device) -> None:
-    """A second record stands beside the client's, at an address the home does not hold."""
-    _ = (device.published / FRONT).write_text(_answered(WAN_ADDRESS, FORMER_ADDRESS))
+    """A second A record stands beside the daemon's, at an address the home does not hold."""
+    _ = (device.published / f'{FRONT}.A').write_text(_answered(WAN_ADDRESS, FORMER_ADDRESS, rtype='A'))
+
+
+def _publish_wrong_aaaa(device: _Device) -> None:
+    """The published AAAA still names a former prefix rather than the bridge's live /64."""
+    _ = (device.published / f'{FRONT}.AAAA').write_text(_answered(FORMER_V6, rtype='AAAA'))
+
+
+def _publish_no_aaaa(device: _Device) -> None:
+    """The AAAA record is missing while the bridge holds a preferred global /64."""
+    _ = (device.published / f'{FRONT}.AAAA').write_text(_answered(rtype='AAAA'))
+
+
+def _publish_a_second_aaaa(device: _Device) -> None:
+    """A duplicate AAAA stands beside the live EUI-64 address."""
+    _ = (device.published / f'{FRONT}.AAAA').write_text(_answered(_expected_v6(UPLINKS[0]), FORMER_V6, rtype='AAAA'))
+
+
+def _fail_aaaa_at_the_public_resolver(device: _Device) -> None:
+    """The resolver returns SERVFAIL for AAAA while A is healthy."""
+    _ = (device.published / f'{FRONT}.AAAA').write_text(_answered(rtype='AAAA', status='SERVFAIL'))
 
 
 def _lose_the_public_resolver(device: _Device) -> None:
     for name in PUBLIC_NAMES:
-        _ = (device.published / name).write_text(
-            f';; communications error to {gateway.PUBLIC_RESOLVER}#53: timed out\n;; no servers could be reached\n'
-        )
+        for rtype in ('A', 'AAAA'):
+            _ = (device.published / f'{name}.{rtype}').write_text(
+                f';; communications error to {gateway.PUBLIC_RESOLVER}#53: timed out\n;; no servers could be reached\n'
+            )
     _ = device.dig_status.write_text('9\n')
 
 
@@ -1113,6 +1181,8 @@ def _fetching_the_record_at(at: datetime) -> Callable[[_Device], None]:
         (_revise_dash, 'dash', gateway.PLAYBOOKS.base),
         (_replace_bin_sh, '/bin/sh', gateway.PLAYBOOKS.base),
         (_move_systemd_across_the_terminate_release, 'systemd', gateway.PLAYBOOKS.base),
+        (_remove_python3, gateway.PYTHON, gateway.PLAYBOOKS.base),
+        (_downgrade_python3, gateway.PYTHON, gateway.PLAYBOOKS.base),
         (_losing_the_main_rule('4'), 'ip -4 rule', gateway.PLAYBOOKS.networkd),
         (_losing_the_main_rule('6'), 'ip -6 rule', gateway.PLAYBOOKS.networkd),
         (_let_networkd_manage_a_port, PORT, gateway.PLAYBOOKS.networkd),
@@ -1129,6 +1199,10 @@ def _fetching_the_record_at(at: datetime) -> Callable[[_Device], None]:
         (_publish_no_address, FRONT, gateway.PLAYBOOKS.uplink),
         (_publish_a_second_address, FRONT, gateway.PLAYBOOKS.uplink),
         (_fail_at_the_public_resolver, FRONT, gateway.PLAYBOOKS.uplink),
+        (_publish_wrong_aaaa, FRONT, gateway.PLAYBOOKS.uplink),
+        (_publish_no_aaaa, FRONT, gateway.PLAYBOOKS.uplink),
+        (_publish_a_second_aaaa, FRONT, gateway.PLAYBOOKS.uplink),
+        (_fail_aaaa_at_the_public_resolver, FRONT, gateway.PLAYBOOKS.uplink),
         (_lose_carrier_within_the_window, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
         (_remove_the_kernel_log, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
         (_start_the_kernel_log_after_the_run_before, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
@@ -1177,6 +1251,8 @@ def _fetching_the_record_at(at: datetime) -> Callable[[_Device], None]:
         'dash',
         'bin-sh',
         'systemd',
+        'no-python3',
+        'old-python3',
         'no-main-rule-v4',
         'no-main-rule-v6',
         'managed-link',
@@ -1193,6 +1269,10 @@ def _fetching_the_record_at(at: datetime) -> Callable[[_Device], None]:
         'front-with-no-record',
         'front-with-a-second-record',
         'public-resolver-failing',
+        'front-wrong-aaaa',
+        'front-no-aaaa',
+        'front-second-aaaa',
+        'public-resolver-failing-aaaa',
         'carrier-lost',
         'no-kernel-log',
         'kernel-log-starts-after-the-run-before',
@@ -1250,13 +1330,104 @@ def test_a_member_on_the_tcp_relay_is_online(tmp_path: Path) -> None:
 def test_an_answer_after_a_retry_is_read_as_the_answer_it_is(tmp_path: Path) -> None:
     """`dig` writes of a try that timed out among its answers, and exits 0 once the next one is answered."""
     device = _device(tmp_path)
-    _ = (device.published / FRONT).write_text(
-        f';; communications error to {gateway.PUBLIC_RESOLVER}#53: timed out\n{_answered(WAN_ADDRESS)}'
+    _ = (device.published / f'{FRONT}.A').write_text(
+        f';; communications error to {gateway.PUBLIC_RESOLVER}#53: timed out\n{_answered(WAN_ADDRESS, rtype="A")}'
     )
 
     reading = _read(device)
 
     assert (reading.status, reading.lines) == (0, [])
+
+
+def test_reading_14_ignores_deprecated_and_ula_and_accepts_uncanonicalized_aaaa(tmp_path: Path) -> None:
+    """Flagged /64s and ULAs are ignored even with higher preferred_lft; highest preferred_lft wins; expanded AAAA matches."""
+    from ipaddress import IPv6Address
+
+    device = _device(tmp_path)
+    rejected = (
+        f'9: {BRIDGE}    inet6 2001:db8:83:1700::1/64 scope global deprecated dynamic noprefixroute \\       '
+        'valid_lft 99999sec preferred_lft 99999sec\n'
+        f'9: {BRIDGE}    inet6 2001:db8:83:1701::1/64 scope global tentative dynamic noprefixroute \\       '
+        'valid_lft 99999sec preferred_lft 99999sec\n'
+        f'9: {BRIDGE}    inet6 2001:db8:83:1702::1/64 scope global dadfailed dynamic noprefixroute \\       '
+        'valid_lft 99999sec preferred_lft 99999sec\n'
+    )
+    shorter_valid = (
+        f'9: {BRIDGE}    inet6 2001:db8:83:1703::1/64 scope global dynamic noprefixroute \\       '
+        'valid_lft 86313sec preferred_lft 300sec\n'
+    )
+    preferred = _holding(BRIDGE, DELEGATED[BRIDGE])
+    _ = (device.addresses / BRIDGE).write_text(rejected + shorter_valid + preferred)
+    expanded = IPv6Address(_expected_v6(UPLINKS[0])).exploded
+    _ = (device.published / f'{FRONT}.AAAA').write_text(_answered(expanded, rtype='AAAA'))
+
+    reading = _read(device)
+
+    assert (reading.status, reading.lines) == (0, [])
+
+
+@pytest.mark.parametrize(
+    ('flags', 'preferred_lft'),
+    [
+        ('deprecated ', '14313sec'),
+        ('tentative ', '14313sec'),
+        ('dadfailed ', '14313sec'),
+        ('', '0sec'),
+    ],
+    ids=['deprecated', 'tentative', 'dadfailed', 'preferred-lft-0sec'],
+)
+def test_reading_14_rejects_non_preferred_bridge_addresses_when_alone(
+    tmp_path: Path, flags: str, preferred_lft: str
+) -> None:
+    """When the bridge holds only a flagged or zero-preferred-lifetime /64, reading 14 derives nothing."""
+    device = _device(tmp_path)
+    addr = f'{gateway.gateway_address(DELEGATED[BRIDGE])}/{DELEGATED[BRIDGE].prefixlen}'
+    _ = (device.addresses / BRIDGE).write_text(
+        f'9: {BRIDGE}    inet6 {addr} scope global {flags}dynamic noprefixroute \\       '
+        f'valid_lft 86313sec preferred_lft {preferred_lft}\n'
+    )
+
+    # Reading 9 sees the expected address; reading 14 derives nothing and flags the still-published AAAA.
+    findings = _findings(_read(device))
+    assert [(f['subject'], f['title']) for f in findings] == [(FRONT, gateway.PLAYBOOKS.uplink)]
+
+    # Once AAAA is absent, reading 14 goes silent.
+    _ = (device.published / f'{FRONT}.AAAA').write_text(_answered(rtype='AAAA'))
+    reading = _read(device)
+    assert (reading.status, reading.lines) == (0, [])
+
+
+def test_reading_14_reports_stale_aaaa_when_bridge_has_no_global_prefix_and_is_silent_once_deleted(
+    tmp_path: Path,
+) -> None:
+    """With only ULA on the bridge, a still-published AAAA is an uplink finding; once deleted, reading 14 is silent."""
+    device = _device(tmp_path)
+    _ = (device.addresses / BRIDGE).write_text(_addresses(BRIDGE, 'fd1a:665f:8bcb:70::1/64'))
+
+    # Bridge lacks global /64 -> reading 9 reports the bridge AND reading 14 reports stale AAAA.
+    findings = _findings(_read(device))
+    assert {(f['subject'], f['title']) for f in findings} == {
+        (BRIDGE, gateway.PLAYBOOKS.prefix),
+        (FRONT, gateway.PLAYBOOKS.uplink),
+    }
+
+    # Once kluster-ddns deletes AAAA after grace, reading 14 is silent and only reading 9 reports the bridge.
+    _ = (device.published / f'{FRONT}.AAAA').write_text(_answered(rtype='AAAA'))
+    findings = _findings(_read(device))
+    assert [(f['subject'], f['title']) for f in findings] == [(BRIDGE, gateway.PLAYBOOKS.prefix)]
+
+
+def test_reading_14_combines_a_and_aaaa_mismatches_into_one_finding_per_name(tmp_path: Path) -> None:
+    """When both A and AAAA disagree for a name, reading 14 emits one combined finding naming both."""
+    device = _device(tmp_path)
+    _lease_another_address(device)
+    _publish_wrong_aaaa(device)
+
+    (finding,) = _findings(_read(device))
+
+    assert (finding['subject'], finding['title']) == (FRONT, gateway.PLAYBOOKS.uplink)
+    assert FORMER_ADDRESS in finding['state']
+    assert FORMER_V6 in finding['state']
 
 
 @pytest.mark.parametrize(
@@ -1282,7 +1453,7 @@ def test_a_host_off_the_wan_address_is_the_one_name_reported(tmp_path: Path) -> 
     """Each name is held to the port by its own record: the front's is right, and does not answer for the host's."""
     device = _device(tmp_path)
     name = invented_hosts.SSH_HOSTS[0].name
-    _ = (device.published / name).write_text(_answered(FORMER_ADDRESS, name=name))
+    _ = (device.published / f'{name}.A').write_text(_answered(FORMER_ADDRESS, rtype='A', name=name))
 
     (finding,) = _findings(_read(device))
 

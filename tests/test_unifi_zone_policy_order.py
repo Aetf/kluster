@@ -126,9 +126,7 @@ async def test_every_order_the_census_declares_survives_the_edit_the_bridged_bat
     mocks = await run_with(Controller(site=SITE), stack='physical')
     pulumi.runtime.set_all_config({f'{PROJECT}:{unifi.API_KEY}': KEY})
     async with declaring():
-        unifi.SiteFirewall(
-            PROJECT, api_url=API_URL, site=SITE, worker_gua='2001:db8:1:70::10', uplink_token='a-token', static_hosts={}
-        )
+        unifi.SiteFirewall(PROJECT, api_url=API_URL, site=SITE, static_hosts={})
     orders = mocks.by_name('pulumi-python:dynamic/unifi_zone_policy_order:ZonePolicyOrder')
     assert orders, 'the program declared no order of this kind'
 

@@ -41,7 +41,7 @@ from kluster.providers.unifi_bgp import BgpConfiguration
 from kluster.providers.unifi_zone_policy_order import ZonePolicyOrder
 from putils import Component, own_provider_opts, with_provider
 
-__all__ = ('SiteFirewall', 'census', 'controller_provider', 'policy_order', 'return_flag', 'site_bgp', 'uplink_names')
+__all__ = ('SiteFirewall', 'census', 'controller_provider', 'policy_order', 'return_flag', 'site_bgp')
 
 #: The predefined zones of a UniFi OS 9 controller, looked up by name rather
 #: than by id: an id is per-site state, a name is stock. What each holds is
@@ -67,10 +67,6 @@ DELEGATED_RANGE = ('::2', '::7d1')
 #: carries the uplink. The second port, `WAN2`, carries none
 #: (physical/gateway.md §3, "The uplink's own record of a window").
 UPNP_WAN = 'WAN'
-
-#: The controller's name for Cloudflare among the services its dynamic DNS
-#: writes an `A` record through.
-DYNDNS_SERVICE = 'cloudflare'
 
 #: How many times the provider may re-attempt a request the controller failed
 #: transiently, held low because the controller's login rate limit is
@@ -311,20 +307,6 @@ PROTOCOL: Mapping[conventions.Transports, Literal['tcp', 'udp', 'tcp_udp']] = {
 }
 
 
-def uplink_names() -> dict[str, str]:
-    """The names whose `A` record the gateway keeps at the address its WAN leases, by resource key.
-
-    Each key is the resource's name after the component's, part of its URN: the
-    home site's front, and every host in `conventions.hosts.HOSTS` that the
-    internet reaches by ssh (physical/gateway.md §4.2 rules 9 and 10). All are
-    in the zone its token is for.
-    """
-    return {
-        'uplink': conventions.FRONT_HOME.name,
-        **{f'uplink-{host.label}': host.name for host, _ in conventions.hosts.ssh_entries()},
-    }
-
-
 #: The site networks a row can name, by the id of the controller's network
 #: object for each (`conventions.gateway`), which the component looks up by that
 #: id, so a site that holds no such network fails the preview by name. A row
@@ -362,14 +344,9 @@ class Policy:
     #: (physical/gateway.md §4.2).
     source: conventions.SiteNetwork | AddressGroup | IPv4Address | IPv6Address | None = None
     #: Narrows the pair's destination zone: one of its networks, whichever
-    #: prefix it holds now; a group; one literal address; or `'worker-gua'`,
-    #: the worker's global IPv6 address, which the program does not hold: it
-    #: derives from the site's delegated prefix as this run reads it
-    #: (`Gateway.worker_gua`), and arrives as an input. `None` is the whole
+    #: prefix it holds now; a group; or one literal address. `None` is the whole
     #: zone.
-    destination: conventions.SiteNetwork | AddressGroup | IPv4Address | IPv6Address | Literal['worker-gua'] | None = (
-        None
-    )
+    destination: conventions.SiteNetwork | AddressGroup | IPv4Address | IPv6Address | None = None
     port: int | None = None
     #: Which packets of a connection the policy matches, by the controller's
     #: connection tracking: `ALL` is every packet, whatever its state, and
@@ -696,10 +673,11 @@ _BASE_CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
             ),
         ),
     ),
-    # Rule 5: the inbound IPv6 pinhole for the bulk-transfer application's
-    # peer port, and beside it the IPv6 half of rule 9, HTTPS to the home site's
-    # front. Both go to the worker's GUA as this run derives it from the prefix
-    # it reads.
+    # Rule 5: the inbound IPv6 allow for the bulk-transfer application's peer
+    # port, and beside it the IPv6 half of rule 9, HTTPS to the home site's
+    # front. Both target the whole `cluster` zone (`UBIOS_ALL_NETv6_br7`), so
+    # they follow delegated-prefix rotations without an apply, matching rule 10
+    # on `SERVER_LAN`.
     Pair(
         order='peer-order',
         source=Zone.EXTERNAL,
@@ -708,21 +686,19 @@ _BASE_CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
             Policy(
                 key='peer-v6',
                 title='inbound peer port (v6)',
-                description='Inbound peer traffic to the worker VM on the bulk-transfer port.',
+                description='Inbound peer traffic to the cluster zone on the bulk-transfer port.',
                 action='ALLOW',
                 ip_version='IPV6',
                 protocol=PROTOCOL[PEER.transports],
-                destination='worker-gua',
                 port=PEER.port,
             ),
             Policy(
                 key='front-v6',
                 title='inbound HTTPS (v6)',
-                description="The home site's public front: HTTPS from the internet to the Gateway that serves it.",
+                description="The home site's public front: HTTPS from the internet to the cluster zone.",
                 action='ALLOW',
                 ip_version='IPV6',
                 protocol='tcp',
-                destination='worker-gua',
                 port=conventions.GATEWAY_PORTS.https,
             ),
         ),
@@ -858,19 +834,16 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
     """The cluster's network and zone, and the rows of `census()` that apply.
 
     A row with `needs_peer_on_worker` is declared only on `peer_on_worker`,
-    and every other row unconditionally. `worker_gua` is the address the
-    pinholes name, which derives from the delegated prefix as the run reads
-    it. A row's address groups are declared because a policy present names
-    them, once each, and each pair's policies are followed by the one
-    `ZonePolicyOrder` that ranks them.
+    and every other row unconditionally. A row's address groups are declared
+    because a policy present names them, once each, and each pair's policies
+    are followed by the one `ZonePolicyOrder` that ranks them.
 
     `policies`, `orders`, `groups`, `forwards` and `reservations` hold what
     was declared, by the key the row gives it, and `settings` the site's
     gateway settings.
 
     `static_hosts` is the roll of names the device's own resolver answers for
-    literally, a fact about the site the caller holds. `uplink_token` is what
-    the gateway writes the `A` records of `uplink_names()` with.
+    literally, a fact about the site the caller holds.
     """
 
     def __init__(
@@ -879,8 +852,6 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
         *,
         api_url: str,
         site: str,
-        worker_gua: pulumi.Input[str],
-        uplink_token: pulumi.Input[str],
         peer_on_worker: bool = False,
         static_hosts: Mapping[str, IPv4Address | IPv6Address],
         opts: pulumi.ResourceOptions | None = None,
@@ -1014,8 +985,6 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
                     )
                 case IPv4Address() | IPv6Address() as address:
                     return unifi.FirewallZonePolicyDestinationArgs(zone_id=zone, ips=[str(address)], port=policy.port)
-                case 'worker-gua':
-                    return unifi.FirewallZonePolicyDestinationArgs(zone_id=zone, ips=[worker_gua], port=policy.port)
                 case None:
                     return unifi.FirewallZonePolicyDestinationArgs(zone_id=zone, port=policy.port)
 
@@ -1067,25 +1036,6 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
             )
             for row in rows
             if isinstance(row, Forward)
-        }
-
-        # An entry for each name, which the device's own dynamic DNS client
-        # keeps the `A` of at the address the primary WAN leases. The login is
-        # the zone, which is how the client's Cloudflare plugin finds the
-        # record, and the token is one for that zone. No program declares the
-        # records themselves (physical/gateway.md §4.2 rule 9).
-        self.uplinks = {
-            key: unifi.DynamicDns(
-                f'{name}-{key}',
-                service=DYNDNS_SERVICE,
-                host_name=host_name,
-                login=conventions.ZONE_SHORT,
-                password=uplink_token,
-                interface='wan',
-                site=site,
-                opts=child,
-            )
-            for key, host_name in uplink_names().items()
         }
 
         # `allow_existing` takes over the client the controller already knows by

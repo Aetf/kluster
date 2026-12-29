@@ -38,7 +38,7 @@ from typing import final
 import pulumi
 
 from kluster import conventions
-from kluster.components.gateway import access, nspawn
+from kluster.components.gateway import access, ddns, nspawn
 from kluster.components.gateway.access import AuthorizedKeys, PublicKey
 from kluster.components.gateway.container import (
     CaddyService,
@@ -47,6 +47,7 @@ from kluster.components.gateway.container import (
     ResolverService,
     ServiceDeclaration,
 )
+from kluster.components.gateway.ddns import DynamicDns, UplinkTarget, uplink_targets
 from kluster.components.gateway.nspawn import WATCHDOG_UNIT, NspawnRuntime
 from kluster.components.gateway.persistence import (
     NETWORKD_UNIT,
@@ -58,7 +59,7 @@ from kluster.components.gateway.persistence import (
 )
 from kluster.components.gateway.prefix import WAN_INTERFACE, held_prefix
 from kluster.components.gateway.routing import RoutingSession, SiteRouting
-from kluster.components.gateway.unifi import SiteFirewall, port_mapping, uplink_names
+from kluster.components.gateway.unifi import SiteFirewall, port_mapping
 from kluster.lib import templates
 from kluster.providers import pd_lease
 from kluster.providers.device_files.provider import Connection, DeviceFile
@@ -80,20 +81,25 @@ __all__ = (
     'PLAYBOOKS',
     'POLICY_RULE_FAMILIES',
     'PUBLIC_RESOLVER',
+    'PYTHON',
+    'PYTHON_MIN_MINOR',
     'SYSTEMD_TERMINATE_RELEASE',
     'UPDATE_SETTINGS',
     'VTYSH',
     'ZEROTIER_CLI',
     'CaddyService',
     'DeviceBase',
+    'DynamicDns',
     'Gateway',
     'OverlayDaemon',
     'Playbooks',
     'PublicKey',
     'ResolverService',
     'RoutingSession',
+    'UplinkTarget',
     'gateway_address',
     'health_program',
+    'uplink_targets',
 )
 
 #: What the device must hold for a consumer off it: `rsync`, which the homelab
@@ -110,7 +116,7 @@ HEALTH_PROGRAM = 'gateway-health'
 #: enabled and active (physical/gateway.md §1.6). A unit delivered through the
 #: mechanism and missing here is one nothing reads, and the gateway suite
 #: compares this against every unit source the program declares.
-DELIVERED_UNITS: tuple[str, ...] = (UDM_BOOT_UNIT, WATCHDOG_UNIT, access.CONVERGER_UNIT)
+DELIVERED_UNITS: tuple[str, ...] = (UDM_BOOT_UNIT, WATCHDOG_UNIT, access.CONVERGER_UNIT, ddns.UNIT)
 
 #: The controller's database, `unifi-network`, as the device's own PostgreSQL
 #: client reaches it: `psql`, as the account its server admits over the socket
@@ -224,8 +230,14 @@ class DeviceBase:
 #: §1).
 SYSTEMD_TERMINATE_RELEASE = 258
 
-#: The public resolver the health reading asks for the `A` records the gateway
-#: keeps, so that the answer is what a client away from home gets
+#: The Python 3 interpreter the firmware ships and `kluster-ddns` runs under,
+#: and the minimum Python 3 minor release its syntax requires
+#: (physical/gateway.md §1.6, reading 6).
+PYTHON = 'python3'
+PYTHON_MIN_MINOR = 12
+
+#: The public resolver the health reading asks for the `A` and `AAAA` records
+#: `kluster-ddns` keeps, so that the answer is what a client away from home gets
 #: (physical/gateway.md §1.6, reading 14).
 PUBLIC_RESOLVER = '1.1.1.1'
 
@@ -313,6 +325,11 @@ class Playbooks:
 PLAYBOOKS = Playbooks()
 
 
+def _eui64_iid_hextets(mac: str) -> str:
+    """The low four hex groups of the modified EUI-64 address formed from `mac`."""
+    return ':'.join(conventions.eui64_address(IPv6Network('::/64'), mac).exploded.split(':')[4:])
+
+
 def health_program(
     *,
     caddy: CaddyService,
@@ -320,7 +337,7 @@ def health_program(
     overlay_daemon: OverlayDaemon,
     peer: IPv4Address,
     delegated: Mapping[str, IPv6Network],
-    uplinks: Sequence[str],
+    uplinks: Sequence[UplinkTarget],
     packages_script: str = on_boot_path(PACKAGES_SCRIPT),
     root: str = '',
 ) -> str:
@@ -388,6 +405,8 @@ def health_program(
         shell=shlex.quote(DEVICE_BASE.shell),
         systemd_release=SYSTEMD_TERMINATE_RELEASE,
         terminate_signals_nspawn=DEVICE_BASE.terminate_signals_nspawn,
+        python=shlex.quote(PYTHON),
+        python_min_minor=PYTHON_MIN_MINOR,
         rule_families=tuple(shlex.quote(family) for family in POLICY_RULE_FAMILIES),
         main_table=shlex.quote(_MAIN_TABLE),
         networkd_unit=shlex.quote(NETWORKD_UNIT),
@@ -406,7 +425,11 @@ def health_program(
         ),
         pd_leases=shlex.quote(f'{root}{pd_lease.LEASES}'),
         wan=shlex.quote(WAN_INTERFACE),
-        uplink_names=tuple(shlex.quote(name) for name in uplinks),
+        # Each public home name as three words: FQDN, bridge interface, and EUI-64 IID hextets.
+        uplink_targets=tuple(
+            ' '.join(shlex.quote(word) for word in (target.name, target.bridge, _eui64_iid_hextets(target.mac)))
+            for target in uplinks
+        ),
         public_resolver=shlex.quote(PUBLIC_RESOLVER),
         kernel_log=shlex.quote(f'{root}{KERNEL_LOG}'),
         carrier_hours=CARRIER_WINDOW // timedelta(hours=1),
@@ -493,14 +516,11 @@ class Gateway(Component, pulumi_type='kluster:gateway:Gateway'):
         The site's delegated prefix is read off the device on every run
         (`prefix`), and four values leave the component from it:
         `delegated_prefix`, the prefix with its length; `held_subnets`, the
-        /64s the site's networks hold on it; and `worker_gua`, the cluster
-        network's /64 with the EUI-64 of the worker's MAC, which the
-        firewall's pinholes name and the stack exports, so a /64 that moved
-        re-declares both in the run that reads it (physical/gateway.md §4.2
-        rule 5); and `host_guas`, by its label the global address of each host
-        the internet reaches by ssh, formed the same way on the host's own
-        network. A lease with no line for a declared network's bridge refuses
-        the run, naming both.
+        /64s the site's networks hold on it; `worker_gua`, the cluster
+        network's /64 with the EUI-64 of the worker's MAC; and `host_guas`, by
+        its label the global address of each host the internet reaches by ssh,
+        formed the same way on the host's own network. A lease with no line for
+        a declared network's bridge refuses the run, naming both.
 
         `peer_on_worker` says the bulk-transfer application runs on the worker,
         and declares the IPv4 forward of its peer port; `False`, the default,
@@ -568,7 +588,7 @@ class Gateway(Component, pulumi_type='kluster:gateway:Gateway'):
         )
 
         ssh_hosts = tuple(host for host, _ in conventions.hosts.ssh_entries())
-        public_names = tuple(uplink_names().values())
+        targets = uplink_targets(NETWORK_BRIDGES)
         self.host_guas: pulumi.Output[dict[str, str]] = held.declared.apply(
             lambda subnets: {
                 host.label: str(conventions.eui64_address(subnets[NETWORK_BRIDGES[host.at.network]], host.at.mac))
@@ -577,7 +597,9 @@ class Gateway(Component, pulumi_type='kluster:gateway:Gateway'):
         )
 
         # The site's routing, which the controller holds (physical/gateway.md
-        # §1.3), and who may open a session on the device (§1.4).
+        # §1.3), who may open a session on the device (§1.4), and the dynamic
+        # DNS daemon keeping `A` and `AAAA` for the home's public names (§4.2
+        # rule 9).
         self.routing = SiteRouting(
             f'{name}-routing', api_url=api_url, site=site, session=routing, opts=self.child_opts()
         )
@@ -588,12 +610,18 @@ class Gateway(Component, pulumi_type='kluster:gateway:Gateway'):
             keys=keys,
             opts=self.child_opts(),
         )
+        self.ddns = DynamicDns(
+            f'{name}-ddns',
+            connection=connection,
+            mechanism=self.persistence,
+            targets=targets,
+            token=uplink_token,
+            opts=self.child_opts(),
+        )
         self.firewall = SiteFirewall(
             f'{name}-firewall',
             api_url=api_url,
             site=site,
-            worker_gua=self.worker_gua,
-            uplink_token=uplink_token,
             peer_on_worker=peer_on_worker,
             static_hosts=static_hosts,
             opts=self.child_opts(),
@@ -611,7 +639,7 @@ class Gateway(Component, pulumi_type='kluster:gateway:Gateway'):
                     overlay_daemon=overlay_daemon,
                     peer=routing.neighbor,
                     delegated=subnets,
-                    uplinks=public_names,
+                    uplinks=targets,
                 )
             ),
             opts=self.child_opts(),
@@ -633,6 +661,7 @@ class Gateway(Component, pulumi_type='kluster:gateway:Gateway'):
                 *self.containers,
                 self.routing,
                 self.access,
+                self.ddns,
                 self.firewall,
                 self.health,
             ),

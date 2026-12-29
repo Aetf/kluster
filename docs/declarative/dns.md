@@ -533,30 +533,31 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
 
     The home site's anchor: `home.front` in `ucw.phd` → the home's uplink,
     where the Gateway `wan-gw` answers (cluster/architecture.md §3.3). Its
-    two families lead to two addresses, and **each record has one writer,
-    the one that knows the address**:
+    two families lead to two addresses:
 
-    -   **The `AAAA` is this stack's**, the worker's own global address,
-        read from `physical`'s output `worker_gua`. `physical` derives it on
-        every run from the prefix the internet provider delegates to the
-        home (physical/gateway.md §4.2). When that prefix changes, the
-        record names the old address until a deploy is approved, and the
-        run whose `physical` reads the new prefix moves the record in its
-        `dns`. A client falls back to IPv4 meanwhile.
-    -   **The `A` is the site gateway's**, which leases the address. Its
-        dynamic DNS client writes it, by an entry `physical` declares
-        (physical/gateway.md §4.2 rule 9), within minutes of a new lease
-        where its one try succeeds. Where it does not, the gateway's daily
-        check says so. No program reads the lease, so this stack declares no `A` there,
-        and none may be added or imported: it would be a second writer. The two
-        share one thing, whether they are proxied: Cloudflare proxies every
-        address record of a name once one of them is
+    -   **`kluster-ddns` on the site gateway maintains both `A` and
+        `AAAA`** (physical/gateway.md §4.2 rule 9). It watches kernel
+        address changes over `AF_NETLINK` and writes Cloudflare with capped
+        exponential retry delays on failure, moving `A` within seconds of a
+        new WAN lease and moving `AAAA` in place with `PUT` (preserving
+        Cloudflare's record identifier) when the ISP rotates the delegated
+        prefix. If a token expires or an out-of-band edit drifts a record,
+        the gateway's daily check says so.
+    -   **This stack declares no `A`, and declares `AAAA` from `physical`'s
+        output `worker_gua`.** No program reads the WAN IPv4 lease, so no
+        `A` may be added or imported here: Cloudflare's provider creates a
+        record as a new one and reads, updates and deletes it by its
+        identifier alone (`internal/services/dns_record/resource.go` in the
+        Terraform provider that pulumi-cloudflare bridges), so a record
+        this stack did not create is in no plan of it. For `AAAA`,
+        `physical` exports the worker's global address from the prefix it
+        read on its last run; because `kluster-ddns` updates the existing
+        record in place with `PUT`, live `AAAA` follows a prefix rotation
+        automatically without changing the record identifier `dns` holds.
+    -   **Both records are direct.** Cloudflare proxies every address
+        record of a name once one of them is
         ([Proxy status](https://developers.cloudflare.com/dns/proxy-status/#mix-proxied-and-unproxied)),
-        so the `A` is direct too. Cloudflare's provider creates a record as a new one
-        and reads, updates and deletes it by its identifier alone
-        (`internal/services/dns_record/resource.go` in the Terraform
-        provider that pulumi-cloudflare bridges), so a record this stack did
-        not create is in no plan of it.
+        so neither `A` nor `AAAA` is proxied.
 
     Beside them stands the `CAA` of §1.1.
 
@@ -634,13 +635,13 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     list with overlay fallback, or a public record. Each declared host
     the internet reaches by ssh answers in public DNS with the addresses
     that lead to it (today `homelab.h.ucw.phd`). As at the home's front,
-    each record has one writer. The `AAAA` is this stack's, the host's
-    own global address, read from `physical`'s output `host_guas`. The
-    `A` is the site gateway's, and no program declares or imports it
-    (physical/gateway.md §4.2 rules 9 and 10). After a change of the
-    home's prefix the `AAAA` is stale until a deploy is approved, and
-    the `A` still leads in. Both are direct, since the edge proxies no
-    such port. Every other declared host (today `haos.h.ucw.phd`,
+    `kluster-ddns` on the site gateway keeps both `A` and `AAAA` current
+    on kernel address changes, updating `AAAA` in place with `PUT` when
+    the home's prefix rotates (physical/gateway.md §4.2 rules 9 and 10).
+    This stack declares no `A` there and declares the `AAAA` record from
+    `physical`'s output `host_guas`, with the same record identifier that
+    `kluster-ddns` updates in place. Both are direct, since the edge
+    proxies no such port. Every other declared host (today `haos.h.ucw.phd`,
     `gw.h.ucw.phd`, and `xps.h.ucw.phd`) publishes its overlay `A`
     record direct in `ucw.phd` (`conventions.overlay.ROSTER`), so away
     from home without the full tunnel its name resolves to its overlay

@@ -550,12 +550,20 @@ class DevicePersistence(Component, pulumi_type='kluster:gateway:DevicePersistenc
             opts=opts,
         )
 
-    def executable(self, name: str, content: pulumi.Input[str], *, opts: pulumi.ResourceOptions) -> DeviceFile:
-        """One executable under `bin/`, delivered and nothing else.
+    def executable(
+        self,
+        name: str,
+        content: pulumi.Input[str],
+        *,
+        hook: str | None = None,
+        opts: pulumi.ResourceOptions,
+    ) -> DeviceFile:
+        """One executable under `bin/`, delivered with an optional post-apply hook.
 
-        No hook: whatever runs it finds it at its path when it runs
-        (physical/gateway.md §1.2). Only the file named is managed, so an
-        executable placed by hand beside it is left alone.
+        Defaults to no hook: whatever runs it finds it at its path when it runs
+        (physical/gateway.md §1.2), and a long-running service may pass a hook
+        that restarts its unit when the executable changes. Only the file named
+        is managed, so an executable placed by hand beside it is left alone.
 
         It waits on the directory it lands in, which is the edge a destroy
         needs: Pulumi deletes in reverse dependency order, and a directory
@@ -568,7 +576,7 @@ class DevicePersistence(Component, pulumi_type='kluster:gateway:DevicePersistenc
             path=executable_path(name),
             content=content,
             mode=SCRIPT_MODE,
-            hook=None,
+            hook=hook,
             opts=opts,
             after=(self.skeleton[BIN],),
         )

@@ -467,6 +467,7 @@ from kluster.conventions.providers import (
 from kluster.conventions.site import (
     CLUSTER_VLAN,
     CONTAINER_VLAN,
+    DELEGATED_PREFIX_LEN,
     HOME_ASSISTANT,
     HOME_ASSISTANT_PORT,
     HOME_ASSISTANT_WEBHOOK_PATH,
@@ -518,6 +519,7 @@ __all__ = (
     'CONTROL_PLANE_LABEL',
     'CONTROL_PLANE_THIN_POOL_GIB',
     'DEDICATED_VIP_NODE',
+    'DELEGATED_PREFIX_LEN',
     'DKIM_K8S',
     'DNS_OUTPUTS',
     'DRILL',

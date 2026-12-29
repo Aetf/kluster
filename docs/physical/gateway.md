@@ -154,7 +154,9 @@ declarative/physical.md §4.
 
         **`Gateway` declares this base as `DEVICE_BASE`**: the Debian
         release, the version of the `dash` package, what `/bin/sh`
-        resolves to, and the side of systemd 258 above. `gateway-health`
+        resolves to, and the side of systemd 258 above; beside it,
+        `gateway-health` checks that `python3` (`3.12+`) is present for
+        `kluster-ddns`. `gateway-health`
         reads each against the device (§1.6), and a mismatch is "The
         device's base moved" (§3). `mise.toml`'s `http:dash` pin
         installs the amd64 build of the `dash` package at the declared
@@ -1368,8 +1370,8 @@ What it reads:
     those settings files (§3), and a list read off them would be empty
     in the case the reading exists for.
 2.  **Every unit the persistence layer delivers is enabled and
-    active**: `udm-boot.service`, the bridge watchdog and
-    `authorized-keys.service`. Each
+    active**: `udm-boot.service`, the bridge watchdog,
+    `authorized-keys.service` and `kluster-ddns.service`. Each
     `Type=oneshot` unit among them sets `RemainAfterExit`, so a run that succeeded leaves it
     active and one that failed leaves it failed. `udm-boot.service` not
     active is the boot chain's last run having failed: a failing
@@ -1415,10 +1417,12 @@ What it reads:
 6.  **The base is the declared one** (§1): the major release
     `/etc/debian_version` starts with is `DEVICE_BASE`'s Debian
     release, `dpkg-query -W -f '${Version}' dash` gives its `dash`
-    version, `readlink -f /bin/sh` is its shell, and the release
-    `systemctl --version` names is on its side of 258. Each mismatch is
-    one finding, as is a `systemctl` whose answer names no release, or
-    a `dpkg-query` that gives no version. The firmware's own release
+    version, `readlink -f /bin/sh` is its shell, the release
+    `systemctl --version` names is on its side of 258, and
+    `python3 --version` reports Python 3.12 or later (required by
+    `kluster-ddns`). Each mismatch is
+    one finding, as is a `systemctl` whose answer names no release, a
+    `dpkg-query` that gives no version, or a missing `python3`. The firmware's own release
     is not compared, nor a point release: one that keeps the base moves
     nothing these facts decide, and a finding on every vendor update
     would be noise. The `dash` version is compared whole, Debian
@@ -1644,28 +1648,32 @@ What it reads:
     reading 12's finding alone, and both readings are then unmade. The automatic updates of the Network
     application are not among these settings, and nothing here reads
     them.
-14. **The `A` of each name the gateway keeps is the address the WAN port
-    holds** (`uplink_names()`: the home site's front, and each host the
-    internet reaches by ssh):
+14. **Each public name maintained by `kluster-ddns` has `A` and `AAAA`
+    records matching live kernel addresses** (`uplink_targets()`: the
+    home site's front, and each host the internet reaches by ssh):
 
         dig +noall +comments +answer +time=3 +tries=2 @1.1.1.1 <name> A
+        dig +noall +comments +answer +time=3 +tries=2 @1.1.1.1 <name> AAAA
 
-    answers with one address, and `ip -4 -o addr show dev eth8 scope
-    global` holds the same one. The records are those the gateway's dynamic
-    DNS client writes (§4.2 rule 9), and no program declares or reads them. The
-    client compares the port's address with the one it wrote last and
-    never with the record, so a record edited by hand and one that is gone
-    show nowhere else, and a token the zone refuses shows in nothing but
-    the device's log. The
-    question goes to a public resolver (`PUBLIC_RESOLVER`), whose answer
-    is what a client away from home gets. Another address, more than one
-    and none are each one finding for the name, "A public name of the home
-    off the WAN address". So is a question that got no answer, or one whose answer
-    carries another status than `NOERROR` and `NXDOMAIN`, with which a
-    resolver says that it failed: `dig` exits 0 on those, and the finding
-    names the status, so that it does not read as a record that is gone.
-    A run within minutes of a new lease can read the record before the
-    client or the resolver has caught up, and reports it.
+    For `A`, the public resolver answers with one address matching
+    `ip -4 -o addr show dev eth8 scope global`. For `AAAA`, it answers
+    with one address matching the canonical IPv6 address formed from the
+    target bridge's non-deprecated, non-tentative, non-`dadfailed` global
+    `/64` (highest `preferred_lft`, outside `fc00::/7` and `fe80::/10`)
+    and the modified EUI-64 interface identifier of the target's MAC; if
+    the bridge holds no global `/64`, an absent `AAAA` passes while a
+    still-published `AAAA` is reported. `kluster-ddns` caches its last
+    confirmed writes, so steady state makes no Cloudflare API calls
+    (§4.2 rule 9); an out-of-band Cloudflare edit, a deleted record, or
+    an expired token surfaces here. Both questions go to a public
+    resolver (`PUBLIC_RESOLVER`), whose answer is what a client away
+    from home gets. Another address, more than one, none where one is
+    expected, or a resolver failure (`dig` non-zero or a status other
+    than `NOERROR` and `NXDOMAIN`) produces one combined finding per
+    name, "A public name of the home off the WAN address". A run within
+    seconds of a new lease or prefix change can read the record before
+    the daemon's debounce or the resolver's cache TTL has elapsed, and
+    reports it.
 
 `gateway-health --state` makes every reading but those of what the
 device recorded of its past, today reading 11, and of what the console
@@ -4039,9 +4047,9 @@ unless the entry says otherwise.
     is the case §1.2 describes for an archive that no longer serves the
     installed version.
 -   **The device's base moved** — trigger: `gateway-health` reports
-    `/etc/debian_version`, `dash`, `/bin/sh` or `systemd` against
-    `DEVICE_BASE` (§1.6). The finding says what the device reads; what
-    depends on it moves first, by hand:
+    `/etc/debian_version`, `dash`, `/bin/sh`, `systemd` or `python3`
+    against `DEVICE_BASE` and `PYTHON_MIN_MINOR` (§1.6). The finding says
+    what the device reads; what depends on it moves first, by hand:
     -   **Another Debian release** can bring another zstd, whose release
         `mise.toml`'s `conda:zstd` pin follows, so that the suite runs
         `gateway-health` with the zstd the device has. Read the
@@ -4102,6 +4110,10 @@ unless the entry says otherwise.
         ended nothing. The measurement ends once
         `ssh gw 'dig @10.0.5.4 cloudflare.com +short'` prints an
         address.
+    -   **Missing or older `python3`**: `kluster-ddns` (§4.2 rule 9) runs
+        directly on the firmware's Python 3 standard library (`3.12+`). If
+        a firmware update drops `python3`, add it to the persistence layer's
+        package set (`10-packages.sh`) or check whether it moved off `PATH`.
     -   **Whichever fact moved, §1's readings of the base are taken
         again**: the `systemctl --version` line and the device's
         shells, each restated with the date and the firmware it was
@@ -4126,24 +4138,21 @@ unless the entry says otherwise.
     line in `/data/udapi-config/pd.leases`, which tells the two causes
     apart:
     -   **The lease names a new prefix**: the ISP moved it. The firmware
-        has renumbered every network; the pinholes, the `worker_gua`
-        export, the `AAAA` of the home site's front, the worker's pool and
-        the peer Service still name the old address, and inbound IPv6 to
-        the worker is down until they move. The `host_guas` export and
-        the `AAAA` made from it name the old address of each host the
-        internet reaches by ssh, while the allow toward the host
-        (§4.2 rule 10) has followed by itself, and ssh over IPv4 leads in. Dispatch the deploy chain and
-        approve `up-physical`; the chain's `up-dns`, `up-k8s-base` and
-        `up-apps` follow in the same run. From a workstation it is an `up`
-        of `physical`, then of `dns`, then of `k8s-base`, then of `apps`.
+        has renumbered every network; the external IPv6 allows (§4.2 rules
+        5, 9 and 10) follow by themselves, and `kluster-ddns` moves the
+        public `AAAA` records automatically. The `worker_gua` and
+        `host_guas` exports, the worker's pool, and the peer Service still
+        name the old address until `physical`, `dns`, `k8s-base`, and
+        `apps` run in order. Dispatch the deploy chain and approve
+        `up-physical`; the chain's `up-dns`, `up-k8s-base` and `up-apps`
+        follow in the same run. From a workstation it is an `up` of
+        `physical`, then of `dns`, then of `k8s-base`, then of `apps`.
     -   **The lease names the old prefix at another /64**: the firmware
         numbered the bridge anew, which is its own decision (§1). The
-        pinholes, the `worker_gua` export, the front's `AAAA`, the
-        worker's pool and the peer Service still name the old address,
-        and the same deploy chain moves them: the `physical` run reads
-        the bridge's new line. That is the cluster network's bridge, `br7`.
-        For the server LAN's, `br0`, the `host_guas` export and the
-        `AAAA` of its hosts alone are stale, and the same chain moves them.
+        external IPv6 allows and `kluster-ddns` follow automatically, while
+        `worker_gua`, the worker's pool and the peer Service (for `br7`) or
+        `host_guas` (for `br0`) move on the same deploy chain: the
+        `physical` run reads the bridge's new line.
 -   **The PD lease no longer reads as declared** — trigger:
     `gateway-health` reports the lease missing, or the bridge's line
     missing or of another shape or /64, while the bridge holds the /64
@@ -4436,59 +4445,57 @@ unless the entry says otherwise.
     Then run `gateway-health --state` again; it reports nothing once
     the networks that opt in are rule 8's.
 -   **A public name of the home off the WAN address** — trigger:
-    `gateway-health` reports a name the gateway keeps, the home site's
-    front `home.front.ucw.phd` or a host such as `homelab.h.ucw.phd`, at an
-    address the WAN port does not hold, at more than one, at none, or a
-    public resolver that did not answer or failed (§1.6 reading 14). Over
-    IPv4 what the name leads to is out: every name at the front, or the
-    host's ssh from away. A name that is at an address the home gave up
-    leads to whoever holds it now.
+    `gateway-health` reports a name `kluster-ddns` keeps, the home site's
+    front `home.front.ucw.phd` or a host such as `homelab.h.ucw.phd`, whose
+    published `A` or `AAAA` disagrees with live kernel addresses, has more
+    than one record, is missing when expected, or could not be read from
+    the public resolver (§1.6 reading 14). Over that address family what
+    the name leads to is out: every name at the front, or the host's ssh
+    from away. A record still pointing at an address the home gave up leads
+    to whoever holds it now.
 
     **Where the resolver failed**, the finding says so, with what `dig`
     said, and says nothing of the record. The question crosses the uplink,
     so a day the uplink was down explains it. Nothing is to be done once a
     second run is silent.
 
-    **In every other case, have the client write the record again**, on the
-    device:
+    **In every other case, inspect `kluster-ddns` and force a fresh
+    reconcile**, on the device:
 
-        pkill -USR1 -x inadyn; sleep 10; journalctl -t inadyn -n 20 --no-pager
+        systemctl status kluster-ddns.service --no-pager
+        journalctl -u kluster-ddns -n 50 --no-pager
 
-    What its log says of that try decides:
-    -   **`Updating IPv4 cache for <name>`**: written. The
-        record had been changed or deleted elsewhere, or the client's one
-        try at the last new address had failed (§4.2 rule 9).
-    -   **`HTTP 400`, `HTTP 403` or `Received status 401`**: Cloudflare
-        refused the token. Mint it again with `credentials derived
-        cloudflare-gateway-dyndns mint`, land the stack file, and approve
-        `up-physical`. Then run the command again: a client that starts
-        with the new token writes nothing while the port's address is the
-        one it wrote last.
-    -   **`Zone 'ucw.phd' not found.` with none of those above it**: where
-        that try also logged a failed connection or name lookup, `HTTP 429`
-        or another `Received status`, Cloudflare did not answer the
-        question, so run the command again later. Where it logged nothing
-        else, run it again at once, since a connection that breaks off can
-        leave no line of its own. If it says the same, the token lost its
-        zone: mint it again, as above.
-    -   **Nothing new, and `pgrep -a inadyn` prints nothing**: no client
-        runs. The controller starts it from its dynamic DNS entries, which
-        are `physical`'s. The weekly drift run's refreshed preview shows an
-        entry that is gone, and `pulumi up --refresh` puts it back
-        (framework/ci.md §3.2).
+    What the journal says decides:
+    -   **No error, steady state**: the record was changed, duplicated,
+        proxied, or deleted out of band in Cloudflare (the daemon caches
+        its last confirmed writes and makes zero steady-state API calls,
+        §4.2 rule 9). Restart the unit so it re-lists Cloudflare and
+        repairs the record in place (updating with `PUT`, resetting
+        `proxied: false` and TTL 300, and deleting duplicates):
 
-    **More than one address** takes a look at the name in Cloudflare's
-    dashboard first, since the client leaves alone what makes it:
-    -   *One `A` that is proxied*: the addresses are Cloudflare's. Switch
-        the record to DNS only.
-    -   *More than one `A`*: somebody added a record, and the client updates
-        the first it finds. Delete all but one, and run the command above,
-        which puts the one that is left at the port's address.
+            systemctl restart kluster-ddns.service
+            journalctl -u kluster-ddns -n 30 --no-pager
+
+    -   **`HTTP 401`, `HTTP 403`, or `Cloudflare zone ... not found`**:
+        Cloudflare refused the token, or it lost access to `ucw.phd`. Mint
+        it again with `credentials derived cloudflare-gateway-dyndns mint`,
+        land the stack file, and approve `up-physical`. Delivering the new
+        `/data/custom/ddns/cloudflare.token` runs its hook and restarts
+        `kluster-ddns.service` onto the new token.
+    -   **`HTTP 429`, `HTTP 5xx`, or transport error**: Cloudflare or the
+        uplink was unreachable; `kluster-ddns` retries automatically with
+        capped exponential delays (`30 -> 60 -> 120 -> 300 s`) and
+        re-lists Cloudflare before each retry. Verify it recovered once
+        connectivity is back.
+    -   **Unit inactive or missing files**: check
+        `/data/custom/ddns/config.json`, `/data/custom/ddns/cloudflare.token`,
+        and `/data/custom/bin/kluster-ddns`. Run `up-physical` (or
+        `pulumi up --refresh`) if any delivered file is missing.
 
     Then run `gateway-health` again after ten minutes, which outlasts the
-    five that a resolver keeps a record for. If it had reported no address,
-    wait half an hour, which is how long the zone has a resolver keep the
-    lack of one.
+    five-minute TTL that resolvers cache the record for. If it had reported
+    no address, wait half an hour, which is how long the zone has a
+    resolver cache the lack of one.
 -   **The WAN port lost carrier** — trigger: `gateway-health` reports
     a `link down` of the WAN port, `eth8`, in the window §1.6 reading 11
     covers, with each loss's time in UTC, or a kernel's log it could not
@@ -4872,8 +4879,9 @@ discipline: dedicated local admin + API key, throttled retries —
 declarative/physical.md §4).
 
 **Beside it, one observation that is not a controller object: the
-site's delegated prefix.** Rule 5 names an address out of it, and the
-ISP decides it and moves it, so the run reads it instead of holding it.
+site's delegated prefix.** The stack's `worker_gua` and `host_guas`
+exports derive from it, and the ISP decides it and moves it, so the run
+reads it instead of holding it.
 The controller reports only the per-network /64s, with no field that
 carries the delegated prefix or its length (read 2026-11-15, Network
 10.6.109); the device's DHCPv6 client holds both, in
@@ -5349,24 +5357,17 @@ leg itself, and the controller stores the shape with the flag off (read
     connection leaves masqueraded to its node's address, so the reply
     enters on this pair, and the flows the census admits into the pool
     are opened by the IoT side and rank ahead of that drop.
-5.  **qbittorrent inbound-v6 pinhole**: to the worker VM's GUA on the
-    cluster VLAN, on the port and transports of its row in the
-    exposure census (`qbittorrent-peer`,
-    `conventions.routes.SiteForward`). Constraint on record: the
-    zone-policy API names a single host by a literal address only (no
-    prefix-relative objects), so the rule names the GUA the run derives from the /64 it read (above):
-    the address the worker forms by SLAAC on the cluster network's
-    /64, the EUI-64 of its MAC. It is declared from the first apply,
-    and **re-declared by the run that reads a new prefix**; until that
-    run is applied the rule is stale, which degrades to the accepted
-    outbound-only-v6 stage (inbound v4 unaffected) — annoying, not
-    urgent. The same address is the stack's `worker_gua` export: the
-    `AAAA` of the home site's front in `dns` (declarative/dns.md §2), the
-    IPv6 member of the cluster's `worker` pool in `k8s-base` and the
-    address the peer port's Service asks for in `apps` (rfc-008 §4.1),
-    so a rotation is re-declared in each, in order: `physical`, then
-    `dns`, then `k8s-base`, then `apps`, which the deploy chain runs in that
-    order (§3, "The site's delegated prefix rotated").
+5.  **qbittorrent inbound-v6 allow**: on `External → cluster` targeting the
+    cluster zone whole (no destination IP list), on the port and transports
+    of its row in the exposure census (`qbittorrent-peer`,
+    `conventions.routes.SiteForward`). Because the cluster VLAN is the
+    zone's sole network, the controller compiles the allow onto
+    `UBIOS_ALL_NETv6_br7`, the bridge's live address set, so ISP delegated
+    prefix rotations leave inbound IPv6 in force with no apply — the same
+    network-scoped pattern rule 10 uses on the server LAN. The `physical`
+    stack's `worker_gua` export still derives the worker's GUA from the
+    read lease for `k8s-base`, `apps`, and `dns` (§3, "The site's
+    delegated prefix rotated").
 6.  **qbittorrent v4 peer-port forward** — target the worker at
     `192.168.70.10`, on the same row's port and transports as the
     pinhole. The census's other forwards are those of
@@ -5586,7 +5587,8 @@ leg itself, and the controller stores the shape with the flag off (read
     console as `xps-wired` and `xps-wifi`.
     Home Assistant's reservation is the console's and no row (rule 1).
 9.  **The home site's front: TCP 443 from the internet to the worker, in
-    both families, and the name that follows the home's IPv4 address.**
+    both families, and `kluster-ddns` keeping public `A` and `AAAA`
+    records.**
     `wan-gw` answers there (cluster/architecture.md §3.3), and which names
     it answers is each row's to say, so no application is named here and
     the rule waits for none. The two families are one front:
@@ -5600,32 +5602,45 @@ leg itself, and the controller stores the shape with the flag off (read
         client reaches a row with no home side over IPv4, the resolvers
         answering its name with the public records (declarative/dns.md
         §5). All of this was read on 2026-12-26.
-    -   **IPv6** is an allow to the worker's GUA beside rule 5's, and it
-        goes stale with the prefix as that one does: until the run that
-        reads the new prefix is applied, the front is IPv4 alone.
+    -   **IPv6** is an allow on `External → cluster` targeting the cluster
+        zone whole (no destination IP list, compiled onto
+        `UBIOS_ALL_NETv6_br7`, beside rule 5), so ISP delegated prefix
+        rotations leave TCP 443 in force without an apply.
 
     443 alone is opened, over TCP. Port 80, where `wan-gw` answers with a
     redirect, is not: a client that is given `https` never asks there.
 
-    **The gateway keeps the front's `A`**, `home.front.ucw.phd` at the
-    address the WAN port leases, since the address is the gateway's own
-    and it is the first to know of a change. It keeps the name of each host
-    of rule 10 there in the same way. One `unifi.DynamicDns` for each name
-    declares it: the service `cloudflare`, the zone as the login, and a
-    token for that zone alone, `gatewayDyndnsToken` (credentials.md §3).
-    The controller runs one `inadyn` from the entries, with `iface = eth8` and
-    neither IPv6, a TTL nor a proxied record asked for (read 2026-12-26).
-    It reads the port every two minutes, by its default, and writes the
-    record when the address has changed, creating it where there is none.
-    So the record is direct, which it has to be beside the `AAAA`
-    (declarative/dns.md §2), at Cloudflare's own TTL of five minutes. **A
-    try that does not reach Cloudflare is not repeated**: the client has
-    noted the address as the new one by then, and writes again only at the
-    next change, at its own restart, or 30 days after its last write
-    (`src/ddns.c` at v2.13.0). So the front can be out in IPv4 until the
-    daily check reports it. The client asks for records of type `A` alone and never touches the `AAAA`, which
-    is the `dns` stack's. **No program declares, imports or reads the
-    `A`.** What watches it is `gateway-health` (§1.6 reading 14).
+    **`kluster-ddns` keeps both `A` and `AAAA`** for `home.front.ucw.phd`
+    and every host of rule 10 (`uplink_targets()`), delivered onto the
+    device through `DevicePersistence` (`components/gateway/ddns.py`)
+    rather than the network controller: `/data/custom/bin/kluster-ddns`
+    (standalone Python 3 standard-library executable),
+    `/data/custom/units/kluster-ddns.service`,
+    `/data/custom/ddns/config.json`, and the root-`0600` Cloudflare API
+    token file `/data/custom/ddns/cloudflare.token` (from
+    `gatewayDyndnsToken`, credentials.md §3, outside the controller's
+    database and autobackups). The daemon binds a read-only `AF_NETLINK`
+    (`NETLINK_ROUTE`, `RTMGRP_IPV4_IFADDR | RTMGRP_IPV6_IFADDR`) socket,
+    performs an initial `RTM_GETADDR` dump, and reconciles against
+    Cloudflare API v4:
+
+    -   `A` follows the global IPv4 address on `eth8`, leaving existing `A`
+        records untouched across transient WAN flaps;
+    -   `AAAA` combines each target bridge's non-deprecated, non-tentative,
+        non-`dadfailed` global `/64` (outside `fc00::/7` and `fe80::/10`,
+        highest `preferred_lft`) with the modified EUI-64 interface
+        identifier of the target's MAC, debouncing bridge IPv6 changes by
+        10 seconds and deleting `AAAA` only after 60 seconds of continuous
+        absence of any global `/64`;
+    -   every record is kept direct (`proxied: false`) at
+        `conventions.ANCHOR_TTL` (300 s), updated in place with `PUT`
+        (preserving Cloudflare's record ID), created with `POST` when
+        absent, and deduplicated with `DELETE`;
+    -   steady state makes zero Cloudflare API calls; failures retry with
+        capped exponential delays (`30 -> 60 -> 120 -> 300 s`) and re-list
+        Cloudflare before retrying;
+    -   `gateway-health` (§1.6 reading 14) verifies both `A` and `AAAA`
+        daily against live kernel state.
 10. **The ssh of each host the internet reaches by it**, one whose row
     sets `internet_ssh` (`conventions.hosts`; homelab-host.md §8), today
     TCP 59902 to the homelab host. The port is the same number at the
@@ -5642,11 +5657,10 @@ leg itself, and the controller stores the shape with the flag off (read
         stranger nothing to reach unless such a device listens there, and
         each of them can open a port of its own through rule 8.
 
-    **The name** is the host's own, `homelab.h.ucw.phd`: the gateway keeps
-    its `A` as it keeps the front's (rule 9), and the `dns` stack
-    publishes its `AAAA` (declarative/dns.md §2): the host's global
-    address, which each run derives from the /64 of the host's network and
-    exports as `host_guas`.
+    **The name** is the host's own, `homelab.h.ucw.phd`: `kluster-ddns`
+    keeps both its `A` and its `AAAA` from `eth8` and `br0` as it keeps the
+    front's (rule 9); `physical` also exports `host_guas` for `dns`
+    (declarative/dns.md §2).
 
 Nothing else is declared. The WAN address also answers on whatever a
 device on the server LAN maps for itself through rule 8, and such a

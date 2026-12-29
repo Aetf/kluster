@@ -8,13 +8,14 @@
 # site's delegated prefix on the /64 the last run read for it, the PD
 # lease naming that /64, the controller's UPnP answering the networks the
 # census names and no other, the WAN port holding its carrier since before the
-# last daily run, the home's public names at that port's address, the
-# overlay member online, an offline package cache that
-# would carry an offline boot, the base under the firmware being the one the
-# program is written for, systemd-networkd kept from the firmware's policy
-# routing, the console's offer of a UniFi OS release, and the settings it takes
-# one by. Nothing on the device runs this. The homelab host's daily check runs
-# it over SSH, and an operator can run it by hand (physical/gateway.md §1.6).
+# last daily run, the home's public names at that port's address and each
+# target's live global IPv6 address, the overlay member online, an offline
+# package cache that would carry an offline boot, the base under the firmware
+# being the one the program is written for (including python3), systemd-networkd
+# kept from the firmware's policy routing, the console's offer of a UniFi OS
+# release, and the settings it takes one by. Nothing on the device runs this.
+# The homelab host's daily check runs it over SSH, and an operator can run it by
+# hand (physical/gateway.md §1.6).
 #
 # Read-only. It asks systemd questions and changes nothing: the package script
 # runs in its --check mode, which writes nothing, the overlay member is read
@@ -24,12 +25,12 @@
 # addresses with `ip -6 -o addr show`, the PD lease with `awk`, the networks
 # that opt in to UPnP with a `select` from the controller's database, in a
 # read-only session, the WAN port's carrier with `zstd -cdf` and `awk`
-# through the kernel's log, each public name of the home with one query of
-# `dig` to a public resolver, the dash package with `dpkg-query -W`,
-# networkd's state with `ip rule show`, `networkctl list` and
-# `systemd-analyze cat-config`, and the console's record of its last check for
-# a release with `awk`, which takes the keys it names out of a file that holds
-# a token as well.
+# through the kernel's log, each public name of the home with `dig` queries for
+# its A and AAAA records to a public resolver, the dash package with
+# `dpkg-query -W`, python3 with `python3 --version`, networkd's state with
+# `ip rule show`, `networkctl list` and `systemd-analyze cat-config`, and the
+# console's record of its last check for a release with `awk`, which takes the
+# keys it names out of a file that holds a token as well.
 #
 # A healthy device gives no output and exit status 0. Otherwise it prints one
 # line per finding, each naming its playbook in physical/gateway.md §3, and
@@ -439,33 +440,164 @@ $out"
     fi
 fi
 
-# The `A` record of each name the device's own dynamic DNS client writes, which
-# nothing declares, against the address the WAN port holds. The client compares
-# that address with the one it wrote last and never with the record, so a record
-# somebody else changed shows nowhere else. The record is asked of a public
-# resolver, whose answer is what a client away from home gets. `dig` exits 0 on
-# an answer that is a refusal or a failure of the resolver, so the status the
-# answer carries is read as well: NOERROR and NXDOMAIN say what is published,
-# and any other says nothing of the record. It writes its complaints among the
-# answers, so only the rows of type `A` are read as addresses.
+# The `A` and `AAAA` records of each name `kluster-ddns` keeps, against live
+# kernel addresses: `A` against the WAN port's global IPv4, and `AAAA` against
+# the target bridge's non-deprecated, non-tentative, non-DADFAILED global /64
+# (outside `fc00::/7` and `fe80::/10`) combined with the target's modified
+# EUI-64 interface identifier. The daemon caches its last confirmed writes so
+# steady state makes no API calls; out-of-band Cloudflare edits, failed writes,
+# or expired tokens surface here. Both queries go to a public resolver, whose
+# answer is what a client away from home gets. `dig` exits 0 on an answer that
+# is a refusal or a failure of the resolver, so the status the answer carries is
+# read as well: NOERROR and NXDOMAIN say what is published, and any other says
+# nothing of the record. It writes its complaints among the answers, so only
+# rows of the queried type are read as addresses.
+canonical_v6() {
+    awk -v iid="${1:-}" '
+        function hexval(s,   i, c, v, pos) {
+            if (length(s) == 0 || length(s) > 4) return -1
+            v = 0
+            s = tolower(s)
+            for (i = 1; i <= length(s); i++) {
+                c = substr(s, i, 1)
+                pos = index("0123456789abcdef", c)
+                if (pos == 0) return -1
+                v = v * 16 + (pos - 1)
+            }
+            return v
+        }
+        function parse_v6(addr, out,   halves, left, right, nl, nr, z, i, v) {
+            if (index(addr, "::") > 0) {
+                if (index(substr(addr, index(addr, "::") + 2), "::") > 0) return 0
+                split(addr, halves, "::")
+                nl = (halves[1] == "") ? 0 : split(halves[1], left, ":")
+                nr = (halves[2] == "") ? 0 : split(halves[2], right, ":")
+                z = 8 - nl - nr
+                if (z < 1) return 0
+                for (i = 1; i <= nl; i++) { v = hexval(left[i]); if (v < 0 || v > 65535) return 0; out[i] = v }
+                for (i = 1; i <= z; i++) out[nl + i] = 0
+                for (i = 1; i <= nr; i++) { v = hexval(right[i]); if (v < 0 || v > 65535) return 0; out[nl + z + i] = v }
+            } else {
+                nl = split(addr, left, ":")
+                if (nl != 8) return 0
+                for (i = 1; i <= 8; i++) { v = hexval(left[i]); if (v < 0 || v > 65535) return 0; out[i] = v }
+            }
+            return 1
+        }
+        function format_v6(h,   best_s, best_l, cur_s, cur_l, i, res) {
+            best_s = 0; best_l = 0; cur_s = 0; cur_l = 0
+            for (i = 1; i <= 8; i++) {
+                if (h[i] == 0) {
+                    if (cur_l == 0) cur_s = i
+                    cur_l++
+                    if (cur_l > best_l) { best_s = cur_s; best_l = cur_l }
+                } else {
+                    cur_l = 0
+                }
+            }
+            if (best_l < 2) { best_s = 0; best_l = 0 }
+            res = ""
+            for (i = 1; i <= 8; i++) {
+                if (best_l > 0 && i == best_s) {
+                    res = res "::"
+                    i += best_l - 1
+                    continue
+                }
+                if (res != "" && substr(res, length(res), 1) != ":") res = res ":"
+                res = res sprintf("%x", h[i])
+            }
+            return res
+        }
+        BEGIN {
+            if (iid != "") {
+                split(iid, iparts, ":")
+                for (i = 1; i <= 4; i++) ih[i] = hexval(iparts[i])
+            }
+        }
+        iid == "" {
+            if (!NF) next
+            print (parse_v6($1, h) ? format_v6(h) : $1)
+            next
+        }
+        {
+            bad = 0
+            addr = ""
+            pref = 0
+            for (i = 1; i <= NF; i++) {
+                if ($i == "inet6" && i < NF) addr = $(i + 1)
+                if ($i == "deprecated" || $i == "tentative" || $i == "dadfailed") bad = 1
+                if ($i == "preferred_lft" && i < NF) {
+                    if ($(i + 1) == "0sec") bad = 1
+                    else if ($(i + 1) == "forever") pref = 4294967295
+                    else { v = $(i + 1); sub(/sec$/, "", v); if (v ~ /^[0-9]+$/) pref = v + 0 }
+                }
+            }
+            if (bad || addr == "") next
+            if (split(addr, cidr, "/") != 2 || cidr[2] != "64") next
+            if (!parse_v6(cidr[1], h)) next
+            # Exclude ULA (fc00::/7), link-local (fe80::/10), multicast (ff00::/8), and ::/64.
+            if (h[1] >= 64512 && h[1] <= 65023) next
+            if (h[1] >= 65152 && h[1] <= 65215) next
+            if (h[1] >= 65280) next
+            if (h[1] == 0 && h[2] == 0 && h[3] == 0 && h[4] == 0) next
+            for (i = 1; i <= 4; i++) h[4 + i] = ih[i]
+            cand = format_v6(h)
+            if (!have || pref > best_pref || (pref == best_pref && cand < best)) {
+                have = 1
+                best_pref = pref
+                best = cand
+            }
+        }
+        END {
+            if (iid != "" && have) print best
+        }'
+}
+
 apart ip -4 -o addr show dev {{ wan }} scope global
 leased=$(printf '%s\n' "$out" | awk '{ for (i = 1; i < NF; i++) if ($i == "inet") { sub(/\/.*/, "", $(i + 1)); print $(i + 1) } }')
-for name in{% for name in uplink_names %} {{ name }}{% endfor %}; do
+uplink() {
+    name=$1
+    bridge=$2
+    iid=$3
+    wrong=
+
     apart dig +noall +comments +answer +time=3 +tries=2 @{{ public_resolver }} "$name" A
     answer=$(printf '%s\n' "$out" | sed -n 's/^;; ->>HEADER<<-.* status: \([A-Z]*\),.*/\1/p')
     case "$status $answer" in
     '0 NOERROR' | '0 NXDOMAIN')
         published=$(printf '%s\n' "$out" | awk '!/^;/ && $4 == "A" { print $5 }')
         if [ -z "$published" ] || [ "$published" != "$leased" ]; then
-            finding "$name" "reads $(printf '%s\n' "${published:-no address}" | oneline), and "{{ wan }}" holds $(printf '%s\n' "${leased:-none}" | oneline)" {{ playbooks.uplink }}
+            wrong="A reads $(printf '%s\n' "${published:-no address}" | oneline), and "{{ wan }}" holds $(printf '%s\n' "${leased:-none}" | oneline)"
         fi
         ;;
     *)
         said=$(printf '%s\n' "$out" "$err" | oneline)
-        finding "$name" {{ public_resolver }}" was asked and answered ${answer:-nothing}, and dig said ${said:-nothing} (exit $status)" {{ playbooks.uplink }}
+        wrong="A: "{{ public_resolver }}" was asked and answered ${answer:-nothing}, and dig said ${said:-nothing} (exit $status)"
         ;;
     esac
-done
+
+    apart ip -6 -o addr show dev "$bridge" scope global
+    expected_v6=$(printf '%s\n' "$out" | canonical_v6 "$iid")
+    apart dig +noall +comments +answer +time=3 +tries=2 @{{ public_resolver }} "$name" AAAA
+    answer=$(printf '%s\n' "$out" | sed -n 's/^;; ->>HEADER<<-.* status: \([A-Z]*\),.*/\1/p')
+    case "$status $answer" in
+    '0 NOERROR' | '0 NXDOMAIN')
+        published_v6=$(printf '%s\n' "$out" | awk '!/^;/ && $4 == "AAAA" { print $5 }' | canonical_v6)
+        if [ "$published_v6" != "$expected_v6" ]; then
+            wrong="${wrong:+$wrong; }AAAA reads $(printf '%s\n' "${published_v6:-no address}" | oneline), and $bridge derives $(printf '%s\n' "${expected_v6:-none}" | oneline)"
+        fi
+        ;;
+    *)
+        said=$(printf '%s\n' "$out" "$err" | oneline)
+        wrong="${wrong:+$wrong; }AAAA: "{{ public_resolver }}" was asked and answered ${answer:-nothing}, and dig said ${said:-nothing} (exit $status)"
+        ;;
+    esac
+
+    [ -z "$wrong" ] || finding "$name" "$wrong" {{ playbooks.uplink }}
+}
+{% for target in uplink_targets %}
+uplink {{ target }}
+{%- endfor %}
 
 # networkd and the firmware's policy routing, read three ways. networkd under
 # its defaults removes every policy rule it did not create from a link it
@@ -594,6 +726,11 @@ case $systemd in
 {%- endif %}
     ;;
 esac
+
+python=$({{ python }} --version 2>/dev/null | awk 'NR == 1 && $1 == "Python" { print $2 }')
+if ! printf '%s\n' "$python" | awk -F. 'NF >= 2 && $1 == 3 && $2 ~ /^[0-9]+$/ && $2 >= {{ python_min_minor }} { ok = 1 } END { exit !ok }'; then
+    finding {{ python }} {{ python }}" --version reads ${python:-nothing}, not Python 3.{{ python_min_minor }}+" {{ playbooks.base }}
+fi
 
 # The console's record of its last check for a release of UniFi OS, which the
 # console writes and keeps its update settings in: the release it is offered,

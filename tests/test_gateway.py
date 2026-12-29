@@ -38,6 +38,7 @@ from kluster.components.gateway import (
     Gateway,
     access,
     container,
+    ddns,
     gateway_address,
     nspawn,
     persistence,
@@ -154,6 +155,7 @@ async def test_the_machine_carrying_the_session_actuates_after_every_other_child
         gateway.routing.config,
         gateway.access.keys[CI_KEY.name],
         gateway.firewall.network,
+        gateway.ddns.unit,
         gateway.health,
     )
     expected = {str(await resource.urn.future()) for resource in elsewhere}
@@ -532,22 +534,49 @@ async def test_an_ipv6_host_is_bracketed_in_the_controller_url_and_an_ipv4_host_
 
 
 @pytest.mark.asyncio
-async def test_the_worker_address_is_on_the_bridges_read_subnet_and_the_pinhole_names_it(gateway: Gateway) -> None:
-    """The cluster network's /64 is the lease's line for its bridge; the worker's address is that /64 and its EUI-64.
+async def test_the_worker_address_is_on_the_bridges_read_subnet_and_external_v6_rules_target_the_cluster_zone(
+    gateway: Gateway,
+) -> None:
+    """The cluster network's /64 is the lease's line for its bridge; external IPv6 allows target the cluster zone whole.
 
     The firmware numbers each bridge's /64 itself. The recorded lease holds the
     cluster network's bridge at `2001:db8:83:1713::/64`, id 3 of the prefix,
-    which is not its VLAN id, so the worker's address is the one below, and the
-    firewall's pinhole and the component's output are that one address.
+    which is not its VLAN id, so the component's `worker_gua` output is the
+    address below. Both `peer-v6` and `front-v6` target the cluster zone without
+    a literal IP so delegated prefix rotations leave them in force.
     """
     worker = await gateway.worker_gua.future()
-    pinhole = await gateway.firewall.policies['peer-v6'].destination.future()
-
     assert worker == '2001:db8:83:1713:5054:ff:fe07:a'
-    assert pinhole is not None
-    assert pinhole.ips == [worker]
+
+    for policy_key in ('peer-v6', 'front-v6'):
+        destination = await gateway.firewall.policies[policy_key].destination.future()
+        assert destination is not None
+        assert destination.zone_id == f'{NAME}-firewall-zone_id'
+        assert destination.ips is None
+        assert destination.ip_group_id is None
+
     assert await gateway.delegated_prefix.future() == str(LEASE.prefix)
     assert await gateway.held_subnets.future() == sorted(str(subnet) for subnet in LEASE.subnets.values())
+
+
+@pytest.mark.asyncio
+async def test_the_gateway_delivers_kluster_ddns_with_a_secret_token_file(
+    gateway: Gateway, monitor: Controller
+) -> None:
+    """`kluster-ddns` receives every uplink target, its token in a secret `0600` file, and no UniFi `DynamicDns` exists."""
+    token_file = monitor.inputs_of(f'{NAME}-ddns-token', DEVICE_FILE)
+    assert token_file['path'] == ddns.token_path()
+    assert token_file['mode'] == ddns.SECRET_MODE
+    assert 'content' in monitor.options_of(f'{NAME}-ddns-token', DEVICE_FILE).additionalSecretOutputs
+    assert await gateway.ddns.token.content.is_secret()
+
+    config_file = monitor.inputs_of(f'{NAME}-ddns-config', DEVICE_FILE)
+    parsed = json.loads(str(config_file['content']))
+    assert {target['name'] for target in parsed['targets']} == {
+        conventions.FRONT_HOME.name,
+        *(host.name for host in invented_hosts.SSH_HOSTS),
+    }
+    assert monitor.of_type('unifi:index/dynamicDns:DynamicDns') == []
 
 
 @pytest.mark.asyncio

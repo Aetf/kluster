@@ -402,8 +402,8 @@ behind its row's gate where it has one. Today that is the library's alone
 name under a served zone it answers `404` over HTTPS, and plain HTTP with
 the redirect, as every Gateway does. The site gateway opens it to the
 internet on 443 alone, in both families, so no client there reaches the
-redirect: a forward from the home's leased address in IPv4, and an allow
-to the worker's own global address in IPv6 (physical/gateway.md §4.2
+redirect: a forward from the home's leased address in IPv4, and a
+zone-scoped allow to the cluster zone in IPv6 (physical/gateway.md §4.2
 rule 9). The trusted VLANs reach it at the worker's own address (rule 4
 there), and in IPv4 at the home's as well, since the gateway applies the
 forward to what a home client sends there too.
@@ -572,22 +572,20 @@ both IP families (cluster-infra.md §2).
     allowance (nodes.md §2.1).
 -   **qbittorrent's IPv6** (the reason it never joined the legacy cluster):
     outbound v6 works via Cilium's IPv6 masquerade to the homelab VM's GUA
-    (SLAAC on the cluster VLAN); inbound v6 peers need a UDM firewall
-    pinhole to the VM's GUA plus the service port — a zone policy
-    declared in `physical` via the unifi provider (§5.1), *not*
-    the device-files provider's territory. Constraint on record: the
-    zone-policy API names a single host by a literal address only —
-    there is no prefix-relative v6 rule — so the pinhole embeds the
-    current GUA,
-    which `physical` derives from the delegated prefix it reads off the
-    gateway on every run, and the run that reads a rotated prefix
-    re-declares it (physical/gateway.md §4.2).
+    (SLAAC on the cluster VLAN); inbound v6 peers use a UDM firewall allow
+    on `External → cluster` for the peer port targeting the cluster zone
+    whole — a zone policy declared in `physical` via the unifi provider
+    (§5.1), *not* the device-files provider's territory. Because the
+    cluster VLAN is the zone's sole network, the controller compiles the
+    allow onto the bridge's live global address set (`UBIOS_ALL_NETv6_br7`),
+    so ISP delegated prefix rotations leave inbound IPv6 in force with no
+    apply (physical/gateway.md §4.2 rule 5).
     "Outbound-only v6" is the accepted first stage (peers are mostly
     reachable outbound; inbound v4 arrives via the v4 port forward
     that qbittorrent's own migration wave declares — physical/gateway.md
     §4.2). Both families arrive at the peer Service's addresses in the
     `worker` pool (§3.1), the worker's own, which is where the forward
-    and the pinhole end.
+    and the allow end.
 -   **Stable-IP workloads (hath)**: served by the dedicated-VIP pattern
     (§3.2) — reserved public IP in, and out on the same address. It
     leaves by ordinary masquerading, through the reserved IP on its
@@ -1211,12 +1209,10 @@ The entire stack is deployed via Pulumi using multiple providers:
         shapes to the envelope the design is budgeted against + budget
         alerts.
 3.  **UniFi (filipowm/unifi, bridged; decided 2026-08-23)**: firewall
-    rules, the port forwards the census declares, the gateway's dynamic
-    DNS entries and its UPnP service — the `lan` pool address-group policy
-    (§3.4), the home site's front in both families with the name that
-    follows its IPv4 address (§3.3), the same for the ssh of a host the
-    internet reaches (§5.3), the
-    qbittorrent v6 pinhole (§3.5), **qbittorrent's v4 peer-port
+    rules, the port forwards the census declares and its UPnP service —
+    the `lan` pool address-group policy (§3.4), the home site's front in
+    both families (§3.3), the ssh of a host the internet reaches (§5.3),
+    the qbittorrent v6 zone allow (§3.5), **qbittorrent's v4 peer-port
     forward** (workloads.md §4 — an app-traffic inheritance), the allow
     of ZeroTier's UDP to the gateway's own overlay member, and UPnP and
     NAT-PMP for the server LAN alone, through which the homelab host's

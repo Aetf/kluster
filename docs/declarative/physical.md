@@ -1576,7 +1576,10 @@ in `on_boot.d` that re-establishes all of it after a firmware update
 and decides which services a deployment restarts (physical/gateway.md
 §1.1), the `systemd-networkd` configuration that holds the machines'
 ports out of `networkd`'s hands and turns its foreign management off
-(physical/gateway.md §1.2), caddy's configuration, and secrets.
+(physical/gateway.md §1.2), `kluster-ddns` (the standalone dynamic DNS
+daemon, its systemd unit, its declarative JSON configuration and its
+root-`0600` Cloudflare token file under `/data/custom/ddns/`,
+physical/gateway.md §4.2 rule 9), caddy's configuration, and secrets.
 What a dynamic provider
 is mechanically — the pickle in each resource's state, the credential
 read in `configure`, the two properties `check` injects to make a
@@ -1597,8 +1600,7 @@ resource. `Gateway` declares it once, through
 `components/gateway/prefix.py`, which gives the prefix and the /64
 the lease names for each declared network's bridge, the firmware's
 assignment. From the cluster network's /64 it derives the worker's
-GUA, which the census's pinhole names and the stack exports as
-`worker_gua` (physical/gateway.md §4.2).
+GUA, which the stack exports as `worker_gua` (physical/gateway.md §4.2).
 
 A root filesystem is a tree rather than bytes in state, so
 `DeviceArtifact`'s surface is `root` — the directory the tree is
@@ -1660,19 +1662,16 @@ gateway's overlay member, both families, on the one port its daemon is
 pinned to (`conventions.overlay.UDM_PORT`), with no return flag, the
 device's own traffic toward the WAN being a predefined accept
 (physical/gateway.md §4.2 rule 7),
-the qbittorrent v6 pinhole, on the port and transports of its row in
-the exposure census (`conventions.routes.SiteForward`) — declared on every apply, naming the
-worker's GUA as the run derives it from the prefix it read
-(physical/gateway.md §4.2) — and its v4 peer-port
-forward to `192.168.70.10`, declared only once
-`qbittorrentOnWorker` says qbittorrent runs on the worker, the
-**home site's front**, TCP 443 to the worker by an allow in IPv6 and a
-forward in IPv4, neither of which waits for anything (physical/gateway.md
-§4.2 rule 9), **the ssh of each host the internet reaches by it**
-(`conventions.hosts`), by a forward in IPv4 and an allow toward the host's
-network in IPv6 (rule 10 there), with a **dynamic DNS entry** for each name
-whose `A` the gateway keeps at its leased address, the front's and each
-such host's, the
+the qbittorrent v6 allow on `External → cluster`, on the port and
+transports of its row in the exposure census (`conventions.routes.SiteForward`) — targeting the cluster zone whole, so ISP delegated prefix
+rotations leave it in force without an apply (physical/gateway.md §4.2
+rule 5) — and its v4 peer-port forward to `192.168.70.10`, declared only
+once `qbittorrentOnWorker` says qbittorrent runs on the worker, the
+**home site's front**, TCP 443 to the cluster zone whole in IPv6 and a
+forward to the worker in IPv4, neither of which waits for anything
+(physical/gateway.md §4.2 rule 9), **the ssh of each host the internet
+reaches by it** (`conventions.hosts`), by a forward in IPv4 and an allow
+toward the host's network in IPv6 (rule 10 there), the
 **site's UPnP settings**, an adopted controller object of which the
 census owns that block alone, with the cluster network's opt-in
 declared off and the server LAN's held in the console, which

@@ -502,10 +502,10 @@ def cloudflare_gateway_dyndns(
 ) -> str:
     """Mint the gateway's dynamic DNS token from the seed into a stack's config. Returns its id.
 
-    The credential the gateway keeps the home's public names at its leased
-    address with, scoped to the zone they are in (`GATEWAY_DYNDNS_ZONES`).
-    A token apart from the ACME one: that one edits the primary zone, and this
-    one is held by the network controller, in its database and in its backups.
+    The credential `kluster-ddns` keeps the `A` and `AAAA` records of the
+    home's public names with, scoped to the zone they are in
+    (`GATEWAY_DYNDNS_ZONES`). Kept apart from the ACME token so it reaches no
+    record of the primary zone.
     """
     return _gateway_token(
         kit,

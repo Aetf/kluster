@@ -1057,8 +1057,8 @@ a `StackReference` elides a secret its reader cannot decrypt
 ([framework/pulumi.md](framework/pulumi.md) §3.1), so each value they
 read would reach them as a sealed copy, renewed by hand each time the
 prefix moves. The read of the prefix, its refusals, some of which quote
-the lease, and what `physical` declares on the gateway from it, the
-worker's pinhole among it, would have to be masked as well.
+the lease, and the stack outputs derived from it would have to be masked
+as well.
 
 **That public names state the home's IPv4 address and the global IPv6
 addresses of the worker and of each host the internet reaches by ssh is
@@ -1071,17 +1071,15 @@ what the gateway's firewall admits, and the uplink can be flooded without
 the name. The name gives away roughly where the home is, which every
 server the home contacts learns too.
 
-**That the token which keeps the front's `A` can take over the names on
-the front is accepted** by the operator's ruling. Its holder can point
-them at a machine of their own, be issued certificates for them, and read
-the passwords sent there ([credentials.md](credentials.md) §3). It is in
-`physical`'s configuration, in the controller's database on the gateway,
-which its API hands back to an administrator, and in the controller's
-backups on the homelab host. Whoever opens the configuration, or a shell
-on the gateway, reads the gateway's ACME token there as well, which edits
-the primary zone. An administrator of the controller can open the home's
-firewall already. The backups are the operator account's, which opens
-`physical`'s configuration (§2.3). So it fails the second clause.
+**That the token which keeps the home's public `A` and `AAAA` records can
+take over the names on the front is accepted** by the operator's ruling.
+Its holder can point them at a machine of their own, be issued certificates
+for them, and read the passwords sent there ([credentials.md](credentials.md)
+§3). It is in `physical`'s configuration and in a root-`0600` file under
+`/data/custom/ddns/` on the gateway, outside the network controller's
+database and its autobackups. Whoever opens the configuration, or a root
+shell on the gateway, reads the gateway's ACME token there as well, which
+edits the primary zone. So it fails the second clause.
 
 **That a key on the operator's phone opens the workstation's account from
 the internet is accepted** by the operator's ruling, and it answers to the
