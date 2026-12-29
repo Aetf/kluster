@@ -66,14 +66,19 @@ of its websocket adapter (`server/src/middleware/websocket.adapter.ts`). Its
 machine-learning service is no need of its start: it polls that service's
 health and logs a change.
 
-**The configuration is the component's, whole**: non-secret settings live in an
-immutable `ConfigMap` mounted read-only at `_CONFIG_DIRECTORY`, which the
-server reads at `CONFIG_FILE` (`IMMICH_CONFIG_FILE`), making the admin
-interface's settings read-only. Immich merges `IMMICH_CONFIG_*` environment
-variables on top of `IMMICH_CONFIG_FILE` per field, so the OAuth client secret
-stays in the ported `SealedSecret` (`CONFIG`, exposed through `CONFIG_SECRET`
-as `IMMICH_CONFIG_OAUTH_CLIENT_SECRET`), and the machine-learning service URL
-is passed as `IMMICH_CONFIG_MACHINE_LEARNING_URLS`. What the file says beyond
+**Configuration is locked per field**: immich resolves each setting across
+`Default` → `Database` → `File` → `Env` (`server/dist/utils/config.js`,
+`server/dist/services/system-config.service.js`, at the pinned v4.0.1), so
+fields declared in `IMMICH_CONFIG_FILE` or `IMMICH_CONFIG_*` environment
+variables are locked read-only in the admin interface, while settings the
+component leaves at their defaults remain editable in the admin interface and
+persisted in the database. Non-secret declared settings live in an immutable
+`ConfigMap` mounted read-only at `_CONFIG_DIRECTORY`, which the server reads
+at `CONFIG_FILE` (`IMMICH_CONFIG_FILE`). `IMMICH_CONFIG_*` environment
+variables override the file per field, so the OAuth client secret stays in the
+ported `SealedSecret` (`CONFIG`, exposed through `CONFIG_SECRET` as
+`IMMICH_CONFIG_OAUTH_CLIENT_SECRET`), and the machine-learning service URL is
+passed as `IMMICH_CONFIG_MACHINE_LEARNING_URLS`. What the file says beyond
 immich's defaults:
 
 -   the server's external address, its client's (`Client.served`);
@@ -597,10 +602,11 @@ def server_configuration(served: str, client: Client, *, issuer: str) -> dict[st
             'tokenEndpointAuthMethod': client.token_endpoint_auth.value,
         },
         # Every account is linked to a portal identity, so local passwords and
-        # passkeys are second ways in. With the configuration a file, the
-        # recovery from a broken sign-in is turning password login on in it:
-        # `immich-admin enable-password-login` writes the database's copy,
-        # which the server ignores while it reads a file.
+        # passkeys are second ways in. With `passwordLogin.enabled` locked by
+        # the configuration file, the recovery from a broken sign-in is turning
+        # password login on in it: `immich-admin enable-password-login` writes
+        # the database's copy, which the server overrides for any field locked
+        # by the configuration file.
         'passwordLogin': {'enabled': False},
         'passkey': {'enabled': False},
     }

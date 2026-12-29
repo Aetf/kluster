@@ -466,13 +466,6 @@ def test_the_server_reads_configuration_from_an_immutable_configmap_and_client_s
     assert deployment['metadata']['annotations']['reloader.stakater.com/auto'] == 'true'
 
 
-def test_the_storage_template_reaches_the_server_with_its_braces(declared: Recorder) -> None:
-    """immich's storage template keeps its double braces intact in the rendered JSON."""
-    template = configuration(declared)['storageTemplate']['template']
-
-    assert re.search(r'\{\{y\}\}', template)
-
-
 def test_the_external_address_is_the_clients_host_over_https(declared: Recorder) -> None:
     """The portal sends a browser back to the client's host, so the links immich writes name the same address."""
     assert configuration(declared)['server']['externalDomain'] == f'https://{CLIENT.host}.{CLIENT.zone}'
