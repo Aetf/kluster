@@ -66,6 +66,7 @@ from renovate_config import effective, presented, renovate_config
 
 from kluster import conventions
 from kluster.components.apps.database import Drill, Empty, database, drill_job
+from kluster.components.cilium import worker_gua_sync
 from kluster.components.monitoring import (
     ISSUE_RECEIVER,
     RECEIVER,
@@ -2303,6 +2304,45 @@ def test_the_backup_sizes_reader_admits_the_scraper_at_its_port_and_reaches_the_
     (egress,) = spec['egress']
     assert egress['toEntities'] == ['kube-apiserver']
     assert egress['toPorts'] == [{'ports': [{'port': str(conventions.MANAGEMENT_PORTS.kubernetes), 'protocol': 'TCP'}]}]
+
+
+# -- The worker-gua-sync scraper -------------------------------------------------------
+
+
+def test_worker_gua_sync_scrape_keeps_every_exported_metric_under_its_job(applied: Run) -> None:
+    """vmagent scrapes `worker-gua-sync` in its own namespace on its metrics port, relabeling `job` to `worker_gua_sync.JOB`."""
+    (scrape,) = [
+        it
+        for it in applied.monitor.of_type(VM_POD_SCRAPE)
+        if it.inputs['spec'].get('namespaceSelector', {}).get('matchNames') == [conventions.WORKER_GUA_SYNC_NAMESPACE]
+    ]
+    (deployment,) = [
+        it.inputs
+        for it in applied.monitor.of_type(DEPLOYMENT)
+        if it.inputs['metadata']['namespace'] == conventions.WORKER_GUA_SYNC_NAMESPACE
+        and it.inputs['metadata']['name'] == worker_gua_sync.NAME
+    ]
+    pod = deployment['spec']['template']
+    (container,) = pod['spec']['containers']
+    ports = {it['name'] for it in container['ports']}
+
+    assert scrape.inputs['spec']['selector']['matchLabels'].items() <= pod['metadata']['labels'].items()
+    assert {endpoint['port'] for endpoint in scrape.inputs['spec']['podMetricsEndpoints']} <= ports
+    for metric in (
+        worker_gua_sync.LB_READY,
+        worker_gua_sync.HOME_DENY_READY,
+        worker_gua_sync.HOME_DENY_STALE,
+        worker_gua_sync.HOME_DENY_PREFIX_COUNT,
+        worker_gua_sync.RECONCILE_SUCCESS,
+    ):
+        for name in (scrape.name, 'another-name'):
+            written = [
+                scraped[1]
+                for endpoint in scrape.inputs['spec']['podMetricsEndpoints']
+                if (scraped := _pod_scraped(endpoint, name, 'worker', {'__name__': metric})) is not None
+                and scraped[1] is not None
+            ]
+            assert [series['job'] for series in written] == [worker_gua_sync.JOB], (metric, name)
 
 
 def test_every_rules_playbook_url_is_its_playbooks_document_on_the_forge(applied: Run, wired: Recorder) -> None:

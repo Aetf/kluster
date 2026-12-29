@@ -83,12 +83,17 @@ A `StackReference` therefore carries only machine facts — values no
 program can know until an apply produces them. Nearly all of them are
 the `physical` stack's outputs, enumerated in
 [physical.md](physical.md) §0: the `dns` stack reads the cluster front's
-addresses; `k8s-base` and `apps` read the addresses the pools are made
-of, each read so that anything but an address stops the run, `k8s-base`
-to declare the pools and `apps` to hand a raw port's Service the
-addresses of its front (rfc-008 §4.1); and `k8s-base` reads the OCID
+addresses; `k8s-base` and `apps` read the addresses the `internet` pool
+is made of, each read so that anything but an address stops the run,
+`k8s-base` to declare the pool and `apps` to hand a cloud-side raw
+port's Service the addresses of its front (rfc-008 §4.1); and `k8s-base`
+reads the OCID
 of each cloud node's volume and of its primary VNIC
-([cluster-infra.md](cluster-infra.md) §0). The exception is `dns`'s
+([cluster-infra.md](cluster-infra.md) §0). The worker's live global
+IPv6 address and the home's live delegated IPv6 prefixes do not cross a
+`StackReference` into the cluster; `worker-gua-sync` reconciles both
+directly from the worker's host interface over `AF_NETLINK`
+([cluster-infra.md](cluster-infra.md) §2). The exception is `dns`'s
 zone IDs, which it exports for the records declared beside each
 application ([dns.md](dns.md) §1); `apps` reads them, and so does
 `k8s-base` where Grafana's roll of route rows publishes a name

@@ -272,6 +272,7 @@ PLATFORM_NAMESPACES: tuple[str, ...] = (
     conventions.STATE_UPKEEP_NAMESPACE,
     conventions.TOPOLVM_NAMESPACE,
     conventions.VOLSYNC_NAMESPACE,
+    conventions.WORKER_GUA_SYNC_NAMESPACE,
 )
 
 #: The applications' namespaces, as a matcher of the `namespace` label: every

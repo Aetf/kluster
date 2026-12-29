@@ -182,7 +182,7 @@ reach the VIP differs:
 | --- | --- | --- |
 | `internet` | The three cloud nodes' primary addresses **as seen on the wire** (§3.2): v4 = the primary **private** IPs (OCI 1:1-NATs each public IPv4 to its VNIC private IP — the interface never carries the public address), v6 = the GUAs (no NAT, on-interface); and the NLB's two public addresses, answered for connections that start in the cluster (§3.2) | OCI routes each public IP to its node; the free NLB fans the stable public front IP out across healthy nodes; no announcement needed |
 | `lan` | Dedicated dual-stack subnet, `192.168.71.0/24` + a ULA `/64` — deliberately *not* inside any home network, the nodes' own VLAN 7 (`192.168.70.0/24`) included | BGP-announced to the UDM SE (§3.4) |
-| `worker` | The homelab worker's own IPv4 and GUA, the same kind of member as the `internet` pool's node addresses | Routed to the worker as the node it is: `wan-gw` answers there (§3.3), and the site's forward and pinhole end there, for a port whose inbound traffic must arrive where its outbound leaves (§3.5) |
+| `worker` | The homelab worker's static IPv4 (`192.168.70.10/32`), paired with `worker-v6`, a dynamic `CiliumLoadBalancerIPPool` selecting the same `worker` pool label whose `/128` block `worker-gua-sync` keeps aligned with the worker's preferred EUI-64 GUA over `AF_NETLINK` (cluster-infra.md §2) | Routed to the worker as the node it is: `wan-gw` answers there (§3.3), and the site's forward and pinhole end there, for a port whose inbound traffic must arrive where its outbound leaves (§3.5) |
 
 This works because Cilium's kube-proxy replacement installs BPF service
 entries for LoadBalancer frontends on the node regardless of whether any
@@ -583,9 +583,9 @@ both IP families (cluster-infra.md §2).
     "Outbound-only v6" is the accepted first stage (peers are mostly
     reachable outbound; inbound v4 arrives via the v4 port forward
     that qbittorrent's own migration wave declares — physical/gateway.md
-    §4.2). Both families arrive at the peer Service's addresses in the
-    `worker` pool (§3.1), the worker's own, which is where the forward
-    and the allow end.
+    §4.2). Both families arrive at the peer Service's addresses from the
+    `worker` and `worker-v6` pools (§3.1), which `worker-gua-sync` binds
+    dynamically, where the forward and the allow end.
 -   **Stable-IP workloads (hath)**: served by the dedicated-VIP pattern
     (§3.2) — reserved public IP in, and out on the same address. It
     leaves by ordinary masquerading, through the reserved IP on its
@@ -680,19 +680,33 @@ belongs to — this section holds the cluster-level statements).
     outside the pod, Service and `lan` pool ranges and a node's
     listeners, the API's port among them, are denied, and what a workload
     calls there is declared on its namespace with the reason and carved
-    out of the deny. Egress elsewhere stays open. Its residuals: a
-    platform namespace and a pod on the host network are outside it; the
-    balancer's public 6443 (§3.2) is reachable from a pod as from the
+    out of the deny. The block leaves egress elsewhere open. Its
+    residuals: a platform namespace and a pod on the host network are
+    outside it; the balancer's public 6443 (§3.2) is reachable from a
+    pod as from the
     internet, where a pod gains what the roles bound to its account
-    grant, and that is accepted (threat-model.md §4); a home
-    machine's global IPv6 address, out of the delegated prefix, which
-    only the `physical` run reads and the block names no part of, stays
-    reachable on any port from a pod on the
-    worker, and only as the internet reaches it from a pod on a cloud
-    node; and where Cilium does not hold a node's public address as the
-    node's, a pod's call to it leaves for the internet and returns as the
-    internet does, to the management ports the node firewall opens to
-    anywhere and to their own authentication.
+    grant, and that is accepted (threat-model.md §4); and where Cilium
+    does not hold a node's public address as the node's, a pod's call to
+    it leaves for the internet and returns as the internet does, to the
+    management ports the node firewall opens to anywhere and to their
+    own authentication.
+
+    **The home's global IPv6 addresses are denied cluster-wide** to
+    every pod by a second static `CiliumClusterwideNetworkPolicy`,
+    `deny-home-delegated-prefix`, referencing
+    `CiliumCIDRGroup/home-delegated-prefix`, which `worker-gua-sync`
+    maintains live from the worker's host interface over `AF_NETLINK`
+    (cluster-infra.md §2). Because every home machine holds its global
+    IPv6 address in the delegated prefix (including the gateway on each
+    bridge and the homelab host's leg on the cluster VLAN), and
+    `worker-gua-sync` tracks deprecated, tentative, and overlap prefixes
+    automatically with fail-closed retention, ISP delegated prefix
+    rotations keep every pod blocked without waiting for a deploy. The
+    gateway's own listeners answer a pod on the worker at the gateway's
+    WAN address too, which no declaration holds, through the
+    controller's predefined allow from the cluster zone to the gateway
+    (physical/gateway.md §4.1), and that is accepted (threat-model.md
+    §4).
 -   **Workload-origin risk, on record**: hath — a closed-source
     third-party binary serving public traffic and taking H@H network
     commands — runs on the combined CP+ingress nodes, one kernel away

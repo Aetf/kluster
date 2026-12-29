@@ -714,6 +714,26 @@ async def test_only_the_worker_takes_bgp(fake: Talos) -> None:
         assert not await bgp_rules(node)
 
 
+@pytest.mark.asyncio
+async def test_only_the_worker_opens_worker_gua_sync_metrics(fake: Talos) -> None:
+    """Only the home worker runs `worker-gua-sync`, so only `homelab` opens its host-network metrics port."""
+    cluster = build_cluster()
+    port = conventions.WORKER_GUA_SYNC_METRICS_PORT
+
+    async def metrics_rules(node: str) -> list[dict[str, Any]]:
+        return [
+            patch
+            for patch in await patches_of(cluster, node)
+            if patch.get('kind') == 'NetworkRuleConfig' and port in patch['portSelector']['ports']
+        ]
+
+    (worker_rule,) = await metrics_rules('homelab')
+    assert worker_rule['portSelector'] == {'ports': [port], 'protocol': 'tcp'}
+    assert {entry['subnet'] for entry in worker_rule['ingress']} == {str(cidr) for cidr in talos.CLUSTER_RANGES}
+    for node in ('cp1', 'cp2', 'cp3'):
+        assert not await metrics_rules(node)
+
+
 def installers_in(patches: list[dict[str, Any]]) -> list[str]:
     """The installer images a node's patches name, in the order they name them."""
     return [

@@ -699,8 +699,10 @@ class Reach:
 
     The address is refused where it is written unless it is private space
     outside the cluster (`in_denied_space`): an address anywhere else is
-    open already or the cluster's own, and a reach naming it would be no
-    exception. So is a port no socket listens on, which would open nothing.
+    open already, the cluster's own, or denied cluster-wide by `baseline` or
+    `deny-home-delegated-prefix` (declarative/cluster-infra.md §2), which
+    nothing a namespace declares reopens, so a reach naming it would open
+    nothing. So is a port no socket listens on, which would open nothing.
     So is a node's address the installation declares
     (`_DECLARED_NODE_ADDRESSES`): a node is not reached this way, since the
     rule for a node's listeners holds it by identity whatever is carved out

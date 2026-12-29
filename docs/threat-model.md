@@ -1059,14 +1059,44 @@ port-mapping daemon stand ahead of the drop, each for one address and port of th
 asks for, its global IPv6 address included (§2.8). What is open at the
 gateway's own addresses is in §2.8 as well. Keeping both the prefix and
 the addresses out of the log would take more than marking the
-outputs secret.
-`k8s-base` and `apps` are under another passphrase than `physical`, and
-a `StackReference` elides a secret its reader cannot decrypt
-([framework/pulumi.md](framework/pulumi.md) §3.1), so each value they
-read would reach them as a sealed copy, renewed by hand each time the
-prefix moves. The read of the prefix, its refusals, some of which quote
-the lease, and the stack outputs derived from it would have to be masked
-as well.
+outputs secret: the read of the prefix, its refusals, some of which
+quote the lease, and the stack outputs derived from it would have to be
+masked as well.
+
+**That a pod on the worker reaches the gateway's own listeners at its WAN
+address is accepted** by the operator's ruling on the third clause, and it
+answers to code the installation runs and did not write (§2.5), reached
+from the internet (§2.8). The application base denies a pod the gateway's
+private addresses, and `deny-home-delegated-prefix` denies its addresses
+in the live delegated prefix tracked in
+`CiliumCIDRGroup/home-delegated-prefix`
+([declarative/cluster-infra.md](declarative/cluster-infra.md) §2). The WAN
+address is in neither, and the controller's predefined policy admits the
+cluster VLAN to every service the gateway answers on
+(physical/gateway.md §4.1). Most of them ask for a sign-in before they
+act, or end the connection. What the others give a pod, by their sockets
+and one small request to each on 2026-12-23, the last item by its sockets
+alone:
+
+-   the resolver answers any query, by no policy of the cluster's, the
+    site's own names included;
+-   the ports a UniFi device announces itself to take the announcement,
+    and nothing is adopted without the operator;
+-   the speed tests let it load the gateway;
+-   the guest portal shows the page a guest has not signed in on;
+-   the system log takes lines it forges, and device discovery, multicast
+    DNS and DHCP take its packets.
+
+None of them was seen to change the gateway or to hand out a secret. The
+port-mapping daemon, which would open a port to the internet, is no part
+of this acceptance. The server LAN's bridge is its one listening
+interface: it answered the server LAN, and took nothing from the worker at
+the WAN address, read over IPv4 on 2026-12-23 and over IPv6 on 2026-12-26.
+
+Closing this would take a rule that names the WAN address, which the ISP
+assigns and no run reads, so it would go stale unseen; or a policy of this
+repository's own on the pair from the cluster VLAN to the gateway, which
+the worker's BGP session rests on.
 
 **That public names state the home's IPv4 address and the global IPv6
 addresses of the worker and of each host the internet reaches by ssh is

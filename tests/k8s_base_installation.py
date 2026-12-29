@@ -200,6 +200,7 @@ VERSIONS_CONFIG = {
     'versions:image-oci-sdk': f'registry.example.invalid/oci-sdk:9.17.0@sha256:{"4" * 64}',
     'versions:image-github-sdk': f'registry.example.invalid/github-sdk:9.11.0@sha256:{"f" * 32}{"5" * 32}',
     'versions:image-backup-sizes': f'registry.example.invalid/oci-sdk:9.17.0@sha256:{"4" * 32}{"5" * 32}',
+    'versions:image-worker-gua-sync': f'registry.example.invalid/oci-sdk:9.17.0@sha256:{"4" * 32}{"6" * 32}',
     'versions:image-etcd-backup': f'registry.example.invalid/talos-backup:v9.18.0@sha256:{"5" * 64}',
     'versions:image-etcd-verify': f'registry.example.invalid/etcd-age:v9.19.0@sha256:{"7" * 64}',
     'versions:image-etcd-verify-bucket': f'registry.example.invalid/rclone:9.21.0@sha256:{"9" * 64}',

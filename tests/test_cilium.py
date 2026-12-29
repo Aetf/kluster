@@ -48,15 +48,25 @@ from referenced_stack import reading_back
 
 from kluster import conventions
 from kluster.components import talos
+from kluster.components.cilium import worker_gua_sync
 from kluster.components.gateway import routing
 from kluster.lib.versions import versions
 
 CONFIG_GROUP = 'kubernetes:yaml/v2:ConfigGroup'
+NAMESPACE = 'kubernetes:core/v1:Namespace'
 SERVICE = 'kubernetes:core/v1:Service'
+SERVICE_ACCOUNT = 'kubernetes:core/v1:ServiceAccount'
 SERVICE_PATCH = 'kubernetes:core/v1:ServicePatch'
+DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
+CLUSTER_ROLE = 'kubernetes:rbac.authorization.k8s.io/v1:ClusterRole'
+CLUSTER_ROLE_BINDING = 'kubernetes:rbac.authorization.k8s.io/v1:ClusterRoleBinding'
+ROLE = 'kubernetes:rbac.authorization.k8s.io/v1:Role'
+ROLE_BINDING = 'kubernetes:rbac.authorization.k8s.io/v1:RoleBinding'
 CLASS_CONFIG = 'crds:cilium.io/v2alpha1:CiliumGatewayClassConfig'
 GATEWAY_CLASS = 'crds:gateway.networking.k8s.io/v1:GatewayClass'
 POOL = 'crds:cilium.io/v2:CiliumLoadBalancerIPPool'
+CIDR_GROUP = 'crds:cilium.io/v2:CiliumCIDRGroup'
+POLICY = 'crds:cilium.io/v2:CiliumNetworkPolicy'
 CLUSTERWIDE_POLICY = 'crds:cilium.io/v2:CiliumClusterwideNetworkPolicy'
 BGP_CLUSTER = 'crds:cilium.io/v2:CiliumBGPClusterConfig'
 BGP_PEER = 'crds:cilium.io/v2:CiliumBGPPeerConfig'
@@ -405,18 +415,16 @@ def test_the_lan_pool_is_its_range_and_selects_its_own_services(applied: Run) ->
     assert _selects_its_own_name(applied, lan.name)
 
 
-def test_the_worker_pool_is_the_workers_two_addresses_and_selects_its_own_services(applied: Run) -> None:
-    """The worker's IPv4, a convention, and the GUA `physical` published for it, one single-address block each.
+def test_the_worker_pool_is_the_workers_ipv4_address_and_selects_its_own_services(applied: Run) -> None:
+    """The static `worker` pool carries the worker's IPv4 address alone; its live IPv6 sits in `worker-v6`.
 
     A Service here answers what arrives at the worker as the node it is
-    (rfc-008 §4.1); no other address belongs here, and the label is the
-    pool's own.
+    (rfc-008 §4.1); no other address belongs in the static pool, and the label
+    is the pool's own.
     """
     spec = _pool(applied, conventions.POOL_WORKER)
 
-    assert sorted(block['cidr'] for block in spec['blocks']) == sorted(
-        [f'{conventions.HOMELAB_NODE_IPV4}/32', f'{PUBLISHED[OUTPUTS.worker_gua]}/128']
-    )
+    assert [block['cidr'] for block in spec['blocks']] == [f'{conventions.HOMELAB_NODE_IPV4}/32']
     assert _selects_its_own_name(applied, conventions.POOL_WORKER)
 
 
@@ -460,17 +468,12 @@ def test_what_the_operator_defines_waits_for_the_chart(applied: Run) -> None:
         (OUTPUTS.node_guas, None, False, conventions.POOL_INTERNET),
         (OUTPUTS.node_private_ips, {}, False, conventions.POOL_INTERNET),
         (OUTPUTS.cluster_endpoint_v6, '203.0.113.10', False, conventions.POOL_INTERNET),
-        # Unset until the bring-up reads it off the worker's advertisement.
-        (OUTPUTS.worker_gua, None, False, conventions.POOL_WORKER),
-        (OUTPUTS.worker_gua, '192.168.70.10', False, conventions.POOL_WORKER),
     ],
     ids=[
         'guas-unknown',
         'guas-absent',
         'node-ips-elided',
         'balancer-v6-wrong-family',
-        'worker-gua-absent',
-        'worker-gua-wrong-family',
     ],
 )
 @pytest.mark.asyncio
@@ -649,3 +652,147 @@ def test_the_password_waits_for_the_sealing_controller(applied: Run) -> None:
     (secret,) = [it for it in applied.monitor.of_type(SEALED_SECRET) if it.inputs['metadata']['name'] == PASSWORD.name]
 
     assert applied.urn(CHART, 'sealed-secrets') in applied.monitor.depends_on(secret.name, secret.typ)
+
+
+# -- Worker IPv6 sync and home delegated-prefix egress deny --------------------
+
+
+def test_deny_home_delegated_prefix_policy_selects_all_pods_without_default_deny(applied: Run) -> None:
+    """The static CCNP denies pod egress to `CiliumCIDRGroup/home-delegated-prefix` while keeping default-deny off."""
+    (policy,) = [
+        it.inputs
+        for it in applied.monitor.of_type(CLUSTERWIDE_POLICY)
+        if it.inputs['metadata']['name'] == worker_gua_sync.HOME_DENY_POLICY_NAME
+    ]
+    spec = policy['spec']
+
+    assert spec['endpointSelector'] == {}
+    assert spec['enableDefaultDeny'] == {'egress': False, 'ingress': False}
+    assert spec['egressDeny'] == [{'toCIDRSet': [{'cidrGroupRef': conventions.HOME_DELEGATED_PREFIX_GROUP}]}]
+
+
+def test_worker_gua_sync_owns_the_dynamic_cidr_group_and_v6_pool_alone(applied: Run) -> None:
+    """Pulumi declares neither `CiliumCIDRGroup/home-delegated-prefix` nor `worker-v6`, avoiding SSA contention."""
+    assert applied.monitor.of_type(CIDR_GROUP) == []
+    pool_names = {it.inputs['metadata']['name'] for it in applied.monitor.of_type(POOL)}
+    assert conventions.POOL_WORKER_V6 not in pool_names
+    assert conventions.POOL_WORKER in pool_names
+
+
+def test_worker_gua_sync_rbac_is_least_privilege_and_forbids_ccnp_and_delete(applied: Run) -> None:
+    """`worker-gua-sync` holds `resourceNames`-scoped SSA permissions only: zero CCNP writes, zero `delete`."""
+    (cluster_role,) = [
+        it.inputs
+        for it in applied.monitor.of_type(CLUSTER_ROLE)
+        if it.inputs['metadata']['name'] == worker_gua_sync.NAME
+    ]
+    (cluster_binding,) = [
+        it.inputs
+        for it in applied.monitor.of_type(CLUSTER_ROLE_BINDING)
+        if it.inputs['roleRef']['name'] == worker_gua_sync.NAME
+    ]
+    (gw_role,) = [
+        it.inputs
+        for it in applied.monitor.of_type(ROLE)
+        if it.inputs['metadata']['name'] == worker_gua_sync.NAME
+        and it.inputs['metadata']['namespace'] == conventions.GATEWAY_NAMESPACE
+    ]
+    (gw_binding,) = [
+        it.inputs
+        for it in applied.monitor.of_type(ROLE_BINDING)
+        if it.inputs['roleRef']['name'] == worker_gua_sync.NAME
+        and it.inputs['metadata']['namespace'] == conventions.GATEWAY_NAMESPACE
+    ]
+
+    expected_subject = [
+        {
+            'kind': 'ServiceAccount',
+            'name': conventions.WORKER_GUA_SYNC_SERVICE_ACCOUNT,
+            'namespace': conventions.WORKER_GUA_SYNC_NAMESPACE,
+        }
+    ]
+    assert cluster_binding['subjects'] == expected_subject
+    assert gw_binding['subjects'] == expected_subject
+
+    rules = cluster_role['rules']
+    for rule in rules:
+        assert 'delete' not in rule['verbs'], rule
+        assert 'ciliumclusterwidenetworkpolicies' not in rule['resources'], rule
+        assert '*' not in rule['resources'], rule
+
+    assert rules == [
+        {
+            'apiGroups': ['cilium.io'],
+            'resources': ['ciliumcidrgroups'],
+            'resourceNames': [conventions.HOME_DELEGATED_PREFIX_GROUP],
+            'verbs': ['get', 'create', 'patch'],
+        },
+        {
+            'apiGroups': ['cilium.io'],
+            'resources': ['ciliumloadbalancerippools'],
+            'resourceNames': [conventions.POOL_WORKER_V6],
+            'verbs': ['get', 'create', 'patch'],
+        },
+        {
+            'apiGroups': [''],
+            'resources': ['services'],
+            'verbs': ['get', 'list', 'watch'],
+        },
+    ]
+    assert gw_role['rules'] == [
+        {
+            'apiGroups': ['gateway.networking.k8s.io'],
+            'resources': ['gateways'],
+            'resourceNames': [conventions.GATEWAY_WAN],
+            'verbs': ['get', 'patch'],
+        }
+    ]
+
+
+def test_worker_gua_sync_deployment_runs_on_home_host_network_bound_to_lan_ipv4_without_cnp(applied: Run) -> None:
+    """`worker-gua-sync` runs on the home worker's host network, bound strictly to `192.168.70.10:9966`, with no bogus CNP."""
+    (ns,) = [
+        it.inputs
+        for it in applied.monitor.of_type(NAMESPACE)
+        if it.inputs['metadata']['name'] == conventions.WORKER_GUA_SYNC_NAMESPACE
+    ]
+    assert ns['metadata']['labels']['pod-security.kubernetes.io/enforce'] == 'privileged'
+
+    (deployment,) = [
+        it.inputs
+        for it in applied.monitor.of_type(DEPLOYMENT)
+        if it.inputs['metadata']['namespace'] == conventions.WORKER_GUA_SYNC_NAMESPACE
+        and it.inputs['metadata']['name'] == worker_gua_sync.NAME
+    ]
+    spec = deployment['spec']
+    pod = spec['template']['spec']
+    (container,) = pod['containers']
+
+    assert spec['replicas'] == 1
+    assert spec['strategy'] == {'type': 'Recreate'}
+    assert pod['hostNetwork'] is True
+    assert pod['dnsPolicy'] == 'ClusterFirstWithHostNet'
+    assert pod['serviceAccountName'] == conventions.WORKER_GUA_SYNC_SERVICE_ACCOUNT
+    assert pod['priorityClassName'] == conventions.HELD_PRIORITY_CLASS
+    assert f'--listen-host={conventions.HOMELAB_NODE_IPV4}' in container['command']
+    assert f'--port={conventions.WORKER_GUA_SYNC_METRICS_PORT}' in container['command']
+    assert container['ports'] == [
+        {
+            'name': worker_gua_sync.PORT_NAME,
+            'containerPort': conventions.WORKER_GUA_SYNC_METRICS_PORT,
+            'protocol': 'TCP',
+        }
+    ]
+    assert container['securityContext'] == {
+        'allowPrivilegeEscalation': False,
+        'readOnlyRootFilesystem': True,
+        'capabilities': {'drop': ['ALL']},
+    }
+
+    # Cilium ignores endpointSelector CNPs on hostNetwork pods, so none is emitted.
+    cnps = [
+        it
+        for it in applied.monitor.of_type(POLICY)
+        if it.inputs['metadata'].get('namespace') == conventions.WORKER_GUA_SYNC_NAMESPACE
+    ]
+    assert cnps == []

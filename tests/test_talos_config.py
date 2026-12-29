@@ -752,6 +752,17 @@ def test_nobody_else_speaks_bgp() -> None:
     assert not bgp_rules()
 
 
+def test_only_the_worker_opens_worker_gua_sync_metrics_to_the_cluster() -> None:
+    """The worker's host-network `worker-gua-sync` metrics port answers the cluster's ranges alone; control planes never open it."""
+    worker_opened = openings(**SHAPES['homelab-worker'])
+    (kubelet,) = [sources for port, _, sources in worker_opened if port == KUBELET_PORT]
+    port = conventions.WORKER_GUA_SYNC_METRICS_PORT
+
+    assert [(proto, sources) for p, proto, sources in worker_opened if p == port] == [('tcp', kubelet)]
+    for shape in ('control-plane', 'node-volume'):
+        assert [(proto, sources) for p, proto, sources in openings(**SHAPES[shape]) if p == port] == [], shape
+
+
 def test_a_node_volume_is_one_partition_filling_the_disk_that_is_not_the_boot_disk() -> None:
     (volume,) = node_volumes(volume=VOLUME)
     # Named for the volume: Talos mounts it at `/var/mnt/<name>` and finds it

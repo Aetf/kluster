@@ -18,10 +18,11 @@ handed the providers, its sealed values, and, where it is exposed, its
 `Exposure` and both reads, as one value
 (`kluster.components.apps.exposure.Fronts`). The reads:
 
--   the addresses of a raw port's `internet` fronts, which are `physical`'s
-    outputs -- the `internet` pool's members and the worker's GUA -- each
-    read so that anything but an address stops the run
-    (`kluster.lib.stack_addresses`, rfc-008 §4.1);
+-   the addresses of a raw port's cloud `internet` fronts, which are
+    `physical`'s outputs -- the `internet` pool's members -- each read so that
+    anything but an address stops the run (`kluster.lib.stack_addresses`,
+    rfc-008 §4.1); a `SiteForward` front's runtime addresses are maintained
+    in-cluster by `worker-gua-sync` instead;
 -   each zone's Cloudflare identifier, the `dns` stack's `zone_ids`, which an
     application's public records are declared in (rfc-007 §3.1, dns.md §1),
     read so that its absence stops the run naming it, and a zone a record is
@@ -116,7 +117,7 @@ from kluster.components.apps.stdiscosrv import Stdiscosrv
 from kluster.components.apps.syncthing import Syncthing, webdav
 from kluster.components.apps.syncthing.webdav import WebDav
 from kluster.components.cilium import internet_pool_members
-from kluster.lib import stack_addresses, stacks
+from kluster.lib import stacks
 from kluster.lib.k8s import KUBECONFIG_KEY, Ciphertext, kubeconfig_from, sealed_ciphertext
 from kluster.lib.versions import versions
 
@@ -410,18 +411,18 @@ def _writer_key(
 
 
 def _fronts(physical: pulumi.StackReference, dns: pulumi.StackReference) -> Fronts:
-    """What an exposure reads of other stacks: the `internet` fronts' addresses out of `physical`, and `dns`'s zone identifiers.
+    """What an exposure reads of other stacks: the cloud `internet` fronts' addresses out of `physical`, and `dns`'s zone identifiers.
 
     The addresses are the only outputs this program reads across the physical
     stack's reference, each refused unless it is an address, and each is a
     machine fact a Service is declared at (style/pulumi.md, "Layering"): the
-    `internet` pool's members, as `k8s-base` reads them, and the worker's GUA,
-    beside its IPv4, which is a convention. The zone identifiers are a plain
-    output, which every stack sharing the stack passphrase decrypts; each
-    record reads the zone it is in out of them.
+    `internet` pool's members, as `k8s-base` reads them. `SiteForward`
+    Services receive the worker's IPv4 and live GUA from `worker-gua-sync` via
+    Server-Side Apply. The zone identifiers are a plain output, which every
+    stack sharing the stack passphrase decrypts; each record reads the zone it
+    is in out of them.
     """
     return Fronts(
         internet=internet_pool_members(physical),
-        worker_gua=stack_addresses.address(physical, conventions.PHYSICAL_OUTPUTS.worker_gua, 6),
         zone_ids=dns.require_output(conventions.DNS_OUTPUTS.zone_ids),
     )

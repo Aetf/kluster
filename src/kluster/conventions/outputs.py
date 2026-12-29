@@ -57,10 +57,8 @@ class _PhysicalOutputs(Name):
     worker_gua = 'worker_gua'
     """The homelab worker's GUA, derived from the site's delegated prefix as the run reads it.
 
-    The worker's own pool's IPv6 member, beside its IPv4, which is a
-    convention (`HOMELAB_NODE_IPV4`): `k8s-base` declares the pool from it,
-    and `apps` hands it to a `SiteForward` port's Service, whose address the
-    site's forward and pinhole end at (rfc-008 §4.1).
+    `drill` reads it during rebuild checks; cluster LB pools and `SiteForward`
+    Services follow the worker's live kernel GUA via `worker-gua-sync` instead.
     """
     host_guas = 'host_guas'
     """A host's label → its global address, for each host the internet reaches by ssh (`hosts.ssh_entries`).

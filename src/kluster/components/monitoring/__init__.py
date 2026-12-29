@@ -261,6 +261,7 @@ import pulumi_random as random
 
 from kluster import conventions
 from kluster.components.apps.exposure import Fronts, expose
+from kluster.components.cilium import worker_gua_sync
 from kluster.components.monitoring import (
     backup_sizes,
     custom_resources,
@@ -495,6 +496,7 @@ def scrape_jobs(release: str, chart: str) -> tuple[rules.ScrapeJob, ...]:
         rules.ScrapeJob(f'vmalert-{fullname}', 'vmalert_.+'),
         *(rules.ScrapeJob(store.workload, ignored_rows) for store in stores.stores(release, chart)),
         rules.ScrapeJob(backup_sizes.JOB, backup_sizes.EXPORTS),
+        rules.ScrapeJob(worker_gua_sync.JOB, worker_gua_sync.EXPORTS),
     )
 
 
@@ -1246,6 +1248,17 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
             spec={
                 'selector': {'matchLabels': dict(backup_sizes.LABELS)},
                 'podMetricsEndpoints': [dict(backup_sizes.SCRAPE_ENDPOINT)],
+            },
+            opts=after_the_chart,
+        )
+        self.worker_gua_sync_scrape = operator_object(
+            f'{name}-{worker_gua_sync.NAME}-scrape',
+            kind='VMPodScrape',
+            metadata=k8s.meta.v1.ObjectMetaArgs(namespace=self.namespace.metadata.name),
+            spec={
+                'selector': {'matchLabels': dict(worker_gua_sync.LABELS)},
+                'namespaceSelector': {'matchNames': [conventions.WORKER_GUA_SYNC_NAMESPACE]},
+                'podMetricsEndpoints': [dict(worker_gua_sync.SCRAPE_ENDPOINT)],
             },
             opts=after_the_chart,
         )

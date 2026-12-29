@@ -4139,20 +4139,23 @@ unless the entry says otherwise.
     apart:
     -   **The lease names a new prefix**: the ISP moved it. The firmware
         has renumbered every network; the external IPv6 allows (§4.2 rules
-        5, 9 and 10) follow by themselves, and `kluster-ddns` moves the
-        public `AAAA` records automatically. The `worker_gua` and
-        `host_guas` exports, the worker's pool, and the peer Service still
-        name the old address until `physical`, `k8s-base`, and `apps` run
-        in order (`dns` reads neither). Dispatch the deploy chain and
-        approve `up-physical`; the chain's `up-k8s-base` and `up-apps`
-        follow in the same run. From a workstation it is an `up` of
-        `physical`, then of `k8s-base`, then of `apps`.
+        5, 9 and 10) follow by themselves, `kluster-ddns` moves the
+        public `AAAA` records automatically, and `worker-gua-sync`
+        updates `CiliumLoadBalancerIPPool/worker-v6`, `Gateway/wan-gw`,
+        each `SiteForward` Service, and
+        `CiliumCIDRGroup/home-delegated-prefix` in the cluster
+        automatically (declarative/cluster-infra.md §2). Only the
+        `worker_gua` and `host_guas` stack outputs still name the old
+        addresses until `physical` runs (`dns`, `k8s-base`, and `apps`
+        need no apply). Dispatch the deploy chain and approve
+        `up-physical`; from a workstation it is an `up` of `physical`.
     -   **The lease names the old prefix at another /64**: the firmware
         numbered the bridge anew, which is its own decision (§1). The
-        external IPv6 allows and `kluster-ddns` follow automatically, while
-        `worker_gua`, the worker's pool and the peer Service (for `br7`) or
-        `host_guas` (for `br0`) move on the same deploy chain: the
-        `physical` run reads the bridge's new line.
+        external IPv6 allows, `kluster-ddns`, and `worker-gua-sync`
+        follow automatically, while `worker_gua` (for `br7`) or
+        `host_guas` (for `br0`) moves on the next `physical` run, which
+        reads the bridge's new line (`dns`, `k8s-base`, and `apps` need
+        no apply).
 -   **The PD lease no longer reads as declared** — trigger:
     `gateway-health` reports the lease missing, or the bridge's line
     missing or of another shape or /64, while the bridge holds the /64
@@ -5318,13 +5321,14 @@ leg itself, and the controller stores the shape with the flag off (read
     overlay, and a component opens an address and a port there by
     declaring it as its namespace's reach
     (declarative/workloads.md §1, cluster-infra.md §2). Narrowing it
-    here would move that decision behind a gateway credential. One
-    destination stays open: a home machine's global IPv6 address, out
-    of the delegated prefix the ISP assigns and rotates, which a pod on
-    the worker reaches over this allow on any port. The `physical` run
-    reads that prefix, but the application base's egress block is
-    declared in `k8s-base` and names no part of it. A pod on a cloud
-    node reaches the same address only as the internet does.
+    here would move that decision behind a gateway credential. This allow
+    admits a home machine's global IPv6 address as it admits its private
+    ones. What holds every pod from that address is the cluster's
+    `deny-home-delegated-prefix` policy, referencing
+    `CiliumCIDRGroup/home-delegated-prefix`, which `worker-gua-sync`
+    keeps aligned with the worker's live delegated IPv6 prefixes
+    (cluster-infra.md §2). A node, and a pod on the host network, reach
+    it over this allow, as they reach the home's private addresses.
 4.  **Internal → cluster zone: return traffic, then the IoT VLAN
     dropped, then allow.** The allow gives the trusted VLANs the reach
     they have to every host of the Internal zone — debugging straight
@@ -5366,8 +5370,9 @@ leg itself, and the controller stores the shape with the flag off (read
     prefix rotations leave inbound IPv6 in force with no apply — the same
     network-scoped pattern rule 10 uses on the server LAN. The `physical`
     stack's `worker_gua` export still derives the worker's GUA from the
-    read lease for `k8s-base` and `apps` (§3, "The site's delegated prefix
-    rotated").
+    read lease for `drill`, while `k8s-base` and `apps` follow the
+    worker's live GUA through `worker-gua-sync` (§3, "The site's
+    delegated prefix rotated"; declarative/cluster-infra.md §2).
 6.  **qbittorrent v4 peer-port forward** — target the worker at
     `192.168.70.10`, on the same row's port and transports as the
     pinhole. The census's other forwards are those of

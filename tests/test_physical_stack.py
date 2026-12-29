@@ -878,7 +878,7 @@ def test_the_program_exports_every_name_the_enumeration_carries_and_nothing_else
 
 @on_the_runs_loop
 async def test_the_workers_gua_is_exported_as_the_run_derives_it(ran: Run) -> None:
-    """The worker's own pool and a `SiteForward` port's Service read it across the reference (rfc-008 §4.1)."""
+    """`drill` reads it during rebuild checks (declarative/physical.md §0)."""
     exported = cast('pulumi.Output[str]', ran.exported[conventions.PHYSICAL_OUTPUTS.worker_gua])
     assert await exported.future() == WORKER_GUA
 

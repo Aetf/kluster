@@ -30,7 +30,6 @@ def fronts(*zones: str) -> Fronts:
             balancer_v4='203.0.113.10',
             balancer_v6='2001:db8::10',
         ),
-        worker_gua='2001:db8:70::10',
         zone_ids={zone: zone_id(zone) for zone in (conventions.ZONE_PRIMARY, *zones)},
     )
 

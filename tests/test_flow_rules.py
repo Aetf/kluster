@@ -171,7 +171,7 @@ def test_no_run_reaches_the_worker_and_a_personal_member_does() -> None:
     """
     rendered = rules()
     worker = conventions.HOMELAB_NODE_IPV4
-    ports = sorted({*talos.HOST_PORTS, talos.BGP_PORT})
+    ports = sorted({*talos.HOST_PORTS, talos.BGP_PORT, conventions.WORKER_GUA_SYNC_METRICS_PORT})
 
     assert conventions.MANAGEMENT_PORTS.talos in ports
     for node, (source, _) in REACHES.items():

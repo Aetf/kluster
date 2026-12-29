@@ -133,6 +133,12 @@ config:
   # (`components/monitoring/backup_sizes.py`). Renovate moves it with the pin
   # above, the two being one dependency.
   versions:image-backup-sizes: ghcr.io/aetf/oci-sdk:2.191.0@sha256:475a520f8c5b876b4470466152aa2386be41ac6452e0705aa75d18c52b888582
+  # The runtime the worker IPv6 reconciler runs in, a program of `k8s-base` on
+  # the standard library alone (`components/cilium/worker_gua_sync.py`): the
+  # same image as the OCI pull's, for the interpreter on `.python-version`'s
+  # line it carries, under a pin of its own. Renovate moves it with the pins
+  # above, the three being one dependency.
+  versions:image-worker-gua-sync: ghcr.io/aetf/oci-sdk:2.191.0@sha256:475a520f8c5b876b4470466152aa2386be41ac6452e0705aa75d18c52b888582
   # The state backend's dump-age check, which lists the dump prefix of the
   # appliance's bucket: rclone's own image, whose busybox runs the check's
   # script, a ConfigMap of the monitoring component's (`kluster.lib.bucket`).

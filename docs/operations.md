@@ -7684,6 +7684,9 @@ stands outside this document, `BackupStale`'s, in cluster/storage.md §5.
 | §13.7 here | `RouteSlow` |
 | §14.1 here | `CertificateRenewalOverdue` |
 | §15.1 here | `LogsDropped` |
+| §16.1 here | `WorkerGuaSyncLbNotReady` |
+| §16.2 here | `WorkerHomePrefixDenyDegraded` |
+| §16.3 here | `WorkerGuaSyncReconcileFailing` |
 | cluster/storage.md §5 | `BackupStale` |
 | physical/homelab-host.md §7.1, an entry each | `HostRootDiskFilling`; `HostRootDiskRunningOut` |
 | physical/homelab-host.md §7.2 | `HostDiskStalled` |
@@ -7721,6 +7724,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | The workloads (a container that keeps restarting, or one killed for its memory; a Deployment, StatefulSet or DaemonSet short of its ready replicas; the gate's check failing to reach the portal, or answering slowly; a route at the front door answering errors, or slowly; a device's name timing out while the device answers at home) | §13 here |
 | The certificates (a certificate cert-manager issues that is overdue for renewal, or that has stayed not ready) | §14 here |
 | The log store (lines lost on their way into it; its claim at a node's replacement) | §15 here |
+| Worker IPv6 sync (the worker's IPv6 load-balancer entry not ready, home delegated-prefix egress deny degraded, or reconciliation failing) | §16 here |
 | Alert-channel failure (HA push down → meta-alert; GitHub leg down) | §4 here, with the alert contract; the channel's design is architecture.md §4.3 |
 | CI alerts (a red `checks` or `images` run; a drift run that failed, or its trigger; a failed deploy chain) | framework/ci.md §3.1, §3.2 and §3.4 |
 | The metrics stores (rows a store ignores; a backup run that failed, a backup gone stale or refused, or a store that does not restore; a pull of OCI's volume and VNIC series that failed or went stale; a scrape job that reports nothing, or no scrape job at all; a query the recent store refuses; a rule whose evaluation keeps failing, or many of them) | §6 here |
@@ -12529,3 +12533,115 @@ the class and the size the `VLSingle` declares. That is also how a changed
 class or a smaller size reaches the store, since the operator changes
 neither on a claim that stands. The `VLSingle` itself stays: the claim is
 its own, and goes with it.
+
+## 16. Worker IPv6 sync playbooks
+
+What to do when `worker-gua-sync`
+([declarative/cluster-infra.md](declarative/cluster-infra.md) §2) cannot
+converge the worker's live global IPv6 load-balancer entry, cannot keep
+the home delegated-prefix egress deny fresh, or fails reconciliation
+against the Kubernetes API. The reconciler runs as a single `Recreate`
+Deployment in namespace `worker-gua-sync` on the homelab worker's host
+network, reading the worker's `eth0` addresses over read-only
+`AF_NETLINK` and serving Prometheus gauges on `192.168.70.10:9966`. The
+commands below run from the root of the checkout.
+
+### 16.1 Worker IPv6 load-balancer entry not ready
+
+**Trigger: `WorkerGuaSyncLbNotReady`**, `routine`. The gauge
+`worker_gua_sync_lb_ready` stayed at `0` for 10 minutes: either the
+homelab worker's interface has no preferred modified EUI-64 global IPv6
+address outside ULA, or a rotation has not finished converging across
+`CiliumLoadBalancerIPPool/worker-v6`, `Gateway/wan-gw`, and every
+`SiteForward` Service. IPv4 load-balancer bindings stay active while
+inbound IPv6 on the home front is absent or mid-rotation.
+
+**Gist**:
+
+1. **Read the logs of `worker-gua-sync`**:
+   `mise x -- kubectl -n worker-gua-sync logs deploy/worker-gua-sync --tail=100`.
+   The log distinguishes between zero preferred EUI-64 GUA on the worker
+   interface, an in-progress rotation waiting on a Service status to
+   drop the old IPv6 address, and an API error.
+2. **Inspect the worker's live IPv6 addresses** via Talos:
+   `mise x -- talosctl -n 192.168.70.10 get addresses`. Confirm whether
+   `eth0` holds a non-deprecated, non-tentative global IPv6 address with
+   the worker's EUI-64 interface identifier. If none is present, check
+   the home gateway's prefix delegation and router advertisements on
+   `br7` (physical/gateway.md §3).
+3. **Inspect the cluster LB IPAM objects** when the worker holds a
+   preferred GUA:
+   `mise x -- kubectl get ciliumloadbalancerippool worker-v6 -o yaml`,
+   `mise x -- kubectl -n gateways get gateway wan-gw -o yaml`, and
+   `mise x -- kubectl get svc -A -l kluster.ucw.phd/lb-pool=worker -o wide`.
+   If a target Service still holds an old IPv6 address in
+   `status.loadBalancer.ingress`, inspect `cilium-operator` logs in
+   `kube-system` for LB IPAM allocation errors.
+4. **Confirm**: `worker-v6` holds the single preferred `/128`, every
+   worker-pool Service lists the preferred IPv6 in
+   `status.loadBalancer.ingress`, `worker_gua_sync_lb_ready` returns to
+   `1`, and the alert resolves.
+
+### 16.2 Home delegated-prefix egress deny degraded
+
+**Trigger: `WorkerHomePrefixDenyDegraded`**, `routine`. The gauge
+`worker_gua_sync_home_deny_ready` stayed at `0` for 10 minutes: the
+worker interface reported zero live global IPv6 prefixes, or no initial
+reconciliation of `CiliumCIDRGroup/home-delegated-prefix` has succeeded
+yet. Post-startup Kubernetes API or prefix-validation errors preserve
+the prior readiness value and instead fire
+`WorkerGuaSyncReconcileFailing` (§16.3).
+Check `worker_gua_sync_home_deny_stale` alongside the alert: `1` means
+`worker-gua-sync` retained the last known prefix set fail-closed rather
+than clearing the group; `0` means cold boot with no prior group
+populated on the cluster yet.
+
+**Gist**:
+
+1. **Read the logs of `worker-gua-sync`**:
+   `mise x -- kubectl -n worker-gua-sync logs deploy/worker-gua-sync --tail=100`.
+2. **Inspect the CIDR group and policy**:
+   `mise x -- kubectl get ciliumcidrgroups home-delegated-prefix -o yaml`
+   and
+   `mise x -- kubectl get ccnp deny-home-delegated-prefix -o yaml`.
+   Confirm whether `spec.externalCIDRs` still holds the previous
+   delegated prefix (fail-closed retention) or is absent on cold boot.
+3. **Inspect the worker's live IPv6 addresses**:
+   `mise x -- talosctl -n 192.168.70.10 get addresses`. Restore router
+   advertisements or ISP prefix delegation on the home gateway if the
+   worker has lost global IPv6 connectivity (physical/gateway.md §3).
+4. **Confirm**: `CiliumCIDRGroup/home-delegated-prefix` lists the
+   current delegated prefix (and any overlapping deprecated prefix),
+   `worker_gua_sync_home_deny_ready` returns to `1`,
+   `worker_gua_sync_home_deny_stale` returns to `0`, and the alert
+   resolves.
+
+### 16.3 Worker IPv6 sync reconciliation failing
+
+**Trigger: `WorkerGuaSyncReconcileFailing`**, `routine`. The gauge
+`worker_gua_sync_reconcile_success` stayed at `0` for 10 minutes:
+`worker-gua-sync` encountered a recurring error while querying
+`AF_NETLINK`, validating prefix lengths (refusing anything shorter than
+`/48`), or reading and Server-Side Applying objects on the Kubernetes
+API.
+
+**Gist**:
+
+1. **Read the logs of `worker-gua-sync`**:
+   `mise x -- kubectl -n worker-gua-sync logs deploy/worker-gua-sync --tail=100`.
+   Each failure logs the exact API path, HTTP status, or validation
+   refusal (with bearer tokens redacted).
+2. **Check roles, bindings, and target existence** for `403` or `404`
+   responses: verify the cluster-scoped grants on
+   `CiliumCIDRGroup/home-delegated-prefix` and
+   `CiliumLoadBalancerIPPool/worker-v6`, the `Role` on `Gateway/wan-gw`
+   in `gateways`, and the per-namespace `Role`/`RoleBinding` beside each
+   `SiteForward` Service (`<row.name>-internet-worker-gua-sync`). Run a
+   `k8s-base` or `apps` apply if a declared role or binding drifted.
+3. **Check the worker's IPv6 prefix length** if logs report a `/48`
+   safety refusal: inspect
+   `mise x -- talosctl -n 192.168.70.10 get addresses` and the gateway's
+   PD lease to confirm the ISP did not advertise an invalid prefix.
+4. **Confirm**: `worker-gua-sync` logs clean reconcile passes with no
+   errors, `worker_gua_sync_reconcile_success` returns to `1`, and the
+   alert resolves.

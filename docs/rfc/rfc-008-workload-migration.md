@@ -1540,6 +1540,16 @@ Two things the rows need of the platform:
     reads. `QBITTORRENT_PEER_PORT` becomes the row's, and `SiteFirewall`
     reads the port from it.
 
+    > **Updated:** 2026-12-29. The static `worker` pool holds the
+    > worker's IPv4 address alone (`192.168.70.10/32`), while
+    > `worker-gua-sync` maintains `CiliumLoadBalancerIPPool/worker-v6`
+    > and Server-Side Apply address bindings on `Gateway/wan-gw` and
+    > `SiteForward` Services live from the worker's host interface over
+    > `AF_NETLINK`; neither `k8s-base` nor `apps` reads `worker_gua` from
+    > `physical`
+    > ([declarative/cluster-infra.md](../declarative/cluster-infra.md)
+    > §2).
+
 **`physical` still declares the firewall; only the source of its ports
 moves.** `SiteFirewall` stays that stack's, and its rows stay its rows.
 The peer forward and pinhole read the port from the census instead of a

@@ -247,17 +247,27 @@ def test_the_issuer_answers_dns01_with_the_sealed_token(moved: Run) -> None:
 
 
 def _asked(gateway: dict[str, Any]) -> set[str]:
-    """The addresses a Gateway asks for."""
-    return {address['value'] for address in gateway['spec']['addresses']}
+    """The addresses a Gateway asks for in Pulumi (empty where `worker-gua-sync` owns `spec.addresses`)."""
+    return {address['value'] for address in gateway['spec'].get('addresses', ())}
 
 
 def test_each_gateway_asks_for_addresses_of_the_pool_its_service_is_labeled_into(applied: Run) -> None:
-    """An address the pool does not hold is one LB IPAM never allocates, and the Service then holds none."""
+    """An address the pool does not hold is one LB IPAM never allocates, and the Service then holds none.
+
+    `wan-gw` omits `spec.addresses` in Pulumi so `worker-gua-sync` owns both its
+    IPv4 and live IPv6 addresses via Server-Side Apply; every other Gateway asks
+    for both families out of its static pool.
+    """
     pools = [it.inputs['spec'] for it in applied.monitor.of_type(POOL)]
     for name, gateway in _gateways(applied).items():
         labels = gateway['spec']['infrastructure']['labels']
         (pool,) = [it for it in pools if it['serviceSelector']['matchLabels'].items() <= labels.items()]
         blocks = [ipaddress.ip_network(block['cidr']) for block in pool['blocks']]
+
+        if name == conventions.GATEWAY_WAN:
+            assert 'addresses' not in gateway['spec'], name
+            assert labels == {conventions.LB_POOL_LABEL: conventions.POOL_WORKER}, name
+            continue
 
         assert {address['type'] for address in gateway['spec']['addresses']} == {'IPAddress'}, name
         assert {ipaddress.ip_address(it).version for it in _asked(gateway)} == {4, 6}, name

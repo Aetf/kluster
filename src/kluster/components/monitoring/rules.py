@@ -228,6 +228,7 @@ from types import MappingProxyType
 
 from kluster import conventions
 from kluster.components.backup import etcd
+from kluster.components.cilium import worker_gua_sync
 from kluster.components.monitoring import backup_size_reader, homelab_host, issues, logs, stores
 from kluster.conventions import schedule
 from kluster.conventions.alert import Citation, Tier
@@ -301,6 +302,11 @@ __all__ = (
     'TIER_LABEL',
     'TITLE_LENGTH',
     'VOLUME_RULES',
+    'WORKER_GUA_SYNC_GROUP',
+    'WORKER_GUA_SYNC_LB_NOT_READY',
+    'WORKER_GUA_SYNC_RECONCILE_FAILING',
+    'WORKER_GUA_SYNC_RULES',
+    'WORKER_HOME_PREFIX_DENY_DEGRADED',
     'AlertRule',
     'RecordingRule',
     'RuleGroup',
@@ -1985,6 +1991,55 @@ RULE_EVALUATION_FAILING = AlertRule(
 #: kubeconfig copy's, by group (rfc-007 §7.2): the rules whose inputs that
 #: family is derived from, so a new group of rules joins this tuple
 #: (`rule_groups`).
+#: Rule group name and pending window for `worker-gua-sync` (`components.cilium.worker_gua_sync`).
+WORKER_GUA_SYNC_GROUP = 'worker-gua-sync'
+_WORKER_GUA_SYNC_PENDING = dt.timedelta(minutes=10)
+
+WORKER_GUA_SYNC_LB_NOT_READY = AlertRule(
+    alert='WorkerGuaSyncLbNotReady',
+    expr=f'min({worker_gua_sync.LB_READY}) == 0',
+    tier=Tier.ROUTINE,
+    subject=None,
+    title='节点 IPv6 入口未就绪',
+    meaning='家侧节点未拿到首选全球 IPv6 或负载均衡同步未收敛，家侧入口 IPv6 不可用。',
+    first_step='先看 worker-gua-sync 的日志，再核对节点 eth0 的全球 IPv6 状态。',
+    reading=None,
+    pending=_WORKER_GUA_SYNC_PENDING,
+    playbook=Citation('docs/operations.md', '16.1'),
+)
+
+WORKER_HOME_PREFIX_DENY_DEGRADED = AlertRule(
+    alert='WorkerHomePrefixDenyDegraded',
+    expr=f'min({worker_gua_sync.HOME_DENY_READY}) == 0',
+    tier=Tier.ROUTINE,
+    subject=None,
+    title='家侧前缀拦截降级',
+    meaning='集群对家侧全球 IPv6 前缀的出站拦截未就绪，可能保留旧前缀或尚未写入。',
+    first_step='查看 worker-gua-sync 日志和 CiliumCIDRGroup 当前前缀。',
+    reading=None,
+    pending=_WORKER_GUA_SYNC_PENDING,
+    playbook=Citation('docs/operations.md', '16.2'),
+)
+
+WORKER_GUA_SYNC_RECONCILE_FAILING = AlertRule(
+    alert='WorkerGuaSyncReconcileFailing',
+    expr=f'min({worker_gua_sync.RECONCILE_SUCCESS}) == 0',
+    tier=Tier.ROUTINE,
+    subject=None,
+    title='节点 IPv6 同步持续报错',
+    meaning='worker-gua-sync 调和 Kubernetes 对象持续出错，前缀与入口地址无法自动更新。',
+    first_step='查看 worker-gua-sync 日志里的 API 报错、权限或网络异常。',
+    reading=None,
+    pending=_WORKER_GUA_SYNC_PENDING,
+    playbook=Citation('docs/operations.md', '16.3'),
+)
+
+WORKER_GUA_SYNC_RULES: tuple[AlertRule, ...] = (
+    WORKER_GUA_SYNC_LB_NOT_READY,
+    WORKER_HOME_PREFIX_DENY_DEGRADED,
+    WORKER_GUA_SYNC_RECONCILE_FAILING,
+)
+
 ALERT_GROUPS: Sequence[RuleGroup] = (
     RuleGroup(
         'alert-channel',
@@ -2118,6 +2173,7 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
     ),
     RuleGroup('log-store', (LOGS_DROPPED,)),
     RuleGroup('homelab-host', HOST_RULES),
+    RuleGroup(WORKER_GUA_SYNC_GROUP, WORKER_GUA_SYNC_RULES),
     *READING_GROUPS,
     RuleGroup('scheduled-jobs', tuple(rule for job in schedule.SCHEDULED_JOBS for rule in scheduled_job_rules(job))),
 )

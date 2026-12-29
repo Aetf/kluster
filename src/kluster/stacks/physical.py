@@ -516,11 +516,9 @@ async def main() -> None:
     # its node's private address, so the pool needs no member for it.
     pulumi.export(outputs.node_guas, nodes.guas)
     # The worker's GUA, derived from the cluster network's /64 this run read:
-    # beside its IPv4, which is a convention, the worker's own pool in
-    # `k8s-base` and the address a `SiteForward` port's Service asks for in
-    # `apps` (rfc-008 §4.1). A run that reads a new /64 exports the new address,
-    # and the readers follow in the same deploy chain. Each reader refuses an
-    # absent value by name.
+    # `drill` reads it during rebuild checks. Cluster pools and `SiteForward`
+    # Services track the worker's live GUA via `worker-gua-sync` rather than
+    # reading this output.
     pulumi.export(outputs.worker_gua, gateway.worker_gua)
     # The global IPv6 address of each host the internet reaches by ssh, derived
     # from the /64 of the host's own network.

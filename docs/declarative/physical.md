@@ -59,9 +59,7 @@ private IPv4s and the NLB's two addresses, the `internet` pool's
 members, which `k8s-base` and `apps` read; rfc-007 §4.4), the worker's GUA (`worker_gua`, derived on every run from the
 cluster network's /64 of the site's delegated prefix, which the run
 reads off the gateway, §4, and so
-always present — the worker's own pool in `k8s-base`, a
-`SiteForward` port's Service in `apps`, and `drill` read it;
-rfc-008 §4.1), each ssh-reachable
+always present — `drill` reads it), each ssh-reachable
 host's global IPv6 address (`host_guas`, derived on every run from the
 /64 of the host's network, which the same read gives, with no stack
 reader), the
@@ -757,7 +755,11 @@ machine_secrets
     node's IPv6 address is leased over DHCPv6, and the server's Reply
     comes from its own address rather than the multicast group the
     Solicit went to, so it matches no connection-tracking entry. The
-    homelab worker additionally takes BGP 179/tcp from the UDM. The
+    homelab worker additionally takes BGP 179/tcp from the UDM and opens
+    `worker-gua-sync`'s host-network metrics listener
+    (`conventions.WORKER_GUA_SYNC_METRICS_PORT`, `9966/tcp`) to the
+    cluster's own ranges alone (the next item); control planes open
+    neither. The
     default-action document is on every node because without it Talos
     keeps the openings and accepts every other port.
 -   **KubeSpan carries every packet addressed to an address a node
@@ -817,8 +819,9 @@ machine_secrets
     ranges and from nothing else**, the kubelet's sources applied to every
     such port. Those ports are the metrics endpoints the scraper, a
     pod, reads off processes on the host network: Cilium's agent 9962,
-    operator 9963 and Envoy 9964, Hubble's metrics server 9965, and the
-    node exporter's 9100 (rfc-007 §4.3). Every other port Cilium listens
+    operator 9963 and Envoy 9964, Hubble's metrics server 9965, the
+    node exporter's 9100 (rfc-007 §4.3), and on the homelab worker
+    alone `worker-gua-sync` on 9966 (cluster-infra.md §2). Every other port Cilium listens
     on takes no opening: node-to-node traffic rides KubeSpan, the local
     ones bind `127.0.0.1` or `::1`, and the rest serve what this
     installation does not use: the Hubble server, mutual

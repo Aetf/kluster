@@ -80,16 +80,15 @@ GATEWAY = 'crds:gateway.networking.k8s.io/v1:Gateway'
 #: package the provider serves.
 PROVIDER_PREFIX = 'pulumi:providers:'
 
-#: The outputs of `physical` the pools and the raw ports' fronts are made of
-#: (rfc-007 §4.4, rfc-008 §4.1): the `internet` pool's members and the
-#: worker's GUA, which both programs read across a StackReference.
+#: The outputs of `physical` the `internet` pool and its raw ports' fronts are
+#: made of (rfc-007 §4.4, rfc-008 §4.1): `k8s-base` and `apps` read them across
+#: a StackReference.
 POOL_OUTPUTS = frozenset(
     {
         conventions.PHYSICAL_OUTPUTS.node_private_ips,
         conventions.PHYSICAL_OUTPUTS.node_guas,
         conventions.PHYSICAL_OUTPUTS.cluster_endpoint,
         conventions.PHYSICAL_OUTPUTS.cluster_endpoint_v6,
-        conventions.PHYSICAL_OUTPUTS.worker_gua,
     }
 )
 
@@ -515,9 +514,9 @@ def test_each_stack_file_disables_the_defaults_of_every_package_its_program_uses
     ('output', 'value', 'refusal'),
     [
         (conventions.PHYSICAL_OUTPUTS.node_private_ips, UNKNOWN, UnusableAddressOutput),
-        (conventions.PHYSICAL_OUTPUTS.worker_gua, None, ValueError),
+        (conventions.PHYSICAL_OUTPUTS.cluster_endpoint_v6, None, ValueError),
     ],
-    ids=['node-ips-unknown', 'worker-gua-absent'],
+    ids=['node-ips-unknown', 'cluster-endpoint-v6-absent'],
 )
 @pytest.mark.asyncio
 async def test_a_front_apps_reads_that_is_not_an_address_stops_its_run_by_name(

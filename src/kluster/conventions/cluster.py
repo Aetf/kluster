@@ -81,15 +81,35 @@ CLUSTER_ASN = 65001
 #: pool's range is `site.LAN_POOL`, which is a decision of this program.
 POOL_INTERNET = 'internet'
 
-#: The worker's own pool: its IPv4 (`HOMELAB_NODE_IPV4`) and its GUA, which
-#: is a physical-stack output, the same kind of member as the `internet`
-#: pool's node addresses. A `SiteForward` port's Service asks for them,
-#: because the site's forward and pinhole end at the worker's own address,
-#: which is the address its outbound traffic wears, and no Service may hold a
-#: host port (rfc-008 §4.1); and `wan-gw` sits at them (`GATEWAYS`). Nothing
-#: announces it: the addresses are the worker's own, routed to it as the node
-#: it is.
+#: The worker's static IPv4 pool: its IPv4 (`HOMELAB_NODE_IPV4`) alone, paired
+#: with the dynamic `POOL_WORKER_V6` pool maintained by `worker-gua-sync` from
+#: the worker's live kernel GUA (`components.cilium.worker_gua_sync`). A
+#: `SiteForward` port's Service and `wan-gw` select into this label and receive
+#: their runtime IPv4+IPv6 bindings from `worker-gua-sync` via Server-Side Apply
+#: (cluster-infra.md §2, rfc-008 §4.1). Nothing announces either pool: the
+#: addresses are the worker's own, routed to it as the node it is.
 POOL_WORKER = 'worker'
+
+#: The worker's dynamic IPv6 pool, owned solely by `worker-gua-sync` via
+#: Server-Side Apply (`components.cilium.worker_gua_sync`) and never declared
+#: in Pulumi. Matches the same `LB_POOL_LABEL: POOL_WORKER` selector as
+#: `POOL_WORKER`, supplying the worker's live preferred EUI-64 GUA (`/128`).
+POOL_WORKER_V6 = 'worker-v6'
+
+#: The `CiliumCIDRGroup` maintained dynamically by `worker-gua-sync` via
+#: Server-Side Apply (`components.cilium.worker_gua_sync`) and referenced by
+#: the static `CiliumClusterwideNetworkPolicy/deny-home-delegated-prefix`: holds
+#: the `/DELEGATED_PREFIX_LEN` supernet of every non-ULA global IPv6 address on
+#: the worker's host interface (cluster-infra.md §2).
+HOME_DELEGATED_PREFIX_GROUP = 'home-delegated-prefix'
+
+#: The `worker-gua-sync` reconciler's own namespace, ServiceAccount name, and
+#: host-network Prometheus metrics port (`components.cilium.worker_gua_sync`).
+#: `WORKER_GUA_SYNC_METRICS_PORT` is opened on the worker's Talos ingress
+#: firewall to `CLUSTER_RANGES` alone so `vmagent` can scrape it (physical.md §2).
+WORKER_GUA_SYNC_NAMESPACE = 'worker-gua-sync'
+WORKER_GUA_SYNC_SERVICE_ACCOUNT = 'worker-gua-sync'
+WORKER_GUA_SYNC_METRICS_PORT = 9966
 
 #: The label Talos puts on every control plane node, with an empty value,
 #: and on no other node

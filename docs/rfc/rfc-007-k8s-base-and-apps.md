@@ -989,6 +989,14 @@ metadata service is in. Two facts change its shape:
     [OCI: DNS in a VCN](https://docs.oracle.com/en-us/iaas/Content/Network/Concepts/dns.htm)),
     the metadata service's own address. **The deny is `169.254.0.0/16`
     except `169.254.116.108/32`** (§10, finding 2).
+
+    > **Updated:** 2026-12-29. A companion static
+    > `CiliumClusterwideNetworkPolicy`, `deny-home-delegated-prefix`,
+    > denies every pod egress to `CiliumCIDRGroup/home-delegated-prefix`,
+    > which `worker-gua-sync` maintains dynamically from the worker's
+    > live host interface over `AF_NETLINK`
+    > ([declarative/cluster-infra.md](../declarative/cluster-infra.md)
+    > §2).
 *   **A deny rule alone switches every selected endpoint to
     default-deny.** When `enableDefaultDeny` is unset, a policy with
     egress deny rules sets it for egress

@@ -46,14 +46,14 @@ publishes a name, its records are declared through a Cloudflare provider
 opened with the zones token and in the zones the `dns` stack identifies, read
 across a StackReference, as `apps` declares its own; a roll that publishes
 none builds no provider and reads neither. Grafana's client's values are read
-only where it is handed a client. The addresses the pools are made of are
-plain machine facts, and they do cross by StackReference: for the `internet`
-pool, the cloud nodes' private IPv4s and GUAs and the balancer's two public
-ones (rfc-007 §4.4,
-`kluster.components.cilium.internet_pool_members`), and for the worker's own
-pool, the worker's GUA beside its IPv4, which is a convention (rfc-008 §4.1);
-each is read so that anything but an address stops the run
-(`kluster.lib.stack_addresses`). The OCIDs of the cloud nodes' volumes and of
+only where it is handed a client. The addresses the `internet` pool is made of
+are plain machine facts, and they do cross by StackReference: the cloud nodes'
+private IPv4s and GUAs and the balancer's two public ones (rfc-007 §4.4,
+`kluster.components.cilium.internet_pool_members`), each read so that anything
+but an address stops the run (`kluster.lib.stack_addresses`). The worker's
+static IPv4 (`HOMELAB_NODE_IPV4`) is a convention, and its live IPv6 GUA and
+home delegated-prefix egress deny are reconciled in-cluster by
+`WorkerGuaSync`. The OCIDs of the cloud nodes' volumes and of
 their primary VNICs cross the same way, which the pull of OCI's volume and
 VNIC series names its series by; they are read so that anything but a map of
 OCIDs stops the run (`kluster.lib.stack_volumes`, `kluster.lib.stack_vnics`). The age recipients the etcd snapshots are
@@ -100,7 +100,14 @@ from kluster.components.backup.etcd import EtcdRestoreVerify, EtcdSnapshots
 from kluster.components.backup.snapshots import SnapshotController, SnapshotDefinitions
 from kluster.components.backup.volsync import VolSync
 from kluster.components.certificates import CertManager
-from kluster.components.cilium import BgpSession, Cilium, InternetPoolMembers, NodeCheck, internet_pool_members
+from kluster.components.cilium import (
+    BgpSession,
+    Cilium,
+    InternetPoolMembers,
+    NodeCheck,
+    WorkerGuaSync,
+    internet_pool_members,
+)
 from kluster.components.coredns import CoreDnsPerSite
 from kluster.components.gpu import IntelGpuPlugin, NodeFeatureDiscovery
 from kluster.components.local_path import LocalPathProvisioner
@@ -111,7 +118,7 @@ from kluster.components.scheduling import HeldPriority
 from kluster.components.sealing import SealedSecretsController
 from kluster.components.state_upkeep import StateUpkeep
 from kluster.components.topolvm import TopoLvm
-from kluster.lib import etcd_backup, stack_addresses, stack_vnics, stack_volumes, stacks
+from kluster.lib import etcd_backup, stack_vnics, stack_volumes, stacks
 from kluster.lib.k8s import KUBECONFIG_KEY, client_certificate_expiry, kubeconfig_from, sealed_ciphertext
 from kluster.lib.monitoring.vmsingle import STACK_CHART, STACK_RELEASE
 from kluster.lib.release_assets import fetch_manifest
@@ -206,13 +213,11 @@ async def main() -> None:
     # chart: the database operator's backup plugin and the GPU plugin's
     # operator declare cert-manager's, and the GPU plugin declares NFD's.
     internet_pool = internet_pool_members(physical)
-    worker_gua = stack_addresses.address(physical, conventions.PHYSICAL_OUTPUTS.worker_gua, 6)
     cilium = Cilium(
         'cilium',
         chart=versions.chart['cilium'],
         gateway_api_definitions=gateway_api_definitions,
         internet_pool=internet_pool,
-        worker_gua=worker_gua,
         exposures=tuple(conventions.routes.EXPOSURES.values()),
         opts=opts,
     )
@@ -222,6 +227,15 @@ async def main() -> None:
     # The class a held pod names, which the API server refuses a pod for
     # until it exists: a component that declares a held pod is behind it.
     held = HeldPriority('held-priority', after=[cilium], opts=opts)
+    # Worker-local IPv6 reconciler (`worker-v6` pool, SSA bindings on `wan-gw`
+    # and `SiteForward` Services, and `CiliumCIDRGroup/home-delegated-prefix`)
+    # plus the static `deny-home-delegated-prefix` CCNP.
+    _ = WorkerGuaSync(
+        'worker-gua-sync',
+        image=versions.image['worker-gua-sync'],
+        after=[cilium, held],
+        opts=opts,
+    )
     # The Gateways' answer to the node check, whose responder is held at the
     # home site, so it is behind the class too.
     _ = NodeCheck('node-check', image=versions.image['node-check'], after=[cilium, held], opts=opts)
@@ -277,7 +291,7 @@ async def main() -> None:
         after=[cert_manager, snapshots, held],
         opts=opts,
     )
-    grafana_fronts, zones = _grafana_fronts(config, internet=internet_pool, worker_gua=worker_gua)
+    grafana_fronts, zones = _grafana_fronts(config, internet=internet_pool)
     _ = Monitoring(
         STACK_RELEASE,
         stack_chart=versions.chart[STACK_CHART],
@@ -363,7 +377,7 @@ async def main() -> None:
 
 
 def _grafana_fronts(
-    config: pulumi.Config, *, internet: InternetPoolMembers, worker_gua: pulumi.Output[str]
+    config: pulumi.Config, *, internet: InternetPoolMembers
 ) -> tuple[Fronts, cloudflare.Provider | None]:
     """What Grafana's routes are declared with: the fronts `expose` reads, and the Cloudflare provider of their records.
 
@@ -378,13 +392,13 @@ def _grafana_fronts(
         (conventions.routes.Exposure(routes=GRAFANA_ROUTES),)
     )
     if not published:
-        return Fronts(internet=internet, worker_gua=worker_gua, zone_ids={}), None
+        return Fronts(internet=internet, zone_ids={}), None
     zones = cloudflare.Provider(
         f'{conventions.CLUSTER_NAME}-cloudflare',
         api_token=config.require_secret(conventions.CLOUDFLARE_API_TOKEN),
     )
     zone_ids = stacks.reference(conventions.STACK_NAMES.dns).require_output(conventions.DNS_OUTPUTS.zone_ids)
-    return Fronts(internet=internet, worker_gua=worker_gua, zone_ids=zone_ids), zones
+    return Fronts(internet=internet, zone_ids=zone_ids), zones
 
 
 def _grafana_client(sealed: object) -> grafana.PortalClient | None:

@@ -277,7 +277,7 @@ class Gateways(Component, pulumi_type='kluster:cilium:Gateways'):
                 f'{name}-{gateway}',
                 gateway,
                 gateway_class=gateway_class,
-                addresses=pools[entry.pool] if entry.vip is None else [str(entry.vip.v4), str(entry.vip.v6)],
+                addresses=pools.get(entry.pool) if entry.vip is None else [str(entry.vip.v4), str(entry.vip.v6)],
                 opts=behind,
             )
             for gateway, entry in conventions.GATEWAYS.items()
@@ -319,13 +319,16 @@ class Gateways(Component, pulumi_type='kluster:cilium:Gateways'):
         gateway: str,
         *,
         gateway_class: str,
-        addresses: pulumi.Input[Sequence[str]],
+        addresses: pulumi.Input[Sequence[str]] | None,
         opts: pulumi.ResourceOptions,
     ) -> crds.gateway.v1.Gateway:
-        """One Gateway of the table, at `addresses`, answering every served zone and redirecting plain HTTP.
+        """One Gateway of the table, answering every served zone and redirecting plain HTTP.
 
-        Beside those, the listeners the census's rows ask for, where its
-        entry has them: one per apex, and one per bare name.
+        When `addresses` is `None` (`wan-gw`), `spec.addresses` is omitted
+        completely so Pulumi Server-Side Apply does not claim that field and
+        `worker-gua-sync` stays sole field manager for runtime address bindings.
+        Beside the base listeners, declares the listeners the census's rows ask
+        for, where its entry has them: one per apex, and one per bare name.
         """
         entry = conventions.GATEWAYS[gateway]
         ports = conventions.GATEWAY_PORTS
@@ -392,17 +395,27 @@ class Gateways(Component, pulumi_type='kluster:cilium:Gateways'):
                 ),
             )
         )
+        infrastructure = crds.gateway.v1.GatewaySpecInfrastructureArgs(
+            labels=lb_pool_labels(entry.pool), annotations=sharing_annotations(gateway)
+        )
+        spec = (
+            crds.gateway.v1.GatewaySpecArgs(
+                gateway_class_name=gateway_class,
+                infrastructure=infrastructure,
+                listeners=listeners,
+            )
+            if addresses is None
+            else crds.gateway.v1.GatewaySpecArgs(
+                gateway_class_name=gateway_class,
+                addresses=pulumi.Output.from_input(addresses).apply(_ip_addresses),
+                infrastructure=infrastructure,
+                listeners=listeners,
+            )
+        )
         return crds.gateway.v1.Gateway(
             name,
             metadata=k8s.meta.v1.ObjectMetaArgs(name=gateway, namespace=conventions.GATEWAY_NAMESPACE),
-            spec=crds.gateway.v1.GatewaySpecArgs(
-                gateway_class_name=gateway_class,
-                addresses=pulumi.Output.from_input(addresses).apply(_ip_addresses),
-                infrastructure=crds.gateway.v1.GatewaySpecInfrastructureArgs(
-                    labels=lb_pool_labels(entry.pool), annotations=sharing_annotations(gateway)
-                ),
-                listeners=listeners,
-            ),
+            spec=spec,
             opts=opts,
         )
 

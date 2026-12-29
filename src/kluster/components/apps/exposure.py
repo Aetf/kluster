@@ -531,28 +531,27 @@ _IPV4: _Families = ('IPv4',)
 
 @dataclass(frozen=True, kw_only=True)
 class Fronts:
-    """What an exposure needs from other stacks: the addresses of a raw port's `internet` fronts, and each zone's identifier.
+    """What an exposure needs from other stacks: the addresses of a raw port's cloud `internet` fronts, and each zone's identifier.
 
     The addresses are machine facts `physical` publishes, and the identifiers
-    the `dns` stack's; the home fronts' VIPs are conventions and are not
-    among them.
+    the `dns` stack's; the home fronts' VIPs are conventions, and a
+    `SiteForward` front's runtime addresses are maintained in-cluster by
+    `worker-gua-sync`.
     """
 
     internet: InternetPoolMembers
     """The `internet` pool's members: the node addresses and the balancer's
     two for a `Balancer` front, the dedicated VIP's node's private address for
     a `Dedicated` one."""
-    worker_gua: pulumi.Input[str]
-    """The worker's GUA, beside its IPv4, for a `SiteForward` front."""
     zone_ids: pulumi.Input[Mapping[str, str]]
     """Each zone's Cloudflare identifier, by the zone's name."""
 
 
 @dataclass(frozen=True, kw_only=True)
 class _Front:
-    """The addresses a raw port's Service asks for at one Gateway, all of which that Gateway holds, and their families."""
+    """The addresses a raw port's Service asks for at one Gateway, and their families (`addresses=None` for SSA handoff)."""
 
-    addresses: pulumi.Input[Sequence[str]]
+    addresses: pulumi.Input[Sequence[str]] | None
     families: _Families
 
 
@@ -574,12 +573,10 @@ def _front(row: Port, gateway: str, fronts: Fronts) -> _Front:
                 families=_IPV4,
             )
         case SiteForward():
-            return _Front(
-                addresses=pulumi.Output.from_input(fronts.worker_gua).apply(
-                    lambda gua: [str(conventions.HOMELAB_NODE_IPV4), gua]
-                ),
-                families=_DUAL,
-            )
+            # Omit `lbipam.cilium.io/ips` so Pulumi SSA does not claim that
+            # annotation key; `worker-gua-sync` owns it via SSA alongside
+            # `Gateway/wan-gw.spec.addresses`.
+            return _Front(addresses=None, families=_DUAL)
         case None:
             raise ValueError(f'the port {row.name!r} sets no `internet` side')
 
@@ -619,8 +616,11 @@ def port(
         it is `physical`'s;
     -   for a `Dedicated` front the dedicated VIP's node's private address
         alone, which is IPv4 and which OCI maps the reserved address onto;
-    -   for a `SiteForward` front the worker's own two, where the site's
-        forward and pinhole end;
+    -   for a `SiteForward` front the Service omits `lbipam.cilium.io/ips`
+        (while keeping dual-stack, the `worker` pool label, and `wan-gw`'s
+        sharing annotations) and emits a per-namespace `Role` and `RoleBinding`
+        scoped to `resourceNames: ["<row.name>-internet"]` so `worker-gua-sync`
+        maintains the worker's IPv4 + live GUA binding via Server-Side Apply;
     -   for a home side, `Vip` or `Heard`, its Gateway's VIP.
 
     Every one takes `Cluster` and allocates no node port: LB IPAM shares an
@@ -654,14 +654,14 @@ def port(
         front = _front(row, gateway, fronts)
         entry = conventions.GATEWAYS[gateway]
         side = entry.audience
-        annotations: pulumi.Input[Mapping[str, pulumi.Input[str]]] = {
-            LB_IPAM_IPS: pulumi.Output.from_input(front.addresses).apply(','.join),
-            **sharing_annotations(gateway),
-        }
+        service_name = f'{row.name}-{side}'
+        annotations: dict[str, pulumi.Input[str]] = dict(sharing_annotations(gateway))
+        if front.addresses is not None:
+            annotations[LB_IPAM_IPS] = pulumi.Output.from_input(front.addresses).apply(','.join)
         _ = k8s.core.v1.Service(
             f'{resource_name}-{side}',
             metadata=k8s.meta.v1.ObjectMetaArgs(
-                name=f'{row.name}-{side}',
+                name=service_name,
                 namespace=namespace,
                 labels=lb_pool_labels(entry.pool),
                 annotations=annotations,
@@ -682,6 +682,41 @@ def port(
             ),
             opts=opts,
         )
+        if gateway == conventions.GATEWAY_WAN and isinstance(row.internet, SiteForward):
+            # Least-privilege RBAC for `worker-gua-sync`'s isolated Cilium
+            # v1.20.4 LBIPAM `sharingIndex` workaround
+            # (`components/cilium/worker_gua_sync_program.py`).
+            role_name = f'{service_name}-worker-gua-sync'
+            sync_role = k8s.rbac.v1.Role(
+                f'{resource_name}-{side}-worker-gua-sync-role',
+                metadata=k8s.meta.v1.ObjectMetaArgs(name=role_name, namespace=namespace),
+                rules=[
+                    k8s.rbac.v1.PolicyRuleArgs(
+                        api_groups=[''],
+                        resources=['services'],
+                        resource_names=[service_name],
+                        verbs=['get', 'patch'],
+                    )
+                ],
+                opts=opts,
+            )
+            _ = k8s.rbac.v1.RoleBinding(
+                f'{resource_name}-{side}-worker-gua-sync-binding',
+                metadata=k8s.meta.v1.ObjectMetaArgs(name=role_name, namespace=namespace),
+                role_ref=k8s.rbac.v1.RoleRefArgs(
+                    api_group='rbac.authorization.k8s.io',
+                    kind='Role',
+                    name=sync_role.metadata.name,
+                ),
+                subjects=[
+                    k8s.rbac.v1.SubjectArgs(
+                        kind='ServiceAccount',
+                        name=conventions.WORKER_GUA_SYNC_SERVICE_ACCOUNT,
+                        namespace=conventions.WORKER_GUA_SYNC_NAMESPACE,
+                    )
+                ],
+                opts=opts,
+            )
     _ = crds.cilium.v2.CiliumNetworkPolicy(
         f'{resource_name}-world',
         metadata=k8s.meta.v1.ObjectMetaArgs(name=f'{row.name}-world', namespace=namespace),

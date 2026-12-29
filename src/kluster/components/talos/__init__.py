@@ -868,7 +868,14 @@ def patches(
         documents.append(thin_pool_volume_document(pool))
         if pool.ephemeral_gib is not None:
             documents.append(ephemeral_volume_document(pool.ephemeral_gib))
-    extra = [Opening(BGP_PORT, 'tcp', (bgp_peer,))] if bgp_peer is not None else []
+    extra: list[Opening] = []
+    if bgp_peer is not None:
+        extra.append(Opening(BGP_PORT, 'tcp', (bgp_peer,)))
+    if role == 'worker':
+        # `worker-gua-sync` runs on `hostNetwork: true` on the worker and binds
+        # the worker's IPv4; `vmagent` scrapes it from a pod, crossing Talos's
+        # default-deny node ingress firewall (declarative/physical.md §2).
+        extra.append(Opening(conventions.WORKER_GUA_SYNC_METRICS_PORT, 'tcp', CLUSTER_RANGES))
     documents += ingress_firewall_documents(extra)
     return [json.dumps(document) for document in documents]
 

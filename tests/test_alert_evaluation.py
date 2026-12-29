@@ -70,6 +70,7 @@ from k8s_base_installation import Run, applied
 from kluster import conventions
 from kluster.components.apps import authelia, exim, hath
 from kluster.components.apps.database import drill_job
+from kluster.components.cilium import worker_gua_sync
 from kluster.components.monitoring import EVALUATION_INTERVAL, backup_sizes, homelab_host, issues
 from kluster.components.monitoring.operator_objects import type_token
 from kluster.components.monitoring.rules import (
@@ -108,6 +109,7 @@ from kluster.components.monitoring.rules import (
     RULE_FAILING_SPAN,
     SCRAPER_DOWN,
     SERVER_LABEL,
+    WORKER_GUA_SYNC_GROUP,
     RuleGroup,
     chinese,
     named,
@@ -5258,6 +5260,36 @@ SCHEDULED_JOB_PARTS = (
 )
 
 
+#: The labels each series of `worker-gua-sync` carries beside its own.
+WORKER_GUA_SYNC_TARGET = {JOB_LABEL: worker_gua_sync.JOB, 'instance': '192.168.70.10:9966'}
+
+
+def worker_gua_sync_family(group: Group) -> Iterator[Case]:
+    """Each `worker-gua-sync` readiness/reconcile gauge: silent at 1, silent before `for`, firing after `for`, resolved on recovery."""
+    rules_by_metric = (
+        (worker_gua_sync.LB_READY, group.rule('WorkerGuaSyncLbNotReady')),
+        (worker_gua_sync.HOME_DENY_READY, group.rule('WorkerHomePrefixDenyDegraded')),
+        (worker_gua_sync.RECONCILE_SUCCESS, group.rule('WorkerGuaSyncReconcileFailing')),
+    )
+    zero, drops = dt.timedelta(0), _minutes(2)
+    for metric, rule in rules_by_metric:
+        alert = rule['alert']
+        pending = _pending(rule)
+        recovers = drops + pending + _minutes(4)
+        until = recovers + _minutes(4)
+        yield Case(
+            f'{alert}: silent while healthy, fires after pending at 0, resolves on return to 1',
+            [series(metric, WORKER_GUA_SYNC_TARGET, {zero: 1, drops: 0, recovers: 1}, until)],
+            [
+                Check(drops - MARGIN, alert),
+                Check(drops + pending - MARGIN, alert),
+                Check(drops + pending + MARGIN, alert, [Alert(rule)]),
+                Check(recovers - MARGIN, alert, [Alert(rule)]),
+                Check(recovers + MARGIN, alert),
+            ],
+        )
+
+
 #: Each declared group's cases, by the group's name.
 FAMILIES: Mapping[str, Family] = {
     'alert-channel': Family(alert_channel),
@@ -5267,6 +5299,7 @@ FAMILIES: Mapping[str, Family] = {
     'hath-readings': Family(hath_readings),
     'backup-freshness': Family(backup_freshness, parts=('', BACKUPS_RESTARTED)),
     BACKUP_SIZE_GROUP: Family(backup_sizes_family),
+    WORKER_GUA_SYNC_GROUP: Family(worker_gua_sync_family),
     'volumes': Family(volumes),
     'certificates': Family(certificates),
     'metrics-store': Family(metrics_store),

@@ -77,6 +77,8 @@ from putils import async_output
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 GATEWAY = 'crds:gateway.networking.k8s.io/v1:Gateway'
 SERVICE = 'kubernetes:core/v1:Service'
+ROLE = 'kubernetes:rbac.authorization.k8s.io/v1:Role'
+ROLE_BINDING = 'kubernetes:rbac.authorization.k8s.io/v1:RoleBinding'
 POLICY = 'crds:cilium.io/v2:CiliumNetworkPolicy'
 IPS = 'lbipam.cilium.io/ips'
 RECORD = 'cloudflare:index/dnsRecord:DnsRecord'
@@ -87,7 +89,6 @@ NODE_PRIVATE_IPS = {conventions.DEDICATED_VIP_NODE: '10.0.1.11', 'cp-2': '10.0.1
 NODE_GUAS = {conventions.DEDICATED_VIP_NODE: '2001:db8:1::11', 'cp-2': '2001:db8:1::12'}
 BALANCER_V4 = '203.0.113.10'
 BALANCER_V6 = '2001:db8::10'
-WORKER_GUA = '2001:db8:70::10'
 
 
 #: Each zone's identifier, as the program reads them from the `dns` stack:
@@ -101,7 +102,6 @@ FRONTS = Fronts(
         balancer_v4=BALANCER_V4,
         balancer_v6=BALANCER_V6,
     ),
-    worker_gua=WORKER_GUA,
     zone_ids=ZONE_IDS,
 )
 
@@ -150,7 +150,6 @@ async def exposed() -> Recorder:
             exposures=(),
             pools={
                 conventions.POOL_INTERNET: async_output(lambda: gateway_addresses(FRONTS.internet)),
-                conventions.POOL_WORKER: [str(conventions.HOMELAB_NODE_IPV4), WORKER_GUA],
             },
             after=(),
         )
@@ -441,18 +440,19 @@ def test_an_exposure_with_ports_and_no_pods_named_is_refused(pods: dict[str, str
             ['IPv4', 'IPv6'],
         ),
         ('cache', conventions.POOL_INTERNET, [NODE_PRIVATE_IPS[conventions.DEDICATED_VIP_NODE]], ['IPv4']),
-        ('torrent', conventions.POOL_WORKER, [str(conventions.HOMELAB_NODE_IPV4), WORKER_GUA], ['IPv4', 'IPv6']),
+        ('torrent', conventions.POOL_WORKER, None, ['IPv4', 'IPv6']),
     ],
     ids=['balancer', 'dedicated', 'site-forward'],
 )
 def test_an_internet_front_is_a_cluster_service_at_its_fronts_addresses_with_no_node_ports(
-    exposed: Recorder, application: str, pool: str, addresses: list[str], families: list[str]
+    exposed: Recorder, application: str, pool: str, addresses: list[str] | None, families: list[str]
 ) -> None:
     """Each front's Service asks for its own addresses out of its own pool, under `Cluster`, with no node port.
 
     A `Balancer` front's addresses are the node members and the balancer's
     two, a `Dedicated` front's the dedicated VIP's node's alone, and a `SiteForward`
-    front's the worker's two, each in the pool that holds them. LB IPAM shares
+    front omits `lbipam.cilium.io/ips` in Pulumi so `worker-gua-sync` owns both
+    its IPv4 and live IPv6 addresses via Server-Side Apply. LB IPAM shares
     an address only between Services of one policy, and a node port is
     answered at a cloud node's public address ahead of its firewall.
     """
@@ -460,7 +460,11 @@ def test_an_internet_front_is_a_cluster_service_at_its_fronts_addresses_with_no_
     spec = spec_of['spec']
 
     assert spec_of['metadata']['labels'] == {conventions.LB_POOL_LABEL: pool}
-    assert sorted(spec_of['metadata']['annotations'][IPS].split(',')) == sorted(addresses)
+    annotations = spec_of['metadata']['annotations']
+    if addresses is None:
+        assert IPS not in annotations
+    else:
+        assert sorted(annotations[IPS].split(',')) == sorted(addresses)
     assert spec['type'] == 'LoadBalancer'
     assert spec['externalTrafficPolicy'] == 'Cluster'
     assert spec['allocateLoadBalancerNodePorts'] is False
@@ -532,9 +536,48 @@ def test_an_internet_front_shares_the_address_of_the_gateway_there_under_its_sha
     held = declared['spec']['infrastructure']['annotations']
     annotations = service(exposed, application, 'internet')['metadata']['annotations']
 
-    assert set(annotations[IPS].split(',')) <= {it['value'] for it in declared['spec']['addresses']}
+    if gateway == conventions.GATEWAY_WAN:
+        assert IPS not in annotations
+        assert 'addresses' not in declared['spec']
+    else:
+        assert set(annotations[IPS].split(',')) <= {it['value'] for it in declared['spec']['addresses']}
     assert annotations[SHARING_KEY] == held[SHARING_KEY]
     assert annotations['lbipam.cilium.io/sharing-cross-namespace'] == '*'
+
+
+def test_a_site_forward_port_emits_per_namespace_rbac_for_worker_gua_sync_and_other_fronts_do_not(
+    exposed: Recorder,
+) -> None:
+    """`worker-gua-sync` patches only the named `SiteForward` Service in each namespace that declares one."""
+    (role,) = in_namespace(exposed, ROLE, 'torrent')
+    (binding,) = in_namespace(exposed, ROLE_BINDING, 'torrent')
+
+    assert role['metadata']['name'] == 'torrent-internet-worker-gua-sync'
+    assert role['rules'] == [
+        {
+            'apiGroups': [''],
+            'resources': ['services'],
+            'resourceNames': ['torrent-internet'],
+            'verbs': ['get', 'patch'],
+        }
+    ]
+    assert binding['metadata']['name'] == 'torrent-internet-worker-gua-sync'
+    assert binding['roleRef'] == {
+        'apiGroup': 'rbac.authorization.k8s.io',
+        'kind': 'Role',
+        'name': 'torrent-internet-worker-gua-sync',
+    }
+    assert binding['subjects'] == [
+        {
+            'kind': 'ServiceAccount',
+            'name': conventions.WORKER_GUA_SYNC_SERVICE_ACCOUNT,
+            'namespace': conventions.WORKER_GUA_SYNC_NAMESPACE,
+        }
+    ]
+
+    for other in ('peer', 'cache', 'tv', 'find'):
+        assert in_namespace(exposed, ROLE, other) == [], other
+        assert in_namespace(exposed, ROLE_BINDING, other) == [], other
 
 
 def test_each_port_emits_one_allow_for_the_world_on_its_port_and_transports_alone(exposed: Recorder) -> None:

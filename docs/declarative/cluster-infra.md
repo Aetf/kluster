@@ -21,13 +21,14 @@ that speaks the k8s API, consumed by `apps`.
     by StackReference, the outputs of the stacks below it that its
     components consume. Today every one is `physical`'s, asked for by its
     name in `conventions.PHYSICAL_OUTPUTS`, and they are of two kinds.
-    The addresses the pools are made of: for the `internet` pool, each
+    The addresses the `internet` pool is made of: each
     cloud node's primary private IPv4 (`node_private_ips`), each node's
     GUA (`node_guas`) and the balancer's public IPv4 and IPv6
-    (`cluster_endpoint`, `cluster_endpoint_v6`), and for the worker's
-    own pool, the worker's GUA (`worker_gua`), each read so that
+    (`cluster_endpoint`, `cluster_endpoint_v6`), each read so that
     anything but an address of its family stops the run naming the
-    output (`kluster.lib.stack_addresses`). And the OCID of each cloud
+    output (`kluster.lib.stack_addresses`). Neither `worker_gua` nor
+    `delegated_prefix` is read from `physical`; `worker-gua-sync` reads
+    both live off the worker's host interface over `AF_NETLINK` (§2). And the OCID of each cloud
     node's volume (`volume_ids`) and of its primary VNIC (`vnic_ids`),
     which the pull of OCI's volume and VNIC series names its series by
     (§1 item 6), read so that anything but a map from each node's
@@ -69,6 +70,9 @@ that speaks the k8s API, consumed by `apps`.
     local-path-provisioner's (its helper pods mount the path
     they provision), `TopoLVM`'s (its pod on each node runs the node's
     LVM and mounts the host's devices and the kubelet's directories),
+    `worker-gua-sync`'s (its pod runs with `hostNetwork: true` so
+    read-only `AF_NETLINK` observes the worker's host interface IPv6
+    addresses, including deprecated and tentative addresses),
     and NFD's and the GPU plugin's (device and host mounts). What installs into `kube-system` — Cilium and the sealing
     controller — stays under Talos' exemption. A chart whose pods need
     no host and still miss `restricted` has its security-context values
@@ -941,12 +945,28 @@ classes its objects fall into (§1.2):
     XFS and mount it with `discard`, which gives the pool back what a
     file's deletion frees, as it is freed; without it a volume holds the
     most it ever held.
+14. **Worker IPv6 sync** — `WorkerGuaSync`
+    (`components.cilium.worker_gua_sync`, §2), behind Cilium and the
+    `held` `PriorityClass` (item 11). Runs one `Recreate` Deployment,
+    `worker-gua-sync`, in its own `privileged` namespace
+    (`conventions.WORKER_GUA_SYNC_NAMESPACE`), held at the home site on
+    the worker's host network, executing the standard-library
+    `AF_NETLINK` reconciler (`worker_gua_sync_program.py`, mounted from
+    an immutable `ConfigMap`) under `versions:image-worker-gua-sync`
+    (the pinned `oci-sdk` image). It maintains
+    `CiliumCIDRGroup/home-delegated-prefix`,
+    `CiliumLoadBalancerIPPool/worker-v6`, and Server-Side Apply address
+    bindings on `Gateway/wan-gw` and `SiteForward` Services, and serves
+    Prometheus gauges on `192.168.70.10:9966` scraped by `vmagent`
+    (item 6) with `routine` alerts (`WorkerGuaSyncLbNotReady`,
+    `WorkerHomePrefixDenyDegraded`, and
+    `WorkerGuaSyncReconcileFailing`, operations.md §16).
 
 Every chart this list installs is pinned in `Pulumi.yaml`'s `versions:`
 block as `versions:chart-<name>`, the Gateway API definitions as
 `versions:manifest-gateway-api`, and the images a component runs beside
 a chart, local-path-provisioner's two among them, the provisioner's and
-its helper pod's, `TopoLVM`'s, the etcd snapshot's and its
+its helper pod's, `TopoLVM`'s, `worker-gua-sync`'s, the etcd snapshot's and its
 restore-verify's, and the state table's upkeep's, as `versions:image-<name>`
 (framework/pulumi.md §3.2). One copy:
 the stack program installs from those pins, and `update_crds` reads the
@@ -1327,23 +1347,28 @@ All decided behavior from architecture.md §3, expressed as config:
     Service's load-balancer address, which for the `internet` pool is a
     node's own address, ahead of the firewall. The chart's values state
     it.
--   **LB IPAM**: three `CiliumLoadBalancerIPPool`s — `internet` (the
-    on-the-wire node addresses: the three primary **private** IPv4s +
+-   **LB IPAM**: three static `CiliumLoadBalancerIPPool`s declared in
+    Pulumi — `internet` (the
+    on-the-wire node addresses: the cloud nodes' primary **private** IPv4s +
     the v6 GUAs — OCI 1:1-NATs a node's public v4 to its private one,
     the dedicated VIP's reserved address included, so a node's public v4
     literal would never match (architecture.md §3.2) — and the
     balancer's public IPv4 and IPv6, a class of its own that no arriving
     traffic carries and that answers, on the caller's own node, a
     connection that starts in the cluster; all from physical outputs,
-    one single-address block each) and `lan` (`192.168.71.0/24` + the
+    one single-address block each), `lan` (`192.168.71.0/24` + the
     ULA /64, outside every home network and the nodes' own VLAN 7
     alike), and `worker` (`conventions.cluster.POOL_WORKER`: the
-    worker's own IPv4, a convention, and its GUA, a physical output — the
-    same kind of member as the `internet` pool's node addresses, for a
-    Service whose traffic arrives at the worker as the node it is:
-    `wan-gw` sits at them, and the site's forward and pinhole end there,
-    so a `SiteForward` port's Service asks for them; no advertisement
-    selects it). Pool
+    worker's static IPv4, `192.168.70.10/32`, a convention) — plus one
+    dynamic pool, `worker-v6` (`conventions.cluster.POOL_WORKER_V6`),
+    selecting the same `worker` pool label whose single `/128` block
+    `worker-gua-sync` maintains from the worker's live preferred EUI-64
+    GUA over read-only `AF_NETLINK` (never declared in Pulumi to avoid
+    Server-Side Apply contention). Together `worker` and `worker-v6`
+    serve the Services whose traffic arrives at the worker as the node
+    it is: `wan-gw` sits at them, and the site's forward and pinhole end
+    there, so a `SiteForward` port's Service asks for them; no
+    advertisement selects either pool. Pool
     membership via the `serviceSelector` label from `conventions`. **Every Service on the `internet` pool's node
     addresses takes `Cluster`** (architecture.md §3.1), and **a Service
     whose raw port the balancer fronts asks for the balancer's two
@@ -1415,11 +1440,21 @@ All decided behavior from architecture.md §3, expressed as config:
     labels and annotations it copies onto that Service, the pool label
     among them. A Gateway is at every address of its pool, as
     `internet-gw` is (the node members and the balancer's two addresses)
-    and `wan-gw` (the worker's IPv4 and GUA), or at one VIP of it:
+    and `wan-gw` (the worker's static IPv4 and live GUA), or at one VIP of it:
     `lan-gw` at the `lan` pool's default VIP, which the homelab worker
     announces, and `media-gw` at a **second, dedicated `lan`-pool VIP**,
     a `conventions` literal, because the UDM firewall's IoT→media allow
-    names it (physical/gateway.md §4.2). **Each carries the key its
+    names it (physical/gateway.md §4.2). **`wan-gw` omits
+    `spec.addresses` in Pulumi**, and each `SiteForward` Service omits
+    `lbipam.cilium.io/ips`, so `worker-gua-sync` owns both IPv4 and live
+    IPv6 bindings via Server-Side Apply (`PATCH` with
+    `fieldManager=worker-gua-sync&force=true`): an isolated
+    rotation layer working around Cilium `v1.20.4`'s `ipam.sharingIndex`
+    leak (widen `worker-v6` with old and new `/128`, Server-Side Apply
+    `wan-gw` and each `SiteForward` Service while skipping the generated
+    Gateway Service, wait until every target Service drops the old IPv6
+    from `status.loadBalancer.ingress`, then shrink `worker-v6` to the
+    new `/128`). **Each carries the key its
     addresses are shared under**, `lbipam.cilium.io/sharing-key`, with
     the census's raw Services on its front: the pool's name where it is
     at the whole pool, and its own name where it is at one VIP, so a raw
@@ -1717,13 +1752,65 @@ All decided behavior from architecture.md §3, expressed as config:
     egress, so the baseline sets `enableDefaultDeny` false in both
     directions and leaves default-deny to the per-namespace policies
     (rfc-007 §4.5). The baseline holds the metadata range and nothing
-    else. **Blocking an application's pods from the home and the
+    else.
+
+    A second static `CiliumClusterwideNetworkPolicy`,
+    `deny-home-delegated-prefix` (`components.cilium.worker_gua_sync`),
+    selects every pod with `enableDefaultDeny` false in both directions
+    and denies egress to `cidrGroupRef: home-delegated-prefix`.
+    `worker-gua-sync` populates `CiliumCIDRGroup/home-delegated-prefix`
+    dynamically from every global IPv6 address outside ULA on the
+    worker's host interface over read-only `AF_NETLINK` (including
+    deprecated, tentative, and non-EUI-64 addresses, excluding
+    `IFA_F_DADFAILED`, masked to `/min(prefixlen, 60)` with a `/48`
+    floor). During a prefix
+    rotation both old and new delegated prefixes stay denied across
+    overlap, and on a transient zero-GUA reading an existing non-empty
+    group is retained fail-closed rather than cleared. Every machine of
+    the home holds a global IPv6 address in that prefix — the homelab
+    host's leg on the cluster VLAN among them, which the worker reaches
+    on-link where no gateway policy sees the packet. **A deny that no
+    namespace can need an exception to is cluster-wide, and a deny a
+    namespace may carve is the application base's**: no reach names an
+    address in the prefix, since a reach is private space
+    (`kluster.lib.k8s.Reach`), and the platform's pods call the home at
+    its private addresses. A workload that dials whatever address a peer
+    announces, as syncthing does, does not reach a device at home by its
+    global address: the device opens the connection toward the
+    workload's own front, and a reply is not new egress. **The worker's
+    own address is in the prefix and takes no exception.** A pod still
+    reaches what a Service holds there on its own node: that node's
+    Envoy takes a connection to `wan-gw` ahead of pod policy and enforces
+    policy against the backend it picks (workloads.md §1), and a
+    `SiteForward` port is judged by the pod serving it; any other port
+    there is a node's listener, which an application pod is denied
+    whichever way Cilium classifies the address.
+
+    **Permissions and host-network metrics controls of
+    `worker-gua-sync`.** Its `ServiceAccount` holds
+    `resourceNames`-scoped Server-Side Apply permissions (`get`,
+    `create`, `patch` — zero `delete`, zero write on any
+    `CiliumClusterwideNetworkPolicy`) on
+    `CiliumCIDRGroup/home-delegated-prefix` and
+    `CiliumLoadBalancerIPPool/worker-v6`, read-only `services`
+    cluster-wide, `get`/`patch` on `Gateway/wan-gw` in `gateways`, and a
+    per-namespace `Role`/`RoleBinding` on `<row.name>-internet` emitted
+    by `exposure.port()` for each `SiteForward` port. Because Cilium
+    ignores `endpointSelector` `CiliumNetworkPolicy` rules on
+    `hostNetwork: true` pods, `worker-gua-sync` emits no
+    `CiliumNetworkPolicy`; the metrics listener is controlled by binding
+    strictly to `--listen-host=192.168.70.10` (never the worker's public
+    GUA) behind Talos's worker-only `NetworkRuleConfig` opening TCP port
+    `9966` to `CLUSTER_RANGES` alone (physical.md §2).
+
+    **Blocking an application's pods from the home and the
     management plane is the application base's**: `application_namespace`
     (`kluster.lib.k8s`; workloads.md §1) declares in every application
     namespace a second policy, `egress-block`, of deny rules alone and
-    with default-deny off in both directions, so a pod's egress stays open
-    except toward three things. **Private space outside the cluster** is
-    every RFC 1918 address and every unique-local IPv6 address
+    with default-deny off in both directions, so the block leaves a
+    pod's egress open except toward three things. **Private space outside
+    the cluster** is every RFC 1918 address and every unique-local IPv6
+    address
     (`fc00::/7`) outside the pod, Service and `lan` pool ranges: the site
     networks, the cluster VLAN's residents that are not nodes, the
     overlay, the cloud network's residents that are not nodes, and the
@@ -1750,12 +1837,11 @@ All decided behavior from architecture.md §3, expressed as config:
     another node's management port leaves its node to a node address,
     rides KubeSpan and enters on `kubespan`, which the ingress chain
     accepts ahead of every rule, so each service's own authentication is
-    all that stands in its way. A home machine's global IPv6 address
-    stands outside the block too, and a pod on the worker reaches it
-    through the gateway's allow from the cluster zone (physical/gateway.md
-    §4.2 rule 3): it is out of the delegated prefix, which the ISP assigns
-    and rotates and which only the `physical` run reads, off the gateway,
-    and the block names no part of it.
+    all that stands in its way. A home machine's global IPv6 address is
+    denied cluster-wide by `deny-home-delegated-prefix` (above), not by
+    the application block: a pod in a namespace this stack declares is
+    held from it as an application pod is, and a pod on the host network
+    is held by neither.
 
 ## 3. What this stack deliberately does not do
 

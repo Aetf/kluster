@@ -172,17 +172,16 @@ of a route row is declared in: `apps`, for an application's, and
 name (`kluster.stacks.k8s_base`). The rest read `physical`:
 the `dns` stack reading the addresses of the cluster's front
 ([dns.md](../declarative/dns.md) §2); `k8s-base` reading the
-addresses its `internet` pool and the worker's pool are made of
-(rfc-007 §4.4, rfc-008 §4.1), and the OCID of each
+addresses its `internet` pool is made of
+(rfc-007 §4.4), and the OCID of each
 cloud node's volume and of its primary VNIC, which the pull of OCI's volume
 and VNIC series is configured with, since OCI names a volume or a VNIC in
 those series by its OCID alone and the cloud assigns the OCID at the apply,
 so no convention can carry it (`kluster.lib.stack_volumes`,
 `kluster.lib.stack_vnics`, `kluster.components.monitoring.oci_metrics`);
-and `apps` reading the same members and the worker's address, which a
-raw port's Service is declared at (rfc-008 §4.1). `k8s-base` and `apps` read the pool's members through one
-function, `kluster.components.cilium.internet_pool_members`, and the
-worker's address each through `kluster.lib.stack_addresses.address`. **A StackReference carries plain outputs only, across a
+and `apps` reading the same `internet` pool members, which a
+cloud-side raw port's Service is declared at (rfc-008 §4.1). `k8s-base` and `apps` read those members through one
+function, `kluster.components.cilium.internet_pool_members`. **A StackReference carries plain outputs only, across a
 passphrase split**: it elides every secret output the reading stack
 cannot decrypt, and `physical` is encrypted under a passphrase of its
 own (rfc-005 §5.1). So a secret that one stack generates, needed by a

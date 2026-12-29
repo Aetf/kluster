@@ -39,6 +39,7 @@ from kluster import conventions
 from kluster.components.cilium.bgp import BgpSession
 from kluster.components.cilium.gateways import Gateways, InternetPoolMembers, gateway_addresses
 from kluster.components.cilium.node_check import NodeCheck
+from kluster.components.cilium.worker_gua_sync import WorkerGuaSync
 from kluster.conventions.routes import Exposure
 from kluster.lib import stack_addresses
 from kluster.lib.k8s import helm_chart, lb_pool_labels
@@ -57,6 +58,7 @@ __all__ = (
     'Gateways',
     'InternetPoolMembers',
     'NodeCheck',
+    'WorkerGuaSync',
     'chart_values',
     'internet_pool_members',
     'replace_hubble_peer',
@@ -318,8 +320,9 @@ class Cilium(Component, pulumi_type='kluster:cilium:Cilium'):
     """The CNI, the Gateway API's definitions, the Gateways and their class, the address pools and the baseline policy.
 
     `exposures` is the exposure census, which the Gateways' listeners derive
-    from (`Gateways`). `worker_gua` is the worker's GUA, which its own pool
-    holds beside its IPv4.
+    from (`Gateways`). The `worker` pool is static IPv4-only
+    (`HOMELAB_NODE_IPV4`); `WorkerGuaSync` owns the paired dynamic IPv6 pool
+    (`worker-v6`) and `Gateway/wan-gw`'s runtime `spec.addresses`.
     """
 
     def __init__(
@@ -329,7 +332,6 @@ class Cilium(Component, pulumi_type='kluster:cilium:Cilium'):
         chart: ChartPin,
         gateway_api_definitions: pulumi.Input[str],
         internet_pool: InternetPoolMembers,
-        worker_gua: pulumi.Input[str],
         exposures: Sequence[Exposure],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
@@ -388,18 +390,16 @@ class Cilium(Component, pulumi_type='kluster:cilium:Cilium'):
             ),
             opts=self.child_opts(depends_on=[self.gateway_api, self.class_config]),
         )
-        # Every address of the two pools whose members are machine facts, each
-        # of which a Gateway sits at whole: the pool holds what the Gateway
-        # asks for.
+        # Every address of the `internet` pool, which `internet-gw` sits at
+        # whole. `POOL_WORKER` is intentionally omitted here so `Gateway/wan-gw`
+        # omits `spec.addresses` and leaves `worker-gua-sync` as sole SSA field
+        # manager for its runtime IPv4 + live IPv6 GUA bindings.
         internet_addresses = async_output(lambda: gateway_addresses(internet_pool))
-        worker_addresses = pulumi.Output.from_input(worker_gua).apply(
-            lambda gua: [str(conventions.HOMELAB_NODE_IPV4), gua]
-        )
         self.gateways = Gateways(
             f'{name}-gateways',
             gateway_class=GATEWAY_CLASS,
             exposures=exposures,
-            pools={conventions.POOL_INTERNET: internet_addresses, conventions.POOL_WORKER: worker_addresses},
+            pools={conventions.POOL_INTERNET: internet_addresses},
             after=[self.gateway_api, self.gateway_class],
             opts=self.child_opts(),
         )
@@ -431,14 +431,15 @@ class Cilium(Component, pulumi_type='kluster:cilium:Cilium'):
             opts=after_the_chart,
         )
 
-        # The worker's own addresses, for a Service whose traffic arrives at
-        # the worker as the node it is. No advertisement selects it, since
-        # the addresses are already the worker's.
+        # The worker's static IPv4 pool, paired with the dynamic `worker-v6`
+        # pool maintained by `worker-gua-sync` (`components.cilium.worker_gua_sync`).
+        # No advertisement selects either pool, since the addresses are already
+        # the worker's.
         self.worker_pool = crds.cilium.v2.CiliumLoadBalancerIPPool(
             f'{name}-{conventions.POOL_WORKER}',
             metadata=k8s.meta.v1.ObjectMetaArgs(name=conventions.POOL_WORKER),
             spec=crds.cilium.v2.CiliumLoadBalancerIPPoolSpecArgs(
-                blocks=worker_addresses.apply(_single_address_blocks),
+                blocks=_single_address_blocks([str(conventions.HOMELAB_NODE_IPV4)]),
                 service_selector=crds.cilium.v2.CiliumLoadBalancerIPPoolSpecServiceSelectorArgs(
                     match_labels=lb_pool_labels(conventions.POOL_WORKER)
                 ),
