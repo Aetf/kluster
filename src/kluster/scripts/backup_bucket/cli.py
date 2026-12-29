@@ -15,9 +15,12 @@ namespace.
 `hide <namespace> --database <name> --timeline <T>` hides one timeline of
 that database's archive and each later one, which takes back a recovery that
 stopped short (`timeline`). It shows what it would hide, and where the next
-recovery would start, and asks once. It refuses while the database's
-`Cluster` stands, or when the cluster cannot be read, and `--live` does not
-go with it. It goes on where a run of it was cut off.
+recovery would start, and asks once. Its presence guard checks for a
+`Cluster` named `<name>`, refusing while that `Cluster` stands or when the
+cluster cannot be read, and `--live` does not go with it; where a database's
+Barman `serverName` differs from its `Cluster` name, the guard does not
+detect the standing `Cluster` under its own name, so ensure that `Cluster`
+is deleted first. It goes on where a run of it was cut off.
 
 What either reads, and from where: the namespace's writer key of each family
 it hides, and the cluster's kubeconfig, both out of the `physical` stack's
@@ -105,14 +108,17 @@ def build_parser() -> argparse.ArgumentParser:
         type=object_name,
         default=[],
         metavar='NAME',
-        help="a database's name, whose barman archive is hidden; may be given more than once",
+        help='the Barman serverName of a database archive to hide '
+        '(its Cluster name unless moved on a major upgrade); may be given more than once',
     )
     _ = hiding.add_argument(
         '--timeline',
         type=timeline_name,
         metavar='T',
         help="hide of the one --database's archive this timeline and every later one, and nothing else of it; "
-        'eight hexadecimal digits, as its WAL files are named',
+        'eight hexadecimal digits, as its WAL files are named; its presence guard checks for a Cluster of the '
+        'same name as --database, so where serverName differs from the Cluster name ensure that Cluster is '
+        'deleted first',
     )
     _ = hiding.add_argument(
         '--live',

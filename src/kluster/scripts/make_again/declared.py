@@ -81,6 +81,12 @@ class Database:
     resource: Resource
     own_archive: bool
     """Whether it is declared to start from the archive it writes."""
+    server_name: str = ''
+    """The Barman archive server name its WAL archiver writes under; defaults to its `Cluster` name."""
+
+    def __post_init__(self) -> None:
+        if not self.server_name:
+            object.__setattr__(self, 'server_name', self.resource.ref.name)
 
     @property
     def ref(self) -> Ref:
@@ -117,7 +123,7 @@ def parse(printed: str) -> Declared:
             if at(inputs, 'spec', 'storageClassName') == conventions.SC_LOCAL:
                 claims.append(_claim(resource, found))
         elif ref.kind == DATABASE:
-            databases.append(Database(resource, _own_archive(inputs)))
+            databases.append(Database(resource, _own_archive(inputs), _server_name(inputs, fallback=ref.name)))
         elif ref.kind in WORKLOADS:
             counts[ref] = _count(ref, at(inputs, 'spec', 'replicas'))
     _refuse_short(found, claims, databases)
@@ -208,9 +214,20 @@ def _owns(claim: Ref, ref: Ref, inputs: object) -> bool:
     return ref.namespace == claim.namespace and (CLAIM, claim.name) in named
 
 
+def _archiver(cluster: object) -> object:
+    """The plugin `cluster` declares as its WAL archiver, or None where it declares none."""
+    return next((it for it in items(cluster, 'spec', 'plugins') if at(it, 'isWALArchiver')), None)
+
+
+def _server_name(cluster: object, *, fallback: str) -> str:
+    """The Barman `serverName` `cluster`'s WAL archiver declares, or `fallback` where none is declared."""
+    name = at(_archiver(cluster), 'parameters', 'serverName')
+    return name if isinstance(name, str) and name else fallback
+
+
 def _own_archive(cluster: object) -> bool:
     """Whether the recovery `cluster` declares starts from the archive its own WAL goes to."""
-    writes = next((it for it in items(cluster, 'spec', 'plugins') if at(it, 'isWALArchiver')), None)
+    writes = _archiver(cluster)
     source = at(cluster, 'spec', 'bootstrap', 'recovery', 'source')
     reads = next((it for it in items(cluster, 'spec', 'externalClusters') if at(it, 'name') == source), None)
     archive = at(writes, 'parameters')

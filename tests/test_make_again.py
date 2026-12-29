@@ -21,13 +21,19 @@ from datetime import UTC, datetime, timedelta
 from typing import cast
 
 import apps_program
+import pinned_tools
 import pytest
 import pytest_asyncio
+import s3_server
 from mock_monitor import Declaration, Recorder
+from moto.core.models import DEFAULT_ACCOUNT_ID
+from moto.s3.models import s3_backends
 
 from kluster import conventions
 from kluster.lib import Refused
+from kluster.scripts.backup_bucket import rclone
 from kluster.scripts.backup_bucket.archive import Archive, BaseBackup, WalName, wal_name
+from kluster.scripts.credentials import b2
 from kluster.scripts.make_again import cli, declared, live, verdict
 from kluster.scripts.make_again.objects import (
     BACKUP,
@@ -281,9 +287,11 @@ def _owned_by(uid: object) -> dict[str, object]:
     return {'ownerReferences': [{'kind': CLAIM, 'name': DATA.name, 'uid': uid}]}
 
 
-def _program(reads: str) -> dict[Ref, dict[str, object]]:
-    """What the program that declares `_World` hands each object: its database recovers from the archive of the server `reads`."""
-    archive = {'barmanObjectName': 'db-backup', 'serverName': 'db'}
+def _program(reads: str, *, writes: str | None = 'db') -> dict[Ref, dict[str, object]]:
+    """What the program that declares `_World` hands each object: its database writes under `writes` (or omits `serverName` when None) and recovers from the archive of `reads`."""
+    written: dict[str, str] = {'barmanObjectName': 'db-backup'}
+    if writes is not None:
+        written['serverName'] = writes
     return {
         **{ref: {'spec': {'storageClassName': conventions.SC_LOCAL}} for ref in (DATA, FILES)},
         # What a claim that is still to be made is named by has no uid.
@@ -293,8 +301,13 @@ def _program(reads: str) -> dict[Ref, dict[str, object]]:
         DB: {
             'spec': {
                 'bootstrap': {'recovery': {'source': 'backup'}},
-                'plugins': [{'isWALArchiver': True, 'parameters': archive}],
-                'externalClusters': [{'name': 'backup', 'plugin': {'parameters': archive | {'serverName': reads}}}],
+                'plugins': [{'isWALArchiver': True, 'parameters': written}],
+                'externalClusters': [
+                    {
+                        'name': 'backup',
+                        'plugin': {'parameters': {'barmanObjectName': 'db-backup', 'serverName': reads}},
+                    }
+                ],
             }
         },
     }
@@ -318,6 +331,8 @@ class _World:
 
     types: Mapping[str, str]
     """The type of each kind it declares."""
+    server_name: str = 'db'
+    """The Barman server name the archive is held under."""
     objects: dict[Ref, dict[str, object]] = field(default_factory=dict)
     wal: list[str] = field(default_factory=lambda: [*FIRST])
     backups: list[BaseBackup] = field(default_factory=lambda: [_base(ONE)])
@@ -372,10 +387,14 @@ class _World:
             raise Refused('a container of the pod never started')
         return 'the store refused the key'
 
-    def archive(self, database: Ref) -> Archive:
+    def archive(self, database: declared.Database) -> Archive:
+        if database.server_name != self.server_name:
+            raise Refused(f'no archive under {database.server_name}')
         return Archive(_wal(*self.wal), tuple(self.backups))
 
-    def names_at(self, database: Ref, timeline: str, moment: datetime) -> tuple[WalName, ...]:
+    def names_at(self, database: declared.Database, timeline: str, moment: datetime) -> tuple[WalName, ...]:
+        if database.server_name != self.server_name:
+            raise Refused(f'no archive under {database.server_name}')
         return _wal(*self.at_making)
 
     def state(self, ref: Ref, inputs: Mapping[str, object]) -> dict[str, object]:
@@ -384,10 +403,10 @@ class _World:
         assert isinstance(more, dict)
         return {'type': self.types[ref.kind], 'inputs': {**inputs, 'metadata': {**_metadata(ref), **more}}}
 
-    def preview(self, reads: str = 'db') -> dict[str, object]:
+    def preview(self, reads: str = 'db', *, writes: str | None = 'db') -> dict[str, object]:
         """The document of a refreshed preview: a create for what the cluster lost and for what the state never held."""
         steps: list[dict[str, object]] = []
-        for ref, inputs in _program(reads).items():
+        for ref, inputs in _program(reads, writes=writes).items():
             step, state = {'urn': _urn(ref)}, self.state(ref, inputs)
             there = {'newState': state} if ref in self.objects else {}
             if ref in self.recorded:
@@ -546,10 +565,10 @@ class _Archives:
 
     world: _World
 
-    def read(self, database: Ref) -> Archive:
+    def read(self, database: declared.Database) -> Archive:
         return self.world.archive(database)
 
-    def names_at(self, database: Ref, timeline: str, moment: datetime) -> tuple[WalName, ...]:
+    def names_at(self, database: declared.Database, timeline: str, moment: datetime) -> tuple[WalName, ...]:
         return self.world.names_at(database, timeline, moment)
 
 
@@ -945,6 +964,102 @@ def test_every_claim_the_program_declares_may_be_empty_is_read_with_its_reason(p
 
     found = declared.parse(_preview(program.declared, held=True))
     assert {it.ref: it.may_be_empty for it in found.claims if it.may_be_empty is not None} == reasons
+
+
+def test_a_database_carries_its_archivers_server_name_or_defaults_to_its_cluster_name(world: _World) -> None:
+    """The WAL archiver's `serverName` names the archive, falling back to the `Cluster` name when omitted."""
+    (explicit,) = declared.parse(json.dumps(world.preview('db-pg18', writes='db-pg18'))).databases
+    assert (explicit.ref, explicit.server_name, explicit.own_archive) == (DB, 'db-pg18', True)
+
+    (defaulted,) = declared.parse(json.dumps(world.preview('db', writes=None))).databases
+    assert (defaulted.ref, defaulted.server_name) == (DB, DB.name)
+
+    omitted = world.preview('db', writes=None)
+    db_step = next(it for it in items(omitted, 'steps') if at(it, 'urn') == _urn(DB))
+    plugins = cast('list[object]', at(db_step, 'newState', 'inputs', 'spec', 'plugins'))
+    plugins.insert(0, {'isWALArchiver': False, 'parameters': {'serverName': 'non-archiver'}})
+    (ignored_other,) = declared.parse(json.dumps(omitted)).databases
+    assert ignored_other.server_name == DB.name
+
+
+def test_every_database_the_program_declares_is_read_with_its_archivers_server_name(program: Recorder) -> None:
+    expected: dict[Ref, str] = {}
+    for ref, it in _handed(program, DATABASE).items():
+        archiver = next((plugin for plugin in items(it, 'spec', 'plugins') if at(plugin, 'isWALArchiver')), None)
+        named = at(archiver, 'parameters', 'serverName')
+        expected[ref] = named if isinstance(named, str) and named else ref.name
+    assert any(server_name != ref.name for ref, server_name in expected.items())
+
+    found = declared.parse(_preview(program.declared, held=True))
+    assert {it.ref: it.server_name for it in found.databases} == expected
+
+
+def test_a_short_recovery_with_a_distinct_server_name_splits_cluster_and_archive_names(world: _World) -> None:
+    """Cluster operations and `--keep` address the `Cluster` name while archive reads and `backup-bucket hide` address `serverName`."""
+    world.server_name = 'db-pg18'
+    _lose_everything(world)
+    _short(world)
+
+    assert _run(world, preview=world.preview('db-pg18', writes='db-pg18')) == 1
+    assert live.Live(world.objects).ready(DB)
+    assert live.Live(world.objects).count(APP) == 0
+    assert any(f'--keep {LEDGER}/{DB.name}@{TWO}' in line for line in world.said)
+    assert any(f'-n {LEDGER} delete cluster {DB.name} --cascade=foreground' in line for line in world.said)
+    assert any(f'backup-bucket hide {LEDGER} --database db-pg18 --timeline {TWO}' in line for line in world.said)
+
+    assert _run(world, keep=_kept(world), preview=world.preview('db-pg18', writes='db-pg18')) == 0
+    assert live.Live(world.objects).count(APP) == COUNTS[APP]
+    assert world.backups[-1].timeline == TWO
+
+
+def test_buckets_reads_a_databases_archive_under_its_server_name_rather_than_its_cluster_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`Buckets` reaches the archive at `server_name` for both `read` and `names_at`."""
+    pinned_tools.require(rclone.RCLONE)
+    monkeypatch.setenv('no_proxy', s3_server.HOST)
+    monkeypatch.setenv('NO_PROXY', s3_server.HOST)
+    barman = conventions.BackupFamily.BARMAN
+    original_environment = rclone.environment
+
+    with s3_server.serving() as server:
+        server.bucket(barman.bucket)
+        backend = s3_backends[DEFAULT_ACCOUNT_ID]['aws']
+
+        def put_dated(path: str, body: bytes) -> None:
+            server.put(barman.bucket, path, body)
+            backend.get_bucket(barman.bucket).keys.getlist(path)[-1].last_modified = STORED.replace(tzinfo=None)
+
+        moved = conventions.repo_path(barman, LEDGER, 'db-pg18')
+        put_dated(f'{moved}/wals/{ONE}00000000/{ONE}0000000000000001', b'wal')
+        put_dated(f'{moved}/base/20261201T030000/backup.info', b'status=DONE\ntimeline=1\n')
+
+        cluster_named = conventions.repo_path(barman, LEDGER, DB.name)
+        put_dated(f'{cluster_named}/wals/0000000900000000/000000090000000000000001', b'wal')
+        put_dated(f'{cluster_named}/base/20261209T030000/backup.info', b'status=DONE\ntimeline=9\n')
+
+        def local_environment(key: b2.AppKey) -> dict[str, str]:
+            return {
+                name: server.endpoint if value == conventions.B2_ACCOUNT.s3_endpoint else value
+                for name, value in original_environment(key).items()
+            }
+
+        monkeypatch.setattr(rclone, 'environment', local_environment)
+        scope = conventions.writer_scope(LEDGER, barman)
+        outputs: Mapping[str, object] = {
+            rclone.BACKUP_KEYS: {scope: {'id': server.key.id, 'secret': server.key.secret}}
+        }
+        buckets = cli.Buckets(outputs, 'physical')
+        database = declared.Database(
+            declared.Resource(DB, _urn(DB), recorded=True), own_archive=True, server_name='db-pg18'
+        )
+
+        read = buckets.read(database)
+        listed = buckets.names_at(database, ONE, STORED + timedelta(days=1))
+
+    assert read.timelines == (ONE,)
+    assert read.backups == (BaseBackup('20261201T030000', ONE, completed=True),)
+    assert [it.segment for it in listed] == ['0000000000000001']
 
 
 @pytest.mark.parametrize('held', [False, True])

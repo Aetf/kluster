@@ -61,9 +61,9 @@ class Apply(Protocol):
 class Archives(Protocol):
     """The archives of the databases."""
 
-    def read(self, database: Ref) -> Archive: ...
+    def read(self, database: Database) -> Archive: ...
 
-    def names_at(self, database: Ref, timeline: str, moment: datetime) -> tuple[WalName, ...]: ...
+    def names_at(self, database: Database, timeline: str, moment: datetime) -> tuple[WalName, ...]: ...
 
 
 @dataclass
@@ -167,7 +167,7 @@ class Run:
                 continue
             self.say(f'reading the archive of {ref}')
             try:
-                archive = self.archives.read(ref)
+                archive = self.archives.read(database)
             except Refused as exc:
                 self._refused[ref] = f'its archive is not read: {exc}'
                 continue
@@ -236,12 +236,16 @@ class Run:
         waiting: list[str] = []
         gave = False
         for namespace in self._unread:
-            databases = [it.ref for it in self.declared.databases if it.ref.namespace == namespace]
-            lost = {it for it in databases if it in work.refused}
+            databases = [it for it in self.declared.databases if it.ref.namespace == namespace]
+            lost = {it.ref for it in databases if it.ref in work.refused}
             gave_up = {
-                it: job for it in databases if it not in lost and not live.ready(it) and (job := live.gave_up(it))
+                it.ref: job
+                for it in databases
+                if it.ref not in lost and not live.ready(it.ref) and (job := live.gave_up(it.ref))
             }
-            coming = [it for it in databases if it not in lost and it not in gave_up and not live.ready(it)]
+            coming = [
+                it.ref for it in databases if it.ref not in lost and it.ref not in gave_up and not live.ready(it.ref)
+            ]
             if coming:
                 waiting += [
                     f'{it} to recover and answer (it reads {live.get(it, "status", "phase") or "no phase"!r})'
@@ -252,7 +256,7 @@ class Run:
             for ref, job in gave_up.items():
                 self._gave_up(ref, job)
             # Each is read, whatever the one before it came to.
-            read = [self._judged(it, live) for it in databases if it not in lost and it not in gave_up]
+            read = [self._judged(it, live) for it in databases if it.ref not in lost and it.ref not in gave_up]
             back = to_give_back(self.declared, live, namespace)
             if lost or gave_up or not all(read):
                 if back:
@@ -275,46 +279,45 @@ class Run:
             f'`{KUB} -n {job.namespace} delete job {job.name}`, and run this again'
         )
 
-    def _judged(self, database: Ref, live: Live) -> bool:
+    def _judged(self, database: Database, live: Live) -> bool:
         """Read how far `database` came, and say so; whether its application may have it."""
-        self.say(f'reading how far the recovery of {database} came')
+        ref = database.ref
+        self.say(f'reading how far the recovery of {ref} came')
         try:
-            pod = live.get(database, 'status', 'currentPrimary')
+            pod = live.get(ref, 'status', 'currentPrimary')
             if not isinstance(pod, str):
                 raise Refused('the cluster names no primary of it')
             # Before the position, so that what the database archives in between is not taken for another's.
             archive = self.archives.read(database)
-            position = self.cluster.position(database, pod)
-            if (kept := self.keep.get(database, position.timeline)) > position.timeline:
+            position = self.cluster.position(ref, pod)
+            if (kept := self.keep.get(ref, position.timeline)) > position.timeline:
                 raise Refused(f'--keep names timeline {kept}, and the database is on {position.timeline}')
             verdict = judge(
                 archive,
-                at_making=self.archives.names_at(database, position.timeline, live.made(database)),
+                at_making=self.archives.names_at(database, position.timeline, live.made(ref)),
                 history=None
                 if position.timeline == FIRST_TIMELINE
-                else self.cluster.history(database, pod, position.timeline),
+                else self.cluster.history(ref, pod, position.timeline),
                 position=position,
             )
         except Refused as exc:
-            self._leave(f'no reading of {database}: {exc}')
+            self._leave(f'no reading of {ref}: {exc}')
             return False
         match verdict:
             case Whole(said):
-                self.say(f'{database} is whole: {said}')
-            case Short(said) if verdict.newest <= self.keep.get(database, ''):
-                self.say(f'{database} stopped short and is kept: {said}')
+                self.say(f'{ref} is whole: {said}')
+            case Short(said) if verdict.newest <= self.keep.get(ref, ''):
+                self.say(f'{ref} stopped short and is kept: {said}')
             case Short(said):
-                self._leave(f'{database} stopped SHORT of its archive: {said}')
+                self._leave(f'{ref} stopped SHORT of its archive: {said}')
                 for line in _ways_on(database, verdict.newest, archive):
                     self.say(line)
                 return False
             case Ahead(said):
-                self._leave(f'{database} is BEHIND its archive: {said}; {RUNBOOK}, "An archive ahead of its database"')
+                self._leave(f'{ref} is BEHIND its archive: {said}; {RUNBOOK}, "An archive ahead of its database"')
                 return False
         if not any(it.completed and it.timeline == position.timeline for it in archive.backups):
-            self._due[database] = _Due(
-                frozenset(it for it, phase in _backups(live, database).items() if phase == COMPLETED)
-            )
+            self._due[ref] = _Due(frozenset(it for it, phase in _backups(live, ref).items() if phase == COMPLETED))
         return True
 
     def _take_backups(self, live: Live) -> Iterator[str]:
@@ -385,20 +388,20 @@ def _origin(claim: Claim, live: Live) -> str:
     return f'starts from its newest copy; its source last ran at {ran:%Y-%m-%d %H:%M:%SZ}'
 
 
-def _ways_on(database: Ref, timeline: str, archive: Archive) -> Iterator[str]:
+def _ways_on(database: Database, timeline: str, archive: Archive) -> Iterator[str]:
     """What a person is asked of a recovery that stopped short and began `timeline`, and the commands of either answer.
 
     With no completed base backup from before `timeline` there is nothing to
     recover again from, so the delete that begins the second answer is not
     printed.
     """
-    namespace, _, name = database
+    namespace, _, name = database.ref
     yield (
         f'Timeline {timeline} may be one kept before: a kept database reads as short until its archive no longer '
         'holds the end that was left behind, and so does one recovered from it since.'
     )
     yield (
-        f'Is anything written to {database} since timeline {timeline} began worth keeping ({RUNBOOK})? '
+        f'Is anything written to {database.ref} since timeline {timeline} began worth keeping ({RUNBOOK})? '
         'Where it is, or where it was kept before:'
     )
     yield f'    {RUN} make-again --keep {namespace}/{name}@{timeline}'
@@ -419,5 +422,5 @@ def _ways_on(database: Ref, timeline: str, archive: Archive) -> Iterator[str]:
         'each line once the one before has ended:'
     )
     yield f'    {KUB} -n {namespace} delete cluster {name} --cascade=foreground'
-    yield f'    {RUN} backup-bucket hide {namespace} --database {name} --timeline {timeline}'
+    yield f'    {RUN} backup-bucket hide {namespace} --database {database.server_name} --timeline {timeline}'
     yield f'    {RUN} make-again'

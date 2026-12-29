@@ -56,7 +56,7 @@ from kluster.scripts import ci_stack, manual_run
 from kluster.scripts.backup_bucket import archive, hide, rclone
 from kluster.scripts.credentials import oci_recovery, sealing, workstation
 
-from .declared import Declared, parse
+from .declared import Database, Declared, parse
 from .live import Kubectl
 from .objects import DATABASE, Ref, at, items
 from .run import Run
@@ -121,14 +121,14 @@ class Buckets:
     outputs: Annotated[Mapping[str, object], Secret] = field(repr=False, compare=False)
     stack: str
 
-    def _reach(self, name: Ref) -> tuple[hide.Prefix, dict[str, str]]:
-        (prefix,) = hide.prefixes(name.namespace, claims=(), databases=(name.name,))
+    def _reach(self, database: Database) -> tuple[hide.Prefix, dict[str, str]]:
+        (prefix,) = hide.prefixes(database.ref.namespace, claims=(), databases=(database.server_name,))
         return prefix, rclone.environment(rclone.scope_key(self.outputs, prefix.scope, stack=self.stack))
 
-    def read(self, database: Ref) -> archive.Archive:
+    def read(self, database: Database) -> archive.Archive:
         return archive.read(*self._reach(database))
 
-    def names_at(self, database: Ref, timeline: str, moment: datetime) -> tuple[archive.WalName, ...]:
+    def names_at(self, database: Database, timeline: str, moment: datetime) -> tuple[archive.WalName, ...]:
         return archive.names_at(*self._reach(database), timeline=timeline, moment=moment)
 
 
