@@ -3269,27 +3269,42 @@ Facts that shape it (decided 2026-08-24):
 ### 2.7 Managed DNS: the tunnel's resolver
 
 The network carries one managed-DNS block,
-`conventions.overlay.MANAGED_DNS`: the search domain `<primary>`, the
-zone the home-only names sit directly under (declarative/dns.md §4),
-and the two home resolvers, alice and bob, at their container-VLAN
-addresses (`conventions.gateway.RESOLVERS`). It is a field of the
-network beside the routes and the rules, written by the same
-`physical` apply with the token the overlay component already holds;
-Central mints no narrower credential, and none is added. The resolvers
-have no overlay address to push instead: they are containers on the
-gateway, not members.
+`conventions.overlay.MANAGED_DNS`: the search domain `h.ucw.phd`
+(`conventions.HOSTS_ZONE`, declarative/dns.md §4), matching the domain
+home DHCP leases hand out so bare labels complete the same way on the
+tunnel as at home, and the two home resolvers, alice and bob, at their
+container-VLAN addresses (`conventions.gateway.RESOLVERS`). It is a
+field of the network beside the routes and the rules, written by the
+same `physical` apply with the token the overlay component already
+holds; Central mints no narrower credential, and none is added. The
+resolvers have no overlay address to push instead: they are containers
+on the gateway, not members.
 
 **The managed DNS block is the tunnel's resolver.** Its servers are
 reached only through the tunnel or from home, and a device applies it
 only while it holds the tunnel. A tunnelled device then asks the
 resolvers every home client asks and gets the answers a home client
-gets: the VIPs, the home-only names, filtering. That keeps
-the rule that a block is carried by the network that carries a route to
-its servers: the default route is that route, for the devices that
-take it (§2.2). No route of its own reaches the resolvers, so the flow
-rules do not stand in the way of a personal member, and the two CI
-identities, which they do confine (§2.3), are Linux runners, on which
-the push is a no-op (below).
+gets: the VIPs, the home-only names, filtering, and bare labels under
+`h.ucw.phd`. That keeps the rule that a block is carried by the network
+that carries a route to its servers: the default route is that route,
+for the devices that take it (§2.2). No route of its own reaches the
+resolvers, so the flow rules do not stand in the way of a personal
+member, and the two CI identities, which they do confine (§2.3), are
+Linux runners, on which the push is a no-op (below).
+
+**Why the search domain is `h.ucw.phd` rather than `<primary>`.** Every
+client completes a bare label with its search domain, and some never
+send a bare query at all (declarative/dns.md §4). Keeping `<primary>` as
+the tunnel's search domain would leave Android Chrome unable to resolve
+home devices by bare label, and bare names such as `ups` or `haos` would
+resolve to the service on the tunnel while resolving to the device at
+home. With `h.ucw.phd` pushed instead, Android resolves every bare name
+and home-only service out of the box, Linux adds `h.ucw.phd` alongside
+`'~<primary>'`, and Windows uses the `.` Name Resolution Policy Table
+rule below with `allowDNS` kept off. Only macOS pays a cost: its
+supplemental resolver under `allowDNS` is scoped to `h.ucw.phd` alone,
+so a Mac on the tunnel does not reach home-only `*.<primary>` services —
+an accepted trade-off because macOS is not used away on the full tunnel.
 
 **The push reaches every member and is inert on each until that member
 opts in.** The controller hands the block to every joined device the
@@ -3302,13 +3317,15 @@ enforces.
 | Member | Applies the block | If its setting is on without the tunnel |
 | --- | --- | --- |
 | Linux: the homelab host, `haos`, the gateway, the VPS, the runners, a laptop | Never. The client implements no DNS there, and `allowDNS` changes nothing. | Does not arise. |
-| Windows, macOS | Only under `allowDNS`, off by default. The client registers a resolver scoped to the pushed domain: a supplemental resolver on macOS, a Name Resolution Policy Table rule on Windows. | At home, it reaches alice and bob directly. Away, every `*.<primary>` name fails on that device, and nothing else does. |
+| macOS | Only under `allowDNS`, off by default. The client registers a supplemental resolver and search domain scoped to `h.ucw.phd` (`osdep/MacDNSHelper.mm`). | At home, it reaches alice and bob directly. Away, every `*.h.ucw.phd` name fails on that device, and nothing else does. |
+| Windows | Kept off (`allowDNS=0`): ZeroTier registers a Name Resolution Policy Table rule for `h.ucw.phd` with no search suffix (`osdep/WinDNSHelper.cpp`), which neither sends `*.<primary>` names nor completes bare labels. Use the full-tunnel rule below instead. | If the `.` rule below is left on while the gateway cannot be reached, no name resolves until the off shortcut removes it. |
 | Android | Only in the app's Network DNS mode. The join dialog starts in No DNS, where the VPN carries no server and resolution stays with the network the phone is on. | Away from home, every lookup fails (below). |
 
 **On Android the block takes every query, not the domain's.** A VPN
 that provides DNS servers receives every query of the apps it applies
 to (AOSP `netd`, `NetworkController.cpp`), so in Network DNS mode alice
-and bob answer everything while ZeroTier is connected. The app adds the
+and bob answer everything while ZeroTier is connected and `h.ucw.phd` is
+added as the search domain. The app adds the
 pushed servers and no route for them, and adds the default route only
 under Route Via ZeroTier; `netd` sends the queries to the servers,
 falling through to the default network when the VPN has no route to
@@ -3316,14 +3333,36 @@ them. With the tunnel off, a phone away from home therefore asks
 `10.0.5.3` on whatever network it is on, where nobody answers, and
 every lookup fails. A phone in No DNS mode never sees the servers.
 
-**So the block and the tunnel are one setting in two places on a
+**So the resolver and the tunnel are one setting in two places on a
 device, switched together.** What a person does:
 
 | Device | Once | Per use |
 | --- | --- | --- |
 | Android | Joined in Network DNS mode, Route Via ZeroTier checked. | Connect, disconnect. |
-| Linux | `net.ipv4.conf.all.rp_filter=2`. | `zerotier-cli set <network id> allowDefault=1`, then `resolvectl dns <zt> 10.0.5.3 10.0.5.4` and `resolvectl domain <zt> '~<primary>'`. Off: `allowDefault=0` and `resolvectl revert <zt>`. |
-| Windows, macOS | Nothing. | `allowDefault` and `allowDNS` on together, off together. |
+| Linux | `net.ipv4.conf.all.rp_filter=2`. At home, `systemd-networkd` needs `UseDomains=yes`, so DHCP sets the search domain; `NetworkManager` needs nothing. | `zerotier-cli set <network id> allowDefault=1`, then `resolvectl dns <zt> 10.0.5.3 10.0.5.4` and `resolvectl domain <zt> h.ucw.phd '~<primary>'`. Off: `allowDefault=0` and `resolvectl revert <zt>`. |
+| Windows | As administrator, `Set-DnsClientGlobalSetting -SuffixSearchList h.ucw.phd`; keep `allowDNS` off. | Run the on and off shortcuts below as administrator instead of toggling Allow Default in the tray. |
+| macOS | Nothing. | `allowDefault` and `allowDNS` on together, off together (covers `*.h.ucw.phd` and bare names, not home-only `*.<primary>` services). |
+
+**Windows away on the full tunnel.** Two administrator PowerShell
+shortcuts replace Allow Default in the tray while `allowDNS` stays off:
+
+```powershell
+# on
+zerotier-cli set <network id> allowDefault=1
+Add-DnsClientNrptRule -Namespace '.' -NameServers 10.0.5.3,10.0.5.4 -Comment home
+# off
+zerotier-cli set <network id> allowDefault=0
+Get-DnsClientNrptRule | Where-Object Comment -eq home | Remove-DnsClientNrptRule -Force
+```
+
+The `.` rule sends every query — ordinary names as well as home names —
+to alice and bob, and Chrome hands name resolution to Windows whenever
+any Name Resolution Policy Table rule is present. Left on, everything
+works at home and away, and if the home cannot be reached no name
+resolves until the off shortcut runs. Left off, everything works at
+home; away, ordinary names, public services, and the four declared hosts
+(`homelab`, `haos`, `gw`, `xps`) resolve while home-only services do
+not.
 
 On Android the hatch is the ZeroTier switch itself. The app fixes the
 DNS mode in its join dialog and offers no later edit, while Route Via
@@ -3335,35 +3374,36 @@ join.
 
 **Names under the block:**
 
--   A home-only name resolves as it does at home, through the tunnel.
-    A split-horizon name resolves to its VIP, as at home, rather than
+-   On Android, Linux (with the recipe above), and Windows (with the `.`
+    rule above), a home-only name resolves as it does at home, through
+    the tunnel, and a split-horizon name resolves to its VIP rather than
     to its public record.
--   A bare label completes under the search domain on the clients that
-    install one: macOS, which sets the domain as a search domain
-    (`osdep/MacDNSHelper.mm`), and the Android app. There a member's
-    label completes as `haos.zt` rather than `haos`; `ssh haos.zt`
-    resolves `haos.zt.<primary>`. Windows gets the scoping rule and no
-    suffix (`osdep/WinDNSHelper.cpp`), and the Linux recipe above sets a
-    routing-only domain, `~<primary>`, so on both a member is reached at
-    its full name. Labels are the roster names as the record helper
-    normalizes them (`s26-ultra`, `aetf-arch-homelab`). The resolvers
-    answer such a name from a rule of their own, one per roster entry
-    (declarative/dns.md §3), with the address the public record carries.
-    Both are derived from the same entry, so the answer is the same
-    whichever of them gives it, and it does not depend on the resolvers
-    reaching upstream.
+-   A bare label completes under `h.ucw.phd` on every client that sets
+    that search domain — Android from the pushed block, Linux from
+    `resolvectl domain`, Windows from `SuffixSearchList`, and macOS from
+    `MacDNSHelper.mm` — so `go`, `nas`, `gw`, and every device's
+    hostname resolve identically at home and on the tunnel. Overlay
+    member names (`<label>.zt.<primary>`) sit under `<primary>` rather
+    than `h.ucw.phd` and are dialed at their full name. Labels are the
+    roster names as the record helper normalizes them (`s26-ultra`,
+    `aetf-arch-homelab`). The resolvers answer each overlay name from a
+    rule of their own, one per roster entry (declarative/dns.md §3),
+    with the address the public record carries. Both are derived from
+    the same entry, so the answer is the same whichever of them gives
+    it, and it does not depend on the resolvers reaching upstream.
 -   A client keeps at most four pushed servers and drops the rest
     silently; two are pushed, and the block is held inside the bound —
     the client's `ZT_MAX_DNS_SERVERS` — in `test_conventions`.
 
 **The failure mode is per device.** A tunnelled device whose gateway is
 unreachable has no network at all until its setting is off (§2.2), so a
-scope on the block buys nothing there. A desktop that left `allowDNS` on
-without the tunnel loses every `*.<primary>` name while it is away from
-home, the application names on the cloud path included, because the
-scoped resolver pre-empts the public records and does not fall through
-to the device's default resolver. Turning the setting off removes the
-scoped resolver at once, and a device that never opted in was never
+scope on the block buys nothing there. A Mac that left `allowDNS` on
+without the tunnel loses every `*.h.ucw.phd` name while away from home,
+because the scoped resolver pre-empts the public records and does not
+fall through to the device's default resolver; turning `allowDNS` off
+removes it at once. A Windows machine that left the `.` rule on while
+the gateway cannot be reached loses all name resolution until the off
+shortcut removes the rule. A device that never opted in was never
 exposed.
 
 **A forged answer is bounded by the certificates.** The pushed servers
@@ -5379,8 +5419,8 @@ leg itself, and the controller stores the shape with the flag off (read
     host's daemon taking the next port up, a working mapping on a port
     no reader names.
 8.  **UPnP and NAT-PMP for the server LAN alone, and the reservations
-    that hold the homelab host's address and the UPS card's.** The
-    service is on when the
+    that hold the homelab host's address, the UPS card's, and the XPS
+    workstation's.** The service is on when the
     site's switch is on and answers each network whose own opt-in is on:
 
     -   the site's gateway settings, `unifi.SettingUsg`, adopted by
@@ -5532,6 +5572,18 @@ leg itself, and the controller stores the shape with the flag off (read
     whatever then holds the address. It is a `unifi.User` like the
     host's, with the same takeover of the known client and the same
     destroy that leaves it in force, and the console shows it as `ups`.
+
+    **The XPS workstation's reservations** key both of its server-LAN
+    interfaces — `xps-wired` for `conventions.XPS_WIRED` (the USB-C
+    dock Ethernet MAC) and `xps-wifi` for `conventions.XPS_WIFI` (the
+    built-in Wi-Fi permanent MAC) — so `xps.h.ucw.phd` answers LAN
+    clients with stable addresses whether the laptop is docked or on
+    Wi-Fi (declarative/dns.md §3). Both interfaces run `stable-privacy`
+    IPv6 rather than modified EUI-64, so both are
+    `conventions.SiteDevice` entries with no derived ULA. Each is a
+    `unifi.User` like the others, with the same takeover of the known
+    client and the same destroy that leaves it in force, shown in the
+    console as `xps-wired` and `xps-wifi`.
     Home Assistant's reservation is the console's and no row (rule 1).
 9.  **The home site's front: TCP 443 from the internet to the worker, in
     both families, and the name that follows the home's IPv4 address.**

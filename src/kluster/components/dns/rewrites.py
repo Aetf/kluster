@@ -333,16 +333,24 @@ def host_answer_rewrites(
 
     A `Host` splits by asker network: outside `overlay_subnet` it answers with
     its home IPv4 and ULA, and inside `overlay_subnet` it answers with its
-    overlay IPv4 alone (so AAAA returns empty `NOERROR`). A `FixedHost` answers
-    every client with its ordered IPv4 addresses unscoped.
+    overlay IPv4 alone (so AAAA returns empty `NOERROR`). A `RoamingHost`
+    splits the same way: outside `overlay_subnet` it answers with its home IPv4
+    addresses in declared order followed by its overlay IPv4 fallback (and no
+    ULA), and inside `overlay_subnet` it answers with its overlay IPv4 alone.
+    A `FixedHost` answers every client with its ordered IPv4 addresses unscoped.
     """
     emitted: list[Rewrite] = []
+    outside = ClientScope(overlay_subnet, negated=True)
+    inside = ClientScope(overlay_subnet)
     if isinstance(host, conventions.hosts.Host):
-        outside = ClientScope(overlay_subnet, negated=True)
-        inside = ClientScope(overlay_subnet)
         for domain in domains:
             emitted.append(Rewrite(domain=domain, answer=host.at.v4, scope=outside))
             emitted.append(Rewrite(domain=domain, answer=host.at.v6, scope=outside))
+            emitted.append(Rewrite(domain=domain, answer=host.overlay.address, scope=inside))
+    elif isinstance(host, conventions.hosts.RoamingHost):
+        for domain in domains:
+            emitted.extend(Rewrite(domain=domain, answer=device.v4, scope=outside) for device in host.home)
+            emitted.append(Rewrite(domain=domain, answer=host.overlay.address, scope=outside))
             emitted.append(Rewrite(domain=domain, answer=host.overlay.address, scope=inside))
     else:
         for domain in domains:

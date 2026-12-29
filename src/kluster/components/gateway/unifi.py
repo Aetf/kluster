@@ -494,10 +494,10 @@ class PortMapping:
 
 @dataclass(frozen=True)
 class Reservation:
-    """A fixed-IP reservation: the DHCP server of the host's network hands the host its address and no other.
+    """A fixed-IP reservation: the DHCP server of the device's network hands the device its address and no other.
 
-    Keyed on the host's MAC, on the controller's network object for the
-    host's network (`CONTROLLER_NETWORKS`); a reservation on a network whose
+    Keyed on the device's MAC, on the controller's network object for the
+    device's network (`CONTROLLER_NETWORKS`); a reservation on a network whose
     object's id is not recorded is refused here. It takes over the client the
     controller already knows, and a destroy calls nothing on the controller,
     so removing the row leaves the reservation in force until it is cleared
@@ -510,7 +510,7 @@ class Reservation:
     name: str
     #: The console's note on the client, which is the row's reason.
     note: str
-    host: conventions.SiteHost
+    host: conventions.SiteDevice
 
     def __post_init__(self) -> None:
         if self.host.network not in CONTROLLER_NETWORKS:
@@ -794,6 +794,20 @@ _BASE_CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
         name='ups',
         note="kluster: the relay of the UPS card's route dials this address.",
         host=conventions.UPS_CARD,
+    ),
+    # Rule 8: the XPS workstation's wired dock and Wi-Fi addresses, held, so
+    # `xps.h.ucw.phd` answers LAN clients with stable addresses on either NIC.
+    Reservation(
+        key='xps-wired',
+        name='xps-wired',
+        note="kluster: the XPS workstation's wired dock address, answered by xps.h.ucw.phd on the LAN.",
+        host=conventions.XPS_WIRED,
+    ),
+    Reservation(
+        key='xps-wifi',
+        name='xps-wifi',
+        note="kluster: the XPS workstation's Wi-Fi address, answered by xps.h.ucw.phd on the LAN.",
+        host=conventions.XPS_WIFI,
     ),
 )
 

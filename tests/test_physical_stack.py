@@ -509,12 +509,11 @@ def test_the_windows_targets_take_the_gateway_and_nothing_else(ran: Run) -> None
 def test_the_overlay_pushes_the_conventions_domain_and_the_resolvers_it_admits_a_run_to(ran: Run) -> None:
     """The managed DNS reaches the network from `conventions`, not composed here.
 
-    The domain is the convention's -- the zone the home-only names are
-    published in, which `test_conventions` holds it to -- and the servers are
-    the resolver census the flow rules above admit a run to, at the same
-    container-VLAN addresses, because the resolvers have no others. A value
-    composed in the program would be a second spelling of either, free to
-    disagree with the zone or the census.
+    The domain is the convention's -- the hosts' zone, which `test_conventions`
+    holds it to -- and the servers are the resolver census the flow rules above
+    admit a run to, at the same container-VLAN addresses, because the resolvers
+    have no others. A value composed in the program would be a second spelling
+    of either, free to disagree with the zone or the census.
     """
     network = ran.recorded.inputs_of(f'{conventions.CLUSTER_NAME}-network')
     ci_dns = f'{conventions.CLUSTER_NAME}-identity-{conventions.overlay.MEMBER_CI_DNS}-node'

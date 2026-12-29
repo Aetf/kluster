@@ -427,19 +427,36 @@ def test_the_overlay_rewrites_are_the_overlay_records_both_ways() -> None:
     assert rewritten == published
 
 
-def test_every_overlay_rewrite_answers_under_the_domain_the_network_pushes() -> None:
-    """The seam between the two halves of the overlay's naming.
+def test_every_declared_host_and_bare_route_fqdn_answers_under_the_domain_the_network_pushes() -> None:
+    """The tunnel's pushed search domain matches the hosts' zone so bare labels complete the same way at home and on the tunnel.
 
-    A desktop that applies the network's managed DNS installs a resolver
-    scoped to the pushed domain and nothing wider, so a rewrite outside it is
-    one no such desktop ever asks alice or bob for. The domain is read from what
-    `physical` pushes rather than from the constant the derivation uses, so
-    the two cannot move apart unnoticed.
+    Overlay `*.zt.<primary>` rewrites stay under `ZONE_PRIMARY` beside their
+    public records; the domain the network pushes (`MANAGED_DNS.domain`) is
+    the hosts' zone, covering every declared host's FQDN and every `Bare`
+    route's search-domain completion.
     """
     pushed = conventions.overlay.MANAGED_DNS.domain
+    assert pushed == conventions.HOSTS_ZONE
+
+    declared = host_rewrites(conventions.hosts.validated(), overlay_subnet=conventions.overlay.SUBNET)
+    fqdns = {entry.domain for entry in declared if '.' in entry.domain}
+    assert fqdns
+    for fqdn in fqdns:
+        assert fqdn.endswith(f'.{pushed}'), fqdn
+
+    bare_labels = {
+        row.host
+        for exposure in conventions.routes.EXPOSURES.values()
+        for row in exposure.routes
+        if isinstance(row, Route) and isinstance(row.lan, conventions.routes.Bare)
+    }
+    assert bare_labels
+    answered = {entry.domain for entry in rewrites(conventions.routes.EXPOSURES.values())}
+    for label in bare_labels:
+        assert f'{label}.{pushed}' in answered
 
     for entry in overlay_rewrites(conventions.overlay.ROSTER):
-        assert entry.domain.endswith(f'.{pushed}'), entry.domain
+        assert entry.domain.endswith(f'.{conventions.ZONE_PRIMARY}'), entry.domain
 
 
 def test_an_overlay_rewrite_is_one_family() -> None:
@@ -522,6 +539,44 @@ def test_a_declared_host_splits_answers_by_asker_subnet_and_a_fixed_host_answers
         '|edge^$dnsrewrite=NOERROR;A;192.0.2.1',
         '|edge.h.ucw.phd^$dnsrewrite=NOERROR;A;192.0.2.180',
         '|edge.h.ucw.phd^$dnsrewrite=NOERROR;A;192.0.2.1',
+    )
+
+
+def test_a_roaming_host_answers_ordered_home_ipv4s_then_overlay_on_lan_and_overlay_alone_on_tunnel() -> None:
+    """A `RoamingHost` emits ordered home IPv4s followed by overlay IPv4 outside the overlay subnet (no AAAA), and overlay IPv4 alone inside it."""
+    subnet = IPv4Network('10.144.0.0/16')
+    wired = conventions.SiteDevice(
+        network=conventions.SERVER_LAN,
+        v4=conventions.SERVER_LAN.v4[205],
+        mac='02:00:5e:00:00:e5',
+    )
+    wifi = conventions.SiteDevice(
+        network=conventions.SERVER_LAN,
+        v4=conventions.SERVER_LAN.v4[206],
+        mac='02:00:5e:00:00:e6',
+    )
+    roaming = conventions.hosts.RoamingHost(
+        'laptop',
+        home=(wired, wifi),
+        overlay=conventions.overlay.EnrolledMember(
+            name='Laptop',
+            node_id='0000000005',
+            address=IPv4Address('10.144.205.5'),
+            role=conventions.overlay.Role.PERSONAL,
+        ),
+    )
+
+    rendered = user_rules([RuleBlock('hosts', host_rewrites((roaming,), overlay_subnet=subnet))])[2:]
+
+    assert rendered == (
+        f'|laptop^$dnsrewrite=NOERROR;A;{wired.v4},client=~10.144.0.0/16',
+        f'|laptop^$dnsrewrite=NOERROR;A;{wifi.v4},client=~10.144.0.0/16',
+        '|laptop^$dnsrewrite=NOERROR;A;10.144.205.5,client=~10.144.0.0/16',
+        '|laptop^$dnsrewrite=NOERROR;A;10.144.205.5,client=10.144.0.0/16',
+        f'|laptop.h.ucw.phd^$dnsrewrite=NOERROR;A;{wired.v4},client=~10.144.0.0/16',
+        f'|laptop.h.ucw.phd^$dnsrewrite=NOERROR;A;{wifi.v4},client=~10.144.0.0/16',
+        '|laptop.h.ucw.phd^$dnsrewrite=NOERROR;A;10.144.205.5,client=~10.144.0.0/16',
+        '|laptop.h.ucw.phd^$dnsrewrite=NOERROR;A;10.144.205.5,client=10.144.0.0/16',
     )
 
 
@@ -648,6 +703,26 @@ def test_transitional_rewrites_keep_retiring_names_split_for_hosts_vip_for_bare_
         str(address) for address in conventions.hosts.GATEWAY.addresses
     ]
     assert all(row.scope is None for row in by_domain['dmse.home.arpa'])
+    assert by_domain['aetf-arch-xps.home.arpa'] == [
+        *(
+            Rewrite(
+                domain='aetf-arch-xps.home.arpa',
+                answer=device.v4,
+                scope=ClientScope(subnet, negated=True),
+            )
+            for device in conventions.hosts.XPS.home
+        ),
+        Rewrite(
+            domain='aetf-arch-xps.home.arpa',
+            answer=conventions.hosts.XPS.overlay.address,
+            scope=ClientScope(subnet, negated=True),
+        ),
+        Rewrite(
+            domain='aetf-arch-xps.home.arpa',
+            answer=conventions.hosts.XPS.overlay.address,
+            scope=ClientScope(subnet),
+        ),
+    ]
 
     # Unheld bare route gets `<label>.home.arpa` at LAN VIP (both families); held does not.
     assert [str(row.answer) for row in by_domain['go.home.arpa']] == list(LAN_VIP)

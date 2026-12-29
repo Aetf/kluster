@@ -1071,6 +1071,47 @@ def test_two_hosts_on_one_port_of_the_home_are_refused() -> None:
         _ = conventions.hosts.ssh_entries((first, other))
 
 
+@pytest.mark.asyncio
+async def test_every_roaming_hosts_home_interfaces_are_reserved_as_site_devices(mocks: Controller) -> None:
+    """Every `RoamingHost` home `SiteDevice` has a matching DHCP reservation on the controller, and unrecorded networks are refused."""
+    roaming_devices = [
+        device
+        for host in conventions.hosts.validated()
+        if isinstance(host, conventions.hosts.RoamingHost)
+        for device in host.home
+    ]
+    assert roaming_devices
+
+    async with declaring():
+        _ = build()
+
+    users = mocks.by_name(RESERVATION).values()
+    declared = {
+        (user['mac'], user['fixedIp'], user['networkId'], user['allowExisting'], user['skipForgetOnDestroy'])
+        for user in users
+    }
+    for device in roaming_devices:
+        assert (
+            device.mac,
+            str(device.v4),
+            unifi.CONTROLLER_NETWORKS[device.network],
+            True,
+            True,
+        ) in declared
+
+    with pytest.raises(ValueError, match='does not record'):
+        _ = unifi.Reservation(
+            key='off-recorded',
+            name='off-recorded',
+            note='unrecorded network',
+            host=conventions.SiteDevice(
+                network=conventions.CONTAINER_VLAN,
+                v4=conventions.CONTAINER_VLAN.v4[10],
+                mac='02:00:5e:00:00:99',
+            ),
+        )
+
+
 #: The input of the site's gateway settings the pinned provider refuses on a
 #: controller above 7.0 wherever it is configured (`ModifyPlan` of
 #: `unifi_setting_usg`, filipowm/terraform-provider-unifi v1.1.0), as the

@@ -67,7 +67,6 @@ from kluster.components.apps.exposure import published_once
 from kluster.components.dns import base as dns_base
 from kluster.components.dns import legacy as dns_legacy
 from kluster.components.dns import record as dns_record
-from kluster.components.dns.base import overlay_records
 from kluster.components.dns.record import Block, zone_records
 from kluster.components.dns.rewrites import gateway_rewrites, host_rewrites, legacy_vhost_rewrites
 from kluster.components.gateway import container
@@ -264,7 +263,24 @@ def test_a_site_hosts_ula_is_the_one_its_interface_forms_from_its_mac() -> None:
     host = conventions.SiteHost(
         network=conventions.IOT_VLAN, v4=ipaddress.IPv4Address('192.168.90.200'), mac='52:54:00:12:34:56'
     )
+    assert isinstance(host, conventions.SiteDevice)
     assert host.v6 == ipaddress.IPv6Address('fd1a:665f:8bcb:90:5054:ff:fe12:3456')
+
+
+def test_a_site_device_carries_no_ula_and_refuses_off_network_or_malformed_mac() -> None:
+    """`SiteDevice` withholds `.v6` for stable-privacy interfaces while still enforcing network and MAC checks."""
+    device = conventions.SiteDevice(
+        network=conventions.SERVER_LAN, v4=ipaddress.IPv4Address('192.168.80.200'), mac='02:00:5e:00:00:10'
+    )
+    assert not hasattr(device, 'v6')
+    with pytest.raises(ValueError):
+        _ = conventions.SiteDevice(
+            network=conventions.IOT_VLAN, v4=ipaddress.IPv4Address('192.168.80.200'), mac='02:00:5e:00:00:10'
+        )
+    with pytest.raises(ValueError):
+        _ = conventions.SiteDevice(
+            network=conventions.IOT_VLAN, v4=ipaddress.IPv4Address('192.168.90.200'), mac='02:00:5e:00:00'
+        )
 
 
 @pytest.mark.parametrize(
@@ -504,10 +520,10 @@ def test_the_block_quota_admits_the_largest_volume_and_a_restore_beside_it() -> 
 # `conventions.overlay.MANAGED_DNS` is the tunnel's resolver
 # (physical/gateway.md §2.7). Its servers are drawn from the resolver census
 # where it is declared, so no case holds the two together. What is held here is
-# the block's relation to what a member keeps of it, to the home-only names its
-# domain has to cover, and to the route table that carries the tunnel. That the
-# `physical` program hands it to the network is held where that program runs
-# (`test_physical_stack`).
+# the block's relation to what a member keeps of it, to the hosts' zone names
+# its search domain has to cover, and to the route table that carries the
+# tunnel. That the `physical` program hands it to the network is held where
+# that program runs (`test_physical_stack`).
 
 #: What a member keeps of the pushed list: `ZT_MAX_DNS_SERVERS` in the
 #: client's `include/ZeroTierOne.h`. A longer list is truncated on the
@@ -525,52 +541,44 @@ def under(name: str, domain: str) -> bool:
     return name == domain or name.endswith(f'.{domain}')
 
 
-def unscoped_home_only(exposures: Iterable[conventions.routes.Exposure], domain: str) -> list[str]:
-    """Every home-only name of `exposures` that a resolver scoped to `domain` would not answer.
-
-    A home-only row -- a home side and no `internet` side -- has no public
-    record, so a device away resolves it through the tunnel's resolver or not
-    at all, and on Windows and macOS that resolver is scoped to the pushed
-    domain. A row with an `internet` side resolves through its public record
-    wherever the scope does not reach, and is no failure here.
-    """
+def _uncovered_search_names(
+    hosts: Iterable[conventions.hosts.HostEntry],
+    exposures: Iterable[conventions.routes.Exposure],
+    domain: str,
+) -> list[str]:
+    """Every declared host or unheld `Bare` route's host-zone name outside `domain`."""
     routes = conventions.routes
-    missed: list[str] = []
+    missed = [host.name for host in hosts if not under(host.name, domain)]
     for exposure in exposures:
         for row in exposure.routes:
-            row = row.row if isinstance(row, routes.Held) else row
-            if isinstance(row, routes.Apex) or row.internet is not None:
-                continue
-            missed += [f'{row.host}.{zone}' for zone in row.zones if not under(f'{row.host}.{zone}', domain)]
+            if isinstance(row, routes.Route) and isinstance(row.lan, routes.Bare):
+                name = f'{row.host}.{conventions.HOSTS_ZONE}'
+                if not under(name, domain):
+                    missed.append(name)
     return missed
 
 
-def test_the_pushed_domain_covers_every_home_only_name() -> None:
-    """A desktop that opens the tunnel resolves the home-only names through the scope it is pushed.
+def test_the_pushed_domain_is_the_hosts_zone_and_covers_declared_hosts_and_bare_routes() -> None:
+    """The tunnel pushes `HOSTS_ZONE` so bare labels complete the same way on the tunnel as at home.
 
-    Applied to the census, and to censuses of its own: a home-only row in the
-    primary passes, one in another zone is reported by its name, and a
-    split-horizon row in another zone is not, because its public record
-    answers outside the scope. The block's own `*.zt` names, published in the
-    primary, fall under the domain too, so a member's label completes as
-    `<label>.zt` there.
+    Every declared host under `HOSTS_ZONE` and every unheld `Bare` route's
+    `<label>.h.ucw.phd` completion sits under `MANAGED_DNS.domain`. Tested
+    against the real tables and against an outside domain so the check cannot
+    pass vacuously.
     """
     domain = conventions.overlay.MANAGED_DNS.domain
-    routes = conventions.routes
-    (primary,) = conventions.PRIMARY_ONLY
-    other = next(zone for zone in conventions.WEB_ZONES if zone != primary)
+    hosts = conventions.hosts.validated()
+    exposures = tuple(conventions.routes.EXPOSURES.values())
 
-    assert unscoped_home_only(routes.EXPOSURES.values(), domain) == []
-    home_only = routes.Route('a-home-page', lan=routes.REWRITE)
-    elsewhere = routes.Route('a-home-page', lan=routes.REWRITE, zones=(other,))
-    split = routes.Route('a-split-page', internet=routes.PROXIED, lan=routes.REWRITE, zones=(other,))
-    assert unscoped_home_only([routes.Exposure(routes=(home_only,))], domain) == []
-    assert unscoped_home_only([routes.Exposure(routes=(elsewhere,))], domain) == [f'a-home-page.{other}']
-    assert unscoped_home_only([routes.Exposure(routes=(split,))], domain) == []
-
-    published = [f'{record.label}.{primary}' for record in overlay_records()]
-    assert published, 'the block is empty'
-    assert [name for name in published if not under(name, domain)] == []
+    assert domain == conventions.HOSTS_ZONE
+    assert hosts
+    assert any(
+        isinstance(row, conventions.routes.Route) and isinstance(row.lan, conventions.routes.Bare)
+        for exposure in exposures
+        for row in exposure.routes
+    )
+    assert _uncovered_search_names(hosts, exposures, domain) == []
+    assert _uncovered_search_names(hosts, exposures, conventions.ZONE_PRIMARY) != []
 
 
 def test_every_pushed_server_is_a_home_address_only_the_tunnel_reaches() -> None:
@@ -3814,3 +3822,24 @@ def test_declared_hosts_carry_unique_labels_and_ports_and_belong_to_the_overlay_
     assert isinstance(first, conventions.hosts.Host)
     with pytest.raises(ValueError, match='no socket listens on'):
         _ = conventions.hosts.Host('badport', at=first.at, overlay=first.overlay, internet_ssh=0)
+
+    nic = conventions.SiteDevice(
+        network=conventions.SERVER_LAN, v4=conventions.SERVER_LAN.v4[210], mac='02:00:5e:00:00:d1'
+    )
+    nic_same_ip = conventions.SiteDevice(
+        network=conventions.SERVER_LAN, v4=conventions.SERVER_LAN.v4[210], mac='02:00:5e:00:00:d2'
+    )
+    nic_same_mac = conventions.SiteDevice(
+        network=conventions.SERVER_LAN, v4=conventions.SERVER_LAN.v4[211], mac='02:00:5E:00:00:D1'
+    )
+    with pytest.raises(ValueError, match='hostname label'):
+        _ = conventions.hosts.RoamingHost('bad.label', home=(nic,), overlay=first.overlay)
+    with pytest.raises(ValueError, match='no home device'):
+        _ = conventions.hosts.RoamingHost('empty', home=(), overlay=first.overlay)
+    with pytest.raises(ValueError, match='repeats a home address'):
+        _ = conventions.hosts.RoamingHost('dupip', home=(nic, nic_same_ip), overlay=first.overlay)
+    with pytest.raises(ValueError, match='repeats a home MAC'):
+        _ = conventions.hosts.RoamingHost('dupmac', home=(nic, nic_same_mac), overlay=first.overlay)
+    same_overlay = dataclasses.replace(first.overlay, address=nic.v4)
+    with pytest.raises(ValueError, match='repeats its overlay address'):
+        _ = conventions.hosts.RoamingHost('dupov', home=(nic,), overlay=same_overlay)

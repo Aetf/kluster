@@ -1681,9 +1681,12 @@ declared off and the server LAN's held in the console, which
 `conventions.homelab.HOMELAB_HOST`, which its overlay member maps
 `conventions.overlay.HOMELAB_PORT` to, no two of the forwards, that
 mapping and the allow to the Gateway zone opening one port and
-transport at the WAN address, and the UPS card's,
-`conventions.UPS_CARD`, which the relay of its route dials — and any
-static LAN host entries (dns.md §4). The
+transport at the WAN address, the UPS card's address,
+`conventions.UPS_CARD`, which the relay of its route dials, and the XPS
+workstation's wired dock and built-in Wi-Fi addresses,
+`conventions.XPS_WIRED` and `conventions.XPS_WIFI` (`SiteDevice` entries
+with no derived ULA, holding the LAN answers of `xps.h.ucw.phd`) — and
+any static LAN host entries (dns.md §4). The
 **`lan` pool is not in this census as an object at all**: it is
 deliberately no network object and therefore in no zone, so the rules
 naming it are address-group rules on the internal→external pair, not

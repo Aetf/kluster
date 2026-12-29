@@ -3,7 +3,7 @@
 Every device with a hostname has a name under `HOSTS_ZONE` from its lease; a
 row here is for what a lease cannot give: a short label, an answer that needs
 no lease, an overlay address on the tunnel and away, or an opening from the
-internet. Two shapes carry a row so that illegal states cannot be written:
+internet. Three shapes carry a row so that illegal states cannot be written:
 
 -   `Host` is a machine on a home `SiteNetwork` whose answer splits by where
     the asker is: its home addresses to LAN clients, its overlay address to
@@ -12,6 +12,11 @@ internet. Two shapes carry a row so that illegal states cannot be written:
     `internet_ssh`, so a host open to the internet always carries a `SiteHost`.
 -   `FixedHost` is a host whose home and tunnel answers are one ordered list
     of IPv4 addresses with no split by asker, and whose public record carries
+    its overlay address. It carries no `internet_ssh`.
+-   `RoamingHost` is a roaming machine with reserved IPv4 `SiteDevice` home
+    interfaces and no derived ULA: LAN clients receive its home IPv4 addresses
+    in declared order followed by its overlay address as fallback when away,
+    overlay clients receive its overlay address alone, and public DNS carries
     its overlay address. It carries no `internet_ssh`.
 """
 
@@ -27,16 +32,18 @@ from kluster.conventions.dns import HOST_LABEL, HOSTS_ZONE
 from kluster.conventions.gateway import CADDY
 from kluster.conventions.homelab import HOMELAB_HOST
 from kluster.conventions.overlay import MEMBER_HOMELAB, MEMBER_UDM, RosterEntry, member
-from kluster.conventions.site import CONTAINER_VLAN, HOME_ASSISTANT, SiteHost
+from kluster.conventions.site import CONTAINER_VLAN, HOME_ASSISTANT, XPS_WIFI, XPS_WIRED, SiteDevice, SiteHost
 
 __all__ = (
     'GATEWAY',
     'HAOS',
     'HOMELAB',
     'HOSTS',
+    'XPS',
     'FixedHost',
     'Host',
     'HostEntry',
+    'RoamingHost',
     'ssh_entries',
     'validated',
 )
@@ -114,7 +121,48 @@ class FixedHost:
         return f'{self.label}.{HOSTS_ZONE}'
 
 
-HostEntry = Host | FixedHost
+@dataclass(frozen=True)
+class RoamingHost:
+    """A roaming machine with reserved home IPv4 interfaces and no derived ULA.
+
+    LAN clients receive each home interface's IPv4 address in declared order
+    followed by the overlay address (so a client at home still reaches the
+    machine while it is away with ZeroTier on); overlay clients receive the
+    overlay address alone. Public DNS carries the overlay address directly,
+    and `internet_ssh` is never set.
+    """
+
+    label: str
+    home: tuple[SiteDevice, ...]
+    """Reserved home interfaces in the order LAN clients try them."""
+    overlay: RosterEntry
+    """Its entry on the overlay roster: the LAN fallback, the overlay answer, and the public record."""
+    internet_ssh: ClassVar[None] = None
+
+    def __post_init__(self) -> None:
+        _refuse_label(self.label)
+        if not self.home:
+            raise ValueError(f'host {self.label!r} states no home device')
+        addresses = [device.v4 for device in self.home]
+        if len(set(addresses)) != len(addresses):
+            raise ValueError(f'host {self.label!r} repeats a home address: {tuple(addresses)}')
+        macs = [device.mac.lower() for device in self.home]
+        if len(set(macs)) != len(macs):
+            raise ValueError(f'host {self.label!r} repeats a home MAC: {tuple(device.mac for device in self.home)}')
+        if self.overlay.address in addresses:
+            raise ValueError(f'host {self.label!r} repeats its overlay address {self.overlay.address} in home')
+
+    @property
+    def zone_label(self) -> str:
+        """The label relative to `ZONE_SHORT`: `<label>.h`."""
+        return f'{self.label}.{HOST_LABEL}'
+
+    @property
+    def name(self) -> str:
+        return f'{self.label}.{HOSTS_ZONE}'
+
+
+HostEntry = Host | FixedHost | RoamingHost
 
 #: Each declared host is named individually as well as listed in `HOSTS`, so a
 #: declaration that means one machine binds to its entry rather than looking it
@@ -130,8 +178,16 @@ GATEWAY = FixedHost(
     addresses=(CADDY.address, CONTAINER_VLAN.require_gateway()),
     overlay=member(MEMBER_UDM),
 )
+# The XPS under Arch: docked Ethernet first, built-in Wi-Fi second, overlay
+# fallback third on the LAN (no EUI-64 ULA because both interfaces run
+# stable-privacy IPv6), and overlay alone on the tunnel (declarative/dns.md §3).
+XPS = RoamingHost(
+    'xps',
+    home=(XPS_WIRED, XPS_WIFI),
+    overlay=member('Aetf-Arch-XPS'),
+)
 
-HOSTS: tuple[HostEntry, ...] = (HOMELAB, HAOS, GATEWAY)
+HOSTS: tuple[HostEntry, ...] = (HOMELAB, HAOS, GATEWAY, XPS)
 
 
 def validated(hosts: Iterable[HostEntry] | None = None) -> tuple[HostEntry, ...]:

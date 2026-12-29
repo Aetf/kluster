@@ -239,7 +239,29 @@ LAN_POOL = AddressPool(
 
 
 @dataclass(frozen=True)
-class SiteHost:
+class SiteDevice:
+    """An interface at the site that a declaration holds at a fixed IPv4 address by MAC, on its own network.
+
+    Carries no IPv6 address: an interface using privacy or stable-privacy
+    addressing rather than modified EUI-64 does not form an address derivable
+    from its MAC, so this type withholds `.v6` rather than advertising an
+    unreachable ULA. A machine that forms its ULA by modified EUI-64 takes
+    `SiteHost` instead.
+    """
+
+    network: SiteNetwork
+    v4: IPv4Address
+    #: The MAC of the interface on its network, which its DHCP reservation keys on.
+    mac: str
+
+    def __post_init__(self) -> None:
+        if self.v4 not in self.network.v4:
+            raise ValueError(f'{self.v4} is not on the {self.network.name} network')
+        _ = _mac_octets(self.mac)
+
+
+@dataclass(frozen=True)
+class SiteHost(SiteDevice):
     """A machine at the site that a declaration names by address, in both families, on its own network.
 
     Its ULA is not written beside its MAC but derived from it: it is the
@@ -248,16 +270,6 @@ class SiteHost:
     (`eui64_address`). So the two cannot be declared apart, and a host is one
     this type declares only while its interface forms its ULA that way.
     """
-
-    network: SiteNetwork
-    v4: IPv4Address
-    #: The MAC of the host's interface on its network, which its ULA is formed from.
-    mac: str
-
-    def __post_init__(self) -> None:
-        if self.v4 not in self.network.v4:
-            raise ValueError(f'{self.v4} is not on the {self.network.name} network')
-        _ = _mac_octets(self.mac)
 
     @property
     def v6(self) -> IPv6Address:
@@ -301,3 +313,17 @@ HOME_ASSISTANT_WEBHOOK_PATH = '/api/webhook/'
 #: card forms its ULA on the server LAN by EUI-64 of the same MAC, which is
 #: what the type requires.
 UPS_CARD = SiteHost(network=SERVER_LAN, v4=IPv4Address('192.168.80.63'), mac='00:c0:b7:dc:4a:a0')
+
+#: The XPS workstation's USB-C dock Ethernet interface, on the server LAN. Its
+#: NetworkManager profile runs `stable-privacy` rather than EUI-64, so it is a
+#: `SiteDevice` with no derived ULA. The controller's fixed-IP reservation for
+#: its MAC holds this address, a row of the gateway's census
+#: (physical/gateway.md §4.2 rule 8).
+XPS_WIRED = SiteDevice(network=SERVER_LAN, v4=IPv4Address('192.168.80.169'), mac='70:b5:e8:bf:d1:99')
+
+#: The XPS workstation's built-in Wi-Fi interface, on the server LAN, keyed on
+#: its permanent MAC. Like `XPS_WIRED`, it runs `stable-privacy` IPv6 and
+#: carries no derived ULA; the gateway's census reserves this address beside
+#: the wired dock so LAN lookups reach the laptop on either interface
+#: (physical/gateway.md §4.2 rule 8, declarative/dns.md §3).
+XPS_WIFI = SiteDevice(network=SERVER_LAN, v4=IPv4Address('192.168.80.6'), mac='3c:58:c2:6c:87:8e')

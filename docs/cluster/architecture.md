@@ -532,19 +532,25 @@ both IP families (cluster-infra.md §2).
     every name. On the overlay it is the tunnel's resolver, the network's
     managed DNS block, which a device applies by its own setting only
     while it holds the tunnel (§5.3): it then asks alice and bob as a
-    home client does and reaches the `lan` VIPs through the gateway. On
-    Windows and macOS that resolver is scoped to the pushed domain, the
-    primary zone, where the home-only names sit; on Android it takes
-    every query. What a tunnelled member gets, and what it risks, is
-    [physical/gateway.md](../physical/gateway.md) §2.7. Everyone else
-    resolves publicly and reaches the same service at the address the
-    public record gives: a device on neither network, and a member that
-    has not opened the tunnel. Declared host names under `h.ucw.phd`
-    (and bare) are the one exception to one home view: LAN clients
-    receive the host's home IPv4 and ULA, while clients in the overlay
-    subnet (`10.144.0.0/16`) receive the host's overlay IPv4 alone
-    (`gw` answers both with the proxy's address first and the gateway's
-    container-VLAN leg second; declarative/dns.md §3).
+    home client does and reaches the `lan` VIPs through the gateway. The
+    pushed search domain is `h.ucw.phd`, matching home DHCP leases; on
+    Android the VPN takes every query, on Linux `systemd-resolved`
+    routes `h.ucw.phd` and `~<primary>`, on Windows a `.` Name
+    Resolution Policy Table rule and suffix list take every query while
+    `allowDNS` stays off, and on macOS `allowDNS` scopes a supplemental
+    resolver to `h.ucw.phd`. What a tunnelled member gets, and what it
+    risks, is [physical/gateway.md](../physical/gateway.md) §2.7.
+    Everyone else resolves publicly and reaches the same service at the
+    address the public record gives: a device on neither network, and a
+    member that has not opened the tunnel. Declared host names under
+    `h.ucw.phd` (and bare) are the one exception to one home view:
+    stationary hosts (`homelab`, `haos`) answer LAN clients with home
+    IPv4 and ULA and overlay clients (`10.144.0.0/16`) with overlay IPv4
+    alone; roaming hosts (`xps`) answer LAN clients with ordered
+    reserved home IPv4s followed by overlay IPv4 fallback (no ULA) and
+    overlay clients with overlay IPv4 alone; and `gw` answers both with
+    the proxy's address first and the gateway's container-VLAN leg
+    second (declarative/dns.md §3).
 
 ### 3.5 Egress Design
 
@@ -1215,8 +1221,8 @@ The entire stack is deployed via Pulumi using multiple providers:
     of ZeroTier's UDP to the gateway's own overlay member, and UPnP and
     NAT-PMP for the server LAN alone, through which the homelab host's
     member maps its port, with the fixed-IP reservations that hold the
-    host's address and the UPS card's (physical/gateway.md §4.2 rules 7
-    and 8). The peer-port
+    host's address, the UPS card's, and the workstation's wired and
+    Wi-Fi addresses (physical/gateway.md §4.2 rules 7 and 8). The peer-port
     forward is declared only once qbittorrent runs on the worker
     (`qbittorrentOnWorker`, physical/gateway.md §4.2): until its
     migration wave the legacy qbittorrent binds the port on the homelab

@@ -16,7 +16,7 @@ from enum import IntEnum
 from ipaddress import IPv4Address, IPv4Network
 from typing import final
 
-from kluster.conventions.dns import ZONE_PRIMARY
+from kluster.conventions.dns import HOSTS_ZONE
 from kluster.conventions.gateway import RESOLVERS
 
 #: A copy of the id `physical` exports as `overlay_network_id`, for the two
@@ -119,15 +119,17 @@ class ManagedDns:
     """What the network pushes to a member that applies it: a domain, and who answers for it.
 
     ZeroTier's own term for the setting `allowDNS` admits. How far the push
-    reaches is the platform's: Windows and macOS install a resolver scoped to
-    `domain`, so names under it go to `servers` and names outside it are
-    untouched; the Android app in its Network DNS mode sends every query to
-    `servers`; the Linux client applies nothing. Applying it is the device's
-    own setting, which the controller neither reads nor sets, so no field
-    here says which members apply it (physical/gateway.md §2.7).
+    reaches is the platform's: macOS installs a supplemental resolver and
+    search domain scoped to `domain`; Windows `allowDNS` installs an NRPT rule
+    scoped to `domain` with no search suffix (so Windows uses a `.` NRPT rule
+    and a suffix search list instead of `allowDNS`); the Android app in its
+    Network DNS mode sends every query to `servers` and sets `domain` as the
+    search domain; the Linux client applies nothing. Applying it is the
+    device's own setting, which the controller neither reads nor sets, so no
+    field here says which members apply it (physical/gateway.md §2.7).
     """
 
-    #: The search domain, and the scope of the resolver a desktop that applies
+    #: The search domain, and the scope of the resolver a client that applies
     #: the block installs.
     domain: str
     #: The resolvers, in the order the member tries them. Addresses rather
@@ -142,11 +144,11 @@ class ManagedDns:
 #: their container-VLAN addresses, the ones every home lease names: they are
 #: containers on the gateway and not members, so they have no overlay address,
 #: and they are reached through the tunnel or from home and by no route of
-#: their own. The domain is the primary zone, the one the home-only names sit
-#: directly under, so that a desktop's scoped resolver covers them. What a
-#: client keeps of the list is bounded by the client's `ZT_MAX_DNS_SERVERS`,
-#: held in `test_conventions`.
-MANAGED_DNS = ManagedDns(domain=ZONE_PRIMARY, servers=tuple(resolver.address for resolver in RESOLVERS))
+#: their own. The domain is `HOSTS_ZONE` (`h.ucw.phd`), matching the search
+#: domain home DHCP leases hand out so bare names complete identically on the
+#: tunnel and at home (declarative/dns.md §4). What a client keeps of the list
+#: is bounded by the client's `ZT_MAX_DNS_SERVERS`, held in `test_conventions`.
+MANAGED_DNS = ManagedDns(domain=HOSTS_ZONE, servers=tuple(resolver.address for resolver in RESOLVERS))
 
 #: The gateway, as the roster names it. Its node id is minted by the overlay
 #: daemon's first run, and that daemon is a container this program delivers, so

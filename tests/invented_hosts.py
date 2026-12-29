@@ -5,9 +5,10 @@ stands this table in with `standing_in` and reads what it expects off `HOSTS`,
 `SSH_HOSTS`, `OVERLAY_ONLY_HOSTS` and `GUAS`. Two `Host` entries open to the
 internet, so that a case holding for one host and not for each is caught, and
 a third `Host` without `internet_ssh`, all on the server LAN (the network
-whose controller object's id the gateway records); beside them sits a
-`FixedHost` with documentation addresses so both shapes and both public-record
-rules are exercised.
+whose controller object's id the gateway records); beside them sit a
+`FixedHost` with documentation addresses and a `RoamingHost` with two
+`SiteDevice` interfaces so all three shapes and both public-record rules are
+exercised.
 """
 
 from __future__ import annotations
@@ -67,6 +68,23 @@ HOSTS: tuple[conventions.hosts.HostEntry, ...] = (
             node_id='0000000004',
             address=IPv4Address('10.144.204.4'),
             role=conventions.overlay.Role.INFRA,
+        ),
+    ),
+    conventions.hosts.RoamingHost(
+        'epsilon',
+        home=(
+            conventions.SiteDevice(
+                network=conventions.SERVER_LAN, v4=conventions.SERVER_LAN.v4[205], mac='02:00:5e:00:00:e5'
+            ),
+            conventions.SiteDevice(
+                network=conventions.SERVER_LAN, v4=conventions.SERVER_LAN.v4[206], mac='02:00:5e:00:00:e6'
+            ),
+        ),
+        overlay=conventions.overlay.EnrolledMember(
+            name='Epsilon',
+            node_id='0000000005',
+            address=IPv4Address('10.144.205.5'),
+            role=conventions.overlay.Role.PERSONAL,
         ),
     ),
 )

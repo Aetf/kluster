@@ -608,6 +608,13 @@ def test_the_rule_list_wires_declared_hosts_split_answers_wpad_and_transitional_
                     assert f'|{name}^$dnsrewrite=NOERROR;A;{host.at.v4},client=~{subnet}' in rules
                     assert f'|{name}^$dnsrewrite=NOERROR;AAAA;{host.at.v6},client=~{subnet}' in rules
                     assert f'|{name}^$dnsrewrite=NOERROR;A;{host.overlay.address},client={subnet}' in rules
+                elif isinstance(host, conventions.hosts.RoamingHost):
+                    matching = [rule for rule in rules if rule.startswith(f'|{name}^$dnsrewrite=')]
+                    assert matching == [
+                        *(f'|{name}^$dnsrewrite=NOERROR;A;{device.v4},client=~{subnet}' for device in host.home),
+                        f'|{name}^$dnsrewrite=NOERROR;A;{host.overlay.address},client=~{subnet}',
+                        f'|{name}^$dnsrewrite=NOERROR;A;{host.overlay.address},client={subnet}',
+                    ]
                 else:
                     matching = [rule for rule in rules if rule.startswith(f'|{name}^$dnsrewrite=')]
                     assert matching == [f'|{name}^$dnsrewrite=NOERROR;A;{addr}' for addr in host.addresses]
@@ -617,6 +624,14 @@ def test_the_rule_list_wires_declared_hosts_split_answers_wpad_and_transitional_
             assert f'|{name}^$dnsrewrite=NOERROR;A;{conventions.hosts.HOMELAB.overlay.address},client={subnet}' in rules
         assert [rule for rule in rules if rule.startswith('|dmse.home.arpa^$dnsrewrite=')] == [
             f'|dmse.home.arpa^$dnsrewrite=NOERROR;A;{addr}' for addr in conventions.hosts.GATEWAY.addresses
+        ]
+        assert [rule for rule in rules if rule.startswith('|aetf-arch-xps.home.arpa^$dnsrewrite=')] == [
+            *(
+                f'|aetf-arch-xps.home.arpa^$dnsrewrite=NOERROR;A;{device.v4},client=~{subnet}'
+                for device in conventions.hosts.XPS.home
+            ),
+            f'|aetf-arch-xps.home.arpa^$dnsrewrite=NOERROR;A;{conventions.hosts.XPS.overlay.address},client=~{subnet}',
+            f'|aetf-arch-xps.home.arpa^$dnsrewrite=NOERROR;A;{conventions.hosts.XPS.overlay.address},client={subnet}',
         ]
 
 

@@ -613,12 +613,10 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     reads. Nothing here crosses the StackReference: an entry carries
     the member's name and its overlay address together, so the whole
     block is code, and it is declared identically before and after
-    `physical` is applied. The block sits under the primary, which is
-    the network's managed-DNS search domain (physical/gateway.md §2.7),
-    so on a macOS or Android device that holds the overlay's tunnel and
-    applies its resolver a member's bare label completes as
-    `<label>.zt`, and on Windows and Linux the member is reached at its
-    full name (physical/gateway.md §2.7); alice and bob answer such a
+    `physical` is applied. The block sits under the primary, whereas the
+    network's managed-DNS search domain is `h.ucw.phd`
+    (physical/gateway.md §2.7), so an overlay member is dialed at its
+    full name (`<label>.zt.<primary>`). Alice and bob answer such a
     name from a rule of their own (§3), one per roster entry, derived
     from the same entry as the record, so the rule and the public record
     are one name and one address whichever of them answers. A home
@@ -633,20 +631,21 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     device that moves keeps its name (§4 item 1). **A row in
     `conventions.hosts` is for what a lease cannot give**: a shorter
     canonical label, split answers on the overlay, an ordered address
-    pair, or a public record. Each declared host the internet reaches by
-    ssh answers in public DNS with the addresses that lead to it (today
-    `homelab.h.ucw.phd`). As at the home's front, each record has one
-    writer. The `AAAA` is this stack's, the host's own global address,
-    read from `physical`'s output `host_guas`. The `A` is the site
-    gateway's, and no program declares or imports it (physical/gateway.md
-    §4.2 rules 9 and 10). After a change of the home's prefix the `AAAA`
-    is stale until a deploy is approved, and the `A` still leads in.
-    Both are direct, since the edge proxies no such port. Every other
-    declared host (today `haos.h.ucw.phd` and `gw.h.ucw.phd`) publishes
-    its overlay `A` record direct in `ucw.phd` (`conventions.overlay.ROSTER`),
-    so away from home without the full tunnel its name resolves to its
-    overlay address from public DNS. Every declared host keeps its
-    `*.zt` record beside it as an overlay roster member.
+    list with overlay fallback, or a public record. Each declared host
+    the internet reaches by ssh answers in public DNS with the addresses
+    that lead to it (today `homelab.h.ucw.phd`). As at the home's front,
+    each record has one writer. The `AAAA` is this stack's, the host's
+    own global address, read from `physical`'s output `host_guas`. The
+    `A` is the site gateway's, and no program declares or imports it
+    (physical/gateway.md §4.2 rules 9 and 10). After a change of the
+    home's prefix the `AAAA` is stale until a deploy is approved, and
+    the `A` still leads in. Both are direct, since the edge proxies no
+    such port. Every other declared host (today `haos.h.ucw.phd`,
+    `gw.h.ucw.phd`, and `xps.h.ucw.phd`) publishes its overlay `A`
+    record direct in `ucw.phd` (`conventions.overlay.ROSTER`), so away
+    from home without the full tunnel its name resolves to its overlay
+    address from public DNS. Every declared host keeps its `*.zt` record
+    beside it as an overlay roster member.
 -   **Apps are CNAMEs to a front**: `<app>.<zone>` → `kluster.front.…`,
     or the home's front for a row at it (§5), declared inside the app
     component. An address of the cluster's that moves touches the
@@ -739,22 +738,35 @@ the home audience and not an audience of its own (architecture.md §3.3),
 so no service rewrite answers an overlay client differently from a home
 one. **A declared label wins over a device's own, and a host's name,
 alone among names, is answered by where the asker is.** Because a
-declared host (`homelab`, `haos`) is itself an overlay member, dialing
-its LAN address across the full tunnel creates an asymmetric flow
-through the gateway (physical/gateway.md §2.2). Alice and bob therefore
-split a declared host's answer on `conventions.overlay.SUBNET`: clients
-outside the overlay subnet (`client=~10.144.0.0/16`) receive the host's
-home IPv4 and ULA, and clients inside it (`client=10.144.0.0/16`)
-receive the host's overlay IPv4 alone (answering `AAAA` with an empty
-`NOERROR`). The exception is `gw`, which is the gateway itself: clients
-on every network receive the proxy's address (`10.0.5.180`) first and
-the gateway's own container-VLAN leg (`10.0.5.1`) second, so HTTP lands
-on the proxy's redirect to the console while SSH falls through to the
-gateway's shell (physical/gateway.md §1). Reserved labels (`wpad`,
-`wpad.h.ucw.phd`) are answered `NXDOMAIN` so no LAN or IoT device lease
-can claim them under `h.ucw.phd`. The AdGuard pair
-(alice/bob) lives on the UDM, and this stack declares each instance's
-whole configuration, the split-horizon rewrites among it.
+declared host (`homelab`, `haos`, `xps`) is itself an overlay member,
+dialing its LAN address across the full tunnel creates an asymmetric
+flow through the gateway (physical/gateway.md §2.2). Alice and bob
+therefore split a declared host's answer on `conventions.overlay.SUBNET`:
+
+-   **Stationary hosts (`homelab`, `haos`, `conventions.hosts.Host`)**:
+    clients outside the overlay subnet (`client=~10.144.0.0/16`) receive
+    the host's home IPv4 and EUI-64 ULA; clients inside it
+    (`client=10.144.0.0/16`) receive the host's overlay IPv4 alone
+    (answering `AAAA` with an empty `NOERROR`).
+-   **Roaming hosts (`xps`, `conventions.hosts.RoamingHost`)**: clients
+    outside the overlay subnet (`client=~10.144.0.0/16`) receive the
+    host's reserved home IPv4 addresses in declared order followed by
+    its overlay IPv4 as fallback when away — wired dock
+    (`192.168.80.169`), built-in Wi-Fi (`192.168.80.6`), then overlay
+    (`10.144.175.24`) — and no `AAAA` (empty `NOERROR`), because both
+    home interfaces run `stable-privacy` IPv6 rather than modified
+    EUI-64; clients inside the overlay subnet (`client=10.144.0.0/16`)
+    receive the overlay IPv4 alone.
+-   **The gateway (`gw`, `conventions.hosts.FixedHost`)**: clients on
+    every network receive the proxy's address (`10.0.5.180`) first and
+    the gateway's own container-VLAN leg (`10.0.5.1`) second, so HTTP
+    lands on the proxy's redirect to the console while SSH falls through
+    to the gateway's shell (physical/gateway.md §1).
+
+Reserved labels (`wpad`, `wpad.h.ucw.phd`) are answered `NXDOMAIN` so no
+LAN or IoT device lease can claim them under `h.ucw.phd`. The AdGuard
+pair (alice/bob) lives on the UDM, and this stack declares each
+instance's whole configuration, the split-horizon rewrites among it.
 
 -   **Mechanism: one dynamic resource per instance over the
     administration API**, applied **directly to both instances**
@@ -964,7 +976,9 @@ plane names:
     so a client asking bare and a client appending the search domain
     receive the same answer. Transitional rows keep retiring `home.arpa`
     and `iot.home.arpa` names resolving while clients move to
-    `h.ucw.phd`: declared hosts' old names answer directly as their
+    `h.ucw.phd`: declared hosts' old names (`aetf-arch-homelab.home.arpa`,
+    `homeassistant.iot.home.arpa`, `dmse.home.arpa`,
+    `aetf-arch-xps.home.arpa`, `nas.home.arpa`) answer directly as their
     target host, bare routes and bare legacy vhosts keep a `.home.arpa`
     row, and undeclared devices CNAME to `<device>.h.ucw.phd`.
 2.  **Service plane — public-zone names, resolved via AdGuard**:
@@ -972,7 +986,8 @@ plane names:
     (`<app>.<zone>`); AdGuard rewrites (§3) steer LAN clients to the
     `lan` VIP, a device holding the overlay's tunnel among them
     (architecture.md §3.4). The home-only names sit directly under the
-    primary, the domain the tunnel's resolver is scoped to on a desktop
+    primary, resolved through alice and bob on every tunnelled client
+    that routes the primary zone or all queries to them
     (physical/gateway.md §2.7).
     **LAN-only services are rewrite-only**: the row yields
     the AdGuard rewrite (from `dns`, §3) and the `lan-gw` route (from

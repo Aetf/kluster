@@ -1303,7 +1303,8 @@ branch on `main`, which drops every commit renovate did not write.
         string and the new one, and is the run's record of what moved:
         today the cluster's zone and network, its address groups, the
         census's zone policies and pair orders, the gateway settings, and
-        the reservations of the homelab host and the UPS card.
+        the reservations of the homelab host, the UPS card, and the XPS
+        workstation's wired and Wi-Fi interfaces.
 
             mise x -- jq -r --slurpfile after "$R/after.json" '
               .deployment.resources as $b | range($b | length) as $i | $b[$i] as $r | $after[0].deployment.resources[$i] as $a
@@ -1376,7 +1377,8 @@ branch on `main`, which drops every commit renovate did not write.
     -   The merge's `plan-physical` plans no create, delete or replace
         on any resource of a `unifi:` or `pulumi-python:dynamic/unifi_`
         type. Its one expected step there is the update of `network_id`
-        on `kluster-homelab-host` and `kluster-ups-card`, to
+        on each declared reservation (`kluster-homelab-host`,
+        `kluster-ups-card`, `kluster-xps-wired`, `kluster-xps-wifi`), to
         `UNIFI_NETWORK_SERVER_LAN_ID`, and of `source` on each policy
         sourced from the IoT VLAN, to `UNIFI_NETWORK_IOT_ID`, or
         nothing, where step 7 found the controller answering the new id.
@@ -1387,21 +1389,22 @@ branch on `main`, which drops every commit renovate did not write.
         before step 2 and again after the apply, gives the same answer
         both times. The reservations are named by the MAC addresses of
         the hosts of the `Reservation` rows of `census()` in
-        `components/gateway/unifi.py`, today `conventions.HOMELAB_HOST`
-        and `conventions.UPS_CARD`.
+        `components/gateway/unifi.py`, today `conventions.HOMELAB_HOST`,
+        `conventions.UPS_CARD`, `conventions.XPS_WIRED`, and
+        `conventions.XPS_WIFI`.
 
             gwsql <<'EOF'
             select 'network', count(*) from config.network_conf where name = 'kluster'
             union all select 'zone', count(*) from config.firewall_zone where name = 'kluster'
             union all select 'groups', count(*) from config.firewall_group where name like 'kluster-%'
             union all select 'policies', count(*) from config.firewall_policy where name like 'kluster %'
-            union all select 'reservations', count(*) from config.user_client where mac in ('50:eb:f6:b5:79:fd', '00:c0:b7:dc:4a:a0');
+            union all select 'reservations', count(*) from config.user_client where mac in ('50:eb:f6:b5:79:fd', '00:c0:b7:dc:4a:a0', '70:b5:e8:bf:d1:99', '3c:58:c2:6c:87:8e');
             EOF
 
-        After the apply, `network_id` of both reservations reads
+        After the apply, `network_id` of every reservation reads
         `UNIFI_NETWORK_SERVER_LAN_ID`:
 
-            echo "select mac, dynamic_part->>'network_id' from config.user_client where mac in ('50:eb:f6:b5:79:fd', '00:c0:b7:dc:4a:a0');" | gwsql
+            echo "select mac, dynamic_part->>'network_id' from config.user_client where mac in ('50:eb:f6:b5:79:fd', '00:c0:b7:dc:4a:a0', '70:b5:e8:bf:d1:99', '3c:58:c2:6c:87:8e');" | gwsql
     -   The next drift run on `physical` plans nothing on the UniFi
         resources.
 

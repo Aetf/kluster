@@ -56,6 +56,7 @@ TRANSITIONAL_HOST_NAMES: tuple[tuple[str, conventions.hosts.HostEntry], ...] = (
     ('aetf-arch-homelab.home.arpa', conventions.hosts.HOMELAB),
     ('homeassistant.iot.home.arpa', conventions.hosts.HAOS),
     ('dmse.home.arpa', conventions.hosts.GATEWAY),
+    ('aetf-arch-xps.home.arpa', conventions.hosts.XPS),
     ('nas.home.arpa', conventions.hosts.HOMELAB),
 )
 
@@ -67,7 +68,6 @@ TRANSITIONAL_DEVICE_CNAMES: tuple[Rewrite, ...] = (
     # The television, under the name its remote's app was set up with.
     Rewrite(domain='s95d.iot.home.arpa', answer=f'samsung.{conventions.HOSTS_ZONE}'),
     Rewrite(domain='ups.home.arpa', answer=f'ups.{conventions.HOSTS_ZONE}'),
-    Rewrite(domain='aetf-arch-xps.home.arpa', answer=f'aetf-arch-xps.{conventions.HOSTS_ZONE}'),
 )
 
 _RETIRING_ZONE = 'home.arpa'
