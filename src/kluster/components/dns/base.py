@@ -26,10 +26,11 @@ served apexes, which carry that front's addresses rather than alias it
 (dns.md §2). The served apexes' zones are the exposure census's
 (`conventions.routes.apex_zones`). The blocks' labels, families, TTLs and
 comments are here with the rest of the records, and the addresses behind them
-come across the `dns` stack's one StackReference. Neither the home site's
-front nor any host the internet reaches by ssh carries an address record here
-— `kluster-ddns` on the site gateway maintains both `A` and `AAAA` for them
-(dns.md §2). The overlay block
+come across the `dns` stack's one StackReference. The home site's front is a
+direct `CNAME` to `conventions.hosts.WORKER.name`, and no DDNS-backed host
+carries an address record here — `kluster-ddns` on the site gateway maintains
+both `A` and `AAAA` for them while this stack declares `CAA` `0 issue ";"` at
+each (dns.md §1.1, §2). The overlay block
 reaches no other stack — it is derived from the roster in `conventions`, the
 same table `physical` admits members by, and a roster entry carries the
 member's address itself.
@@ -208,9 +209,9 @@ def caa_blocks(zone_issuers: Mapping[str, tuple[str, ...]]) -> tuple[Block, ...]
 class AnchorAddresses:
     """The addresses the cluster's front and served apexes carry: one of each family.
 
-    The home site's front and each host the internet reaches by ssh are not
-    among them: `kluster-ddns` on the site gateway maintains both `A` and
-    `AAAA` for them, so this stack declares neither (dns.md §2).
+    The home site's front is a direct `CNAME` to `conventions.hosts.WORKER.name`,
+    and every DDNS-backed host's `A` and `AAAA` records are maintained by
+    `kluster-ddns` on the site gateway (dns.md §2).
 
     They are the `physical` stack's, so they arrive as outputs the `dns`
     program has already checked: each resolves to an address of its record's
@@ -226,6 +227,7 @@ class AnchorAddresses:
 #: Both families of the cluster's front say the same thing to a reader of
 #: the Cloudflare dashboard, so they say it in the same words.
 FRONT_CLUSTER_COMMENT = "the cluster's front: the addresses of its load balancer"
+FRONT_HOME_COMMENT = "the home site's front: aliases the worker's DDNS-maintained host name"
 
 #: Why a front is direct: an anchor hands out an
 #: origin's address, which the names aliased to it resolve through. Proxied,
@@ -254,24 +256,19 @@ def _cluster_front(anchors: AnchorAddresses) -> tuple[Record, ...]:
 
 
 def _home_front() -> tuple[Record, ...]:
-    """The home site's front, `home.front`: the CAA that lets no authority issue for the name.
+    """The home site's front, `home.front`: a direct `CNAME` to the home worker's DDNS-maintained host name.
 
-    Both `A` and `AAAA` at the name are the site gateway's to write
-    (`kluster-ddns`) and are no records of this stack's (dns.md §2). The CAA
-    holds for the name, for any name under it, and for each name that is a
-    `CNAME` to it: an address the home has given up can be a stranger's while
-    a record still names it, and the stranger would otherwise pass an
-    authority's check there (dns.md §1.1).
-
-    The CAA is keyed by its label, as every record is by default: `caa` keys
-    a zone's authorizations by the authority each names, and this names none.
+    `conventions.hosts.WORKER.name` carries `kluster-ddns`'s `A` and `AAAA`
+    records and this stack's `CAA` (`issue ";"`) record in `ZONE_SHORT`, which
+    CAA checks follow through this `CNAME` (RFC 8659 §3; dns.md §1.1, §2).
     """
     return (
-        Record(
-            label=conventions.FRONT_HOME.label,
-            type='CAA',
-            data={'flags': 0, 'tag': 'issue', 'value': ';'},
-            comment='no authority issues for a name at an address that changes hands',
+        cname(
+            conventions.FRONT_HOME.label,
+            conventions.hosts.WORKER.name,
+            ttl=conventions.ANCHOR_TTL,
+            comment=FRONT_HOME_COMMENT,
+            unproxied=ANCHOR_UNPROXIED,
         ),
     )
 
@@ -284,28 +281,44 @@ OVERLAY_UNPROXIED = 'a private overlay address, which the edge cannot reach'
 def _hosts(hosts: Iterable[conventions.hosts.HostEntry] | None = None) -> tuple[Record, ...]:
     """The public records of declared hosts under `HOSTS_ZONE` in `ZONE_SHORT`.
 
-    A host with `internet_ssh` carries neither `A` nor `AAAA` here:
-    `kluster-ddns` on the site gateway maintains both (dns.md §2). Every other
+    Each DDNS-backed host (`conventions.hosts.ddns_entries`) carries only
+    `CAA` `0 issue ";"`: `kluster-ddns` on the site gateway maintains both `A`
+    and `AAAA` (dns.md §1.1, §2). The CAA holds for the host name and for any
+    name whose `CNAME` chain targets it, keyed by label since `caa` keys a
+    zone's authorizations by authority and this names none. Every other
     declared host publishes a direct `A` record carrying its overlay address
     from `conventions.overlay.ROSTER`.
     """
-    return tuple(
-        a(
-            host.zone_label,
-            str(host.overlay.address),
-            ttl=conventions.ANCHOR_TTL,
-            comment=f"{host.label}'s overlay address",
-            unproxied=OVERLAY_UNPROXIED,
-        )
-        for host in conventions.hosts.validated(hosts)
-        if host.internet_ssh is None
-    )
+    records: list[Record] = []
+    for host in conventions.hosts.validated(hosts):
+        if isinstance(host, conventions.hosts.UplinkHost) or (
+            isinstance(host, conventions.hosts.Host) and host.internet_ssh is not None
+        ):
+            records.append(
+                Record(
+                    label=host.zone_label,
+                    type='CAA',
+                    data={'flags': 0, 'tag': 'issue', 'value': ';'},
+                    comment='no authority issues for a name at an address that changes hands',
+                )
+            )
+        else:
+            records.append(
+                a(
+                    host.zone_label,
+                    str(host.overlay.address),
+                    ttl=conventions.ANCHOR_TTL,
+                    comment=f"{host.label}'s overlay address",
+                    unproxied=OVERLAY_UNPROXIED,
+                )
+            )
+    return tuple(records)
 
 
 #: Every record that belongs to no application, one row per block, with the
 #: zone set in the first column. The blocks built by `blocks` — the served
-#: apexes, the cluster's front, the home front's CAA and the overlay-only
-#: declared hosts — are added there.
+#: apexes, the cluster's front, the home site's front and the declared hosts —
+#: are added there.
 BASE_RECORDS: tuple[Block, ...] = (
     # The parked zones' web origin: the apex and `www`, addressed at the legacy
     # VPS, whose catch-all answers them. They retire with the machine rather
@@ -318,11 +331,10 @@ BASE_RECORDS: tuple[Block, ...] = (
             cname('www', legacy.ANCHOR_ARCHVPS),
         ),
     ),
-    # The overlay host block, one record per roster member. Private addresses
-    # in public DNS are an existing deliberate practice, and they are
-    # published once: no configuration anywhere names an overlay host by any
-    # zone but the primary.
-    Block(conventions.PRIMARY_ONLY, overlay_records()),
+    # The overlay host block, one record per roster member, published once
+    # under `OVERLAY_ZONE` in `ZONE_SHORT`. Private addresses in public DNS
+    # are an existing deliberate practice.
+    Block((conventions.ZONE_SHORT,), overlay_records()),
     # The mail zones: the exchangers, SPF, the in-cluster DKIM key and DMARC,
     # identical in both.
     Block(MAIL_ZONES, WORKSPACE_MAIL),
@@ -406,7 +418,7 @@ def _served_apex(front_records: Iterable[Record]) -> tuple[Record, ...]:
 def blocks(
     *, anchors: AnchorAddresses, hosts: Iterable[conventions.hosts.HostEntry] | None = None
 ) -> tuple[Block, ...]:
-    """The base census, with the cluster's front, the served apexes, the home front's CAA and the overlay-only hosts.
+    """The base census, with the cluster's front, the home site's front, the served apexes and the declared hosts.
 
     The served apexes are those the exposure census's `Apex` rows name, so a
     row is what addresses its zones' apexes at the balancer, and no apex is

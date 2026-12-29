@@ -1102,9 +1102,9 @@ the worker's BGP session rests on.
 **That public names state the home's IPv4 address and the global IPv6
 addresses of the worker and of each host the internet reaches by ssh is
 accepted** by the operator's ruling, and it answers to anyone on the internet (§2.8).
-The names are the home site's front, `home.front.ucw.phd`, and each host the
-internet reaches by ssh (`homelab.h.ucw.phd` today;
-[declarative/dns.md](declarative/dns.md) §2). It fails the second clause
+The names are the hosts `kluster-ddns` maintains (`worker.h.ucw.phd` and
+`homelab.h.ucw.phd` today, with `home.front.unlimited-code.works`
+aliasing `worker.h.ucw.phd`; [declarative/dns.md](declarative/dns.md) §2). It fails the second clause
 as the log's copy does: neither address is a credential, what they open is
 what the gateway's firewall admits, and the uplink can be flooded without
 the name. The name gives away roughly where the home is, which every

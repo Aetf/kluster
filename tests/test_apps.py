@@ -808,10 +808,19 @@ def test_each_record_is_a_cname_to_the_front_its_row_is_at(exposed: Recorder) ->
         if record.type == 'A' and record.label == conventions.FRONT_CLUSTER.label
         for zone in block.zones
     }
+    home_declared = {
+        record.fqdn(zone)
+        for block in dns_base.blocks(anchors=anchors)
+        for record in block.records
+        if record.type == 'CNAME' and record.label == conventions.FRONT_HOME.label
+        for zone in block.zones
+    }
 
     assert len(declared) == 1
+    assert home_declared == {conventions.FRONT_HOME.name}
+    assert conventions.FRONT_HOME.zone == conventions.ZONE_PRIMARY
     for name, record in records(exposed).items():
-        front = {conventions.FRONT_HOME.name} if name == f'files.{conventions.ZONE_PRIMARY}' else declared
+        front = home_declared if name == f'files.{conventions.ZONE_PRIMARY}' else declared
         assert (record['type'], record['content']) == ('CNAME', *front), name
 
 

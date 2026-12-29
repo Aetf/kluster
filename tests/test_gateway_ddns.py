@@ -44,7 +44,7 @@ ZONE_ID = 'zone-id-short'
 WAN = 'eth8'
 BR_CLUSTER = 'br7'
 BR_LAN = 'br0'
-FRONT = conventions.FRONT_HOME.name
+FRONT = conventions.hosts.WORKER.name
 FRONT_MAC = conventions.HOMELAB_NODE_MAC
 HOST_NAME = 'alpha.ucw.phd'
 HOST_MAC = '02:00:5e:00:00:a1'
@@ -293,8 +293,8 @@ def test_ddns_program_imports_only_the_standard_library() -> None:
 
 
 def test_eui64_derivation_matches_conventions_across_declared_hosts() -> None:
-    """The standalone program's EUI-64 derivation agrees with `conventions.eui64_address` on every host MAC."""
-    macs = [conventions.HOMELAB_NODE_MAC, *(host.at.mac for host in invented_hosts.SSH_HOSTS)]
+    """The standalone program's EUI-64 derivation agrees with `conventions.eui64_address` on every DDNS host MAC."""
+    macs = [host.at.mac for host in invented_hosts.DDNS_HOSTS]
     for mac in macs:
         iid = ddns_program.eui64_iid(mac)
         assert ddns_program.eui64_address(PREFIX_A, iid) == conventions.eui64_address(PREFIX_A, mac)
@@ -1030,32 +1030,36 @@ def test_token_is_never_leaked_in_repr_errors_or_logs(caplog: pytest.LogCaptureF
 
 
 def test_uplink_targets_stay_inside_the_gateway_dyndns_zone_and_validate_bridges() -> None:
-    """Every derived target lies in `GATEWAY_DYNDNS_ZONES`, and missing bridges or out-of-zone hosts are refused."""
+    """Every derived target comes from `ddns_entries()`, lies in `GATEWAY_DYNDNS_ZONES`, and missing bridges or out-of-zone hosts are refused."""
     with invented_hosts.standing_in():
         targets = ddns.uplink_targets(gateway.NETWORK_BRIDGES)
 
-    assert {target.name for target in targets} == {
-        conventions.FRONT_HOME.name,
-        *(host.name for host in invented_hosts.SSH_HOSTS),
-    }
+    assert targets == tuple(
+        ddns.UplinkTarget(
+            name=host.name,
+            bridge=gateway.NETWORK_BRIDGES[host.at.network],
+            mac=host.at.mac,
+        )
+        for host in invented_hosts.DDNS_HOSTS
+    )
+    assert any(target.bridge == gateway.NETWORK_BRIDGES[conventions.CLUSTER_VLAN] for target in targets)
+    assert any(target.bridge == gateway.NETWORK_BRIDGES[conventions.SERVER_LAN] for target in targets)
     for target in targets:
         assert any(target.name.endswith(f'.{zone}') for zone in GATEWAY_DYNDNS_ZONES)
         assert target.bridge in gateway.NETWORK_BRIDGES.values()
 
-    # With no internet_ssh hosts, only FRONT_HOME remains.
-    closed = tuple(host for host in invented_hosts.HOSTS if host.internet_ssh is None)
+    # With no DDNS-backed hosts, uplink_targets() is empty.
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(conventions.hosts, 'HOSTS', closed)
-        only_front = ddns.uplink_targets(gateway.NETWORK_BRIDGES)
-    assert [target.name for target in only_front] == [conventions.FRONT_HOME.name]
+        patch.setattr(conventions.hosts, 'HOSTS', invented_hosts.OVERLAY_ONLY_HOSTS)
+        assert ddns.uplink_targets(gateway.NETWORK_BRIDGES) == ()
 
-    # Missing cluster bridge is refused.
+    # Missing bridge for a DDNS host's network is refused.
     without_cluster = {net: br for net, br in gateway.NETWORK_BRIDGES.items() if net != conventions.CLUSTER_VLAN}
-    with pytest.raises(ValueError, match=conventions.CLUSTER_VLAN.name):
+    with invented_hosts.standing_in(), pytest.raises(ValueError, match=conventions.CLUSTER_VLAN.name):
         _ = ddns.uplink_targets(without_cluster)
 
     # Target outside ZONE_SHORT is refused.
-    with pytest.MonkeyPatch.context() as patch:
+    with invented_hosts.standing_in(), pytest.MonkeyPatch.context() as patch:
         patch.setattr(conventions, 'ZONE_SHORT', 'other.invalid')
         with pytest.raises(ValueError, match='outside'):
             _ = ddns.uplink_targets(gateway.NETWORK_BRIDGES)

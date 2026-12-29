@@ -1657,8 +1657,9 @@ What it reads:
     application are not among these settings, and nothing here reads
     them.
 14. **Each public name maintained by `kluster-ddns` has `A` and `AAAA`
-    records matching live kernel addresses** (`uplink_targets()`: the
-    home site's front, and each host the internet reaches by ssh):
+    records matching live kernel addresses** (`uplink_targets()`: every
+    host in `conventions.hosts.ddns_entries()`, today
+    `homelab.h.ucw.phd` and `worker.h.ucw.phd`):
 
         dig +noall +comments +answer +time=3 +tries=2 @1.1.1.1 <name> A
         dig +noall +comments +answer +time=3 +tries=2 @1.1.1.1 <name> AAAA
@@ -3399,7 +3400,7 @@ join.
     `resolvectl domain`, Windows from `SuffixSearchList`, and macOS from
     `MacDNSHelper.mm` — so `go`, `nas`, `gw`, and every device's
     hostname resolve identically at home and on the tunnel. Overlay
-    member names (`<label>.zt.<primary>`) sit under `<primary>` rather
+    member names (`<label>.zt.ucw.phd`) sit under `ucw.phd` rather
     than `h.ucw.phd` and are dialed at their full name. Labels are the
     roster names as the record helper normalizes them (`s26-ultra`,
     `aetf-arch-homelab`). The resolvers answer each overlay name from a
@@ -4445,8 +4446,9 @@ unless the entry says otherwise.
     Then run `gateway-health --state` again; it reports nothing once
     the networks that opt in are rule 8's.
 -   **A public name of the home off the WAN address** — trigger:
-    `gateway-health` reports a name `kluster-ddns` keeps, the home site's
-    front `home.front.ucw.phd` or a host such as `homelab.h.ucw.phd`, whose
+    `gateway-health` reports a host name `kluster-ddns` keeps, such as
+    `worker.h.ucw.phd` (the target of `home.front.unlimited-code.works`)
+    or `homelab.h.ucw.phd`, whose
     published `A` or `AAAA` disagrees with live kernel addresses, has more
     than one record, is missing when expected, or could not be read from
     the public resolver (§1.6 reading 14). Over that address family what
@@ -5610,8 +5612,11 @@ leg itself, and the controller stores the shape with the flag off (read
     443 alone is opened, over TCP. Port 80, where `wan-gw` answers with a
     redirect, is not: a client that is given `https` never asks there.
 
-    **`kluster-ddns` keeps both `A` and `AAAA`** for `home.front.ucw.phd`
-    and every host of rule 10 (`uplink_targets()`), delivered onto the
+    **`kluster-ddns` keeps both `A` and `AAAA`** for every host in
+    `conventions.hosts.ddns_entries()` (`uplink_targets()`, today
+    `homelab.h.ucw.phd` and `worker.h.ucw.phd`;
+    `home.front.unlimited-code.works` aliases `worker.h.ucw.phd` in
+    `dns`, declarative/dns.md §2), delivered onto the
     device through `DevicePersistence` (`components/gateway/ddns.py`)
     rather than the network controller: `/data/custom/bin/kluster-ddns`
     (standalone Python 3 standard-library executable),
@@ -5658,8 +5663,9 @@ leg itself, and the controller stores the shape with the flag off (read
         each of them can open a port of its own through rule 8.
 
     **The name** is the host's own, `homelab.h.ucw.phd`: `kluster-ddns`
-    keeps both its `A` and its `AAAA` from `eth8` and `br0` as it keeps the
-    front's (rule 9), and `dns` declares neither (declarative/dns.md §2).
+    keeps both its `A` and its `AAAA` from `eth8` and `br0` (rule 9),
+    while `dns` declares only its `CAA` (`issue ";"`) record
+    (declarative/dns.md §1.1, §2).
 
 Nothing else is declared. The WAN address also answers on whatever a
 device on the server LAN maps for itself through rule 8, and such a

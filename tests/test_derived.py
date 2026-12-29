@@ -583,7 +583,7 @@ def test_a_gateway_push_that_fails_is_healed_by_running_it_again(
 # -- the gateway's dynamic DNS token --
 
 
-def test_the_dyndns_token_edits_the_zone_of_the_home_name_and_no_other(
+def test_the_dyndns_token_edits_the_zone_of_the_ddns_hosts_and_no_other(
     api: FakeApi, kit: KdbxStore, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     slot, runner = physical_stack
@@ -593,7 +593,9 @@ def test_the_dyndns_token_edits_the_zone_of_the_home_name_and_no_other(
     # Read off the request: what the platform was asked for is the whole of
     # what a holder of this token can do.
     (policy,) = api.posted[-1]['policies']
-    zone = api.zones[_vhost_zone(conventions.FRONT_HOME.name)]
+    host_zones = {_vhost_zone(host.name) for host in conventions.hosts.ddns_entries()}
+    assert len(host_zones) == 1
+    zone = api.zones[next(iter(host_zones))]
     assert policy['resources'] == {f'com.cloudflare.api.account.zone.{zone["id"]}': '*'}
     assert {api.groups[group['id']]['name'] for group in policy['permission_groups']} == {'DNS Write', 'Zone Read'}
     # It lands under the key the slot map promises, with its device-side token

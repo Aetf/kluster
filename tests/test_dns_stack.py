@@ -34,8 +34,11 @@ from kluster.providers.adguard import configuration
 
 LB_ADDRESS = '203.0.113.10'
 LB_ADDRESS_V6 = '2001:db8::10'
-#: The names of the home `ZONE_SHORT` holds beside its web origin.
-HOME_NAMES = {conventions.FRONT_HOME.name, *(host.name for host in invented_hosts.HOSTS)}
+#: The machine-plane names `ZONE_SHORT` holds beside its web origin: declared hosts and the overlay host block.
+SHORT_ZONE_NAMES = {
+    *(host.name for host in invented_hosts.HOSTS),
+    *(f'{overlay_label(entry.name)}.{conventions.OVERLAY_ZONE}' for entry in conventions.overlay.ROSTER),
+}
 API_TOKEN = 'a-zones-token'
 
 ZONE = 'cloudflare:index/zone:Zone'
@@ -186,38 +189,48 @@ def test_the_front_answers_with_both_of_the_balancers_addresses_past_the_proxy(s
     }
 
 
-def test_the_front_lives_only_in_the_primary_zone(stack: AppliedPhysical) -> None:
-    # Every application record in every zone is a CNAME to the primary's
-    # front, so an address that moves changes none of them. Names are fully
-    # qualified, so this asks about the name a copy would have.
+def test_both_fronts_live_only_in_the_primary_zone(stack: AppliedPhysical) -> None:
+    # Every application record in every zone is a CNAME to a front in the
+    # primary zone, so an address that moves changes none of them. Names are
+    # fully qualified, so this asks about the name a copy would have.
     for zone in conventions.ALL_ZONES:
         if zone == conventions.ZONE_PRIMARY:
             continue
         declared_names = {record['name'] for record in records_of(stack, zone).values()}
-        assert f'{conventions.FRONT_CLUSTER.label}.{zone}' not in declared_names, zone
+        for front in (conventions.FRONT_CLUSTER, conventions.FRONT_HOME):
+            assert f'{front.label}.{zone}' not in declared_names, (zone, front.label)
 
 
-def test_the_homes_front_declares_only_its_caa_and_no_address_record(
+def test_the_homes_front_declares_a_direct_cname_to_the_worker_host(
     stack: AppliedPhysical,
 ) -> None:
-    """`kluster-ddns` writes both `A` and `AAAA` at `home.front`; `dns` declares only its `CAA` `issue ";"`."""
+    """`home.front` in `ZONE_PRIMARY` declares a direct `CNAME` to `worker.h.ucw.phd` and no `A`, `AAAA`, or `CAA`."""
     declared = [
-        record
+        (zone, record)
         for zone in conventions.ALL_ZONES
         for record in records_of(stack, zone).values()
         if record['name'] == conventions.FRONT_HOME.name
     ]
 
-    assert [(record['type'], record['data']) for record in declared] == [
-        ('CAA', {'flags': 0, 'tag': 'issue', 'value': ';'}),
+    assert [
+        (zone, record['type'], record['content'], record['proxied'], record['ttl']) for zone, record in declared
+    ] == [
+        (
+            conventions.ZONE_PRIMARY,
+            'CNAME',
+            conventions.hosts.WORKER.name,
+            False,
+            conventions.ANCHOR_TTL,
+        ),
     ]
 
 
-def test_ssh_reachable_hosts_declare_no_record_here_while_other_declared_hosts_publish_their_overlay_a(
+def test_ddns_hosts_declare_only_caa_while_other_declared_hosts_publish_their_overlay_a(
     stack: AppliedPhysical,
 ) -> None:
-    """Each ssh-reachable host's `A` and `AAAA` are the gateway's (`kluster-ddns`); every other declared host publishes its overlay `A` direct."""
-    assert invented_hosts.SSH_HOSTS
+    """Each DDNS-backed host publishes only `CAA` `issue ";"` (`kluster-ddns` owns `A`/`AAAA`); every other declared host publishes its overlay `A` direct."""
+    assert invented_hosts.DDNS_HOSTS
+    assert invented_hosts.OVERLAY_ONLY_HOSTS
     names = {host.name for host in invented_hosts.HOSTS}
     declared = [
         record
@@ -226,9 +239,21 @@ def test_ssh_reachable_hosts_declare_no_record_here_while_other_declared_hosts_p
         if record['name'] in names
     ]
 
-    assert {
-        (record['name'], record['type'], record['content'], record['proxied'], record['ttl']) for record in declared
-    } == {
+    caa_declared = {
+        (record['name'], record['type'], tuple(sorted(record['data'].items())))
+        for record in declared
+        if record['type'] == 'CAA'
+    }
+    other_declared = {
+        (record['name'], record['type'], record['content'], record['proxied'], record['ttl'])
+        for record in declared
+        if record['type'] != 'CAA'
+    }
+
+    assert caa_declared == {
+        (host.name, 'CAA', (('flags', 0), ('tag', 'issue'), ('value', ';'))) for host in invented_hosts.DDNS_HOSTS
+    }
+    assert other_declared == {
         (host.name, 'A', str(host.overlay.address), False, conventions.ANCHOR_TTL)
         for host in invented_hosts.OVERLAY_ONLY_HOSTS
     }
@@ -262,45 +287,40 @@ def test_the_overlay_block_is_the_roster_and_reaches_across_no_reference(stack: 
     whole block is known while previewing, and a `physical` that has never run
     costs it nothing.
     """
-    prefix, suffix = f'{conventions.ZONE_PRIMARY}-', f'.{conventions.OVERLAY_LABEL}-a'
+    prefix, suffix = f'{conventions.ZONE_SHORT}-', f'.{conventions.OVERLAY_LABEL}-a'
     published = {
         name.removeprefix(prefix).removesuffix(suffix): record['content']
-        for name, record in records_of(stack, conventions.ZONE_PRIMARY).items()
+        for name, record in records_of(stack, conventions.ZONE_SHORT).items()
         if name.endswith(suffix)
     }
 
     assert published == {overlay_label(entry.name): str(entry.address) for entry in conventions.overlay.ROSTER}
 
 
-def test_the_overlay_block_is_declared_in_the_primary_zone_alone(stack: AppliedPhysical) -> None:
-    """Private addresses in public DNS are published once, not once per zone.
-
-    Every overlay name a configuration file anywhere in this installation
-    holds is the primary's, so a copy in another zone is a second publication
-    of the same private address with no reader.
-    """
+def test_the_overlay_block_is_declared_in_the_short_zone_alone(stack: AppliedPhysical) -> None:
+    """Private addresses in public DNS are published once, in `ZONE_SHORT`, not once per zone."""
     for zone in conventions.ALL_ZONES:
         names = {record['name'] for record in records_of(stack, zone).values()}
         expected = {
             f'{overlay_label(entry.name)}.{conventions.OVERLAY_LABEL}.{zone}' for entry in conventions.overlay.ROSTER
         }
 
-        assert (expected <= names) is (zone in conventions.PRIMARY_ONLY), zone
-        assert (expected & names == set()) is (zone not in conventions.PRIMARY_ONLY), zone
+        assert (expected <= names) is (zone == conventions.ZONE_SHORT), zone
+        assert (expected & names == set()) is (zone != conventions.ZONE_SHORT), zone
 
 
 def test_a_parked_zone_is_declared_with_its_web_origin_and_its_caa(stack: AppliedPhysical) -> None:
-    """The whole of what the program declares in a parked zone, by record type, the home's names apart.
+    """The whole of what the program declares in a parked zone, by record type, `ZONE_SHORT`'s machine names apart.
 
     A parked zone's apex and `www` are addressed at the legacy VPS and
     answered by that machine's catch-all, and its CAA authorizes the
     certificate the edge mints for a zone it hosts. Read as a set of types,
     this is the shape that says no application name is declared there. In
-    `ZONE_SHORT`, `home.front.ucw.phd`'s `CAA` and the overlay-only declared
-    hosts' `A` records are none (`internet_ssh` hosts carry no record here).
+    `ZONE_SHORT`, the declared hosts (`CAA` for DDNS-backed hosts, overlay `A`
+    for the rest) and the `*.zt.ucw.phd` overlay host block are excluded.
     """
     for zone in conventions.PARKED_ZONES:
-        declared = [inputs for inputs in records_of(stack, zone).values() if inputs['name'] not in HOME_NAMES]
+        declared = [inputs for inputs in records_of(stack, zone).values() if inputs['name'] not in SHORT_ZONE_NAMES]
         by_type = {inputs['type'] for inputs in declared}
 
         assert by_type == {'A', 'CNAME', 'CAA'}, zone
@@ -447,7 +467,7 @@ def test_the_rule_list_is_rendered_from_the_censuses(stack: AppliedPhysical) -> 
     for resolver in conventions.gateway.RESOLVERS:
         answered = answers(resource(stack, resolver)['rules'])
         for entry in conventions.overlay.ROSTER:
-            name = f'{overlay_label(entry.name)}.{conventions.OVERLAY_LABEL}.{conventions.ZONE_PRIMARY}'
+            name = f'{overlay_label(entry.name)}.{conventions.OVERLAY_ZONE}'
             assert answered[name] == {('A', str(entry.address))}, name
         for name in (
             conventions.gateway.VHOST_CONTROLLER,
@@ -486,7 +506,7 @@ def test_the_overlay_rows_reach_both_instances_while_no_app_declares_a_route(sta
         declared = {
             (name, typ, answer)
             for name, given in answered.items()
-            if name.endswith(f'.{conventions.OVERLAY_LABEL}.{conventions.ZONE_PRIMARY}')
+            if name.endswith(f'.{conventions.OVERLAY_ZONE}')
             for typ, answer in given
         }
         assert declared == overlay, resolver.name
@@ -609,6 +629,9 @@ def test_the_rule_list_wires_declared_hosts_split_answers_wpad_and_transitional_
                         f'|{name}^$dnsrewrite=NOERROR;A;{host.overlay.address},client=~{subnet}',
                         f'|{name}^$dnsrewrite=NOERROR;A;{host.overlay.address},client={subnet}',
                     ]
+                elif isinstance(host, conventions.hosts.UplinkHost):
+                    matching = [rule for rule in rules if rule.startswith(f'|{name}^$dnsrewrite=')]
+                    assert matching == [f'|{name}^$dnsrewrite=NOERROR;A;{host.at.v4}']
                 else:
                     matching = [rule for rule in rules if rule.startswith(f'|{name}^$dnsrewrite=')]
                     assert matching == [f'|{name}^$dnsrewrite=NOERROR;A;{addr}' for addr in host.addresses]

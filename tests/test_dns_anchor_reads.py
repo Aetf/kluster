@@ -189,7 +189,7 @@ def test_no_record_is_declared_with_content_that_is_not_an_address(unapplied: Ru
 
 
 def test_the_overlay_block_is_the_whole_roster_and_waits_on_no_other_stack(unapplied: Run) -> None:
-    """The `*.zt` block and non-ssh host overlay records are decided by code, names and addresses alike.
+    """The `*.zt` block, `home.front` CNAME, and declared host records are decided by code and wait on no stack.
 
     The roster and host table cross as modules and carry both halves of every
     entry, so an unapplied `physical` costs them nothing — neither their shape
@@ -199,8 +199,16 @@ def test_the_overlay_block_is_the_whole_roster_and_waits_on_no_other_stack(unapp
     records = unapplied.records()
 
     for entry in conventions.overlay.ROSTER:
-        name = f'{conventions.ZONE_PRIMARY}-{overlay_label(entry.name)}.{conventions.OVERLAY_LABEL}-a'
+        name = f'{conventions.ZONE_SHORT}-{overlay_label(entry.name)}.{conventions.OVERLAY_LABEL}-a'
         assert records[name]['content'] == str(entry.address), entry.name
+    home_front = records[f'{conventions.ZONE_PRIMARY}-{conventions.FRONT_HOME.label}-cname']
+    assert home_front['type'] == 'CNAME'
+    assert home_front['content'] == conventions.hosts.WORKER.name
+    assert home_front['proxied'] is False
+    for host in invented_hosts.DDNS_HOSTS:
+        name = f'{conventions.ZONE_SHORT}-{host.zone_label}-caa'
+        assert records[name]['type'] == 'CAA', host.label
+        assert records[name]['data'] == {'flags': 0, 'tag': 'issue', 'value': ';'}, host.label
     for host in invented_hosts.OVERLAY_ONLY_HOSTS:
         name = f'{conventions.ZONE_SHORT}-{host.zone_label}-a'
         assert records[name]['content'] == str(host.overlay.address), host.label

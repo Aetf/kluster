@@ -86,24 +86,15 @@ class UplinkTarget:
 
 
 def uplink_targets(bridges: Mapping[conventions.SiteNetwork, str]) -> tuple[UplinkTarget, ...]:
-    """Every public home name the gateway keeps, with the bridge and MAC its `AAAA` derives from.
+    """Every public home host name the gateway keeps, with the bridge and MAC its `AAAA` derives from.
 
     Single source of truth for `kluster-ddns` and `gateway-health` reading 14:
-    the home site's front (`FRONT_HOME`, on `CLUSTER_VLAN` with
-    `HOMELAB_NODE_MAC`) and each `internet_ssh` host in `conventions.hosts.HOSTS`.
-    Every target must lie in `conventions.ZONE_SHORT` (the zone
-    `gatewayDyndnsToken` edits) and on a network present in `bridges`.
+    each DDNS-backed host in `conventions.hosts.ddns_entries()`. Every target
+    must lie in `conventions.ZONE_SHORT` (the zone `gatewayDyndnsToken` edits)
+    and on a network present in `bridges`.
     """
-    if conventions.CLUSTER_VLAN not in bridges:
-        raise ValueError(f'bridges lacks the cluster network ({conventions.CLUSTER_VLAN.name})')
-    targets = [
-        UplinkTarget(
-            name=conventions.FRONT_HOME.name,
-            bridge=bridges[conventions.CLUSTER_VLAN],
-            mac=conventions.HOMELAB_NODE_MAC,
-        )
-    ]
-    for host, _ in conventions.hosts.ssh_entries():
+    targets: list[UplinkTarget] = []
+    for host in conventions.hosts.ddns_entries():
         if host.at.network not in bridges:
             raise ValueError(
                 f'host {host.label!r} sits on {host.at.network.name}, which has no bridge in NETWORK_BRIDGES'

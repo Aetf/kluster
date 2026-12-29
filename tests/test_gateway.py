@@ -503,12 +503,10 @@ def test_the_health_reading_reads_every_machine_and_every_unit_the_program_deliv
     # No routing suite answers here either, so the peer it holds the BGP daemon
     # to is reported, and it is the session's.
     assert {subject for subject, title in read if title == PLAYBOOKS.routing} == {str(conventions.HOMELAB_NODE_IPV4)}
-    # No public resolver answers here either, so every name the gateway keeps
-    # is reported: the home site's front and each ssh-reachable host, and none
-    # without `internet_ssh`.
+    # No public resolver answers here either, so every DDNS-backed host name
+    # the gateway keeps is reported, and no overlay-only host is.
     assert {subject for subject, title in read if title == PLAYBOOKS.uplink} == {
-        conventions.FRONT_HOME.name,
-        *(host.name for host in invented_hosts.SSH_HOSTS),
+        host.name for host in invented_hosts.DDNS_HOSTS
     }
     # No PD lease exists on the test host, so every declared bridge reports the
     # lease finding without embedding any static prefix or /64 from the lease.
@@ -598,10 +596,7 @@ async def test_the_gateway_delivers_kluster_ddns_with_a_secret_token_file(
 
     config_file = monitor.inputs_of(f'{NAME}-ddns-config', DEVICE_FILE)
     parsed = json.loads(str(config_file['content']))
-    assert {target['name'] for target in parsed['targets']} == {
-        conventions.FRONT_HOME.name,
-        *(host.name for host in invented_hosts.SSH_HOSTS),
-    }
+    assert {target['name'] for target in parsed['targets']} == {host.name for host in invented_hosts.DDNS_HOSTS}
     assert monitor.of_type('unifi:index/dynamicDns:DynamicDns') == []
 
 

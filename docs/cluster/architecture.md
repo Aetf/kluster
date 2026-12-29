@@ -548,9 +548,10 @@ both IP families (cluster-infra.md §2).
     IPv4 and ULA and overlay clients (`10.144.0.0/16`) with overlay IPv4
     alone; roaming hosts (`xps`) answer LAN clients with ordered
     reserved home IPv4s followed by overlay IPv4 fallback (no ULA) and
-    overlay clients with overlay IPv4 alone; and `gw` answers both with
-    the proxy's address first and the gateway's container-VLAN leg
-    second (declarative/dns.md §3).
+    overlay clients with overlay IPv4 alone; uplink hosts (`worker`)
+    answer both with their site IPv4 alone (no ULA); and `gw` answers
+    both with the proxy's address first and the gateway's container-VLAN
+    leg second (declarative/dns.md §3).
 
 ### 3.5 Egress Design
 

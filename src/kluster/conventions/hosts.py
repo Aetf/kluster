@@ -2,14 +2,16 @@
 
 Every device with a hostname has a name under `HOSTS_ZONE` from its lease; a
 row here is for what a lease cannot give: a short label, an answer that needs
-no lease, an overlay address on the tunnel and away, or an opening from the
-internet. Three shapes carry a row so that illegal states cannot be written:
+no lease, an overlay address on the tunnel and away, or a DDNS-maintained
+public name. Each row takes one of these shapes so that illegal states cannot
+be written:
 
 -   `Host` is a machine on a home `SiteNetwork` whose answer splits by where
     the asker is: its home addresses to LAN clients, its overlay address to
     overlay clients, and — where `internet_ssh` is set — its global addresses
-    in public DNS rather than its overlay address. Only a `Host` carries
-    `internet_ssh`, so a host open to the internet always carries a `SiteHost`.
+    in public DNS (with `CAA 0 issue ";"`) rather than its overlay address.
+    Only a `Host` carries `internet_ssh`, so a host open to the internet over
+    ssh always carries a `SiteHost`.
 -   `FixedHost` is a host whose home and tunnel answers are one ordered list
     of IPv4 addresses with no split by asker, and whose public record carries
     its overlay address. It carries no `internet_ssh`.
@@ -18,6 +20,11 @@ internet. Three shapes carry a row so that illegal states cannot be written:
     in declared order followed by its overlay address as fallback when away,
     overlay clients receive its overlay address alone, and public DNS carries
     its overlay address. It carries no `internet_ssh`.
+-   `UplinkHost` is a machine on a site network with a fixed IPv4 and MAC, no
+    derived ULA, and no overlay membership: home and tunnel clients receive
+    its reserved IPv4 unscoped, public DNS carries `CAA 0 issue ";"` while
+    `kluster-ddns` maintains its `A` and `AAAA`, and it carries no
+    `internet_ssh`.
 """
 
 from __future__ import annotations
@@ -30,20 +37,31 @@ from typing import ClassVar
 
 from kluster.conventions.dns import HOST_LABEL, HOSTS_ZONE
 from kluster.conventions.gateway import CADDY
-from kluster.conventions.homelab import HOMELAB_HOST
+from kluster.conventions.homelab import HOMELAB_HOST, HOMELAB_NODE_IPV4, HOMELAB_NODE_MAC
 from kluster.conventions.overlay import MEMBER_HOMELAB, MEMBER_UDM, RosterEntry, member
-from kluster.conventions.site import CONTAINER_VLAN, HOME_ASSISTANT, XPS_WIFI, XPS_WIRED, SiteDevice, SiteHost
+from kluster.conventions.site import (
+    CLUSTER_VLAN,
+    CONTAINER_VLAN,
+    HOME_ASSISTANT,
+    XPS_WIFI,
+    XPS_WIRED,
+    SiteDevice,
+    SiteHost,
+)
 
 __all__ = (
     'GATEWAY',
     'HAOS',
     'HOMELAB',
     'HOSTS',
+    'WORKER',
     'XPS',
     'FixedHost',
     'Host',
     'HostEntry',
     'RoamingHost',
+    'UplinkHost',
+    'ddns_entries',
     'ssh_entries',
     'validated',
 )
@@ -162,7 +180,36 @@ class RoamingHost:
         return f'{self.label}.{HOSTS_ZONE}'
 
 
-HostEntry = Host | FixedHost | RoamingHost
+@dataclass(frozen=True)
+class UplinkHost:
+    """A machine on a site network whose public addresses `kluster-ddns` maintains, with no overlay membership or ULA.
+
+    Home and tunnel clients receive its reserved IPv4 unscoped (and empty
+    `NOERROR` for `AAAA`), public DNS carries `CAA 0 issue ";"` while
+    `kluster-ddns` maintains both `A` and `AAAA`, and `internet_ssh` is never
+    set.
+    """
+
+    label: str
+    at: SiteDevice
+    """Its site network, fixed IPv4, and MAC for modified EUI-64 `AAAA` derivation."""
+    internet_ssh: ClassVar[None] = None
+    overlay: ClassVar[None] = None
+
+    def __post_init__(self) -> None:
+        _refuse_label(self.label)
+
+    @property
+    def zone_label(self) -> str:
+        """The label relative to `ZONE_SHORT`: `<label>.h`."""
+        return f'{self.label}.{HOST_LABEL}'
+
+    @property
+    def name(self) -> str:
+        return f'{self.label}.{HOSTS_ZONE}'
+
+
+HostEntry = Host | FixedHost | RoamingHost | UplinkHost
 
 #: Each declared host is named individually as well as listed in `HOSTS`, so a
 #: declaration that means one machine binds to its entry rather than looking it
@@ -186,8 +233,15 @@ XPS = RoamingHost(
     home=(XPS_WIRED, XPS_WIFI),
     overlay=member('Aetf-Arch-XPS'),
 )
+# The home cluster worker VM: on the cluster VLAN, which carries no ULA,
+# answered IPv4-only on the LAN and kept in public DNS by `kluster-ddns`
+# (declarative/dns.md §2, §3).
+WORKER = UplinkHost(
+    'worker',
+    at=SiteDevice(network=CLUSTER_VLAN, v4=HOMELAB_NODE_IPV4, mac=HOMELAB_NODE_MAC),
+)
 
-HOSTS: tuple[HostEntry, ...] = (HOMELAB, HAOS, GATEWAY, XPS)
+HOSTS: tuple[HostEntry, ...] = (HOMELAB, HAOS, GATEWAY, XPS, WORKER)
 
 
 def validated(hosts: Iterable[HostEntry] | None = None) -> tuple[HostEntry, ...]:
@@ -211,6 +265,19 @@ def validated(hosts: Iterable[HostEntry] | None = None) -> tuple[HostEntry, ...]
                 )
             taken_ports[port] = entry.label
     return table
+
+
+def ddns_entries(hosts: Iterable[HostEntry] | None = None) -> tuple[Host | UplinkHost, ...]:
+    """Each declared host whose public `A` and `AAAA` records `kluster-ddns` maintains.
+
+    Includes every `UplinkHost` and every `Host` with `internet_ssh` set, of
+    `hosts` or else of `HOSTS` read at the call.
+    """
+    return tuple(
+        entry
+        for entry in validated(hosts)
+        if isinstance(entry, UplinkHost) or (isinstance(entry, Host) and entry.internet_ssh is not None)
+    )
 
 
 def ssh_entries(hosts: Iterable[HostEntry] | None = None) -> tuple[tuple[Host, int], ...]:

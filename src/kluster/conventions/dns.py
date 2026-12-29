@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 ZONE_PRIMARY = 'unlimited-code.works'
-#: The shortest zone, which holds the home site's front (`FRONT_HOME`), the
-#: hosts' zone (`HOSTS_ZONE`), and the retiring LAN names
+#: The shortest zone, which holds the hosts' zone (`HOSTS_ZONE`), the overlay
+#: host block (`OVERLAY_ZONE`), and the retiring LAN names
 #: (`conventions.gateway.ZONE_LEGACY`). It has a name of its own because the
 #: declarations under it, the wildcard the gateway's proxy holds under it, and
 #: the scopes of the tokens that write to it have to agree on it.
@@ -20,10 +20,11 @@ HOST_LABEL = 'h'
 #: the declared hosts (declarative/dns.md §2).
 HOSTS_ZONE = f'{HOST_LABEL}.{ZONE_SHORT}'
 
-#: The primary alone: every route's default, the cluster's anchor and the
-#: legacy VPS's, and the overlay block. A public record is published in a zone only where a listener and a
-#: certificate answer for the name (declarative/dns.md §2), and the primary is
-#: the only zone where both are true of an application.
+#: The primary alone: every route's default, the cluster's and home site's
+#: fronts, and the legacy VPS's anchor. A public record is published in a zone
+#: only where a listener and a certificate answer for the name
+#: (declarative/dns.md §2), and the primary is the only zone where both are
+#: true of an application.
 PRIMARY_ONLY = (ZONE_PRIMARY,)
 
 #: The zones whose apex and `www` this installation serves: the primary and the
@@ -41,9 +42,9 @@ WEB_ZONES = (ZONE_PRIMARY, 'unlimitedcodeworks.xyz')
 #: machine's catch-all rather than by anything of this installation's, and they
 #: retire with the machine; what each zone's apex then carries is the CAA set
 #: and nothing else (declarative/dns.md §2). No application is published in
-#: either. `ZONE_SHORT` also holds the home site's front (`FRONT_HOME`), the
-#: hosts' zone (`HOSTS_ZONE`, `hosts.HOSTS`), and the retiring `*.lan.ucw.phd`
-#: names the gateway's proxy serves.
+#: either. `ZONE_SHORT` also holds the hosts' zone (`HOSTS_ZONE`,
+#: `hosts.HOSTS`), the overlay host block (`OVERLAY_ZONE`), and the retiring
+#: `*.lan.ucw.phd` names the gateway's proxy serves.
 PARKED_ZONES = ('peifeng.phd', ZONE_SHORT)
 
 #: The zone whose names something outside this installation serves: its mail,
@@ -74,9 +75,9 @@ ANCHOR_TTL = 300
 class FrontName:
     """The anchor of a front several public names share.
 
-    Only a CNAME points to it (declarative/dns.md §2). The names of the fronts
-    are in different zones, so the zone is part of one rather than its reader's
-    to add.
+    Only a CNAME points to it (declarative/dns.md §2). Carrying the zone on
+    the value keeps every target fully qualified without each caller pasting a
+    zone onto the label.
     """
 
     place: str
@@ -95,17 +96,22 @@ class FrontName:
 
 #: `kluster.front.unlimited-code.works`: the cluster's balancer.
 FRONT_CLUSTER = FrontName('kluster', ZONE_PRIMARY)
-#: `home.front.ucw.phd`: the home site's front on the internet. Neither its `A`
-#: nor its `AAAA` is declared by the `dns` stack: `kluster-ddns` on the site
-#: gateway is the sole writer of both, while `dns` declares only its `CAA`
-#: (`issue ";"`) record (declarative/dns.md §2).
-FRONT_HOME = FrontName('home', ZONE_SHORT)
+#: `home.front.unlimited-code.works`: the home site's front on the internet,
+#: declared in `dns` as a direct `CNAME` to `conventions.hosts.WORKER.name`
+#: (`worker.h.ucw.phd`), whose `A` and `AAAA` records `kluster-ddns` maintains
+#: (declarative/dns.md §2).
+FRONT_HOME = FrontName('home', ZONE_PRIMARY)
 
 #: The overlay host block — private addresses in public DNS, an existing
 #: deliberate practice. Its contents are the overlay roster, one record per
-#: member. The label stays `zt`: it is a published DNS name, and ZeroTier is
-#: the target system's own word.
+#: member, published under `OVERLAY_ZONE` in `ZONE_SHORT`. The label stays
+#: `zt`: it is a published DNS name, and ZeroTier is the target system's own
+#: word.
 OVERLAY_LABEL = 'zt'
+
+#: The overlay host zone (`zt.ucw.phd`), where every rostered overlay member's
+#: `<label>.zt.ucw.phd` record and AdGuard rewrite live (declarative/dns.md §2, §3).
+OVERLAY_ZONE = f'{OVERLAY_LABEL}.{ZONE_SHORT}'
 
 #: The public half of the in-cluster mail relay's DKIM key, published as
 #: `k8s._domainkey` in every mail zone. The private half is exim's, carried

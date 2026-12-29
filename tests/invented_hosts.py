@@ -2,13 +2,14 @@
 
 A case about declared hosts holds no real host's name, address or port: it
 stands this table in with `standing_in` and reads what it expects off `HOSTS`,
-`SSH_HOSTS` and `OVERLAY_ONLY_HOSTS`. `alpha` and `beta` are `Host` entries
-open to the internet so a case holding for a single host and not for each is
-caught, and `gamma` is a `Host` without `internet_ssh`, all on the server LAN
-(the network whose controller object's id the gateway records); beside them
-sit `delta`, a `FixedHost` with documentation addresses, and `epsilon`, a
-`RoamingHost` with multiple `SiteDevice` interfaces, exercising every host
-shape and each public-record rule.
+`DDNS_HOSTS`, `SSH_HOSTS` and `OVERLAY_ONLY_HOSTS`. `alpha` and `beta` are
+`Host` entries open to the internet so a case holding for a single host and not
+for each is caught, and `gamma` is a `Host` without `internet_ssh`, all on the
+server LAN (the network whose controller object's id the gateway records);
+beside them sit `delta`, a `FixedHost` with documentation addresses, `epsilon`,
+a `RoamingHost` with multiple `SiteDevice` interfaces, and `zeta`, an
+`UplinkHost` on the cluster VLAN, exercising every host shape and each
+public-record rule.
 """
 
 from __future__ import annotations
@@ -87,6 +88,20 @@ HOSTS: tuple[conventions.hosts.HostEntry, ...] = (
             role=conventions.overlay.Role.PERSONAL,
         ),
     ),
+    conventions.hosts.UplinkHost(
+        'zeta',
+        at=conventions.SiteDevice(
+            network=conventions.CLUSTER_VLAN, v4=conventions.CLUSTER_VLAN.v4[207], mac='02:00:5e:00:00:f7'
+        ),
+    ),
+)
+
+#: The subset of `HOSTS` whose public `A` and `AAAA` records `kluster-ddns` maintains.
+DDNS_HOSTS: tuple[conventions.hosts.Host | conventions.hosts.UplinkHost, ...] = tuple(
+    host
+    for host in HOSTS
+    if isinstance(host, conventions.hosts.UplinkHost)
+    or (isinstance(host, conventions.hosts.Host) and host.internet_ssh is not None)
 )
 
 #: The subset of `HOSTS` the internet reaches by ssh.
@@ -95,7 +110,9 @@ SSH_HOSTS: tuple[conventions.hosts.Host, ...] = tuple(
 )
 
 #: The subset of `HOSTS` published publicly at their overlay address alone.
-OVERLAY_ONLY_HOSTS: tuple[conventions.hosts.HostEntry, ...] = tuple(host for host in HOSTS if host.internet_ssh is None)
+OVERLAY_ONLY_HOSTS: tuple[conventions.hosts.Host | conventions.hosts.FixedHost | conventions.hosts.RoamingHost, ...] = (
+    tuple(host for host in HOSTS if not isinstance(host, conventions.hosts.UplinkHost) and host.internet_ssh is None)
+)
 
 
 @contextmanager

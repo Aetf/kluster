@@ -422,7 +422,7 @@ def test_the_overlay_rewrites_are_the_overlay_records_both_ways() -> None:
     that resolves differently depending on who is asked.
     """
     rewritten = {(entry.domain, str(entry.answer)) for entry in overlay_rewrites(conventions.overlay.ROSTER)}
-    published = {(record.fqdn(conventions.ZONE_PRIMARY), record.content) for record in overlay_records()}
+    published = {(record.fqdn(conventions.ZONE_SHORT), record.content) for record in overlay_records()}
 
     assert rewritten == published
 
@@ -430,7 +430,7 @@ def test_the_overlay_rewrites_are_the_overlay_records_both_ways() -> None:
 def test_every_declared_host_and_bare_route_fqdn_answers_under_the_domain_the_network_pushes() -> None:
     """The tunnel's pushed search domain matches the hosts' zone so bare labels complete the same way at home and on the tunnel.
 
-    Overlay `*.zt.<primary>` rewrites stay under `ZONE_PRIMARY` beside their
+    Overlay `*.zt.ucw.phd` rewrites stay under `OVERLAY_ZONE` beside their
     public records; the domain the network pushes (`MANAGED_DNS.domain`) is
     the hosts' zone, covering every declared host's FQDN and every `Bare`
     route's search-domain completion.
@@ -456,7 +456,7 @@ def test_every_declared_host_and_bare_route_fqdn_answers_under_the_domain_the_ne
         assert f'{label}.{pushed}' in answered
 
     for entry in overlay_rewrites(conventions.overlay.ROSTER):
-        assert entry.domain.endswith(f'.{conventions.ZONE_PRIMARY}'), entry.domain
+        assert entry.domain.endswith(f'.{conventions.OVERLAY_ZONE}'), entry.domain
 
 
 def test_an_overlay_rewrite_is_one_family() -> None:
@@ -577,6 +577,24 @@ def test_a_roaming_host_answers_ordered_home_ipv4s_then_overlay_on_lan_and_overl
         f'|laptop.h.ucw.phd^$dnsrewrite=NOERROR;A;{wifi.v4},client=~10.144.0.0/16',
         '|laptop.h.ucw.phd^$dnsrewrite=NOERROR;A;10.144.205.5,client=~10.144.0.0/16',
         '|laptop.h.ucw.phd^$dnsrewrite=NOERROR;A;10.144.205.5,client=10.144.0.0/16',
+    )
+
+
+def test_an_uplink_host_answers_its_site_ipv4_unscoped_with_no_aaaa() -> None:
+    """An `UplinkHost` emits unscoped IPv4-only rewrites bare and under `h.ucw.phd`."""
+    subnet = IPv4Network('10.144.0.0/16')
+    device = conventions.SiteDevice(
+        network=conventions.CLUSTER_VLAN,
+        v4=conventions.CLUSTER_VLAN.v4[207],
+        mac='02:00:5e:00:00:f7',
+    )
+    uplink = conventions.hosts.UplinkHost('node', at=device)
+
+    rendered = user_rules([RuleBlock('hosts', host_rewrites((uplink,), overlay_subnet=subnet))])[2:]
+
+    assert rendered == (
+        f'|node^$dnsrewrite=NOERROR;A;{device.v4}',
+        f'|node.h.ucw.phd^$dnsrewrite=NOERROR;A;{device.v4}',
     )
 
 

@@ -3798,19 +3798,35 @@ def test_the_scope_a_secret_is_declared_at_is_the_one_values_are_sealed_at() -> 
 
 
 def test_declared_hosts_carry_unique_labels_and_ports_and_belong_to_the_overlay_roster() -> None:
-    """Every declared host is on the overlay roster, and duplicate labels or bad inputs are refused."""
+    """Every non-`UplinkHost` declared host is on the overlay roster, `ddns_entries` splits from `ssh_entries`, and bad inputs are refused."""
     roster = set(conventions.overlay.ROSTER)
     entries = conventions.hosts.validated()
     assert entries
     for entry in entries:
-        assert entry.overlay in roster, entry.label
+        if isinstance(entry, conventions.hosts.UplinkHost):
+            assert entry.overlay is None
+            assert entry.internet_ssh is None
+        else:
+            assert entry.overlay in roster, entry.label
+        assert entry.zone_label == f'{entry.label}.{conventions.HOST_LABEL}'
         assert entry.name == f'{entry.label}.{conventions.HOSTS_ZONE}'
+
+    ddns = conventions.hosts.ddns_entries(invented_hosts.HOSTS)
+    ssh = conventions.hosts.ssh_entries(invented_hosts.HOSTS)
+    assert ddns == invented_hosts.DDNS_HOSTS
+    assert any(isinstance(entry, conventions.hosts.UplinkHost) for entry in ddns)
+    assert any(isinstance(entry, conventions.hosts.Host) for entry in ddns)
+    assert all(isinstance(host, conventions.hosts.Host) and host.internet_ssh is not None for host, _ in ssh)
+    assert not any(isinstance(host, conventions.hosts.UplinkHost) for host, _ in ssh)
+
+    assert conventions.FRONT_HOME.zone == conventions.ZONE_PRIMARY
 
     first = invented_hosts.HOSTS[0]
     duplicate = dataclasses.replace(invented_hosts.HOSTS[2], label=first.label)
     with pytest.raises(ValueError, match=repr(first.label)):
         _ = conventions.hosts.validated((first, duplicate))
 
+    assert isinstance(first, conventions.hosts.Host)
     with pytest.raises(ValueError, match='hostname label'):
         _ = conventions.hosts.FixedHost(
             'bad.label', addresses=(ipaddress.IPv4Address('192.0.2.1'),), overlay=first.overlay
@@ -3823,7 +3839,6 @@ def test_declared_hosts_carry_unique_labels_and_ports_and_belong_to_the_overlay_
             addresses=(ipaddress.IPv4Address('192.0.2.1'), ipaddress.IPv4Address('192.0.2.1')),
             overlay=first.overlay,
         )
-    assert isinstance(first, conventions.hosts.Host)
     with pytest.raises(ValueError, match='no socket listens on'):
         _ = conventions.hosts.Host('badport', at=first.at, overlay=first.overlay, internet_ssh=0)
 
@@ -3847,3 +3862,9 @@ def test_declared_hosts_carry_unique_labels_and_ports_and_belong_to_the_overlay_
     same_overlay = dataclasses.replace(first.overlay, address=nic.v4)
     with pytest.raises(ValueError, match='repeats its overlay address'):
         _ = conventions.hosts.RoamingHost('dupov', home=(nic,), overlay=same_overlay)
+
+    with pytest.raises(ValueError, match='hostname label'):
+        _ = conventions.hosts.UplinkHost('bad.label', at=nic)
+    uplink = conventions.hosts.UplinkHost('node', at=nic)
+    assert uplink.zone_label == f'node.{conventions.HOST_LABEL}'
+    assert uplink.name == f'node.{conventions.HOSTS_ZONE}'

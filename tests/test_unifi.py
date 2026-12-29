@@ -1033,6 +1033,8 @@ async def test_a_hosts_ssh_is_open_in_both_families_and_each_leads_to_the_host(m
         assert allow['source']['zoneId'] == zone_id(unifi.ZONE_EXTERNAL)
         assert allow['destination']['zoneId'] == zone_id(unifi.ZONE_INTERNAL)
         assert allow['destination']['networkIds'] == [unifi.CONTROLLER_NETWORKS[host.at.network]]
+    assert any(isinstance(host, conventions.hosts.UplinkHost) for host in invented_hosts.HOSTS)
+    assert conventions.hosts.WORKER not in {host for host, _ in conventions.hosts.ssh_entries()}
     for host in invented_hosts.HOSTS:
         if host.internet_ssh is None:
             assert f'{NAME}-ssh-{host.label}-v4' not in forwards

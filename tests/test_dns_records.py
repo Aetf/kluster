@@ -45,8 +45,11 @@ ANCHORS = base.AnchorAddresses(
     cluster_v6='2001:db8::10',
 )
 
-#: The names of the home `ZONE_SHORT` holds beside its web origin.
-HOME_NAMES = {conventions.FRONT_HOME.name, *(host.name for host in invented_hosts.HOSTS)}
+#: The machine-plane names `ZONE_SHORT` holds beside its web origin: declared hosts and the overlay host block.
+SHORT_ZONE_NAMES = {
+    *(host.name for host in invented_hosts.HOSTS),
+    *(record.fqdn(conventions.ZONE_SHORT) for record in overlay_records()),
+}
 
 
 def _blocks() -> tuple[Block, ...]:
@@ -379,22 +382,33 @@ def test_caa_keys_survive_a_value_with_parameters() -> None:
 
 
 def _through_a_proxied_record(blocks: Iterable[Block], zones: Iterable[str]) -> list[str]:
-    """Every direct CNAME, by name, whose target the census declares proxied."""
+    """Every direct CNAME, by name, whose CNAME chain reaches any proxied record."""
     blocks = tuple(blocks)
     declared: dict[str, list[Record]] = {}
     for zone in zones:
         for record in zone_records(zone, blocks):
             declared.setdefault(record.fqdn(zone), []).append(record)
+
+    def reaches_proxied(target: str) -> bool:
+        seen: set[str] = set()
+        frontier = [target]
+        while frontier:
+            current = frontier.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            for hop in declared.get(current, ()):
+                if hop.proxied:
+                    return True
+                if hop.type == 'CNAME' and isinstance(hop.content, str):
+                    frontier.append(hop.content)
+        return False
+
     found: list[str] = []
     for name, records in declared.items():
         for record in records:
             target = record.content
-            if (
-                record.type == 'CNAME'
-                and not record.proxied
-                and isinstance(target, str)
-                and any(hop.proxied for hop in declared.get(target, ()))
-            ):
+            if record.type == 'CNAME' and not record.proxied and isinstance(target, str) and reaches_proxied(target):
                 found.append(name)
     return sorted(found)
 
@@ -404,8 +418,9 @@ def test_a_direct_name_resolves_through_no_proxied_record() -> None:
 
     Cloudflare proxies a name when any record on its CNAME chain is proxied
     (developers.cloudflare.com/dns/proxy-status/), so a direct CNAME whose
-    target is proxied is served through the proxy whatever its own reason
-    says. Every hop the census declares is checked, in every zone.
+    target (directly or through intermediate CNAME hops) is proxied is served
+    through the proxy whatever its own reason says. Every hop the census
+    declares is checked, in every zone, including multi-hop chains and cycles.
     """
     reason = 'a port the proxy does not forward'
     census = (
@@ -414,14 +429,18 @@ def test_a_direct_name_resolves_through_no_proxied_record() -> None:
             (
                 a('origin.hosts', '203.0.113.1'),
                 cname('direct', 'origin.hosts.one.test', unproxied=reason),
+                cname('twohop', 'direct.one.test', unproxied=reason),
                 a('held.hosts', '203.0.113.2', unproxied=reason),
                 cname('kept', 'held.hosts.one.test', unproxied=reason),
+                cname('kept-twohop', 'kept.one.test', unproxied=reason),
+                cname('loop-a', 'loop-b.one.test', unproxied=reason),
+                cname('loop-b', 'loop-a.one.test', unproxied=reason),
             ),
         ),
     )
 
     assert _through_a_proxied_record(_blocks(), conventions.ALL_ZONES) == []
-    assert _through_a_proxied_record(census, ('one.test',)) == ['direct.one.test']
+    assert _through_a_proxied_record(census, ('one.test',)) == ['direct.one.test', 'twohop.one.test']
 
 
 def _row_records(exposures: Iterable[routes.Exposure]) -> tuple[Block, ...]:
@@ -435,10 +454,11 @@ def _row_records(exposures: Iterable[routes.Exposure]) -> tuple[Block, ...]:
 def test_a_direct_row_resolves_through_no_proxied_record() -> None:
     """A row published direct holds the chain relation the blocks do, through the front it aliases.
 
-    Its name is a CNAME to a front, the cluster's or the home site's, so its
-    reason holds only while that front is direct as well. Checked against the
-    program's own records, and against fronts declared proxied, which makes
-    each direct row's reason false.
+    Its name is a CNAME to a front, the cluster's or the home site's (which
+    itself aliases the home worker host), so its reason holds only while every
+    hop on the chain is direct as well. Checked against the program's own
+    records, against fronts declared proxied, and against a proxied worker
+    record reached through a 2-hop CNAME chain.
     """
     primary = conventions.ZONE_PRIMARY
     zones = (primary, conventions.ZONE_SHORT)
@@ -451,12 +471,17 @@ def test_a_direct_row_resolves_through_no_proxied_record() -> None:
         Block((front.zone,), (a(front.label, '203.0.113.10'),))
         for front in (conventions.FRONT_CLUSTER, conventions.FRONT_HOME)
     )
+    proxied_worker = (Block((conventions.ZONE_SHORT,), (a(conventions.hosts.WORKER.zone_label, '203.0.113.10'),)),)
 
     assert _through_a_proxied_record((*_blocks(), *_row_records(routes.EXPOSURES.values())), zones) == []
     assert _through_a_proxied_record((*_blocks(), *_row_records(census)), zones) == []
     assert _through_a_proxied_record((*proxied_fronts, *_row_records(census)), zones) == [
         f'files.{primary}',
         f'photos.{primary}',
+    ]
+    assert _through_a_proxied_record((*_blocks(), *proxied_worker, *_row_records(census)), zones) == [
+        f'files.{primary}',
+        conventions.FRONT_HOME.name,
     ]
 
 
@@ -476,13 +501,12 @@ def _proxied_where_the_edge_cannot_reach(blocks: Iterable[Block]) -> list[str]:
 def test_a_record_whose_address_the_edge_cannot_reach_is_published_direct() -> None:
     """The edge cannot reach a private address, so proxying one publishes a name that answers nothing.
 
-    The overlay block and the public overlay `A` records of hosts without
-    `internet_ssh` are today's instances: their reason rests on their
-    addresses, which the census holds, so the relation is checked rather than
-    left to the reason's wording. It reads the addresses the census writes
-    down: the ones the program supplies are public addresses `physical`
-    publishes, and this module's stand-ins for them are documentation
-    addresses.
+    The overlay block and the public overlay `A` records of non-DDNS hosts are
+    today's instances: their reason rests on their addresses, which the census
+    holds, so the relation is checked rather than left to the reason's wording.
+    It reads the addresses the census writes down: the ones the program
+    supplies are public addresses `physical` publishes, and this module's
+    stand-ins for them are documentation addresses.
     """
     census = (Block(('one.test',), (a('member.zt', '10.144.0.9'), a('public', '45.77.144.92'))),)
 
@@ -491,31 +515,51 @@ def test_a_record_whose_address_the_edge_cannot_reach_is_published_direct() -> N
     assert _proxied_where_the_edge_cannot_reach(census) == ['member.zt']
 
 
-def test_the_homes_front_publishes_only_its_caa_and_no_address_record() -> None:
-    """`kluster-ddns` owns both `A` and `AAAA` at `home.front`; `dns` publishes only its `CAA` `issue ";"`."""
+def test_the_homes_front_publishes_a_direct_cname_to_the_worker_host() -> None:
+    """`home.front` in `ZONE_PRIMARY` publishes a direct `CNAME` to `worker.h.ucw.phd` and no `A`, `AAAA`, or `CAA`."""
+    assert conventions.FRONT_HOME.zone == conventions.ZONE_PRIMARY
     declared = [
-        record
+        (zone, record)
         for zone in conventions.ALL_ZONES
         for record in _records(zone)
         if record.fqdn(zone) == conventions.FRONT_HOME.name
     ]
 
-    assert [(record.type, record.data) for record in declared] == [
-        ('CAA', {'flags': 0, 'tag': 'issue', 'value': ';'}),
+    assert [(zone, record.type, record.content, record.proxied, record.ttl) for zone, record in declared] == [
+        (
+            conventions.ZONE_PRIMARY,
+            'CNAME',
+            conventions.hosts.WORKER.name,
+            False,
+            conventions.ANCHOR_TTL,
+        ),
     ]
 
 
-def test_declared_hosts_publish_overlay_a_only_when_not_ssh_reachable() -> None:
-    """`internet_ssh` hosts publish no `A` or `AAAA` in `dns` (`kluster-ddns` owns both); every other declared host publishes its overlay `A` direct."""
-    assert invented_hosts.SSH_HOSTS
+def test_declared_hosts_publish_caa_when_ddns_backed_and_overlay_a_otherwise() -> None:
+    """DDNS-backed hosts publish only `CAA` `issue ";"` in `ZONE_SHORT` (`kluster-ddns` owns `A`/`AAAA`); all other declared hosts publish their overlay `A` direct."""
+    assert invented_hosts.DDNS_HOSTS
+    assert invented_hosts.OVERLAY_ONLY_HOSTS
     host_names = {host.name for host in invented_hosts.HOSTS}
-    published = {
+    published = [
+        record for record in _records(conventions.ZONE_SHORT) if record.fqdn(conventions.ZONE_SHORT) in host_names
+    ]
+
+    ddns_records = {
+        (record.fqdn(conventions.ZONE_SHORT), record.type, tuple(sorted((record.data or {}).items())))
+        for record in published
+        if record.type == 'CAA'
+    }
+    overlay_a_records = {
         (record.fqdn(conventions.ZONE_SHORT), record.type, record.content, record.proxied, record.ttl)
-        for record in _records(conventions.ZONE_SHORT)
-        if record.fqdn(conventions.ZONE_SHORT) in host_names
+        for record in published
+        if record.type != 'CAA'
     }
 
-    assert published == {
+    assert ddns_records == {
+        (host.name, 'CAA', (('flags', 0), ('tag', 'issue'), ('value', ';'))) for host in invented_hosts.DDNS_HOSTS
+    }
+    assert overlay_a_records == {
         (host.name, 'A', str(host.overlay.address), False, conventions.ANCHOR_TTL)
         for host in invented_hosts.OVERLAY_ONLY_HOSTS
     }
@@ -573,11 +617,11 @@ def test_a_parked_zone_carries_the_web_origin_and_its_caa_and_nothing_else() -> 
 
     What resolves in one is the apex and `www`, addressed at the legacy VPS
     and answered by that machine's catch-all; those retire with the machine
-    and leave the apex dark but for its CAA. The home site's front and the hosts'
-    names, which `ZONE_SHORT` holds, are no part of this. CAA is the exception by
-    construction -- the policy is a property of the zone, not of what serves
-    it -- and the edge mints a certificate for a zone it hosts whether or not
-    anything of ours answers in it.
+    and leave the apex dark but for its CAA. The declared hosts and the overlay
+    host block, which `ZONE_SHORT` holds, are no part of this. CAA is the
+    exception by construction -- the policy is a property of the zone, not of
+    what serves it -- and the edge mints a certificate for a zone it hosts
+    whether or not anything of ours answers in it.
     """
     origin = {record.resource_key for record in _parked_origin().records}
 
@@ -586,7 +630,7 @@ def test_a_parked_zone_carries_the_web_origin_and_its_caa_and_nothing_else() -> 
         carried = {
             record.resource_key
             for record in _records(zone)
-            if record.type != 'CAA' and record.fqdn(zone) not in HOME_NAMES
+            if record.type != 'CAA' and record.fqdn(zone) not in SHORT_ZONE_NAMES
         }
         assert carried == origin, zone
 
@@ -597,8 +641,8 @@ def test_the_website_co_host_carries_no_name_of_the_primarys_applications() -> N
     Every application here holds one SSO cookie domain and one registered
     redirect URI, so a second hostname for one is a login that loops. The
     co-host's names of its own are no application's, and neither is anything
-    shared with the primary by block. The anchor and the overlay block, the
-    other names a copy would bring, are held to the primary by the case below.
+    shared with the primary by block. The legacy anchor is held to the primary
+    and the overlay block to `ZONE_SHORT` by the case below.
     The website's `www`, which both zones carry, is a row's, and the
     route-side case holds it.
     """
@@ -681,20 +725,25 @@ def test_a_row_in_the_website_co_host_carries_no_name_of_the_primarys_applicatio
     ) == {'split'}
 
 
-def test_the_legacy_anchor_and_the_overlay_block_are_the_primary_zones_alone() -> None:
-    """One record addresses the VPS, and one block publishes private addresses.
+def test_the_legacy_anchor_is_primary_only_and_the_overlay_block_is_short_zone_only() -> None:
+    """One record in the primary addresses the VPS, and one block in `ZONE_SHORT` publishes private overlay addresses.
 
     Every CNAME that names the VPS -- in every zone -- targets the primary's
-    copy, so a copy elsewhere is a record nothing reads; and an overlay host
-    is named by no configuration outside the primary. Publishing either
+    copy, so a copy elsewhere is a record nothing reads; and overlay member
+    records live once under `OVERLAY_ZONE` in `ZONE_SHORT`. Publishing either
     anywhere else costs the copies and buys nothing.
     """
     anchor = f'{ANCHOR_ARCHVPS.removesuffix(f".{conventions.ZONE_PRIMARY}")}-a'
-    copied = {anchor} | {record.resource_key for record in overlay_records()}
+    overlay_keys = {record.resource_key for record in overlay_records()}
 
-    assert copied
+    assert overlay_keys
     for zone in conventions.ALL_ZONES:
+        keys = _keys(zone)
         if zone in conventions.PRIMARY_ONLY:
-            assert copied <= _keys(zone), zone
+            assert anchor in keys, zone
         else:
-            assert copied & _keys(zone) == set(), zone
+            assert anchor not in keys, zone
+        if zone == conventions.ZONE_SHORT:
+            assert overlay_keys <= keys, zone
+        else:
+            assert overlay_keys & keys == set(), zone

@@ -142,11 +142,15 @@ RECORDED_LEASE = (Path(__file__).parent / 'data' / 'pd.leases').read_text()
 _RECORDED_SUBNETS = pd_lease.parse(RECORDED_LEASE, WAN_INTERFACE).subnets
 DELEGATED: dict[str, IPv6Network] = {bridge: _RECORDED_SUBNETS[bridge] for bridge in gateway.NETWORK_BRIDGES.values()}
 
+#: The cluster network's bridge.
+BRIDGE = gateway.NETWORK_BRIDGES[conventions.CLUSTER_VLAN]
+
 #: The names whose records `kluster-ddns` keeps, as a client away from home asks
-#: for them, and one of them, the home site's front.
-FRONT = conventions.FRONT_HOME.name
+#: for them, and the cluster-VLAN uplink host target among them.
 with invented_hosts.standing_in():
     UPLINKS = ddns.uplink_targets(gateway.NETWORK_BRIDGES)
+CLUSTER_UPLINK = next(target for target in UPLINKS if target.bridge == BRIDGE)
+FRONT = CLUSTER_UPLINK.name
 PUBLIC_NAMES = tuple(target.name for target in UPLINKS)
 FORMER_V6 = '2001:db8:83:1719::5054:ff:fe07:a'
 
@@ -154,9 +158,6 @@ FORMER_V6 = '2001:db8:83:1719::5054:ff:fe07:a'
 def _expected_v6(target: ddns.UplinkTarget, subnets: Mapping[str, IPv6Network] = DELEGATED) -> str:
     return str(conventions.eui64_address(subnets[target.bridge], target.mac))
 
-
-#: The cluster network's bridge.
-BRIDGE = gateway.NETWORK_BRIDGES[conventions.CLUSTER_VLAN]
 
 #: The kernel's log across a day of the WAN port losing carrier, as the
 #: gateway's `/var/log/kern.log` held it: each loss a `link down`, and the
@@ -1127,7 +1128,9 @@ def _publish_no_aaaa(device: _Device) -> None:
 
 def _publish_a_second_aaaa(device: _Device) -> None:
     """A duplicate AAAA stands beside the live EUI-64 address."""
-    _ = (device.published / f'{FRONT}.AAAA').write_text(_answered(_expected_v6(UPLINKS[0]), FORMER_V6, rtype='AAAA'))
+    _ = (device.published / f'{FRONT}.AAAA').write_text(
+        _answered(_expected_v6(CLUSTER_UPLINK), FORMER_V6, rtype='AAAA')
+    )
 
 
 def _fail_aaaa_at_the_public_resolver(device: _Device) -> None:
@@ -1450,7 +1453,7 @@ def test_reading_14_ignores_deprecated_and_ula_and_accepts_uncanonicalized_aaaa(
     )
     preferred = _holding(BRIDGE, DELEGATED[BRIDGE])
     _ = (device.addresses / BRIDGE).write_text(rejected + shorter_valid + preferred)
-    expanded = IPv6Address(_expected_v6(UPLINKS[0])).exploded
+    expanded = IPv6Address(_expected_v6(CLUSTER_UPLINK)).exploded
     _ = (device.published / f'{FRONT}.AAAA').write_text(_answered(expanded, rtype='AAAA'))
 
     reading = _read(device)
@@ -1596,7 +1599,7 @@ def test_every_declared_playbook_title_exists_in_gateway_md_section_3() -> None:
 
 
 def test_a_host_off_the_wan_address_is_the_one_name_reported(tmp_path: Path) -> None:
-    """Each name is held to the port by its own record: the front's is right, and does not answer for the host's."""
+    """Each name is held to the port by its own record: one host's passing record does not answer for another's."""
     device = _device(tmp_path)
     name = invented_hosts.SSH_HOSTS[0].name
     _ = (device.published / f'{name}.A').write_text(_answered(FORMER_ADDRESS, rtype='A', name=name))

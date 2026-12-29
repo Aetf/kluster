@@ -425,6 +425,11 @@ The zone sets in the second column are §5.2's.
 | the names the VPS still serves | `PRIMARY_ONLY`, one block per application | block, in `legacy.py` (§4.5) |
 | the website co-host's own names | its own zone | block, in `legacy.py` |
 
+> **Updated:** 2026-12-29. The overlay host block moved from `PRIMARY_ONLY` to
+> `ZONE_SHORT` (`*.zt.ucw.phd`, `conventions.OVERLAY_ZONE`), placing private
+> machine addressing under `ucw.phd` beside `*.h.ucw.phd`
+> ([declarative/dns.md](../declarative/dns.md) §2).
+
 A singleton block — a zone set of one — is how a per-zone row is written in the
 same grammar rather than in a second one. The family zones are singletons for
 that reason and not because they are special: `jiahui.love` puts everything at
@@ -696,6 +701,11 @@ is a list rather than a principle:
     the website co-host is not created. Nothing anywhere references a copy —
     every overlay name used in a configuration file names the primary's — and
     private addresses in public DNS are published once instead of three times.
+
+    > **Updated:** 2026-12-29. The overlay host block moved from `PRIMARY_ONLY`
+    > to `ZONE_SHORT` (`*.zt.ucw.phd`), keeping private machine addressing
+    > under `ucw.phd` beside `*.h.ucw.phd`
+    > ([declarative/dns.md](../declarative/dns.md) §2).
 *   **The copy of the legacy VPS anchor becomes `PRIMARY_ONLY`.** The copies in
     the parked zones are deleted and the one in the co-host is not created.
     Nothing targets a copy: the legacy CNAMEs all name the primary's.
@@ -746,10 +756,14 @@ that does not exist. Each zone keeps the CAA set §4.4 leaves it, and nothing
 else. That is what `PARKED_ZONES` names: held, and not served, which dns.md
 states because the records alone do not carry it.
 
-> **Updated:** 2026-12-27. `ucw.phd` is no longer dark outside its CAA set: it
-> holds the home site's front (`home.front.ucw.phd`) and the declared hosts
-> under `*.h.ucw.phd` (`declarative/dns.md` §2). Its apex and `www` remain
-> unserved and still retire with the legacy VPS.
+> **Updated:** 2026-12-29. `ucw.phd` is no longer dark outside its CAA set: it
+> holds the declared hosts under `*.h.ucw.phd` (with `CAA 0 issue ";"` on
+> hosts `kluster-ddns` maintains) and the overlay host block under `*.zt.ucw.phd`
+> ([declarative/dns.md](../declarative/dns.md) §1.1, §2). The public fronts
+> (`kluster.front.unlimited-code.works` and `home.front.unlimited-code.works`,
+> the latter a direct `CNAME` to `worker.h.ucw.phd`) live in
+> `unlimited-code.works`. The apex and `www` of `ucw.phd` remain unserved and
+> still retire with the legacy VPS.
 
 --------------------------------------------------------------------------------
 

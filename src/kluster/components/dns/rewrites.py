@@ -337,7 +337,9 @@ def host_answer_rewrites(
     splits the same way: outside `overlay_subnet` it answers with its home IPv4
     addresses in declared order followed by its overlay IPv4 fallback (and no
     ULA), and inside `overlay_subnet` it answers with its overlay IPv4 alone.
-    A `FixedHost` answers every client with its ordered IPv4 addresses unscoped.
+    An `UplinkHost` answers every client with its site IPv4 unscoped (and
+    empty `NOERROR` for AAAA). A `FixedHost` answers every client with its
+    ordered IPv4 addresses unscoped.
     """
     emitted: list[Rewrite] = []
     outside = ClientScope(overlay_subnet, negated=True)
@@ -352,6 +354,9 @@ def host_answer_rewrites(
             emitted.extend(Rewrite(domain=domain, answer=device.v4, scope=outside) for device in host.home)
             emitted.append(Rewrite(domain=domain, answer=host.overlay.address, scope=outside))
             emitted.append(Rewrite(domain=domain, answer=host.overlay.address, scope=inside))
+    elif isinstance(host, conventions.hosts.UplinkHost):
+        for domain in domains:
+            emitted.append(Rewrite(domain=domain, answer=host.at.v4))
     else:
         for domain in domains:
             emitted.extend(Rewrite(domain=domain, answer=address) for address in host.addresses)
@@ -382,9 +387,9 @@ def overlay_rewrites(roster: Iterable[conventions.overlay.RosterEntry]) -> tuple
     the same entry (`base.overlay_records`), so a client gets one answer for an
     overlay name whichever path it takes: alice and bob answer it from here, and
     every other resolver from the public record. The name is the block's, the
-    member's label under `conventions.OVERLAY_LABEL` in the primary, the one
-    zone the block is published in; a device that holds the overlay's tunnel
-    and applies its resolver asks alice and bob for it as a home client does
+    member's label under `conventions.OVERLAY_ZONE`, the one zone the block is
+    published in; a device that holds the overlay's tunnel and applies its
+    resolver asks alice and bob for it as a home client does
     (physical/gateway.md §2.7).
 
     One family, where `rewrites` emits two: the overlay is IPv4-only, a roster
@@ -395,7 +400,7 @@ def overlay_rewrites(roster: Iterable[conventions.overlay.RosterEntry]) -> tuple
     """
     return tuple(
         Rewrite(
-            domain=f'{overlay_label(entry.name)}.{conventions.OVERLAY_LABEL}.{conventions.ZONE_PRIMARY}',
+            domain=f'{overlay_label(entry.name)}.{conventions.OVERLAY_ZONE}',
             answer=entry.address,
         )
         for entry in roster
