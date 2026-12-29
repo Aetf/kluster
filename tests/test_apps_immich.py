@@ -14,8 +14,9 @@ configuration file (immich's `config.repository.ts` and `config.dto.ts` at
 v3.3.3), its mobile app's redirect scheme, the cache folder the
 machine-learning image sets (`MACHINE_LEARNING_CACHE_FOLDER` in its
 `Dockerfile`), Redis's command line, CloudNativePG's fields and its `-app`
-Secret, the libraries VectorChord and pgvecto.rs ask to be preloaded,
-Kubernetes' Pod Security label, and the Gateway API's spellings.
+Secret, the library VectorChord asks to be preloaded, CloudNativePG's
+`ImageVolume` extension mount and `Database` resource, Kubernetes' Pod
+Security label, and the Gateway API's spellings.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ import json
 import re
 import shlex
 import uuid
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +46,7 @@ from apps_immich import (
     REDIS_IMAGE,
     ROUTE,
     SERVER_IMAGE,
+    VCHORD_IMAGE,
     arguments,
 )
 from k8s_base_installation import VERSIONS_CONFIG
@@ -80,6 +83,7 @@ ROLE_BINDING = 'kubernetes:rbac.authorization.k8s.io/v1:RoleBinding'
 SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
 SEALED = 'crds:bitnami.com/v1alpha1:SealedSecret'
 CLUSTER = 'crds:postgresql.cnpg.io/v1:Cluster'
+DATABASE = 'crds:postgresql.cnpg.io/v1:Database'
 VMRULE = type_token('VMRule')
 
 
@@ -429,11 +433,41 @@ def test_the_models_are_on_a_node_claim_where_the_image_keeps_them(declared: Rec
 # -- the database ------------------------------------------------------------------
 
 
-def test_the_instance_preloads_vectorchord(declared: Recorder) -> None:
-    """VectorChord's library is loaded only at the server's start, and `vchord` refuses to be created without it."""
+def test_the_instance_preloads_vectorchord_mounts_its_image_and_archives_under_a_distinct_server_name(
+    declared: Recorder,
+) -> None:
+    """VectorChord's library is preloaded alone, its `ImageVolume` is mounted, and Barman archives and recovers under a server name distinct from the `Cluster`'s."""
     (cluster,) = in_namespace(declared, CLUSTER)
+    pg = cluster['spec']['postgresql']
+    (archiver,) = [plugin for plugin in cluster['spec']['plugins'] if plugin.get('isWALArchiver')]
+    (recovery_source,) = cluster['spec']['externalClusters']
 
-    assert 'vchord.so' in cluster['spec']['postgresql']['shared_preload_libraries']
+    assert pg['shared_preload_libraries'] == ['vchord']
+    assert pg['extensions'] == [{'name': 'vchord', 'image': {'reference': str(VCHORD_IMAGE)}}]
+    assert archiver['parameters']['serverName'] != cluster['metadata']['name']
+    assert recovery_source['plugin']['parameters']['serverName'] == archiver['parameters']['serverName']
+
+
+def test_the_database_resource_declares_all_extensions_in_dependency_order(declared: Recorder) -> None:
+    """CNPG reconciles extensions sequentially, so `vector` precedes `vchord` and `cube` precedes `earthdistance`."""
+    (cluster,) = in_namespace(declared, CLUSTER)
+    (db,) = in_namespace(declared, DATABASE)
+    owner, dbname = owner_and_database(declared)
+    extensions = db['spec']['extensions']
+    names = [ext['name'] for ext in extensions]
+    by_name = {ext['name']: ext for ext in extensions}
+
+    assert db['spec']['cluster'] == {'name': cluster['metadata']['name']}
+    assert db['spec']['name'] == dbname
+    assert db['spec']['owner'] == owner
+    assert db['spec']['ensure'] == 'present'
+    assert db['spec']['databaseReclaimPolicy'] == 'retain'
+    assert names.index('vector') < names.index('vchord')
+    assert names.index('cube') < names.index('earthdistance')
+    assert set(names) == {'vector', 'vchord', 'cube', 'earthdistance', 'pg_trgm', 'unaccent', 'uuid-ossp'}
+    assert all(ext['ensure'] == 'present' for ext in extensions)
+    assert by_name['vchord']['version'] == VCHORD_IMAGE.tag.partition('-')[0]
+    assert all('version' not in ext for name, ext in by_name.items() if name != 'vchord')
 
 
 # -- the configuration ---------------------------------------------------------------
@@ -666,12 +700,13 @@ def test_the_watchdog_runs_on_the_cadence_its_rules_read(declared: Recorder) -> 
 # -- the database on its pinned operand ---------------------------------------------
 
 #: Why these cases need podman.
-WHY = "the database's application SQL is run on the operand it is pinned to"
+WHY = "the database's declared extensions are run on the operand and extension images it is pinned to"
 
-#: The bound on each case that runs the operand: its pull, and one container
-#: that makes a database and runs the server's statements in it. A stop-loss,
+#: The bound on each case that runs the operand: pulling the operand and
+#: extension images, plus running the container that makes a database and
+#: executes the declared extensions and server statements in it. A stop-loss,
 #: which nothing asserts on.
-OPERAND_CASE_TIMEOUT = PULL_TIMEOUT + 2 * COMMAND_TIMEOUT
+OPERAND_CASE_TIMEOUT = 2 * PULL_TIMEOUT + 2 * COMMAND_TIMEOUT
 
 #: The client rules of the `pg_hba.conf` CloudNativePG generates for every
 #: instance (its documentation, `postgresql_conf.md`, "The `pg_hba` section"),
@@ -698,33 +733,39 @@ BOOT_EXTENSIONS = (
 )
 
 
-#: What the superuser runs in a database of immich's shape before the server
-#: first starts on it: the extensions the server creates as the owner that the
-#: operand lets a superuser alone create, each with what it depends on.
-#: `vchord` brings pgvector's `vector`, and `earthdistance` brings `cube`. The
-#: recovered database holds them in its data.
-APPLICATION_SQL = (
-    'CREATE EXTENSION IF NOT EXISTS vchord CASCADE;',
-    'CREATE EXTENSION IF NOT EXISTS earthdistance CASCADE;',
-)
+def _extension_sql(ext: Mapping[str, Any]) -> str:
+    """The SQL CNPG executes for one `Database.spec.extensions` entry (`ensure: present`)."""
+    sql = f'CREATE EXTENSION IF NOT EXISTS "{ext["name"]}"'
+    if 'version' in ext:
+        sql += f" VERSION '{ext['version']}'"
+    return f'{sql};'
 
 
 def boot_on_an_empty_database(monitor: Recorder) -> str:
-    """A script that makes the declared database empty, runs `APPLICATION_SQL` as the superuser, then the server's statements as the owner.
+    """A script that makes the declared database empty, reconciles the declared `Database` extensions as superuser, then runs the server's statements as owner.
 
-    The instance preloads the declared libraries, under CloudNativePG's
-    client rules, and the owner connects over TCP with its password as the
+    The instance preloads the declared libraries, mounts the declared
+    `ImageVolume` extensions under CloudNativePG's `/extensions/<name>` layout
+    and client rules, and the owner connects over TCP with its password as the
     server does. The script stops at the first statement that fails.
     """
     (cluster,) = in_namespace(monitor, CLUSTER)
+    (database_crd,) = in_namespace(monitor, DATABASE)
     owner, name = owner_and_database(monitor)
     preload = ','.join(cluster['spec']['postgresql']['shared_preload_libraries'])
+    ext_names = [ext['name'] for ext in cluster['spec']['postgresql']['extensions']]
+    lib_path = ':'.join([*(f'/extensions/{ext}/lib' for ext in ext_names), '$libdir'])
+    control_path = ':'.join([*(f'/extensions/{ext}/share' for ext in ext_names), '$system'])
     options = shlex.quote(
-        f'-c shared_preload_libraries={preload} -c unix_socket_directories=/tmp -c listen_addresses=127.0.0.1'
+        f'-c shared_preload_libraries={preload}'
+        f" -c dynamic_library_path='{lib_path}'"
+        f" -c extension_control_path='{control_path}'"
+        ' -c unix_socket_directories=/tmp -c listen_addresses=127.0.0.1'
     )
     psql = 'psql -v ON_ERROR_STOP=1 -q'
     superuser = f'{psql} -h /tmp -U postgres'
     as_owner = f'PGPASSWORD={PASSWORD} {psql} -h 127.0.0.1 -U {owner} -d {name}'
+    reconcile = [_extension_sql(ext) for ext in database_crd['spec']['extensions']]
     return '\n'.join([
         'set -e',
         'export PATH="$(echo /usr/lib/postgresql/*/bin):$PATH"',
@@ -733,31 +774,43 @@ def boot_on_an_empty_database(monitor: Recorder) -> str:
         f'pg_ctl -D /tmp/data -w -o {options} start >/dev/null',
         f'{superuser} -c {shlex.quote(f"CREATE ROLE {owner} LOGIN PASSWORD {PASSWORD!r}")}',
         f'{superuser} -c {shlex.quote(f"CREATE DATABASE {name} OWNER {owner}")}',
-        *(f'{superuser} -d {name} -c {shlex.quote(statement)}' for statement in APPLICATION_SQL),
+        *(f'{superuser} -d {name} -c {shlex.quote(statement)}' for statement in reconcile),
         *(f'{as_owner} -c {shlex.quote(statement)}' for statement in BOOT_EXTENSIONS),
         'echo booted',
     ])  # fmt: skip
 
 
 def run_on_the_operand(script: str) -> tuple[int, str]:
-    """`script` under `bash` in a container of the pinned operand: its exit status, and what it printed."""
+    """`script` under `bash` in a container of the pinned operand with the pinned `vchord` `ImageVolume` mounted."""
     require_podman(WHY)
     image = pulled(pinned('immich-database'))
+    vchord = pulled(pinned('immich-vchord'))
     container = f'kluster-test-immich-database-{uuid.uuid4().hex[:12]}'
     with process_sessions.removing(container, timeout=COMMAND_TIMEOUT):
         done = process_sessions.run(
             [
                 'podman', 'run', '--rm', f'--timeout={CONTAINER_TIMEOUT}', f'--label={LABEL}', process_sessions.LOG_TO_FILE,
-                f'--name={container}', image, 'bash', '-c', script,
+                f'--name={container}',
+                f'--mount=type=image,source={vchord},destination=/extensions/vchord,rw=false',
+                image, 'bash', '-c', script,
             ],
             timeout=2 * COMMAND_TIMEOUT,
         )  # fmt: skip
     return done.returncode, (done.stdout + done.stderr).decode(errors='replace')
 
 
+@pytest.mark.asyncio
 @pytest.mark.timeout(OPERAND_CASE_TIMEOUT)
-def test_an_empty_database_with_the_application_sql_lets_the_server_create_its_extensions(declared: Recorder) -> None:
-    status, output = run_on_the_operand(boot_on_an_empty_database(declared))
+async def test_an_empty_database_with_the_declared_extensions_lets_the_server_create_its_extensions() -> None:
+    require_podman(WHY)
+    monitor = await run_with(Autonaming(), stack='apps')
+    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
+    async with declaring():
+        _ = Immich(
+            'immich',
+            **arguments(database_image=pinned('immich-database'), vchord_image=pinned('immich-vchord')),
+        )
+    status, output = run_on_the_operand(boot_on_an_empty_database(monitor))
 
     assert status == 0, output
     assert 'booted' in output.splitlines(), output
@@ -775,3 +828,25 @@ def refuse(**changed: Any) -> None:
 def test_a_client_that_does_not_register_where_the_mobile_app_comes_back_is_refused() -> None:
     """The portal refuses a redirect it does not register, so every phone's sign-in would fail."""
     refuse(client=dataclasses.replace(CLIENT, native=()))
+
+
+@pytest.mark.parametrize(
+    'changed',
+    [
+        pytest.param({'vchord_image': VCHORD_IMAGE._replace(tag='1.9.9-18')}, id='vchord-major-mismatch'),
+        pytest.param(
+            {'database_image': DATABASE_IMAGE._replace(tag='18.5-standard-bookworm')},
+            id='database-major-mismatch',
+        ),
+        pytest.param({'vchord_image': VCHORD_IMAGE._replace(tag='1.9.9')}, id='vchord-missing-pg-major'),
+        pytest.param({'vchord_image': VCHORD_IMAGE._replace(tag='v1.9.9-19')}, id='vchord-leading-v'),
+        pytest.param({'vchord_image': VCHORD_IMAGE._replace(tag='1.9.9-pg19')}, id='vchord-non-numeric-major'),
+        pytest.param(
+            {'database_image': DATABASE_IMAGE._replace(tag='19-standard-bookworm')},
+            id='database-missing-minor',
+        ),
+    ],
+)
+def test_a_mismatched_or_malformed_vchord_and_database_tag_pair_is_refused(changed: dict[str, Any]) -> None:
+    """A `vchord` extension image built for another PostgreSQL major cannot load on the operand."""
+    refuse(**changed)

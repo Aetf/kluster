@@ -594,13 +594,14 @@ per-app number:
     (operator ≥1.26 — the cluster-infra.md §1 floor): bumping the
     `imageName` major shuts the cluster down, runs
     `pg_upgrade --check` then `--link`, and restarts. Constraints on
-    record: where an operand is self-built (ci.md §4) or mounts
-    `ImageVolume` extension images, the new-major images carrying the
-    *same extensions* (pg_cron, vchord) must be built and published
-    **before** the deploy PR — extension availability for the new major
-    is the real gate; and pg_upgrade requires the same distro base
-    across the bump (a Debian-release change must never share a PR with
-    a Postgres major). Major pins are **never automerged**: they arrive
+    record: where an operand is self-built (ci.md §4, today `pg_cron`)
+    its new-major image must be built and published **before** the
+    deploy PR, and where an operand uses an upstream CNPG image with
+    `ImageVolume` extension images (today `vchord`) the new-major
+    extension image must be published before the deploy PR — extension
+    availability for the new major is the real gate; and pg_upgrade
+    requires the same distro base across the bump (a Debian-release
+    change must never share a PR with a Postgres major). Major pins are **never automerged**: they arrive
     as ordinary human-reviewed deploy PRs, preceded by a verified-fresh
     barman backup — the barman restore is the rollback, and until the
     database's monthly drill has run it is an undrilled one. **A pull

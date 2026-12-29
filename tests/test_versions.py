@@ -428,6 +428,22 @@ def test_immichs_two_images_are_one_release() -> None:
     assert release == pins['immich-server'].tag
 
 
+def test_immichs_database_and_vchord_share_one_postgres_major() -> None:
+    """immich's operand and its `ImageVolume` `vchord` extension are pinned to one PostgreSQL major.
+
+    Renovate looks each image up by itself: `immich-database` leads with
+    `<major>.<minor>-…` and `immich-vchord` ends with `-<major>`.
+    """
+    pins = Versions(ProjectFile(project_block())).image
+    database_major, dot, _ = pins['immich-database'].tag.partition('.')
+    _, sep, vchord_major = pins['immich-vchord'].tag.rpartition('-')
+
+    assert dot
+    assert sep
+    assert database_major.isdecimal()
+    assert vchord_major == database_major
+
+
 @pytest.mark.parametrize('image', sorted(path.stem for path in (ROOT / 'docker').glob('*.Containerfile')))
 def test_a_rebuild_of_a_self_built_image_is_proposed_of_its_own_accord(image: str) -> None:
     """A digest that moves under a pin's tag is a pull request, whatever else is open and with nobody asking for it.

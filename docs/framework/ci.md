@@ -2151,8 +2151,6 @@ Upgrades over the legacy workflow, both mandatory now:
     image built here runs wherever its pod lands. Builds use GitHub's
     free native arm64 runners (public repos) + a manifest-stitch job;
     no qemu, whose emulation multiplies the cost of every `RUN` step.
-    The vchord operand installs its extensions as prebuilt
-    per-architecture packages, so nothing compiles on either runner.
     Free arm64 runners require a public repository: **this repo is
     public since 2026-08-25**, after the history scrub that removed the
     kluster-code-era `Pulumi.dev.yaml` ciphertext and encryption salt
@@ -2199,16 +2197,16 @@ The per-image `.conf` is the contract: it is *sourced*, and beyond the
 build args it declares **`IMAGE`** (the image's name, which the
 workflow places under the repository owner's ghcr namespace) and
 **`TAG`**. A tag may be written as an expression over the other keys —
-`TAG="${PG_TAG%-*}-${VECTORCHORD_SEMVER}"` in `vchord-cnpg.conf` — so
-that the composite tags the CNPG operands need still reduce a bump to
-the one line renovate edits, or as a literal where the tag holds what no
+`TAG="${ETCD%%@*}"` in `etcd-age.conf` or `TAG="${PG_TAG}"` in
+`pgcron-cnpg.conf` — so that derived tags still reduce a bump to the
+one line renovate edits, or as a literal where the tag holds what no
 key does, as in `golinks.conf` (its commit's date and short hash). The
 two names are reserved and are not passed on as build args, and what
 buildah is handed is the *resolved* values rather than the file's lines
 — the confs carry renovate hints and prose comments that are not build
 args at all. `TARGETARCH` is supplied by the workflow, because under
 native builds the runner decides the architecture, and a key ending in
-an architecture's name (`PGVECTO_RS_AMD64`) also reaches that
+an architecture's name (`<KEY>_AMD64`, `<KEY>_ARM64`) also reaches that
 architecture's build without the suffix, for an upstream published as
 one image per architecture.
 
@@ -2225,12 +2223,12 @@ rules hold that, and `tests/test_images.py` holds each:
     where it publishes one image per architecture. Renovate moves a
     digest with its tag on a version bump, and refreshes it alone when
     the upstream rebuilds the same tag; those refreshes arrive as one
-    grouped pull request on the first of the month. A tag that is not a
-    version by itself, such as the `pgvecto.rs` binary image's
-    `pg15-v0.3.0-amd64`, carries a regex versioning in its renovate
-    hint, so a release is still read off it. An `ADD` names its bytes by a
-    `--checksum`, or by a commit written whole in the URL a forge serves
-    its archive at. A signed fetch names a release by its version alone, and
+    grouped pull request on the first of the month. A tag that does not
+    match docker versioning directly, or whose repository mixes other
+    tag shapes (such as `ETCD` in `etcd-age.conf`), carries a regex
+    versioning in its renovate hint, so a release is still read off it.
+    An `ADD` names its bytes by a `--checksum`, or by a commit written
+    whole in the URL a forge serves its archive at. A signed fetch names a release by its version alone, and
     the recipe checks the publisher's signature over it before it reads the
     file, under a key it holds by checksum or by fingerprint: today
     syncthing's source, which `gpgv` checks. The test lists them.
@@ -2295,11 +2293,10 @@ An image whose `TAG` has a suffix of its own has a rule in
 `renovate.json5` that states its versioning
 ([pulumi.md](pulumi.md) §3.2). Where the suffix changes from one version
 to the next, that is a `regex:` one: today for `golinks` and `seedwatch`,
-whose suffix is the hash of the commit, and for `vchord-cnpg`, whose
-suffix begins with the revision of its base. The `standard-trixie` of
+whose suffix is the hash of the commit. The `standard-trixie` of
 `pgcron-cnpg` stays the same, so its rule states `docker`. Two commits of
-one day compare equal under the versioning of the first two, so whoever
-moves a conf from one to the other moves the pin as well.
+one day compare equal under that regex versioning, so whoever moves a
+conf from one to the other moves the pin as well.
 
 **An image that runs this repository's Python carries the interpreter
 line `.python-version` names, and a release of each package it installs

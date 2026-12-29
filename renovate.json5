@@ -787,45 +787,34 @@
       versioning: 'regex:^(?<major>\\d{4})(?<minor>\\d{2})(?<patch>\\d{2})-[0-9a-f]{7}$',
     },
     {
-      // The `vchord` operand, tagged with the CloudNativePG image it extends,
-      // its Debian release dropped (`15.14-1`), and the VectorChord release
-      // it was built with. The Postgres release is the version, and the
-      // base's revision its patch, since docker versioning would read it as
-      // part of a suffix a candidate has to repeat. The VectorChord release is
-      // held fixed, because moving it upgrades the extension in immich's
-      // database, a change rfc-008 leaves to immich, made once on the new
-      // cluster, rather than a rebuild. A pin holding one release is moved to
-      // another by hand. A build's own tag does not match, as above.
-      matchDepNames: [
-        'ghcr.io/aetf/vchord-cnpg',
-      ],
-      versioning: 'regex:^(?<major>\\d+)\\.(?<minor>\\d+)-(?<patch>\\d+)-(?<compatibility>\\d+\\.\\d+\\.\\d+)$',
-    },
-    {
-      // The images whose tag ends in a flavour, which every release of the
-      // line repeats: the OpenVINO build of immich's machine-learning service
-      // (`v3.3.3-openvino`), and the `pg_cron` operand on CloudNativePG's
-      // `standard` image of Debian trixie (`17.10-standard-trixie`). Docker
-      // versioning offers only a tag with the same suffix, so each pin stays
-      // on its flavour, and is moved to another by hand. It is what renovate
+      // The images whose tag ends in a flavour or PostgreSQL major, which every
+      // release of the line repeats: the OpenVINO build of immich's
+      // machine-learning service (`v3.3.3-openvino`), the `pg_cron` operand on
+      // CloudNativePG's `standard` image of Debian trixie
+      // (`17.10-standard-trixie`), CloudNativePG's upstream `standard-bookworm`
+      // operand (`19.0-standard-bookworm`), and pgsty's VectorChord
+      // `ImageVolume` extension image (`1.5.0-19`). Docker versioning offers
+      // only a tag with the same suffix, so each pin stays on its flavour and
+      // PostgreSQL major and is moved to another by hand. It is what renovate
       // reads an image by anyway, and is stated here because a suffix that
       // moves between releases would sit still under it without a word
       // (framework/pulumi.md §3.2).
       matchDepNames: [
         'ghcr.io/immich-app/immich-machine-learning',
         'ghcr.io/aetf/pgcron-cnpg',
+        'ghcr.io/cloudnative-pg/postgresql',
+        'ghcr.io/pgsty/cnpg/vchord',
       ],
       versioning: 'docker',
     },
     {
       // The patches of emailproxy, golinks, seedwatch, the OCI SDK, GitHub
-      // SDK and MCP server runtimes, syncthing, TopoLVM and the `vchord`
-      // operand, re-enabled: a release on emailproxy's calendar within a
-      // month, a golinks or seedwatch commit within a month, an `oci`, a
-      // PyGithub, a FastMCP, a syncthing or a TopoLVM patch release, a new
-      // revision of the operand's base. Each is a new version, published once
-      // its conf's bump merges, and a pin that waited for the next minor would
-      // leave that image unrun. The `pg_cron` operand's versions have no
+      // SDK and MCP server runtimes, syncthing and TopoLVM, re-enabled: a
+      // release on emailproxy's calendar within a month, a golinks or
+      // seedwatch commit within a month, an `oci`, a PyGithub, a FastMCP, a
+      // syncthing or a TopoLVM patch release. Each is a new version, published
+      // once its conf's bump merges, and a pin that waited for the next minor
+      // would leave that image unrun. The `pg_cron` operand's versions have no
       // patch. etcd's stay under the global `patch: enabled: false`, as the
       // conf's etcd patches do, so what reaches the restore-verify's pin is
       // the minor the conf's approved bump has built.
@@ -838,7 +827,6 @@
         'ghcr.io/aetf/mcp-sdk',
         'ghcr.io/aetf/syncthing',
         'ghcr.io/aetf/topolvm',
-        'ghcr.io/aetf/vchord-cnpg',
       ],
       matchUpdateTypes: [
         'patch',
@@ -1540,46 +1528,6 @@
       schedule: [
         '* 0-3 1 * *',
       ],
-    },
-    {
-      // A release of an extension of immich's database: whatever
-      // `vchord-cnpg.conf` builds the operand with beyond its base. Moving
-      // one upgrades the extension in an existing database rather than
-      // rebuilding an image, so each waits on the dashboard, patches included,
-      // which the rule for `docker/` above would otherwise take through as an
-      // ordinary pull request. Matched by the conf, so an extension added to
-      // it waits from its first release, and the one dependency left out is
-      // the CloudNativePG image the operand extends, which `PG_TAG` pins and
-      // the rules above decide for as for any base. Digest refreshes are not
-      // matched here and stay in the monthly group above.
-      matchFileNames: [
-        'docker/vchord-cnpg.conf',
-      ],
-      matchDepNames: [
-        '!ghcr.io/cloudnative-pg/postgresql',
-      ],
-      matchUpdateTypes: [
-        'major',
-        'minor',
-        'patch',
-      ],
-      dependencyDashboardApproval: true,
-    },
-    {
-      // The two architectures' references of a pgvecto.rs release, read off
-      // the per-architecture tags in `vchord-cnpg.conf`, move in one pull
-      // request: apart, the image would pair two releases. The rule above
-      // keeps it on the dashboard until it is approved.
-      matchDepNames: [
-        'docker.io/tensorchord/pgvecto-rs-binary',
-      ],
-      matchUpdateTypes: [
-        'major',
-        'minor',
-        'patch',
-      ],
-      groupName: 'pgvecto.rs release',
-      groupSlug: 'pgvecto-rs',
     },
     {
       // The etcd the restore-verify restores with, read off `ETCD` in

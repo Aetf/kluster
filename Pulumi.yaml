@@ -248,8 +248,13 @@ config:
   versions:image-immich-machine-learning: ghcr.io/immich-app/immich-machine-learning:v3.3.3-openvino@sha256:43b6b964c6cc458b624ec9b7ed2af0231e19e3bcfaaa68fba8a2668353c48251
   versions:image-immich-redis: docker.io/library/redis:7.4.1@sha256:bb142a9c18ac18a16713c1491d779697b4e107c22a97266616099d288237ef47
   versions:image-immich-redis-exporter: docker.io/oliver006/redis_exporter:v1.75.0@sha256:bbc0b673a89296eab36d6c6c2bde8571ee868dc4059306be482c03d7b05aa662
-  # immich's database, on the `vchord` operand built in `docker/`.
-  versions:image-immich-database: ghcr.io/aetf/vchord-cnpg:15.14-1-0.3.0@sha256:3ed50520295aa9d47a3d008cc4015cfc99ed0fd5a7168c881957f2d3610ee4ee
+  # immich's database: upstream CloudNativePG's `standard-bookworm` operand
+  # with VectorChord mounted as a CNPG `ImageVolume` extension. Both pins share
+  # one PostgreSQL major (`immich-vchord`'s `-<major>` suffix matches
+  # `immich-database`'s `<major>` prefix), which `tests/test_versions.py` and
+  # `Immich` both enforce.
+  versions:image-immich-database: ghcr.io/cloudnative-pg/postgresql:19.0-standard-bookworm@sha256:dad86ff20ec356a58f653192af33c16d02813aad8d6b749fc3e658dcce5a0034
+  versions:image-immich-vchord: ghcr.io/pgsty/cnpg/vchord:1.5.0-19@sha256:b153163e0c6d131f946849c9fb18b4e40bd5da375d83585a0bcc45af84c0893f
   versions:image-jellyfin: ghcr.io/jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771
   # The source of jellyfin's live TV.
   versions:image-iptv: docker.io/guovern/iptv-api:3.1.0@sha256:f1ddb8285f22c0bde82b3562c49836f5f481ccf6498075265c797dcdaaac1866

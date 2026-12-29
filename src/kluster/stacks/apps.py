@@ -362,6 +362,7 @@ async def main() -> None:
             redis_image=versions.image['immich-redis'],
             exporter_image=versions.image['immich-redis-exporter'],
             database_image=versions.image['immich-database'],
+            vchord_image=versions.image['immich-vchord'],
             drill_image=versions.image['database-restore-drill'],
             redis=sealed_ciphertext(immich.REDIS, sealed),
             config=sealed_ciphertext(immich.CONFIG, sealed),

@@ -11,7 +11,9 @@ the ported ciphertexts are sealed to it (declarative/workloads.md §5):
     holding nothing a restart should keep: a lost queue re-runs. Its metrics
     exporter runs beside it, on `REDIS_METRICS`;
 -   **its database**, the application base's shape
-    (`kluster.components.apps.database`), on the `vchord` operand.
+    (`kluster.components.apps.database`), on CloudNativePG's
+    `standard-bookworm` operand with VectorChord mounted as an
+    `ImageVolume` extension.
 
 **The server runs at the home site, and the machine-learning service beside the
 GPU.** The library is on the NAS, which the home site alone reaches, so the
@@ -42,14 +44,17 @@ its predecessor still holds it.
 -   the database, archived by barman under `PRECIOUS`, which is the
     namespace's one backup family (`conventions.backup.BACKED_NAMESPACES`).
 
-**The database is recovered, so its extensions are in its data.** On the
-operand, creating `vchord`, with pgvector's `vector` it depends on, and
-`earthdistance` takes a superuser, and the server connects as the database's
-owner; every other extension it creates is one the owner may. The instance
-preloads VectorChord's library and pgvecto.rs's, as the legacy instance does.
-Its restore drill checks the assets' table and the two vector extensions immich
-searches with, `vchord` and `vector`. The server reaches the database as its
-owner, by the `Database` the call returns.
+**The database mounts VectorChord as an `ImageVolume` extension and reconciles
+its extensions declaratively.** Creating `vchord`, pgvector's `vector` it
+depends on, and `earthdistance` takes a superuser, and the server connects as
+the database's owner; a protected CloudNativePG `Database` resource reconciles
+every extension the server expects (with `vector` ahead of `vchord` and `cube`
+ahead of `earthdistance`), pinning `vchord` to the version read from
+`vchord_image`'s tag so the mounted extension image and the declared extension
+cannot drift. The instance preloads `vchord` alone and archives under
+`DATABASE_SERVER`. Its restore drill checks the assets' table and the two
+vector extensions immich searches with, `vchord` and `vector`. The server
+reaches the database as its owner, by the `Database` the call returns.
 
 **The server starts after its database and its Redis**
 (`kluster.components.apps.startup`). By its source, at the pinned v3.3.3, it
@@ -96,18 +101,20 @@ family's rules, and the server's connection setting that keeps the leak from
 starting on the client's side. It works
 around an upstream bug and goes with it.
 
-The images are the legacy pins: `immich-server`, `immich-machine-learning` in
-its OpenVINO flavour, the official `redis` with `redis_exporter` beside it,
-and the `vchord` operand built in `docker/`. None of the first three states a
-numeric user, so each pod states one, as the namespace's `restricted` level
-requires (rfc-008 §10.2): the server and the service run as `USER`, which
-writes the NAS as the export's anonymous user whatever it is, and Redis's pod
-as the image's `redis`, by number.
+The images are `immich-server`, `immich-machine-learning` in its OpenVINO
+flavour, the official `redis` with `redis_exporter` beside it, upstream
+CloudNativePG's `standard-bookworm` operand, and the `vchord` `ImageVolume`
+extension image. None of the first three states a numeric user, so each pod
+states one, as the namespace's `restricted` level requires (rfc-008 §10.2):
+the server and the service run as `USER`, which writes the NAS as the export's
+anonymous user whatever it is, and Redis's pod as the image's `redis`, by
+number.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -125,7 +132,7 @@ from kluster.components.apps import (
     expose,
     issuer_aliases,
 )
-from kluster.components.apps.database import Database, Drill, OwnArchive, database
+from kluster.components.apps.database import Database, Drill, ExtensionImage, ManagedExtension, OwnArchive, database
 from kluster.components.apps.immich import watchdog
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
 from kluster.components.apps.startup import Store, starts_after
@@ -160,6 +167,7 @@ __all__ = (
     'CONFIG',
     'CONFIG_FILE',
     'DATABASE',
+    'DATABASE_SERVER',
     'DBNAME',
     'LIBRARY',
     'MEDIA',
@@ -245,6 +253,12 @@ CONFIG_FILE = f'{_CONFIG_DIRECTORY}/{_CONFIG_KEY}'
 #: owner's credential are named after, and the application's database and its
 #: owner, under the names the legacy cluster's carry.
 DATABASE = 'immich-db'
+#: The Barman archive's server name under the namespace's path, distinct from
+#: `DATABASE` for the PostgreSQL 19 major line so WAL and base backups never
+#: collide with an earlier major's timeline (declarative/workloads.md §4).
+#: Remembered in the bucket: changing it moves the archive path and requires
+#: a fresh base backup.
+DATABASE_SERVER = 'immich-db-pg19'
 DBNAME = 'app'
 
 #: The client's identifier, as the legacy configuration states it in the
@@ -451,9 +465,54 @@ _EXPORTER_RESOURCES = Resources(
 #: under it.
 _STOP_FIRST = k8s.apps.v1.DeploymentStrategyArgs(type='Recreate')
 
-#: The libraries the instance preloads: pgvecto.rs's and VectorChord's, as the
-#: legacy instance does.
-_PRELOAD = ('vectors', 'vchord.so')
+#: The library the instance preloads: VectorChord's, which refuses to load
+#: unless preloaded at server start.
+_PRELOAD = ('vchord',)
+
+#: What a `vchord` `ImageVolume` tag looks like: `<semver>-<pg_major>`, e.g. `1.5.0-19`.
+_VCHORD_TAG = re.compile(r'^(?P<version>\d+\.\d+\.\d+)-(?P<pg_major>\d+)$')
+
+
+def _vchord_version(vchord_image: ImagePin, database_image: ImagePin) -> str:
+    """The `vchord` extension semver derived from `vchord_image.tag`, verified against `database_image`'s major.
+
+    `vchord_image.tag` has the form `<semver>-<pg_major>` (e.g. `1.5.0-19`) and
+    `database_image.tag` starts with `<pg_major>.` (e.g. `19.0-standard-bookworm`).
+    Refuses malformed tags or major mismatches before any resource is registered.
+    """
+    matched = _VCHORD_TAG.fullmatch(vchord_image.tag)
+    if matched is None:
+        raise ValueError(f'vchord_image tag {vchord_image.tag!r} must have the form <major>.<minor>.<patch>-<pg_major>')
+    version, pg_major = matched['version'], matched['pg_major']
+    database_major, dot, _ = database_image.tag.partition('.')
+    if not dot or database_major != pg_major:
+        raise ValueError(
+            f'vchord_image {vchord_image.tag!r} targets PostgreSQL {pg_major}, '
+            f'which does not match database_image {database_image.tag!r}'
+        )
+    return version
+
+
+def _managed_extensions(vchord_version: str) -> tuple[ManagedExtension, ...]:
+    """The PostgreSQL extensions reconciled declaratively in `DBNAME`, in dependency order.
+
+    `vector` precedes `vchord` because `vchord.control` requires `vector` and
+    CloudNativePG reconciles `Database.spec.extensions` sequentially; `cube`
+    precedes `earthdistance` for the same reason. Only `vchord` carries an
+    explicit version (derived from `vchord_image.tag`); operand-bundled and
+    contrib extensions omit `version` so operand minor bumps never drift
+    against the `Database` resource.
+    """
+    return (
+        ManagedExtension('vector'),
+        ManagedExtension('vchord', version=vchord_version),
+        ManagedExtension('cube'),
+        ManagedExtension('earthdistance'),
+        ManagedExtension('pg_trgm'),
+        ManagedExtension('unaccent'),
+        ManagedExtension('uuid-ossp'),
+    )
+
 
 #: What the restore drill checks on the recovered database: immich's assets,
 #: and the vector extensions it indexes and searches with.
@@ -755,8 +814,8 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
     single sign-on census; `issuer` is the portal's issuer, whose URL the
     configuration names and whose name the server's pod reaches at the issuer's
     addresses (`issuer_aliases`). `server_image`, `ml_image`, `redis_image`,
-    `exporter_image`, `database_image` and `drill_image` are the pins it runs.
-    `redis` and `config` are the ciphertexts
+    `exporter_image`, `database_image`, `vchord_image` and `drill_image` are
+    the pins it runs. `redis` and `config` are the ciphertexts
     `kluster.lib.k8s.sealed_ciphertext` reads for the ported Secrets `REDIS`
     and `CONFIG`. `writer_key` is the namespace's sealed writer key of the
     barman family, which the database's archive is written with. `fronts` is
@@ -791,6 +850,7 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
         redis_image: ImagePin,
         exporter_image: ImagePin,
         database_image: ImagePin,
+        vchord_image: ImagePin,
         drill_image: ImagePin,
         redis: Ciphertext,
         config: Ciphertext,
@@ -800,6 +860,7 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
     ) -> None:
         # Refused before anything is registered.
         refuse_sign_in(client, _SIGN_IN)
+        vchord_version = _vchord_version(vchord_image, database_image)
         template = _configuration_template(client.served, client, issuer=issuer.url)
         super().__init__(name, opts=opts)
 
@@ -853,7 +914,10 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
             writer_key=writer_key,
             drill=_DRILL,
             drill_image=drill_image,
+            server_name=DATABASE_SERVER,
             shared_preload_libraries=_PRELOAD,
+            extensions=(ExtensionImage('vchord', vchord_image),),
+            managed_extensions=_managed_extensions(vchord_version),
             opts=behind,
         )
 

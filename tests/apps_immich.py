@@ -44,7 +44,8 @@ SERVER_IMAGE = ImagePin('registry.example.invalid/server', 'v9.9.9', f'sha256:{"
 ML_IMAGE = ImagePin('registry.example.invalid/ml', 'v9.9.9-openvino', f'sha256:{"2" * 64}')
 REDIS_IMAGE = ImagePin('registry.example.invalid/redis', '9.9.9', f'sha256:{"3" * 64}')
 EXPORTER_IMAGE = ImagePin('registry.example.invalid/exporter', 'v9.9.9', f'sha256:{"6" * 64}')
-DATABASE_IMAGE = ImagePin('registry.example.invalid/vchord', '15.99', f'sha256:{"4" * 64}')
+DATABASE_IMAGE = ImagePin('registry.example.invalid/postgresql', '19.99-standard-bookworm', f'sha256:{"4" * 64}')
+VCHORD_IMAGE = ImagePin('registry.example.invalid/vchord', '1.9.9-19', f'sha256:{"7" * 64}')
 DRILL_IMAGE = ImagePin('registry.example.invalid/drill', '1.0.0', f'sha256:{"5" * 64}')
 
 REDIS_DATA = {key: f'AgB-ported-{key}' for key in REDIS.keys}
@@ -71,6 +72,7 @@ def arguments(**changed: Any) -> dict[str, Any]:
         'redis_image': REDIS_IMAGE,
         'exporter_image': EXPORTER_IMAGE,
         'database_image': DATABASE_IMAGE,
+        'vchord_image': VCHORD_IMAGE,
         'drill_image': DRILL_IMAGE,
         'redis': REDIS_CIPHERTEXT,
         'config': CONFIG_CIPHERTEXT,

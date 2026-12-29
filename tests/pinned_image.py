@@ -128,6 +128,7 @@ DEPLOYED = (
     'hath-exporter',
     'immich-database',
     'immich-server',
+    'immich-vchord',
     'issue-receiver',
     'jellyfin',
     'logs-agent',

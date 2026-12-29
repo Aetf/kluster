@@ -461,11 +461,6 @@ _flip_digest = _flip_hex_after('sha256:')
 BUILT_FROM_EDITS: dict[str, tuple[str, str, Callable[[Path], None]]] = {
     'a digest in the Containerfile': ('emailproxy', 'Containerfile', _flip_digest),
     'a digest in the conf': ('pgcron-cnpg', 'conf', _flip_digest),
-    'a per-architecture digest in the conf': (
-        'vchord-cnpg',
-        'conf',
-        _flip_hex_after(r'_ARM64=[^@\s]+@sha256:'),
-    ),
     'an instruction': ('golinks', 'Containerfile', lambda path: _edit(path, 'EXPOSE 8067', 'EXPOSE 8068')),
     'a build arg the tag does not carry': (
         'golinks',
@@ -485,16 +480,30 @@ def test_what_an_image_is_built_from_moves_its_tag(edit: str, tmp_path: Path) ->
     assert _run_conf(tree, image).ref != before
 
 
-def test_a_per_architecture_key_reaches_only_its_own_build() -> None:
-    """`<KEY>_<ARCH>` reaches the build for that architecture as `<KEY>`, and the other's does not."""
+def test_a_per_architecture_key_reaches_only_its_own_build(tmp_path: Path) -> None:
+    """`<KEY>_<ARCH>` reaches the build for that architecture as `<KEY>`, moves the fingerprint, and is absent otherwise."""
+    docker_dir = tmp_path / 'docker'
+    docker_dir.mkdir()
+    (docker_dir / 'sample.Containerfile').write_text('ARG TOOL\nFROM registry.example.invalid/tool:${TOOL}\n')
+    conf_path = docker_dir / 'sample.conf'
+    conf_path.write_text(
+        '\n'.join(
+            [
+                'IMAGE=sample',
+                f'TOOL_AMD64=1.0.0-amd64@sha256:{"0" * 64}',
+                f'TOOL_ARM64=1.0.0-arm64@sha256:{"1" * 64}',
+                'TAG=1.0.0',
+                '',
+            ]
+        )
+    )
     for arch in _architectures():
-        conf = _run_conf(ROOT, 'vchord-cnpg', arch=arch)
-        assert conf.args['PGVECTO_RS'] == conf.args[f'PGVECTO_RS_{arch.upper()}']
-        # The relation the conf states, not today's release: the tag names
-        # the server major the base carries, and this architecture.
-        pattern = rf'pg{conf.args["PG_MAJOR"]}-v[\w.]+-{arch}@sha256:[0-9a-f]{{64}}'
-        assert re.fullmatch(pattern, conf.args['PGVECTO_RS']), conf.args['PGVECTO_RS']
-    assert 'PGVECTO_RS' not in _run_conf(ROOT, 'vchord-cnpg').args
+        conf = _run_conf(tmp_path, 'sample', arch=arch)
+        assert conf.args['TOOL'] == conf.args[f'TOOL_{arch.upper()}']
+    before = _run_conf(tmp_path, 'sample')
+    assert 'TOOL' not in before.args
+    _flip_hex_after(r'_ARM64=[^@\s]+@sha256:')(conf_path)
+    assert _run_conf(tmp_path, 'sample').ref != before.ref
 
 
 @pytest.mark.parametrize('image', _images())
@@ -917,11 +926,11 @@ def test_renovate_reads_every_digest_a_conf_pins(image: str) -> None:
 def test_a_reference_pin_names_a_versioning_its_tag_reads_under(image: str) -> None:
     """A `<tag>@<digest>` pin is one renovate reads releases off, not only digest refreshes.
 
-    Its tag is not a version by itself (`pg15-v0.3.0-amd64`), so under the
-    default versioning renovate would refresh the digest and never offer a
-    release: the pin would sit on its release without a word. The hint's
-    regex versioning is what reads one, and it has to find a version in the
-    tag it sits above.
+    Its tag is not read cleanly under the default versioning (or shares a
+    repository with unrelated tag shapes), so under the default versioning
+    renovate would refresh the digest and never offer a release: the pin would
+    sit on its release without a word. The hint's regex versioning is what
+    reads one, and it has to find a version in the tag it sits above.
     """
     config = renovate_config()
     for pin in _read_by_renovate(image):
