@@ -6392,8 +6392,10 @@ With the setup above:
         db "select pg_create_restore_point('made-again')"; W=$(db 'select pg_walfile_name(pg_switch_wal())'); echo "$W"
         [ ${#W} -eq 24 ] && db "select last_archived_wal collate \"C\" >= '$W', last_archived_wal from pg_stat_archiver"
 
-    -   The first read prints `backup <name>`, its own archive, and the
-        second holds a `lastSuccessfulBackupTime` under `<name>`. Any other
+    -   The first read prints `backup <server_name>` — its own archive,
+        where `<server_name>` matches the cluster's archiver
+        `serverName` (`<name>` by default) — and the second holds a
+        `lastSuccessfulBackupTime` under `<server_name>`. Any other
         line is "A database of another origin", and nothing is deleted.
     -   Each workload listed is scaled to zero, the instance being a bare
         pod; `make-again` gives the counts back. `<database>` is the
@@ -9760,8 +9762,9 @@ database is declared through `database` on the application base
 (`kluster.components.apps.database`,
 [declarative/workloads.md](declarative/workloads.md) §4), in its
 application's namespace: the CNPG `Cluster` named after it, its
-archive in the databases' bucket under its server name, its own name,
-`cnpg/<namespace>/<name>/` ([cluster/storage.md](cluster/storage.md)
+archive in the databases' bucket under its server name — its own name
+by default, or `server_name` when set —
+`cnpg/<namespace>/<server_name>/` ([cluster/storage.md](cluster/storage.md)
 §5), and its drill, the CronJob `<name>-restore-drill` in the same
 namespace. How a database itself comes back from its archive is §3.8.
 The commands below run from the root of the checkout, with `<namespace>`
@@ -9782,7 +9785,7 @@ succeeded for one and a half of its periods, a period being the longest
 month, or has never succeeded since it was created that long ago. A run
 recovers a throwaway cluster, `<name>-drill`, from the newest base
 backup in the database's archive and the WAL after it, with the
-database's image, libraries and placement, on a claim of `local` made for
+database's image, extension images, libraries and placement, on a claim of `local` made for
 the run; checks that it has left recovery, that a table of the
 application's holds rows and that the application's extensions are there;
 and removes it, its claim with it, whatever happened, a TERM at the run's
@@ -9880,7 +9883,7 @@ reached the archive's end: one the store cut short still holds rows
        database that node is the worker. The drill waits for room it does
        not make.
    -   **An instance that does not start**: the throwaway cluster runs
-       the image and preloads the libraries the database's declaration
+       the image, mounts the extension images and preloads the libraries the database's declaration
        names, so an instance that starts on the database and not here
        is a database changed outside the program.
 6. **`FAIL: <name>-drill has no primary`.** The cluster reported ready

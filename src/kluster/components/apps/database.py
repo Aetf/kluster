@@ -17,10 +17,19 @@ a `Database`, how the application reaches it, and emits:
     instance writes in the blockio class `conventions.ETCD_DISK_WRITER`,
     through the `Cluster`'s `inheritedMetadata`, which caps what it writes to
     the disk etcd shares where its node is a control plane (cluster/nodes.md
-    §1.2). It is protected, as every data-bearing resource is (storage.md
-    §3.3), and it has no disruption budget: over one instance, CNPG's budget
-    would refuse every eviction of it and hang each drain of its node, and it
-    protects nothing the archive does not.
+    §1.2). Optional OCI extension images (`extensions`, `ExtensionImage`) are
+    mounted via CloudNativePG's `ImageVolume` support
+    (`spec.postgresql.extensions`) on both the instance and the drill's
+    recovered instance. It is protected, as every data-bearing resource is
+    (storage.md §3.3), and it has no disruption budget: over one instance,
+    CNPG's budget would refuse every eviction of it and hang each drain of
+    its node, and it protects nothing the archive does not.
+-   **Its declarative `Database` resource** (optional): emitted only when
+    `managed_extensions` (`ManagedExtension`) is non-empty, declaring a
+    protected `postgresql.cnpg.io/v1` `Database` (`<name>-<dbname>`) ordered
+    behind the `Cluster`, with `ensure: present` and
+    `databaseReclaimPolicy: retain` so deleting the custom resource never
+    drops the PostgreSQL database.
 -   **Its archive**: the Barman Cloud plugin as its WAL archiver, to the
     databases' bucket (`conventions.BackupFamily.bucket`) at
     `conventions.repo_path` of its namespace and its server name,
@@ -34,7 +43,9 @@ a `Database`, how the application reaches it, and emits:
     than the class allows raises `BackupStale`. The plugin's
     sidecar in each instance and each recovery is held to
     `SIDECAR_RESOURCES`, and tries a request the bucket does not answer again
-    (`_STORE_RETRIES`). **The server name is the database's name.**
+    (`_STORE_RETRIES`). **The server name defaults to the database's name**,
+    and `server_name` overrides it when an archive moves to a new server name
+    on a PostgreSQL major upgrade (declarative/workloads.md §4).
 -   **Its bootstrap, by its origin** (`Origin`): what the database starts
     from each time its `Cluster` is made. `Empty` is a land, which starts
     from nothing; `OwnArchive` a recovery from the archive above, the form a
@@ -141,6 +152,8 @@ __all__ = (
     'Database',
     'Drill',
     'Empty',
+    'ExtensionImage',
+    'ManagedExtension',
     'Origin',
     'OwnArchive',
     'barman_schedule',
@@ -273,6 +286,26 @@ _REGION_KEY = 'AWS_REGION'
 
 #: A name the drill's checks may hold in SQL: a plain identifier.
 _IDENTIFIER = re.compile(r'[a-z_][a-z0-9_]*', re.IGNORECASE)
+
+#: A Barman archive server name when set explicitly: a lowercase RFC 1123 label,
+#: matching CloudNativePG's `serverName` conventions and safe as a single S3
+#: path segment.
+_SERVER_NAME = re.compile(r'[a-z0-9](?:[-a-z0-9]*[a-z0-9])?')
+_SERVER_NAME_MAX = 63
+
+#: An `ImageVolume` extension name as CloudNativePG's `ExtensionConfiguration`
+#: validates it (at v1.30.0): lowercase alphanumeric, `-` or `_`, starting and
+#: ending with alphanumeric, at most 59 characters so the operator's prefix
+#: stays within Kubernetes' 63-character Volume name cap.
+_EXTENSION_IMAGE_NAME = re.compile(r'[a-z0-9](?:[-a-z0-9_]*[a-z0-9])?')
+_EXTENSION_IMAGE_NAME_MAX = 59
+
+#: A PostgreSQL extension name for a declarative CNPG `Database` resource:
+#: lowercase ASCII starting with a letter, carrying digits, `_` or `-` (such as
+#: `uuid-ossp`), with no whitespace or quotes.
+_MANAGED_EXTENSION_NAME = re.compile(r'[a-z][a-z0-9_-]*')
+#: A non-empty extension version string containing no whitespace.
+_EXTENSION_VERSION = re.compile(r'\S+')
 
 #: The drill's script, run by the drill image's `python3` (`restore_drill`).
 _DRILL_PY = templates.load('kluster.components.apps', 'restore_drill.py')
@@ -448,6 +481,42 @@ class Drill:
     """The extensions the application needs, each present once recovered."""
 
 
+@dataclass(frozen=True)
+class ExtensionImage:
+    """One PostgreSQL extension OCI image mounted into instances as a Kubernetes `ImageVolume`."""
+
+    name: str
+    """The extension's name under `spec.postgresql.extensions`."""
+    image: ImagePin
+    """The pinned OCI image holding the extension's control files and shared libraries."""
+
+    def __post_init__(self) -> None:
+        if len(self.name) > _EXTENSION_IMAGE_NAME_MAX or _EXTENSION_IMAGE_NAME.fullmatch(self.name) is None:
+            raise ValueError(
+                f'extension image name {self.name!r} must be lowercase alphanumeric, `_` or `-`, '
+                f'start and end with alphanumeric, and be at most {_EXTENSION_IMAGE_NAME_MAX} characters'
+            )
+
+
+@dataclass(frozen=True)
+class ManagedExtension:
+    """One PostgreSQL extension declared on a CNPG `Database` resource."""
+
+    name: str
+    """The SQL extension name as `CREATE EXTENSION` takes it."""
+    version: str | None = None
+    """The extension version to hold, or `None` for the control file's default."""
+
+    def __post_init__(self) -> None:
+        if _MANAGED_EXTENSION_NAME.fullmatch(self.name) is None:
+            raise ValueError(
+                f'managed extension name {self.name!r} must start with a lowercase letter and carry only '
+                'lowercase letters, digits, `_` or `-`'
+            )
+        if self.version is not None and _EXTENSION_VERSION.fullmatch(self.version) is None:
+            raise ValueError(f'managed extension {self.name!r} has invalid version {self.version!r}')
+
+
 @dataclass(frozen=True, kw_only=True)
 class Database:
     """How an application reaches a database: what CloudNativePG names after its `Cluster`."""
@@ -475,16 +544,19 @@ def database(
     writer_key: Ciphertext,
     drill: Drill,
     drill_image: ImagePin,
+    server_name: str | None = None,
     shared_preload_libraries: Sequence[str] = (),
     parameters: Mapping[str, str] | None = None,
+    extensions: Sequence[ExtensionImage] = (),
+    managed_extensions: Sequence[ManagedExtension] = (),
     opts: pulumi.ResourceOptions | None = None,
 ) -> Database:
     """One database instance, started from its origin, archived to the databases' bucket by its class, and drilled.
 
     :param resource_name: The logical name, which carries the declaring
         component's name.
-    :param name: The `Cluster`'s name, which its Services, its archive's
-        server name and every object beside it are derived from.
+    :param name: The `Cluster`'s name, which its Services, every object beside
+        it and the default of its archive's server name are derived from.
     :param size: The instance's claim, in GiB, which holds its data and its
         WAL.
     :param retention: The retention class its base backups are scheduled
@@ -514,17 +586,47 @@ def database(
     :param drill: What the restore drill checks once the database recovered.
     :param drill_image: The image the drill runs in, whose `python3` runs its
         script and whose `kubectl` it calls.
+    :param server_name: The Barman archive's server name under the namespace's
+        path, defaulting to `name` when `None`. Must be a lowercase RFC 1123
+        label of at most 63 characters when given.
     :param shared_preload_libraries: The libraries every instance preloads,
         which its extensions need.
     :param parameters: PostgreSQL's settings beside the operator's own.
+    :param extensions: OCI extension images (`ExtensionImage`) mounted into
+        every instance — the drill's recovered instance included — via
+        CloudNativePG's `ImageVolume` support (`spec.postgresql.extensions`).
+    :param managed_extensions: PostgreSQL extensions (`ManagedExtension`)
+        reconciled declaratively through a protected CNPG `Database` resource
+        (`ensure: present`, `databaseReclaimPolicy: retain`). When empty, no
+        `Database` resource is declared.
     """
     if size < 1:
         raise ValueError(f'{resource_name}: a database is at least 1 GiB, and {name!r} asks for {size}')
+    if server_name is not None and (len(server_name) > _SERVER_NAME_MAX or _SERVER_NAME.fullmatch(server_name) is None):
+        raise ValueError(
+            f'{resource_name}: server_name {server_name!r} must be a lowercase RFC 1123 label '
+            f'of at most {_SERVER_NAME_MAX} characters'
+        )
+    archive_name = name if server_name is None else server_name
     # The drill's query holds the table's name between double quotes, and its
     # list of extensions is split at whitespace.
     for identifier in (drill.table, *drill.extensions):
         if not _IDENTIFIER.fullmatch(identifier):
             raise ValueError(f'{resource_name}: the drill checks {identifier!r}, which is no plain SQL name')
+    seen_extensions: dict[str, str] = {}
+    for ext in extensions:
+        sanitized = ext.name.replace('_', '-')
+        if sanitized in seen_extensions:
+            raise ValueError(
+                f'{resource_name}: extension images {seen_extensions[sanitized]!r} and {ext.name!r} '
+                f'collide as {sanitized!r} once `_` is mapped to `-`'
+            )
+        seen_extensions[sanitized] = ext.name
+    seen_managed: set[str] = set()
+    for managed in managed_extensions:
+        if managed.name in seen_managed:
+            raise ValueError(f'{resource_name}: duplicate managed extension {managed.name!r}')
+        seen_managed.add(managed.name)
 
     labels = {**conventions.API_CLIENT_LABEL, DATABASE_LABEL: name}
     instance = _Instance(
@@ -538,16 +640,22 @@ def database(
         labels=labels,
         shared_preload_libraries=tuple(shared_preload_libraries),
         parameters=dict(parameters or {}),
+        extensions=tuple(extensions),
     )
     job = drill_job(namespace, name)
     manifest = _drill_manifest(
-        name, instance, dbname=dbname, namespace=namespace, priority_class_name=constraints.priority_class_name
+        name,
+        instance,
+        dbname=dbname,
+        namespace=namespace,
+        priority_class_name=constraints.priority_class_name,
+        server_name=archive_name,
     )
     admitted = _drill_parameters(resource_name, manifest, account=f'{_SERVICE_ACCOUNT_USER}{namespace}:{job.cronjob}')
 
     credential = _credential(resource_name, name, namespace=namespace, writer_key=writer_key, opts=opts)
     store = _store(resource_name, name, retention, namespace=namespace, opts=opts)
-    start = _start(name, origin, dbname=dbname)
+    start = _start(name, origin, dbname=dbname, server_name=archive_name)
     # The instance's claim keeps it to the node it is bound on; the drill's
     # recovered instance has a fresh claim each run, which keeps it nowhere.
     held = instance.constraints & claim_hold(f"the instance's claim of {name!r}", conventions.SC_LOCAL)
@@ -590,7 +698,7 @@ def database(
                 crds.postgresql.v1.ClusterSpecPluginsArgs(
                     name=PLUGIN,
                     is_wal_archiver=True,
-                    parameters={'barmanObjectName': _store_name(name), 'serverName': name},
+                    parameters={'barmanObjectName': _store_name(name), 'serverName': archive_name},
                 )
             ],
         ),
@@ -601,6 +709,31 @@ def database(
             pulumi.ResourceOptions(protect=True, depends_on=[credential, store]),
         ),
     )
+    if managed_extensions:
+        b = crds.postgresql.v1
+        _ = b.Database(
+            f'{resource_name}-db',
+            metadata=k8s.meta.v1.ObjectMetaArgs(name=f'{name}-{dbname}', namespace=namespace),
+            spec=b.DatabaseSpecArgs(
+                cluster=b.DatabaseSpecClusterArgs(name=name),
+                name=dbname,
+                owner=dbname,
+                ensure='present',
+                database_reclaim_policy='retain',
+                extensions=[
+                    b.DatabaseSpecExtensionsArgs(name=managed.name, ensure='present', version=managed.version)
+                    for managed in managed_extensions
+                ],
+            ),
+            opts=pulumi.ResourceOptions.merge(
+                opts,
+                # Protected alongside its `Cluster` (`databaseReclaimPolicy:
+                # retain` keeps PostgreSQL's database if the CRD object is
+                # removed, and `protect=True` guards declarative extension
+                # management against accidental deletion).
+                pulumi.ResourceOptions(protect=True, depends_on=[cluster]),
+            ),
+        )
     _ = crds.postgresql.v1.ScheduledBackup(
         resource_name,
         metadata=k8s.meta.v1.ObjectMetaArgs(
@@ -628,6 +761,7 @@ def database(
         admitted,
         image=drill_image,
         dbname=dbname,
+        server_name=archive_name,
         constraints=constraints,
         opts=opts,
     )
@@ -653,6 +787,7 @@ class _Instance:
     labels: Mapping[str, str]
     shared_preload_libraries: tuple[str, ...]
     parameters: Mapping[str, str]
+    extensions: tuple[ExtensionImage, ...] = ()
 
 
 def _as_given(value: Mapping[str, Any] | None) -> Any:
@@ -671,11 +806,19 @@ def _affinity(constraints: Constraints) -> dict[str, Any] | None:
 
 
 def _postgresql(instance: _Instance) -> crds.postgresql.v1.ClusterSpecPostgresqlArgs | None:
-    if not instance.shared_preload_libraries and not instance.parameters:
+    if not instance.shared_preload_libraries and not instance.parameters and not instance.extensions:
         return None
-    return crds.postgresql.v1.ClusterSpecPostgresqlArgs(
+    b = crds.postgresql.v1
+    return b.ClusterSpecPostgresqlArgs(
         shared_preload_libraries=list(instance.shared_preload_libraries) or None,
         parameters=dict(instance.parameters) or None,
+        extensions=[
+            b.ClusterSpecPostgresqlExtensionsArgs(
+                name=ext.name, image=b.ClusterSpecPostgresqlExtensionsImageArgs(reference=str(ext.image))
+            )
+            for ext in instance.extensions
+        ]
+        or None,
     )
 
 
@@ -689,7 +832,7 @@ class _Start:
     annotations: Mapping[str, str] | None = None
 
 
-def _start(name: str, origin: Origin, *, dbname: str) -> _Start:
+def _start(name: str, origin: Origin, *, dbname: str, server_name: str) -> _Start:
     b = crds.postgresql.v1
     match origin:
         case Empty():
@@ -707,7 +850,7 @@ def _start(name: str, origin: Origin, *, dbname: str) -> _Start:
                 bootstrap=b.ClusterSpecBootstrapArgs(
                     recovery=b.ClusterSpecBootstrapRecoveryArgs(source=_ARCHIVE_SOURCE, database=dbname, owner=dbname)
                 ),
-                external_clusters=[_as_given(_own_archive(name))],
+                external_clusters=[_as_given(_own_archive(name, server_name=server_name))],
                 # "the operator disables the check that ensures that the WAL
                 # archive is empty before writing data" (CloudNativePG's
                 # `docs/src/labels_annotations.md`, at v1.30.0). The archive
@@ -719,11 +862,11 @@ def _start(name: str, origin: Origin, *, dbname: str) -> _Start:
             )
 
 
-def _own_archive(name: str) -> dict[str, Any]:
+def _own_archive(name: str, *, server_name: str) -> dict[str, Any]:
     """The database's own archive, read through the plugin, as a cluster recovers from it: the database made again, and its drill's."""
     return {
         'name': _ARCHIVE_SOURCE,
-        'plugin': {'name': PLUGIN, 'parameters': {'barmanObjectName': _store_name(name), 'serverName': name}},
+        'plugin': {'name': PLUGIN, 'parameters': {'barmanObjectName': _store_name(name), 'serverName': server_name}},
     }
 
 
@@ -869,7 +1012,13 @@ def _drill_name(name: str) -> str:
 
 
 def _drill_manifest(
-    name: str, instance: _Instance, *, dbname: str, namespace: str, priority_class_name: str | None
+    name: str,
+    instance: _Instance,
+    *,
+    dbname: str,
+    namespace: str,
+    priority_class_name: str | None,
+    server_name: str,
 ) -> dict[str, Any]:
     """The drill's recovered cluster: the database's instance, recovering from its archive, archiving nowhere.
 
@@ -892,6 +1041,11 @@ def _drill_manifest(
             else {}
         ),
         **({'parameters': dict(instance.parameters)} if instance.parameters else {}),
+        **(
+            {'extensions': [{'name': ext.name, 'image': {'reference': str(ext.image)}} for ext in instance.extensions]}
+            if instance.extensions
+            else {}
+        ),
     }
     return {
         'apiVersion': 'postgresql.cnpg.io/v1',
@@ -913,7 +1067,7 @@ def _drill_manifest(
             },
             **({'postgresql': postgresql} if postgresql else {}),
             'bootstrap': {'recovery': {'source': _ARCHIVE_SOURCE, 'database': dbname, 'owner': dbname}},
-            'externalClusters': [_own_archive(name)],
+            'externalClusters': [_own_archive(name, server_name=server_name)],
         },
     }
 
@@ -1124,6 +1278,7 @@ def _drill(
     *,
     image: ImagePin,
     dbname: str,
+    server_name: str,
     constraints: Constraints,
     opts: pulumi.ResourceOptions | None,
 ) -> None:
@@ -1162,7 +1317,7 @@ def _drill(
     environment = {
         'NAMESPACE': namespace,
         'DRILL': _drill_name(name),
-        'SERVER': name,
+        'SERVER': server_name,
         'DATABASE': dbname,
         'TABLE': drill.table,
         'EXTENSIONS': ' '.join(drill.extensions),

@@ -50,8 +50,11 @@ from kluster.components.apps.database import (
     DATABASE_LABEL,
     DRILL_ADMISSION_LABEL,
     DRILL_POLICY,
+    Database,
     Drill,
     Empty,
+    ExtensionImage,
+    ManagedExtension,
     OwnArchive,
     database,
     drill_admission,
@@ -75,6 +78,7 @@ from kluster.lib.k8s import (
 from kluster.lib.versions import ImagePin
 
 CLUSTER = 'crds:postgresql.cnpg.io/v1:Cluster'
+DATABASE = 'crds:postgresql.cnpg.io/v1:Database'
 SCHEDULED_BACKUP = 'crds:postgresql.cnpg.io/v1:ScheduledBackup'
 OBJECT_STORE = 'crds:barmancloud.cnpg.io/v1:ObjectStore'
 SEALED_SECRET = 'crds:bitnami.com/v1alpha1:SealedSecret'
@@ -93,6 +97,8 @@ WEEKDAY = conventions.RetentionClass(
 )
 
 OPERAND = ImagePin('registry.example.invalid/postgres', '17.9', f'sha256:{"a" * 64}')
+EXT_IMAGE = ImagePin('registry.example.invalid/vchord', '18-1.1.1', f'sha256:{"b" * 64}')
+EXT_IMAGE_2 = ImagePin('registry.example.invalid/pg-cron', '18-1.6.7', f'sha256:{"c" * 64}')
 #: The pin of the drill's image, whose `python3` runs its script.
 DRILL_IMAGE = pinned_image.pinned('database-restore-drill')
 #: The pin each image the drill is declared with stands for.
@@ -115,7 +121,7 @@ def writer_key(namespace: str) -> Ciphertext:
     )
 
 
-def declare(name: str, namespace: str, cluster: str | None = None, **overrides: Any) -> None:
+def declare(name: str, namespace: str, cluster: str | None = None, **overrides: Any) -> Database:
     """A database of the test's own, named `cluster` or after its namespace, beside the namespace, which declares its API clients."""
     _ = application_namespace(f'{name}-namespace', name=namespace, api_clients=API_CLIENTS)
     arguments: dict[str, Any] = {
@@ -131,25 +137,34 @@ def declare(name: str, namespace: str, cluster: str | None = None, **overrides: 
         'drill_image': DRILL_IMAGE,
         **overrides,
     }
-    _ = database(name, cluster or namespace, 3, WEEKDAY, **arguments)
+    return database(name, cluster or namespace, 3, WEEKDAY, **arguments)
 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def declared() -> Recorder:
-    """An empty database, one of its own archive, a free one, two in one namespace, and the drills' policy."""
+    """An empty database, one of its own archive, a free one, two in one namespace, ones with extensions/server_name, and the drills' policy."""
     monitor = await run_with(Autonaming(), stack='apps')
     async with declaring():
-        declare(
+        _ = declare(
             'ledger',
             'ledger',
             shared_preload_libraries=('pg_cron',),
             parameters={'cron.database_name': 'app'},
             origin=Empty(application_sql=('CREATE EXTENSION pg_cron;',)),
         )
-        declare('standing', 'standing', origin=OwnArchive())
-        declare('free', 'free', constraints=UNCONSTRAINED, architecture='arm64')
-        declare('pair-a', 'pair', 'alpha')
-        declare('pair-b', 'pair', 'beta')
+        _ = declare('standing', 'standing', origin=OwnArchive())
+        _ = declare('free', 'free', constraints=UNCONSTRAINED, architecture='arm64')
+        _ = declare('pair-a', 'pair', 'alpha')
+        _ = declare('pair-b', 'pair', 'beta')
+        _ = declare(
+            'extended',
+            'extended',
+            origin=OwnArchive(),
+            server_name='extended-pg18',
+            extensions=(ExtensionImage('vchord', EXT_IMAGE), ExtensionImage('pg_cron', EXT_IMAGE_2)),
+            managed_extensions=(ManagedExtension('vchord', '1.1.1'), ManagedExtension('uuid-ossp')),
+        )
+        _ = declare('ext-only', 'ext-only', extensions=(ExtensionImage('vchord', EXT_IMAGE),))
         _ = drill_admission('drill-admission')
     return monitor
 
@@ -187,7 +202,7 @@ def drill_pod(cronjob: dict[str, Any]) -> dict[str, Any]:
 
 @pytest.mark.parametrize('database', ['alpha', 'beta'])
 def test_the_archive_is_the_namespaces_barman_path_of_the_databases_name(declared: Recorder, database: str) -> None:
-    """The archiver writes under the `Cluster`'s name, and the drill reads there: the `repo_path` of the namespace and that name."""
+    """The archiver writes under the `Cluster`'s name by default, and the drill reads there: the `repo_path` of the namespace and that name."""
     cluster = the_one(declared, CLUSTER, database, namespace='pair')
     (source,) = drill_manifest(declared, 'pair', database)['spec']['externalClusters']
 
@@ -195,6 +210,80 @@ def test_the_archive_is_the_namespaces_barman_path_of_the_databases_name(declare
         f's3://{conventions.BackupFamily.BARMAN.bucket}/{conventions.repo_path(conventions.BackupFamily.BARMAN, "pair", database)}'
     )
     assert source['plugin']['parameters'] == archiver(cluster)
+    assert environment(container_of(drill_pod(drill_cronjob(declared, 'pair', database))))['SERVER'] == database
+
+
+def test_explicit_server_name_moves_archive_and_drill_while_keeping_object_names(declared: Recorder) -> None:
+    """An explicit `server_name` propagates to the archiver, recovery source and drill, leaving Kubernetes object names tied to `name`."""
+    cluster = the_one(declared, CLUSTER, namespace='extended')
+    store = the_one(declared, OBJECT_STORE, namespace='extended')
+    backup = the_one(declared, SCHEDULED_BACKUP, namespace='extended')
+    (recovery_source,) = cluster['spec']['externalClusters']
+    (drill_source,) = drill_manifest(declared, 'extended')['spec']['externalClusters']
+    drill_env = environment(container_of(drill_pod(drill_cronjob(declared, 'extended'))))
+
+    assert cluster['metadata']['name'] == 'extended'
+    assert store['metadata']['name'] == 'extended-backup'
+    assert backup['metadata']['name'] == 'extended'
+    assert backup['spec']['cluster']['name'] == 'extended'
+    assert archiver(cluster) == {'barmanObjectName': 'extended-backup', 'serverName': 'extended-pg18'}
+    assert archive_path(declared, 'extended', archiver(cluster)) == (
+        f's3://{conventions.BackupFamily.BARMAN.bucket}/{conventions.repo_path(conventions.BackupFamily.BARMAN, "extended", "extended-pg18")}'
+    )
+    assert recovery_source['plugin']['parameters'] == archiver(cluster)
+    assert drill_source['plugin']['parameters'] == archiver(cluster)
+    assert drill_env['SERVER'] == 'extended-pg18'
+
+
+@pytest.mark.asyncio
+async def test_explicit_server_name_keeps_the_returned_database_handle() -> None:
+    """Changing the archive server name does not rename the Service or owner Secret the application dials."""
+    _ = await run_with(Autonaming(), stack='apps')
+    async with declaring():
+        handle = declare('renamed', 'renamed', server_name='renamed-pg18')
+
+    assert handle == Database(host='renamed-rw', port=5432, owner_secret='renamed-app')
+
+
+def test_imagevolume_extensions_are_emitted_on_cluster_and_drill_manifest(declared: Recorder) -> None:
+    """OCI extension images appear on both the database and its drill manifest, including with no libraries or parameters, and emit nothing when empty."""
+    expected_extended = [
+        {'name': 'vchord', 'image': {'reference': str(EXT_IMAGE)}},
+        {'name': 'pg_cron', 'image': {'reference': str(EXT_IMAGE_2)}},
+    ]
+    expected_only = [{'name': 'vchord', 'image': {'reference': str(EXT_IMAGE)}}]
+
+    assert the_one(declared, CLUSTER, namespace='extended')['spec']['postgresql'] == {'extensions': expected_extended}
+    assert drill_manifest(declared, 'extended')['spec']['postgresql'] == {'extensions': expected_extended}
+    assert the_one(declared, CLUSTER, namespace='ext-only')['spec']['postgresql'] == {'extensions': expected_only}
+    assert drill_manifest(declared, 'ext-only')['spec']['postgresql'] == {'extensions': expected_only}
+    assert 'postgresql' not in the_one(declared, CLUSTER, namespace='standing')['spec']
+    assert 'postgresql' not in drill_manifest(declared, 'standing')['spec']
+    assert 'extensions' not in the_one(declared, CLUSTER, namespace='ledger')['spec']['postgresql']
+    assert 'extensions' not in drill_manifest(declared, 'ledger')['spec']['postgresql']
+
+
+def test_managed_extensions_declare_a_protected_cnpg_database_behind_its_cluster(declared: Recorder) -> None:
+    """`managed_extensions` emits a protected `Database` CRD ordered behind its `Cluster`, and nothing when omitted."""
+    db = the_one(declared, DATABASE, namespace='extended')
+
+    assert db['metadata'] == {'name': 'extended-app', 'namespace': 'extended'}
+    assert db['spec'] == {
+        'cluster': {'name': 'extended'},
+        'name': 'app',
+        'owner': 'app',
+        'ensure': 'present',
+        'databaseReclaimPolicy': 'retain',
+        'extensions': [
+            {'name': 'vchord', 'ensure': 'present', 'version': '1.1.1'},
+            {'name': 'uuid-ossp', 'ensure': 'present'},
+        ],
+    }
+    assert 'version' not in db['spec']['extensions'][1]
+    assert declared.options_of('extended-db', DATABASE).protect is True
+    assert [urn for urn in declared.depends_on('extended-db', DATABASE) if urn.endswith(f'{CLUSTER}::extended')]
+    for namespace in ('ledger', 'standing', 'ext-only'):
+        assert in_namespace(declared, DATABASE, namespace) == [], namespace
 
 
 def test_the_archive_is_written_with_the_namespaces_writer_key_at_the_buckets_endpoint(declared: Recorder) -> None:
@@ -443,7 +532,7 @@ def test_the_operator_reaches_every_instance_on_the_status_port_alone(declared: 
 # -- The drill ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize('namespace', ['ledger', 'standing'])
+@pytest.mark.parametrize('namespace', ['ledger', 'standing', 'extended'])
 def test_the_drill_recovers_the_databases_instance_from_its_archive_and_archives_nowhere(
     declared: Recorder, namespace: str
 ) -> None:
@@ -601,17 +690,93 @@ def _refused(size: int = 1, name: str = 'refused', **overrides: Any) -> None:
         # The database label carries the database's name onto every pod, the
         # drill's included.
         {'name': 'two\nlines'},
+        {'server_name': ''},
+        {'server_name': 'Upper-case'},
+        {'server_name': 'has/slash'},
+        {'server_name': 'has_underscore'},
+        {'server_name': '-leading'},
+        {'server_name': 'trailing-'},
+        {'server_name': 'a' * 64},
+        {'server_name': 'two\nlines'},
+        {'extensions': (ExtensionImage('vchord', EXT_IMAGE), ExtensionImage('vchord', EXT_IMAGE_2))},
+        {'extensions': (ExtensionImage('pg_cron', EXT_IMAGE), ExtensionImage('pg-cron', EXT_IMAGE_2))},
+        {'managed_extensions': (ManagedExtension('vchord'), ManagedExtension('vchord', '1.1.1'))},
     ],
     ids=[
         'no size',
         'a table that is no name',
         'an extension that is no name',
         'a held label value with a newline',
+        'an empty server_name',
+        'an uppercase server_name',
+        'a server_name with a path separator',
+        'a server_name with an underscore',
+        'a server_name with a leading hyphen',
+        'a server_name with a trailing hyphen',
+        'a server_name past 63 characters',
+        'a server_name with a newline',
+        'duplicate extension image names',
+        'extension image names colliding after underscore sanitization',
+        'duplicate managed extension names',
     ],
 )
 def test_what_a_database_cannot_be_is_refused_before_anything_is_declared(overrides: dict[str, Any]) -> None:
     with pytest.raises(ValueError):
         _refused(**overrides)
+
+
+@pytest.mark.parametrize(
+    'bad_name',
+    ['', 'VChord', '-vchord', 'vchord-', '_vchord', 'vchord_', 'vchord.1', 'a' * 60, 'vchord\n'],
+    ids=[
+        'empty',
+        'uppercase',
+        'leading hyphen',
+        'trailing hyphen',
+        'leading underscore',
+        'trailing underscore',
+        'dot',
+        'past 59 characters',
+        'newline',
+    ],
+)
+def test_invalid_extension_image_name_is_refused(bad_name: str) -> None:
+    with pytest.raises(ValueError):
+        _ = ExtensionImage(bad_name, EXT_IMAGE)
+
+
+@pytest.mark.parametrize(
+    ('name', 'version'),
+    [
+        ('', None),
+        ('VChord', None),
+        ('1ext', None),
+        ('pg cron', None),
+        ("vector'", None),
+        ('uuid.ossp', None),
+        ('vchord\n', None),
+        ('vchord', ''),
+        ('vchord', ' '),
+        ('vchord', '1.0 2.0'),
+        ('vchord', '1.0\n'),
+    ],
+    ids=[
+        'empty name',
+        'uppercase name',
+        'digit-leading name',
+        'space in name',
+        'quote in name',
+        'dot in name',
+        'newline in name',
+        'empty version',
+        'whitespace version',
+        'space in version',
+        'newline in version',
+    ],
+)
+def test_invalid_managed_extension_is_refused(name: str, version: str | None) -> None:
+    with pytest.raises(ValueError):
+        _ = ManagedExtension(name, version)
 
 
 def test_a_database_handed_another_row_than_its_namespaces_barman_writer_key_is_refused() -> None:
@@ -936,10 +1101,11 @@ def test_a_drill_stopped_at_its_deadline_still_removes_its_cluster(declared: Rec
 # The drills' policy is judged by the API server the cluster runs
 # (`tests/control_plane.py`).
 
-#: The policy's types, and the one CRD the policy is about.
+#: The policy's types, and the CRDs the server validates against.
 ADMISSION_POLICY = 'kubernetes:admissionregistration.k8s.io/v1:ValidatingAdmissionPolicy'
 ADMISSION_BINDING = 'kubernetes:admissionregistration.k8s.io/v1:ValidatingAdmissionPolicyBinding'
 CLUSTER_DEFINITION = 'clusters.postgresql.cnpg.io'
+DATABASE_DEFINITION = 'databases.postgresql.cnpg.io'
 #: The definitions the program's custom resources are generated from.
 BUNDLE = Path(__file__).resolve().parents[1] / 'packages' / 'crds' / 'crds.yaml'
 
@@ -986,7 +1152,8 @@ def apiserver(declared: Recorder, tmp_path_factory: pytest.TempPathFactory) -> I
     files = tmp_path_factory.mktemp('apiserver')
     with control_plane.running(LABEL, files) as running:
         running.defined(definition(CLUSTER_DEFINITION))
-        namespaces = {'ledger', 'pair', BARE}
+        running.defined(definition(DATABASE_DEFINITION))
+        namespaces = {'ledger', 'pair', 'extended', BARE}
         for namespace in sorted(namespaces):
             _ = running.must('create', 'namespace', namespace)
         for parameters in of_type_labelled(declared, CONFIG_MAP, DRILL_ADMISSION_LABEL):
@@ -1097,13 +1264,25 @@ NOT_THE_MANIFESTS: Mapping[str, Callable[[Mapping[str, Any]], dict[str, Any]]] =
 
 
 @pytest.mark.timeout(CASE_TIMEOUT)
-@pytest.mark.parametrize(('namespace', 'database'), [('ledger', None), ('pair', 'alpha'), ('pair', 'beta')])
+@pytest.mark.parametrize(
+    ('namespace', 'database'), [('ledger', None), ('pair', 'alpha'), ('pair', 'beta'), ('extended', None)]
+)
 def test_a_drill_is_admitted_to_create_the_cluster_its_manifest_names(
     declared: Recorder, apiserver: ApiServer, namespace: str, database: str | None
 ) -> None:
-    """The manifest the drill applies, by the account it runs as: alone in its namespace, and beside another database."""
+    """The manifest the drill applies, by the account it runs as: alone in its namespace, beside another database, and carrying extensions and server_name."""
     done = apiserver.created(
         drill_manifest(declared, namespace, database), drill_account(declared, namespace, database)
+    )
+
+    assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.timeout(CASE_TIMEOUT)
+def test_the_declared_cnpg_database_satisfies_its_crd_schema(declared: Recorder, apiserver: ApiServer) -> None:
+    """The declarative `Database` emitted for `managed_extensions` is accepted by the real API server against CNPG's CRD."""
+    done = apiserver.created(
+        typed('postgresql.cnpg.io/v1', 'Database', the_one(declared, DATABASE, namespace='extended')), ADMIN
     )
 
     assert done.returncode == 0, done.stderr

@@ -503,7 +503,8 @@ per-app number:
         refuse every eviction and hang each drain of its node.
     -   **The archive**: the Barman Cloud plugin as its WAL archiver,
         to `conventions.repo_path` of the namespace and the
-        server name, the database's name, in the databases' bucket
+        server name — the database's name by default, or `server_name`
+        when set explicitly — in the databases' bucket
         (cluster/storage.md §4), through an
         `ObjectStore` that reads `writer_key`, the namespace's sealed
         writer key of the
@@ -568,6 +569,24 @@ per-app number:
         so the namespace declares `API_CLIENTS` (§1). The shape admits
         the operator's namespace to the instances on the instance
         manager's port, which the namespace's default-deny refuses.
+    -   **`ImageVolume` extensions (`extensions`)**: optional
+        `ExtensionImage` entries (`name`, `image`) emitted under
+        `Cluster.spec.postgresql.extensions` and carried into the
+        restore drill's manifest, so every instance — the drill's
+        recovered instance included — mounts the same extension OCI
+        images. Each name follows CNPG's `ExtensionConfiguration` rules:
+        lowercase alphanumeric, `_` or `-`, starting and ending with
+        alphanumeric, at most 59 characters, and unique once `_` is
+        mapped to `-`.
+    -   **Declarative `Database` resource (`managed_extensions`)**:
+        optional `ManagedExtension` entries (`name`, optional
+        `version`) reconciled inside `dbname` by CNPG. When
+        non-empty, `database` declares a protected
+        `postgresql.cnpg.io/v1` `Database` resource
+        (`<name>-<dbname>`) ordered behind the `Cluster`, with
+        `ensure: present` and `databaseReclaimPolicy: retain` so
+        deleting the custom resource never drops the PostgreSQL
+        database. When empty, no `Database` resource is emitted.
 
     **Major-version policy
     (2026-08-24)** — minors ride the normal renovate image-bump flow;
@@ -575,24 +594,24 @@ per-app number:
     (operator ≥1.26 — the cluster-infra.md §1 floor): bumping the
     `imageName` major shuts the cluster down, runs
     `pg_upgrade --check` then `--link`, and restarts. Constraints on
-    record: our operands are self-built images (ci.md §4), so the
-    new-major image carrying the *same extensions* (pg_cron, vchord)
-    must be built and published **before** the deploy PR — extension
-    availability for the new major is the real gate; and pg_upgrade
-    requires the same distro base across the bump (a Debian-release
-    change must never share a PR with a Postgres major). Major pins
-    are **never automerged**: they arrive as ordinary human-reviewed
-    deploy PRs, preceded by a verified-fresh barman backup — the
-    barman restore is the rollback, and until the database's monthly
-    drill has run it is an undrilled one. **A pull request that moves
-    a database to a new PostgreSQL major moves its archive to a new
-    server name with it, and an on-demand base backup is taken before
-    anything else is done to the database.** `pg_upgrade` gives the data
-    directory a new system identifier and resets its timeline to 1, so
-    under the old name the upgraded database would write names the
-    archive already holds, and a recovery from that archive would follow
-    the old histories. That pull request adds the server name to what
-    `database` takes.
+    record: where an operand is self-built (ci.md §4) or mounts
+    `ImageVolume` extension images, the new-major images carrying the
+    *same extensions* (pg_cron, vchord) must be built and published
+    **before** the deploy PR — extension availability for the new major
+    is the real gate; and pg_upgrade requires the same distro base
+    across the bump (a Debian-release change must never share a PR with
+    a Postgres major). Major pins are **never automerged**: they arrive
+    as ordinary human-reviewed deploy PRs, preceded by a verified-fresh
+    barman backup — the barman restore is the rollback, and until the
+    database's monthly drill has run it is an undrilled one. **A pull
+    request that moves a database to a new PostgreSQL major moves its
+    archive to a new server name (`server_name` on `database`) with it,
+    and an on-demand base backup is taken before anything else is done
+    to the database.** `pg_upgrade` gives the data directory a new
+    system identifier and resets its timeline to 1, so under the old
+    name the upgraded database would write names the archive already
+    holds, and a recovery from that archive would follow the old
+    histories.
 -   **Static-site template (one component, two content sources)**: a
     single `StaticSite` component (`kluster.components.apps.static_site`)
     — stock static server (`nginx-unprivileged`), multi-vhost (one

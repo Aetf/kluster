@@ -507,7 +507,7 @@ Three related lessons, folded into policy:
     archive — **not** re-derivable scratch, though also not
     VolSync-backed: like NAS volumes it sits outside the cluster backup
     regime, its redundancy being the H@H network itself), all buckets,
-    CNPG `Cluster`s, precious PVCs, each restic repository's password
+    CNPG `Cluster`s (and any declarative CNPG `Database` beside one), precious PVCs, each restic repository's password
     (the repository's only key, escrowed nowhere), `machine_secrets`,
     DNS zones, and the reserved public IP. Deleting a protected resource is a two-step,
     reviewed act: an unprotect diff, then the delete — the IaC
@@ -991,9 +991,11 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
     -   **The archive**: the Barman Cloud plugin archives WAL
         continuously and takes base backups on the database's retention
         class's schedule, kept for the class's reach, to
-        `conventions.repo_path` of the namespace and the
-        database's name, its server name, `cnpg/<namespace>/<name>/`,
-        under the namespace's writer key of the barman family, sealed.
+        `conventions.repo_path` of the namespace and the archive's
+        server name, `cnpg/<namespace>/<server_name>/`, under the
+        namespace's writer key of the barman family, sealed. The server
+        name defaults to the database's name and moves to a new server
+        name on a PostgreSQL major upgrade (declarative/workloads.md §4).
         Barman archives a new cluster only into a server's path that
         lists no archive, so a land retried after a revert archives there
         once its rollback has hidden the first land's archive (below).
