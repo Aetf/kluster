@@ -470,8 +470,15 @@ class HomelabHost(Component, pulumi_type='kluster:homelab:HomelabHost'):
                     pool_serial=conventions.HOMELAB_POOL_DISK_SERIAL,
                 )
             ),
-            # Its name is stated, and fixed when the domain is defined.
-            opts=self.child_opts(delete_before_replace=True),
+            opts=self.child_opts(
+                # Fixed when the domain is defined, at the version `q35`
+                # stands for then. A refresh reads that version by its own
+                # name once a newer QEMU has moved the alias on, and no
+                # update converges it (declarative/physical.md §3, "Domain").
+                ignore_changes=['machine'],
+                # Its name is stated, and fixed when the domain is defined.
+                delete_before_replace=True,
+            ),
         )
 
         # A warning rather than an error: a disk is grown on the host before

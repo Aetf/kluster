@@ -1394,10 +1394,19 @@ them for day-2 once v0.12 is stable *and* has reached the Pulumi bridge.
     domain's stylesheet gives it (§2, "Document kinds").
 -   **Domain**: the machine type is q35, because the GPU is a PCIe
     hostdev (homelab-host.md §3), which the provider's default i440fx has
-    no PCIe bus for. It is fixed when the domain is defined. The CPU is
-    the host's as it is (`host-passthrough`): with one host there is no
-    migration target, and a portable model would hide instruction sets
-    from the guest for nothing. The domain
+    no PCIe bus for. It is fixed when the domain is defined, at the
+    version that the host's QEMU gives the alias `q35` then, such as
+    `pc-q35-11.1`. Once a newer QEMU has moved the alias on, the provider
+    reads the domain's version by its own name
+    (`terraform-provider-libvirt` v0.8.1, `libvirt/utils_domain_def.go`),
+    and an update of `machine` leaves the domain as it is. So `machine` is
+    ignored, and only a replacement takes the version of its day. It would
+    without the option as well, so the option is no reason to protect the
+    domain ([style/pulumi.md](../style/pulumi.md)), and a protected one
+    would refuse the rebuild below. The CPU is the host's as it is
+    (`host-passthrough`): with one host there is no migration target, and
+    a portable model would hide instruction sets from the guest for
+    nothing. The domain
     starts with the host (`autostart`), since a node a host reboot
     leaves stopped is one somebody has to remember to start. It is
     declared running, so an apply that finds the domain stopped starts
