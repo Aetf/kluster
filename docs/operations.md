@@ -730,7 +730,7 @@ branch on `main`, which drops every commit renovate did not write.
     Earlier signs: from the moment the window opens, every
     `plan-physical` plans an update of `<cluster>-kubeconfig`, so a chain
     run waits on it at `up-physical`'s reviewer gate, and the weekly
-    drift run's `physical` entry fails on it. Both are the renewal
+    drift run's `drift-physical` job fails on it. Both are the renewal
     window, not drift.
 
     Act, on a workstation that opens the kit (credentials.md §2.1):
@@ -1080,7 +1080,7 @@ branch on `main`, which drops every commit renovate did not write.
     deploy chain writes when `plan-physical` reads the cluster behind
     `versions:kubernetes`, or reads no answer from the API server while
     the pin differs from the release `physical` last applied; or the
-    weekly drift check's `physical` entry failing at its step *Read
+    weekly drift check's `drift-physical` job failing at its step *Read
     Kubernetes against its pin*. Gist: Kubernetes moves to its pin in
     the chain, on `up-physical`'s approval, never by hand.
 
@@ -1093,8 +1093,8 @@ branch on `main`, which drops every commit renovate did not write.
     of `physical`, the Talos release each node runs and the Kubernetes
     release the pinned Talos release defaults to (`talosctl images
     default`). It runs after the preview in `plan-physical`, as the
-    first step of `up-physical`, and in the drift check's `physical`
-    entry, and finds one row:
+    first step of `up-physical`, and in `drift-physical`, and finds one
+    row:
 
     | Finding | When | `plan-physical` | `up-physical`'s step | The drift check |
     | --- | --- | --- | --- | --- |

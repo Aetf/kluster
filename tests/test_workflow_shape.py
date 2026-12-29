@@ -11,8 +11,10 @@ too, which is what makes that job exempt.
 
 The same section pins what the jobs run besides the runner: every action from
 outside this repository by commit, and ZeroTier, which the composite action
-installs from its apt repository, by release and by signing key. Every
-workflow denies its jobs the Actions cache (threat-model.md §2.5). And every
+installs from its apt repository, by release and by signing key. Only jobs
+running in `physical` or `physical-plan` deny the Actions cache, with
+`cache-mode: none` and `cache: false`; every other workflow and job allows it
+(threat-model.md §2.5). And every
 job that joins the overlay is held to the wait its identity calls for: a
 `physical` join waits for every shell it dials, a `dns` join for the first
 resolver API to answer. Which jobs join, and the lock they take, are held as
@@ -21,12 +23,15 @@ job-level group, which no other identity's join enters; every entry of such a
 group declares `queue: max`; and no job a pull request runs both runs
 `pulumi` and joins.
 
-And the merge chain applies in the order that section gives it: `up-k8s-base`
-and `up-apps` follow `up-dns`, each on a gate of its own, whatever `up-dns`
-returned. The conditions are read by `workflow_files.Condition`, a model of
-how GitHub evaluates a job's `if:`, and evaluated over every result the jobs
-up the chain can end in, so a condition written another way is held to what
-it does rather than to how it is spelled.
+And the merge chain applies in the order that section gives it: `up-dns` and
+`up-k8s-base` both run directly behind the physical gate independently of
+each other, and `up-apps` runs on `up-k8s-base`'s success alone. The
+conditions are read by `workflow_files.Condition`, a model of how GitHub
+evaluates a job's `if:`, and evaluated over every result the jobs up the
+chain can end in, so a condition written another way is held to what it does
+rather than to how it is spelled. Downstream applies (`up-dns`, `up-k8s-base`,
+`up-apps`) pass `--skip-preview`, while `up-physical` and `up-physical-state`
+do not.
 
 And every refresh of `physical` that a workflow or a composite action runs
 puts the program first (physical/homelab-host.md §6), read off the `pulumi`
@@ -359,26 +364,125 @@ def test_every_action_from_outside_this_repository_is_pinned_by_commit() -> None
     assert findings == [], f'not pinned as `<action>@<commit> # v<release>`: {findings}'
 
 
-def test_every_workflow_denies_its_jobs_the_actions_cache() -> None:
-    """Every workflow declares `cache-mode: none`, and no job declares a mode of its own.
+#: The composite action that installs tools, dependencies and Pulumi plugins for a stack job.
+STACK_TOOLS_ACTION = './.github/actions/stack-tools'
+#: The external action that installs mise and its tools.
+MISE_ACTION_PREFIX = 'jdx/mise-action@'
+#: The external action that restores and saves the Actions cache.
+CACHE_ACTION_PREFIX = 'actions/cache@'
 
-    A workflow without the key gives its jobs GitHub's default, which on a
-    push reads and writes; a job's own mode overrides its workflow's.
+
+def _job_environments(job: dict[str, object], workflow: dict[str, object], where: str) -> set[str]:
+    """Every Environment name `job` can run in across its matrix rows.
+
+    A job whose matrix is written as an expression (`fromJSON(...)`) cannot be
+    expanded statically; such a job is permitted only in a pull-request-only
+    workflow, which can never hold `PHYSICAL_ENVIRONMENTS`.
     """
+    environment = job.get('environment')
+    if environment is None:
+        return set()
+    if isinstance(environment, dict):
+        environment = cast('dict[str, object]', environment).get('name')
+    rows = _matrix_rows(job, where)
+    if rows is None:
+        text = str(environment)
+        if '${{' not in text:
+            return {text}
+        assert workflow_triggers(workflow) <= PULL_REQUEST_EVENTS, (
+            f'{where}: environment {text!r} depends on an unread matrix outside a pull-request-only workflow'
+        )
+        return set()
+    return {_resolved(environment, row, where) for row in rows}
+
+
+def _cache_input_is_false(step: dict[str, object], where: str) -> bool:
+    """Whether a step passes `cache: false` (boolean or string) in its `with:` block."""
+    inputs = mapping(step.get('with', {}), f'{where} with:')
+    value = inputs.get('cache')
+    return value is False or (isinstance(value, str) and value.strip().lower() == 'false')
+
+
+def test_only_physical_environment_jobs_deny_the_actions_cache() -> None:
+    """Jobs in `physical` or `physical-plan` deny the Actions cache; non-physical workflows allow it.
+
+    Every job whose resolved Environment (including matrix rows) is in
+    `slots.PHYSICAL_ENVIRONMENTS` declares `cache-mode: none`, passes
+    `cache: false` to `stack-tools` / `jdx/mise-action`, and runs no
+    `actions/cache` step directly (threat-model.md §2.5). Every other
+    workflow and job omits `cache-mode: none` and allows the Actions cache.
+    """
+    physical_envs = frozenset(slots.PHYSICAL_ENVIRONMENTS)
     workflows = {
         github_name(path): read_workflow(path) for path in workflows_and_actions() if path.parent.name == 'workflows'
     }
     assert workflows
 
-    allowing = [name for name, workflow in workflows.items() if workflow.get('cache-mode') != 'none']
-    assert allowing == [], f'workflows whose jobs can reach the Actions cache: {allowing}'
-    overriding = [
-        f'{name}: {job}'
-        for name, workflow in workflows.items()
-        for job, declared in workflow_jobs(workflow, name).items()
-        if 'cache-mode' in declared
+    workflow_denying = [name for name, workflow in workflows.items() if workflow.get('cache-mode') == 'none']
+    assert workflow_denying == [], f'workflows setting workflow-level cache-mode: none: {workflow_denying}'
+
+    physical_jobs: list[str] = []
+    non_physical_jobs: list[str] = []
+    findings: list[str] = []
+    for wf_name, workflow in sorted(workflows.items()):
+        for job_name, job in workflow_jobs(workflow, wf_name).items():
+            if 'uses' in job:
+                continue
+            where = f'{wf_name}: {job_name}'
+            envs = _job_environments(job, workflow, where)
+            steps = _steps(job, where)
+            cache_steps = [
+                step
+                for step in steps
+                if step.get('uses') == STACK_TOOLS_ACTION or str(step.get('uses', '')).startswith(MISE_ACTION_PREFIX)
+            ]
+            direct_cache_steps = [step for step in steps if str(step.get('uses', '')).startswith(CACHE_ACTION_PREFIX)]
+            if envs & physical_envs:
+                physical_jobs.append(where)
+                if not envs <= physical_envs:
+                    findings.append(f'{where}: mixes physical and non-physical environments {sorted(envs)}')
+                if job.get('cache-mode') != 'none':
+                    findings.append(f'{where}: physical job missing job-level cache-mode: none')
+                for step in cache_steps:
+                    if not _cache_input_is_false(step, where):
+                        findings.append(f'{where}: {step.get("uses")} does not pass cache: false')
+                for step in direct_cache_steps:
+                    findings.append(f'{where}: physical job uses {step.get("uses")} directly')
+            else:
+                non_physical_jobs.append(where)
+                if job.get('cache-mode') == 'none':
+                    findings.append(f'{where}: non-physical job sets cache-mode: none')
+                for step in cache_steps:
+                    if _cache_input_is_false(step, where):
+                        findings.append(f'{where}: non-physical job passes cache: false to {step.get("uses")}')
+
+    # Verify the composite action itself gates its cache steps and mise cache on `inputs.cache == 'true'`.
+    stack_tools = read_workflow(GITHUB / 'actions' / 'stack-tools' / 'action.yml')
+    stack_tools_steps = _steps(mapping(stack_tools.get('runs'), 'stack-tools runs:'), 'stack-tools')
+    cache_action_steps = [
+        step for step in stack_tools_steps if str(step.get('uses', '')).startswith(CACHE_ACTION_PREFIX)
     ]
-    assert overriding == [], f'jobs with a mode of their own: {overriding}'
+    assert cache_action_steps, 'stack-tools has no actions/cache step'
+    for step in cache_action_steps:
+        if str(step.get('if', '')).strip() != "inputs.cache == 'true'":
+            findings.append(f'stack-tools {step.get("name")}: actions/cache step is not gated on inputs.cache')
+    (mise_step,) = [step for step in stack_tools_steps if str(step.get('uses', '')).startswith(MISE_ACTION_PREFIX)]
+    mise_inputs = mapping(mise_step.get('with', {}), 'stack-tools jdx/mise-action with:')
+    expected_mise_cache = "${{ inputs.cache == 'true' }}"
+    if str(mise_inputs.get('cache', '')).strip() != expected_mise_cache:
+        findings.append(
+            f'stack-tools: jdx/mise-action cache input is {mise_inputs.get("cache")!r}, expected {expected_mise_cache!r}'
+        )
+
+    # Positive controls: both physical and non-physical jobs were read.
+    assert {
+        'workflows/deploy.yml: plan-physical',
+        'workflows/deploy.yml: up-physical',
+        'workflows/deploy.yml: up-physical-state',
+        'workflows/drift.yml: drift-physical',
+    } <= set(physical_jobs), physical_jobs
+    assert non_physical_jobs, 'no non-physical jobs found'
+    assert findings == [], findings
 
 
 CHECKS = GITHUB / 'workflows' / 'checks.yml'
@@ -917,37 +1021,32 @@ def _physical_gate_passed(results: Mapping[str, str]) -> bool:
     )
 
 
-#: The stacks that follow `up-dns`, each with the gate of its own it runs
-#: behind: `k8s-base` the physical gate, `apps` `k8s-base`'s success.
-AFTER_DNS: dict[str, Callable[[Mapping[str, str]], bool]] = {
-    'up-k8s-base': _physical_gate_passed,
-    'up-apps': lambda results: results['up-k8s-base'] == 'success',
-}
+def test_up_dns_and_up_k8s_base_run_in_parallel_behind_the_physical_gate() -> None:
+    """`up-dns` and `up-k8s-base` both run directly behind the physical gate, independent of each other.
 
-
-def test_the_stacks_a_cut_hands_a_name_to_wait_for_dns() -> None:
-    """A cut deletes a name's legacy record in `dns` and creates its record in `k8s-base` or `apps`.
-
-    Cloudflare refuses the second record while the first stands, and neither
-    stack can adopt the other's, so each of the two runs only once `up-dns`
-    has ended (framework/ci.md §3).
+    `dns`'s legacy component holds no application names, so `up-k8s-base`
+    runs in parallel with `up-dns` behind the physical gate rather than
+    waiting on `up-dns` (framework/ci.md §3). Both jobs' conditions are
+    evaluated over every combination of results up their chains: a failed,
+    timed-out, refused, cancelled or abandoned `physical` job stops each,
+    while whichever `up` of `physical` the plan skipped stops neither.
     """
-    missing = [job for job in AFTER_DNS if 'up-dns' not in _deploy_job(job)[0]]
+    dns_needs, dns_chain, _ = _deploy_job('up-dns')
+    k8s_needs, k8s_chain, _ = _deploy_job('up-k8s-base')
 
-    assert missing == [], f'these jobs do not need up-dns: {missing}'
+    assert 'up-dns' not in k8s_needs and 'up-dns' not in k8s_chain, (k8s_needs, k8s_chain)
+    assert 'up-k8s-base' not in dns_needs and 'up-k8s-base' not in dns_chain, (dns_needs, dns_chain)
+    assert _runs_exactly_on('up-dns', _physical_gate_passed) == []
+    assert _runs_exactly_on('up-k8s-base', _physical_gate_passed) == []
 
 
-def test_a_stack_after_dns_runs_on_its_own_gate_whatever_dns_returned() -> None:
-    """A failed `dns`, the stack that reaches the LAN, stops neither stack that follows it.
+def test_up_apps_runs_on_up_k8s_base_success_alone() -> None:
+    """`up-apps` depends on `up-k8s-base` alone and does not wait on `up-dns` (framework/ci.md §3)."""
+    apps_needs, apps_chain, _ = _deploy_job('up-apps')
 
-    Each job's condition is evaluated over every combination of results the
-    jobs up its chain can end in, and runs it exactly when its own gate
-    passed: `up-k8s-base` the physical gate, `up-apps` `up-k8s-base`'s
-    success. `up-dns`'s result is among the combinations and decides nothing.
-    """
-    findings = [finding for name, gate in AFTER_DNS.items() for finding in _runs_exactly_on(name, gate)]
-
-    assert findings == [], findings
+    assert apps_needs == ['up-k8s-base'], apps_needs
+    assert 'up-dns' not in apps_chain, apps_chain
+    assert _runs_exactly_on('up-apps', lambda results: results['up-k8s-base'] == 'success') == []
 
 
 def _runs_exactly_on(name: str, gate: Callable[[Mapping[str, str]], bool]) -> list[str]:
@@ -980,18 +1079,6 @@ def test_a_condition_with_no_status_function_runs_only_on_success(condition: str
     that kept it by this default alone.
     """
     assert Condition(condition, 'a condition').runs({'github.ref': 'a'}, succeeded=False) is runs
-
-
-def test_dns_runs_only_once_physical_was_applied_by_whichever_up_its_plan_named() -> None:
-    """A physical apply that did not finish stops `up-dns`, and the `up` its plan did not name stops nothing.
-
-    The plan's verdict runs at most one of `up-physical` and
-    `up-physical-state` and skips the other, so `up-dns` runs on each being
-    skipped or succeeding; a failed, timed-out, refused or cancelled `up` of
-    either stops it, and so does one no runner took (framework/ci.md §3). Its condition is evaluated over
-    every combination of results up its chain.
-    """
-    assert _runs_exactly_on('up-dns', _physical_gate_passed) == []
 
 
 #: A matrix property spelled inside a step's text, wherever it sits.
@@ -1065,6 +1152,10 @@ class PulumiCommand:
     @property
     def runs_the_program(self) -> bool:
         return '--run-program' in self.arguments or '--run-program=true' in self.arguments
+
+    @property
+    def skips_preview(self) -> bool:
+        return '--skip-preview' in self.arguments or '--skip-preview=true' in self.arguments
 
 
 #: The console scripts `pyproject.toml` declares, each by the path of the module it runs.
@@ -1995,6 +2086,32 @@ def test_every_up_of_a_stack_that_starts_pods_runs_at_the_workflows_apply_parall
             assert command.parallel == stand_in, f'{job}: {command.arguments}'
     # A read that stopped finding these applies would pass on nothing.
     assert applied == CLUSTER_OBJECT_STACKS
+
+
+def test_downstream_ups_skip_preview_and_physical_ups_keep_it() -> None:
+    """Downstream applies skip the duplicate preview; `physical` applies keep theirs (framework/ci.md §3).
+
+    `up-dns`, `up-k8s-base` and `up-apps` pass `--skip-preview`, while
+    `up-physical` and `up-physical-state` omit it.
+    """
+    where = github_name(DEPLOY)
+    physical_jobs: set[str] = set()
+    downstream_jobs: set[str] = set()
+    findings: list[str] = []
+    for job, step in _up_steps().items():
+        (command,) = [c for c in _step_pulumi_commands(step, f'{where}: {job}') if c.subcommand == 'up']
+        if command.stack == conventions.STACK_NAMES.physical:
+            physical_jobs.add(job)
+            if command.skips_preview:
+                findings.append(f'{job}: physical apply must not pass --skip-preview')
+        else:
+            downstream_jobs.add(job)
+            if not command.skips_preview:
+                findings.append(f'{job}: downstream apply must pass --skip-preview')
+
+    assert physical_jobs == {'up-physical', 'up-physical-state'}, physical_jobs
+    assert downstream_jobs == {'up-dns', 'up-k8s-base', 'up-apps'}, downstream_jobs
+    assert findings == [], findings
 
 
 #: The `pulumi` subcommands that run the program, and with it every plugin it

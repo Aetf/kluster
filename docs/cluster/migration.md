@@ -66,8 +66,8 @@ owns sequencing, data movement, and teardown.
         backup buckets, so that a land retried after it backs
         up to the same paths (storage.md §3.3 for the release, storage.md
         §5 for the hide); after the cut, revert the cut in one merge,
-        re-run the chain once its first run has failed in `up-dns`
-        (rule 2), and then go back as after the land: the release, the
+        re-run the chain if its first run fails on the Cloudflare record
+        collision (rule 2), and then go back as after the land: the release, the
         land's revert, the stop's, and the hide. The cut of a
         `LEGACY_VHOSTS` row is reverted before the public names', behind
         `physical`'s gate. **The stop is reverted only once the land's
@@ -109,22 +109,21 @@ owns sequencing, data movement, and teardown.
         retirement, which is recorded before the next head starts
         (rule 3): the component goes, and its claims' directories are
         mapped or deleted in the retained-volume census (§3).
-2.  **The DNS cut is per application, and the name changes hands in one
-    run of the deploy chain.** `dns` deletes the legacy record and
-    `apps` creates the application's — or `k8s-base`, for the name the
-    monitoring component serves — at the same name. Neither stack can
-    adopt the other's record, and Cloudflare refuses a CNAME beside
-    another record of the same name, so `up-k8s-base` and `up-apps`
-    run after `up-dns`, whatever its result
-    ([framework/ci.md](../framework/ci.md) §3), and the name resolves
-    nowhere between the delete and the create. Where `up-dns` deleted
-    and `up-k8s-base` then failed, `up-apps` is skipped and the cut's
-    names resolve nowhere until a run succeeds, so a window re-runs the
-    chain until it succeeds before it verifies the cut. A reverted cut's
-    first run fails in `up-dns`, on Cloudflare's refusal to recreate the
-    legacy record beside the application's, while `up-k8s-base` and
-    `up-apps` delete the application's record; the re-run recreates the
-    legacy record. No big-bang DNS day.
+2.  **The DNS cut is per application, with no big-bang DNS day.**
+    `dns` deletes the legacy record and `apps` creates the application's
+    — or `k8s-base`, for the name the monitoring component serves — at
+    the same name. Neither stack can adopt the other's record, and
+    Cloudflare refuses a CNAME beside another record of the same name.
+    `deploy.yml` runs `up-dns` in parallel with `up-k8s-base` → `up-apps`
+    behind the physical gate ([framework/ci.md](../framework/ci.md) §3),
+    since `src/kluster/components/dns/legacy.py` holds only the legacy
+    VPS anchor (`archvps.hosts`, Wave F) and no application names. Where
+    a cut or reverted cut swaps a name between `dns` and `k8s-base` or
+    `apps`, whichever side reaches Cloudflare while the other record
+    still stands fails on Cloudflare's refusal, while the deleting side
+    removes its record; a re-run of the chain then creates the
+    replacement record and converges, so a window re-runs the chain
+    until it succeeds before it verifies the cut.
 3.  **The old architecture retires with each move: stopped at the cut,
     removed after the soak.** The old architecture of a moved
     application or domain is everything that served, wrote, deployed,

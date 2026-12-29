@@ -260,19 +260,27 @@ still names what it named. Today:
     installs (`packages/crds/snapshot-definitions.yaml`), which
     `update_crds` writes from the upstream's tree at a tag.
 
-**Every workflow of this repository denies its jobs the Actions cache.**
-Each declares `cache-mode: none` for all its jobs and no job overrides
-it. GitHub documents the mode as what the job's cache token grants, so
-that no step of the job restores or saves beyond it, whichever action or
-command asks
+**Every job running in `physical` or `physical-plan` denies the Actions
+cache; every other workflow and job may use it.** Each physical job
+declares `cache-mode: none` on the job and passes `cache: false` to
+`stack-tools`, so its tools, Python environment and Pulumi plugins are
+installed from their locks on every run. GitHub documents `cache-mode`
+as what the job's cache token grants, so that no step of the job
+restores or saves beyond it, whichever action or command asks
 ([workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#cache-mode),
 [dependency caching](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#controlling-cache-access-with-cache-mode)).
-A sum in a lock holds a download, and an install restored from a cache is
-checked against nothing. Without the declaration, every job these
-workflows run on a ref could write that ref's cache, and the jobs on a
-ref do not hold the same things. So every job installs its pinned tools
-from their locks each time.
-`tests/test_workflow_shape.py` holds every workflow to the declaration.
+Workflows and jobs outside `physical` omit `cache-mode: none` and cache
+mise tools, the `uv` package cache and Pulumi plugins under keys derived
+from the lock files: an install restored from a cache is checked against
+no lock and is shared across jobs on the same ref, which is an accepted
+residual outside `physical` under §1's stance because poisoning a cache
+across jobs on `main` requires an adversary targeting this installation
+rather than an opportunistic compromise, whereas `physical` holds the
+credentials that can root the gateway and stays isolated from the cache.
+`tests/test_workflow_shape.py` holds every job in `physical` or
+`physical-plan` (across matrix entries as well) to `cache-mode: none`
+and `cache: false`, and every other workflow and job to allowing the
+cache.
 
 **A pin that names a version alone**, and so moves under such an upload.
 Each of these carries its reason, and these are accepted residuals:

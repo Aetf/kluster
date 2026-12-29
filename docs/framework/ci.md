@@ -219,8 +219,8 @@ without `--refresh` calls only `configure`, `check` and `diff` on its
 dynamic providers, none of which opens a connection, so it dials
 nothing over the overlay, and `k8s-base` and `apps` reach nothing on
 the LAN. The jobs that join today are therefore `plan-physical`,
-`up-physical` and `up-physical-state` on the merge chain, `up-dns` beside them, the `physical`
-and `dns` entries of the drift matrix, and the join proof. A pull
+`up-physical` and `up-physical-state` on the merge chain, `up-dns` beside them, `drift-physical`,
+the `dns` entry of the drift matrix, and the join proof. A pull
 request's `preview (dns)` and `prove (dns)` do not
 join: they hold no identity's lock, wait on no gateway, and do not fail
 when the gateway is down. `test_workflow_shape` holds that no job a pull
@@ -362,21 +362,20 @@ merge   deploy.yml:         plan-physical ──writes nothing──→ (both up
                                    ├── resource step ───────→ up-physical [gate]
                                    │   or Kubernetes behind its pin
                                    └── state, no step ──────→ up-physical-state [guard]
-                            ──→ up-dns ──any result──→ up-k8s-base ──needs──→ up-apps
-                                   └──────────────── any result ─────────────────┘
+                            ├──→ up-dns
+                            └──→ up-k8s-base ──needs──→ up-apps
                             Kubernetes behind its pin ──→ kubernetes-issue
                             up-physical's Kubernetes report ──→ kubernetes-report
                               (both write the `kubernetes` issue through
                                alert.yml — see the Kubernetes bullet)
                             any of them failed or abandoned ──→ alert
 
-weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
+weekly  drift.yml:          drift-physical (physical, also reads Kubernetes against its pin)
+                            drift (dns | k8s-base | apps)
                               (workflow_dispatch only, fired Mondays by
                                the ops repo's drift-trigger.yml as the
-                               trigger App — see the drift bullet;
-                               physical's entry also reads Kubernetes
-                               against its pin)
-                            any entry failed or abandoned ──→ alert
+                               trigger App — see the drift bullet)
+                            any job failed or abandoned ──→ alert
 
         alert.yml:          write
                               (called, never triggered: it is the `alert`
@@ -600,20 +599,29 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
 
 -   **Every job that runs a stack's program sets up through one action,
     `stack-tools`.** A stack job — every job of `deploy.yml` but
-    those that call the alert producer, `preview`, `drift`, and the proofs of
-    noop-automerge — reads its checkout, the
+    those that call the alert producer, `preview`, `drift-physical`,
+    `drift`, and the proofs of noop-automerge — reads its checkout, the
     `.github/actions/stack-tools` composite action, the state-backend
     action, its join where it joins, and then its own steps: the
     `pulumi` command it runs (`up-physical` runs two, the refresh before
     its update and the apply, and `up-physical-state` two, the guarding
     plan and the apply); in `plan-physical` and `up-physical`, the
     Kubernetes reading (the Kubernetes bullet below); and, in a job that
-    joined, the join's reading again on failure. The composite holds what every such job needs on the runner before the
-    program runs, in one place: mise at its pin (the installer bullet
-    below), `uv sync --locked`, and the plugin install of the next
-    bullet. The jobs of `checks.yml` and `sdk-regenerate.yml` run no
-    stack and set up on their own. The install runs before the state backend is written into
-    the checkout, so the CLI finds no backend then. It needs none: it
+    joined, the join's reading again on failure. The composite holds what
+    every such job needs on the runner before the program runs, in one
+    place: mise at its pin (the installer bullet below) installing only
+    the tool subset named by its `tools` input (default `pulumi uv
+    postgres`, widened to `pulumi uv postgres conda:libxslt kubectl
+    talosctl` for `physical` jobs), `uv sync --locked --no-dev` for the
+    runtime Python environment, `MISE_EXEC_AUTO_INSTALL=false` exported
+    to `$GITHUB_ENV` so later `mise x -- ...` steps do not install the
+    omitted tools from `mise.toml`, optional Actions caching of mise
+    tools, `~/.cache/uv` and `~/.pulumi/plugins` controlled by its
+    `cache` input (default `'true'`, `'false'` in `physical` jobs), and
+    the plugin install of the next bullet. The jobs of `checks.yml` and
+    `sdk-regenerate.yml` run no stack and set up on their own. The
+    install runs before the state backend is written into the checkout,
+    so the CLI finds no backend then. It needs none: it
     reads the backend only for Pulumi Cloud credentials to hand the
     plugins it installs, and for the registry to resolve a package
     through, and with no backend it finds no credentials and the
@@ -647,10 +655,15 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     runs the program.
 -   **Merge side runs `up` only — except `physical`, which gets a plan
     job** (2026-08-24, superseding the pure-up shape): for
-    dns/k8s-base/apps, `pulumi up --yes` performs its own preview as
-    phase one and a separate preview job would be a duplicate; the
-    zero-diff "gate" is simply that an up with nothing to do is a fast
-    no-op. `physical` differs because its resource changes sit behind
+    `dns`, `k8s-base` and `apps`, each `Up` step runs `stack-up` with
+    `--yes --skip-preview`, skipping a duplicate program run since PR
+    previews already ran before merge and an `up` with nothing to do is
+    a fast no-op. `up-physical` and `up-physical-state` keep their
+    previews (the gated apply after `refresh-before-update` and the
+    guarded apply constrained by `--plan`), and
+    `tests/test_workflow_shape.py` holds the downstream applies to
+    `--skip-preview` and `physical`'s applies to omitting it. `physical`
+    differs because its resource changes sit behind
     the approval gate: **`plan-physical`** runs `stack-plan --stack
     physical` in the ungated `physical-plan` environment first, and its
     verdict decides which `up` of `physical` runs, if any:
@@ -878,7 +891,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     -   **`kubernetes-report`** follows `up-physical`, whatever its
         result, wherever the step wrote a report, and comments it on
         the same issue through the producer.
-    -   **The drift check's `physical` entry** runs it after its
+    -   **`drift-physical`** runs it after its
         preview, whatever the preview found, and fails at every finding
         but the pin.
 
@@ -893,7 +906,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     script prints and every text it writes for the issue has each
     address replaced, a node's by its name and any other by `<address>`.
     **Bounds**, by the step-bound rule below: fifteen minutes for the
-    plan's step and the drift entry's, and an hour for `up-physical`'s,
+    plan's step and `drift-physical`'s, and an hour for `up-physical`'s,
     derived from what `upgrade-k8s` waits on: each control-plane
     component on each control plane, waiting on its pod, then each
     node's kubelet, and a manifest wait of five minutes. The script
@@ -904,37 +917,22 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     summary and the address filter over recorded `kubectl` and
     `talosctl` output, and `tests/test_workflow_shape.py` runs the plan's
     preview and its reading as written.
--   **`up-k8s-base` and `up-apps` run after `up-dns`, whatever its
-    result.** Both name `up-dns` among their `needs`; `up-k8s-base`
-    keeps its condition on the physical gate and `up-apps` its condition
-    on `up-k8s-base`'s success, each under `always()`, so what `up-dns`
-    returned decides neither. The order is a migration's. A cut deletes
-    a name's legacy record in `dns` and creates the application's record
-    at the same name in `apps`, or in `k8s-base` for the name the
-    monitoring component serves ([cluster/migration.md](../cluster/migration.md)
-    §2, Wave B), and two facts force the order: the pinned Cloudflare
-    provider's `DnsRecord` has no option to adopt or overwrite a record
-    that exists, so each stack creates and deletes its own; and
-    Cloudflare refuses a CNAME beside another record of the same name,
-    so a create that runs before the delete fails. A cut's run therefore
-    deletes before it creates, and the name is absent for the time
-    between them. **A failed `up-dns` blocks neither stack**, so a
-    failing `dns`, the stack that reaches the LAN, never stops the daily
-    driver, which keeps the separation
-    [declarative/dns.md](../declarative/dns.md) §3 puts there. A slow or
-    hung `up-dns` delays both, by up to its job's bound, and so does its
-    wait on the `zt-dns` group it shares with the drift checks and join
-    proofs that join with the same identity (§2): that is the cost of
-    the order. Where `up-dns` deleted a cut's legacy records and
-    `up-k8s-base` then failed, `up-apps` is skipped and the cut's names
-    resolve nowhere until a run succeeds, so a migration window re-runs
-    the chain until it succeeds before it verifies the cut
-    (migration.md §0 rule 2). Where `up-dns` failed before its deletes,
-    the create in `up-k8s-base` or `up-apps` fails on Cloudflare's
-    refusal, the names stay where they were, and the next run converges.
-    `tests/test_workflow_shape.py` holds both
-    jobs to needing `up-dns`, and evaluates each one's condition over
-    every result the jobs up its chain can end in, through a model of how
+-   **`up-dns` runs in parallel with `up-k8s-base` → `up-apps`, directly
+    behind the physical gate.** Both `up-dns` and `up-k8s-base` list
+    `plan-physical`, `up-physical` and `up-physical-state` in `needs`
+    under the physical-gate condition and neither waits on the other;
+    `up-apps` needs `up-k8s-base` alone and runs only when `up-k8s-base`
+    succeeds. `src/kluster/components/dns/legacy.py` holds only the
+    legacy VPS anchor (`archvps.hosts`, Wave F) and no application
+    names, so `k8s-base` and `apps` do not wait on `up-dns` to delete a
+    name first, and a slow or failing `dns` job (the stack that reaches
+    the LAN and queues on `zt-dns`, §2) neither delays nor stops the
+    cluster applies (keeping the separation
+    [declarative/dns.md](../declarative/dns.md) §3 puts there).
+    `tests/test_workflow_shape.py` holds `up-dns` and `up-k8s-base` to
+    running behind the physical gate independently of each other, and
+    `up-apps` to `up-k8s-base`'s success alone, evaluated over every
+    result the jobs up each chain can end in through a model of how
     GitHub reads a job's `if:`.
 -   **`up-k8s-base` and `up-apps` apply at a bounded parallelism.**
     Each one's `Up` step passes `--parallel` from
@@ -953,8 +951,9 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
 -   **PR previews run in parallel** (previews don't mutate state). When
     an upstream layer has a diff, downstream previews are computed
     against the *current* StackReference outputs and may be off — accepted
-    and annotated on the PR; the serial `needs` order of the up jobs is
-    what guarantees correctness at apply time. Each prints a left-over
+    and annotated on the PR; the `needs` order of the up jobs (`physical`
+    before `dns` and `k8s-base`, and `k8s-base` before `apps`) is what
+    guarantees correctness at apply time. Each prints a left-over
     old copy's delete too, with `--show-replacement-steps`: these stacks
     have no reviewer, and their `up` makes it. `preview` lets every
     entry finish, and so do the proofs, which are jobs of their own (below).
@@ -1115,14 +1114,20 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     that runs steps to a label that names a release, resolving a
     matrix-fed label through the matrix, and holds every matrix-fed
     label to the custom manager's pattern.
--   **Every workflow declares `cache-mode: none`, and no job declares a
-    mode of its own.** An install restored from the Actions cache is
-    checked against no lock, and the jobs that share a cache do not hold
-    the same secrets (threat-model.md §2.5). An action that caches by
-    itself is also told not to where it is called, as `jdx/mise-action` is
-    by `cache: false`, so that it does not ask for what the mode refuses.
-    The mode is the control, and a test in `checks` holds every workflow
-    to it.
+-   **Only jobs running in `physical` or `physical-plan` deny the Actions
+    cache.** Each physical job (`plan-physical`, `up-physical` and
+    `up-physical-state` in `deploy.yml`, and `drift-physical` in
+    `drift.yml`) declares `cache-mode: none` on the job and passes
+    `cache: false` to `stack-tools`, so its tools, environment and
+    plugins are installed from their locks on every run (threat-model.md
+    §2.5). Every other workflow and job omits `cache-mode: none` and
+    allows the Actions cache: `jdx/mise-action` caches mise tools,
+    `checks.yml` caches `~/.cache/uv` for the dev environment, and
+    `stack-tools` caches `~/.cache/uv` (keyed separately for `--no-dev`)
+    and `~/.pulumi/plugins`. A test in `checks` holds every job in
+    `physical` or `physical-plan` (across matrix rows too) to
+    `cache-mode: none` and `cache: false`, and every other workflow and
+    job to allowing the cache.
 -   **Every job that runs steps has a time bound, an order of magnitude
     above its normal duration.** GitHub's default is six hours, and a
     job holds its runner for as long as it runs — and a job that joins
@@ -1163,10 +1168,10 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     own. One that exceeds it fails that step and the job, and its
     annotation reads `The action has timed out.`, naming neither the
     inner step nor the minutes. So the step that uses a composite is
-    bounded for the whole action, by the sum of what the rule above
-    gives each inner step: the twenty minutes of a `stack-tools` step
-    are five for mise, five for `uv sync` and ten for the plugin
-    install. The jobs an
+    bounded for the whole action, covering every inner step: the twenty
+    minutes of a `stack-tools` step cover mise, the two `actions/cache`
+    steps (for `uv` and Pulumi plugins when `cache` is enabled),
+    `uv sync`, and the plugin install. The jobs an
     alert reads are a definition, not a list: in a workflow that runs
     on `main` (the alert-producer bullet below), every job that runs
     steps other than the one that alerts — the job that `needs` every
@@ -1432,8 +1437,12 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
 -   **Weekly drift check (2026-08-24)**: a `workflow_dispatch`
     workflow in this repo, `drift.yml`, runs
     `stack-plan --refresh --save-plan <file>`
-    on all four stacks (physical in the ungated `physical-plan`
-    environment — the accepted posture above, zero clicks). **Its
+    on all four stacks — `physical` in its own job, `drift-physical`, in
+    the ungated `physical-plan` environment with `cache-mode: none` and
+    `stack-tools` `cache: false`, and `dns`, `k8s-base` and `apps` in
+    the `drift` matrix with the Actions cache enabled (the accepted
+    posture above, zero clicks; `alert` needs both `drift-physical` and
+    `drift`). **Its
     schedule is in the ops repo**, because this repo carries no
     `schedule:` trigger: GitHub disables a public repository's
     scheduled workflow after 60 days without activity (the
@@ -1487,7 +1496,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     files that only the program writes, which a fresh runner lacks
     (physical/homelab-host.md §6). Every other stack's providers are
     built from values their inputs in state carry whole.
--   **§3.2 `kluster/drift`: the drift run failed.** The matrix entry
+-   **§3.2 `kluster/drift`: the drift run failed.** The job or matrix entry
     that failed names the stack. Its log ends in `--expect-no-changes`
     refusing the changes the refreshed preview found, a diff; in a line for
     each old copy, `delete-replaced <URN> (a left-over old copy)`; or in an
@@ -1528,7 +1537,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     no drift: it is the renewal window of the cluster-admin client
     certificate, in which every plan of `physical` plans a new one, and
     the apply and the copy that follow it are operations.md §2.5's. A
-    `physical` entry that failed at *Read Kubernetes against its pin*
+    `drift-physical` job that failed at *Read Kubernetes against its pin*
     names its finding, a Kubernetes release the cluster runs that is not
     its pin, and operations.md §2.9 is what follows: the drift run
     previews and never applies, so a gap it finds reaches `up-physical`

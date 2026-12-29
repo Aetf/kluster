@@ -30,8 +30,9 @@ step further: `physical` can root the gateway, `github` can remove the
 gate that guards `physical`.
 
 So **no workflow touches this stack at all**, drift detection
-included: the weekly `drift` matrix carries the four stacks CI
-deploys and not this one (ci.md §3). Drift in the forge is read the
+included: `drift.yml` covers the four stacks CI deploys —
+`drift-physical` for `physical` and the `drift` matrix for `dns`,
+`k8s-base` and `apps` — and not this one (ci.md §3). Drift in the forge is read the
 way an apply is prepared — an `operator-stack github plan` on
 the machine that holds the operator passphrase, which no job does —
 which is why leaving the stack out of CI costs no freshness check, only

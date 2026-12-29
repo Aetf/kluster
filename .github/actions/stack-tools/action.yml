@@ -1,16 +1,28 @@
 name: Install the stack tools
 description: >
   Everything a job needs on the runner before it runs a stack's program:
-  mise at its pinned release, the tools `mise.toml` pins, the project's
-  Python environment, and every Pulumi plugin the program needs. Every job
-  that previews, applies or refreshes a stack uses it after its checkout, and
-  then adds the state-backend action, its join where it joins, and then its
-  own steps: the `pulumi` command it runs (`up-physical` runs two, the
-  refresh before its update and the apply, and `up-physical-state` two, the
-  guarding plan and the apply); in `plan-physical` and `up-physical`, the
-  Kubernetes reading; and, in a job that joined, the join's reading again
-  on failure (framework/ci.md §3). The steps here carry no bound of their own:
-  they run under the bound of the step that uses this action.
+  mise at its pinned release, the subset of `mise.toml` tools the job asks
+  for, the project's runtime Python environment (`--no-dev`), and every
+  Pulumi plugin the program needs, restoring and saving the Actions cache
+  when `cache` is `'true'`. Every job that previews, applies or refreshes a
+  stack uses it after its checkout, and then adds the state-backend action,
+  its join where it joins, and then its own steps: the `pulumi` command it
+  runs (`up-physical` runs two, the refresh before its update and the apply,
+  and `up-physical-state` two, the guarding plan and the apply); in
+  `plan-physical` and `up-physical`, the Kubernetes reading; and, in a job
+  that joined, the join's reading again on failure (framework/ci.md §3). The
+  steps here carry no bound of their own: they run under the bound of the
+  step that uses this action.
+
+inputs:
+  cache:
+    description: Whether to restore and save the Actions cache for mise tools, uv packages and Pulumi plugins.
+    required: false
+    default: 'true'
+  tools:
+    description: Space-separated mise tools to install.
+    required: false
+    default: 'pulumi uv postgres'
 
 runs:
   using: composite
@@ -22,13 +34,33 @@ runs:
         # renovate bumps.
         version: 2026.12.10
         experimental: true
-        # Off, so the action does not ask for what the workflow's
-        # `cache-mode: none` refuses (threat-model.md §2.5).
-        cache: false
+        # Physical jobs pass `false`, matching their `cache-mode: none`
+        # (threat-model.md §2.5).
+        cache: ${{ inputs.cache == 'true' }}
+        install_args: ${{ inputs.tools }}
+
+    - name: Cache uv
+      if: inputs.cache == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/uv
+        key: uv-${{ runner.os }}-${{ runner.arch }}-nodev-${{ hashFiles('.python-version', 'uv.lock') }}
 
     - name: Sync the Python environment
       shell: bash
-      run: mise x uv -- uv sync --locked
+      run: |
+        set -euo pipefail
+        mise x uv -- uv sync --locked --no-dev
+        # Later steps invoke `mise x -- ...` without naming tools, which would
+        # otherwise auto-install every tool in `mise.toml` outside `inputs.tools`.
+        echo 'MISE_EXEC_AUTO_INSTALL=false' >> "$GITHUB_ENV"
+
+    - name: Cache Pulumi plugins
+      if: inputs.cache == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.pulumi/plugins
+        key: pulumi-plugins-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('uv.lock', 'Pulumi.yaml') }}
 
     # Every plugin the program needs, installed before it runs rather than
     # fetched in the middle of the job's `pulumi` command: with no arguments,

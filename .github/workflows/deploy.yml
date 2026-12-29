@@ -1,11 +1,12 @@
 name: deploy
 
-# The merge chain (framework/ci.md §3). `up` performs its own preview, so
-# there is no separate preview job — except for physical, whose resource
-# changes sit behind an approval gate and which therefore gets a plan first: a
-# plan on which an `up` would write nothing (the common case) skips both of
-# physical's `up` jobs and the chain proceeds with no clicks; one with a
-# resource step stalls the whole chain at the gated job until a human reads
+# The merge chain (framework/ci.md §3). Downstream stacks (`dns`, `k8s-base`,
+# `apps`) apply directly with `--skip-preview` because PR previews already ran
+# before merge and an `up` with nothing to do is a fast no-op. `physical`
+# differs: its resource changes sit behind an approval gate, so it gets a plan
+# first: a plan on which an `up` would write nothing (the common case) skips
+# both of physical's `up` jobs and the chain proceeds with no clicks; one with
+# a resource step stalls the whole chain at the gated job until a human reads
 # it; one that rewrites state with no step is applied by an ungated `up` that
 # can make no resource step; and a plan that failed fails its job and stops
 # the chain.
@@ -29,9 +30,6 @@ concurrency:
 permissions:
   contents: read
 
-# No job here reads or writes the Actions cache (threat-model.md §2.5).
-cache-mode: none
-
 # How many resource operations `pulumi up` runs at once in the stacks whose
 # objects start pods on the control planes, `k8s-base` and `apps`: each of
 # their `Up` steps passes it as `--parallel`. It bounds how many workloads start
@@ -50,6 +48,8 @@ jobs:
     # Ungated on purpose: reading the diff is the approval moment, so the
     # reading itself must not need approval.
     environment: physical-plan
+    # Physical jobs deny the Actions cache (threat-model.md §2.5).
+    cache-mode: none
     # Both physical environments are one ZeroTier domain: the plan and the
     # apply are meant to carry the same pre-authorized member, so they share a
     # key even though they are separate credential partitions. The group
@@ -69,6 +69,9 @@ jobs:
         timeout-minutes: 5
       - uses: ./.github/actions/stack-tools
         timeout-minutes: 20
+        with:
+          cache: false
+          tools: 'pulumi uv postgres conda:libxslt kubectl talosctl'
       - uses: ./.github/actions/state-backend
         timeout-minutes: 5
         with:
@@ -167,6 +170,8 @@ jobs:
     # Reviewer-gated: this is the layer that can root the gateway, and every
     # resource change of it is read before it is made.
     environment: physical
+    # Physical jobs deny the Actions cache (threat-model.md §2.5).
+    cache-mode: none
     concurrency:
       group: zt-physical
       cancel-in-progress: false
@@ -178,6 +183,9 @@ jobs:
         timeout-minutes: 5
       - uses: ./.github/actions/stack-tools
         timeout-minutes: 20
+        with:
+          cache: false
+          tools: 'pulumi uv postgres conda:libxslt kubectl talosctl'
       - uses: ./.github/actions/state-backend
         timeout-minutes: 5
         with:
@@ -272,6 +280,8 @@ jobs:
     # `Plan` step and the plan file the `Up` step is constrained to: a
     # resource step is refused before it runs (framework/ci.md §3).
     environment: physical-plan
+    # Physical jobs deny the Actions cache (threat-model.md §2.5).
+    cache-mode: none
     concurrency:
       group: zt-physical
       cancel-in-progress: false
@@ -281,6 +291,9 @@ jobs:
         timeout-minutes: 5
       - uses: ./.github/actions/stack-tools
         timeout-minutes: 20
+        with:
+          cache: false
+          tools: 'pulumi uv postgres conda:libxslt kubectl talosctl'
       - uses: ./.github/actions/state-backend
         timeout-minutes: 5
         with:
@@ -393,11 +406,12 @@ jobs:
           wait_for_any: '10.0.5.3:80 10.0.5.4:80'
       - name: Up
         # As `up-physical`'s `Up` step, which says why the bound is what it is
-        # and how the lock is released.
+        # and how the lock is released. `--skip-preview` avoids a duplicate
+        # program run on a downstream stack that has no approval gate.
         timeout-minutes: 120
         env:
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
-        run: mise x -- uv run stack-up --stack dns --yes --diff --show-replacement-steps
+        run: mise x -- uv run stack-up --stack dns --yes --skip-preview --diff --show-replacement-steps
       # The join's reading again, once the job has failed: how each member
       # the run dials was reached at the failure, and not only at the join
       # (framework/ci.md §2). The join kept what its
@@ -409,10 +423,10 @@ jobs:
         run: timeout 30 python3 -I -S "$GITHUB_WORKSPACE/src/kluster/scripts/zt_reading.py" again "$ZT_READING_KEPT" || true
 
   up-k8s-base:
-    # After `up-dns` whatever its result, as `up-apps` is: a name a cut hands
-    # over is deleted by `dns` before it is created here or in `apps`, and a
-    # failed `dns` stops neither (framework/ci.md §3).
-    needs: [plan-physical, up-physical, up-physical-state, up-dns]
+    # Directly behind the physical gate, in parallel with `up-dns`: `dns`'s
+    # legacy component holds no application names, so `k8s-base` and `apps`
+    # do not wait on `up-dns` (framework/ci.md §3).
+    needs: [plan-physical, up-physical, up-physical-state]
     if: >-
       always() && needs.plan-physical.result == 'success'
       && (needs.up-physical.result == 'success' || needs.up-physical.result == 'skipped')
@@ -437,14 +451,15 @@ jobs:
           key: ${{ secrets.PULUMI_BACKEND_KEY }}
       - name: Up
         # As `up-physical`'s `Up` step, which says why the bound is what it is
-        # and how the lock is released.
+        # and how the lock is released. `--skip-preview` avoids a duplicate
+        # program run on a downstream stack that has no approval gate.
         timeout-minutes: 120
         env:
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
-        run: mise x -- uv run stack-up --stack k8s-base --yes --diff --show-replacement-steps --parallel "$CLUSTER_APPLY_PARALLEL"
+        run: mise x -- uv run stack-up --stack k8s-base --yes --skip-preview --diff --show-replacement-steps --parallel "$CLUSTER_APPLY_PARALLEL"
 
   up-apps:
-    needs: [up-k8s-base, up-dns]
+    needs: [up-k8s-base]
     if: always() && needs.up-k8s-base.result == 'success'
     runs-on: ubuntu-26.04
     # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
@@ -466,11 +481,12 @@ jobs:
           key: ${{ secrets.PULUMI_BACKEND_KEY }}
       - name: Up
         # As `up-physical`'s `Up` step, which says why the bound is what it is
-        # and how the lock is released.
+        # and how the lock is released. `--skip-preview` avoids a duplicate
+        # program run on a downstream stack that has no approval gate.
         timeout-minutes: 120
         env:
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
-        run: mise x -- uv run stack-up --stack apps --yes --diff --show-replacement-steps --parallel "$CLUSTER_APPLY_PARALLEL"
+        run: mise x -- uv run stack-up --stack apps --yes --skip-preview --diff --show-replacement-steps --parallel "$CLUSTER_APPLY_PARALLEL"
 
   kubernetes-issue:
     # The `kubernetes` issue in the ops repository (operations.md §2.9): a

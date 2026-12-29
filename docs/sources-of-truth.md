@@ -147,10 +147,10 @@ layout and has run since the last check of physical/gateway-cutover.md
 component with its rows on `internet` held by the legacy VPS, so the
 application runs and is verified at the cluster's front door while its
 name still resolves to the legacy side; the cut deletes its `legacy.py` block and
-takes the wrapper off its rows. The cut's run hands each name from
-`dns`, which deletes the legacy record, to `apps`, which creates the
-application's, in that order: `deploy.yml` runs `up-k8s-base` and
-`up-apps` after `up-dns`, whatever its result (framework/ci.md §3).
+takes the wrapper off its rows. `legacy.py` holds only the legacy VPS
+anchor (`archvps.hosts`, Wave F) and no application names, so
+`deploy.yml` runs `up-dns` in parallel with `up-k8s-base` → `up-apps`
+behind the physical gate (framework/ci.md §3).
 
 ## 3. What keeps an unapplied stack unapplied
 
