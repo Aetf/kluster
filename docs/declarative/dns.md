@@ -1192,7 +1192,7 @@ how the discovery server keeps the address every device holds,
 [Aetf/kluster-ops#723](https://github.com/Aetf/kluster-ops/issues/723)).
 The row stands in for a `Passthrough`, which Cilium cannot serve beside
 the zone's wildcard listener, and becomes one when the pinned Cilium can
-(the comment on its pin in `Pulumi.yaml`).
+(the comment on its pin in `versions/k8s-base.yaml`).
 
 **A gate belongs to `internet`, since the home has none.** It is the
 `gate` of a `Route` — the portal's session, or HTTP Basic for a client

@@ -1800,12 +1800,12 @@ def test_no_provider_namespace_is_configured_at_all(committed_stack_files: Stack
     """
     project = yaml.safe_load((committed_stack_files.directory / 'Pulumi.yaml').read_text())
     stack = committed_stack_files.config(conventions.PHYSICAL)
-    namespaces = {key.partition(':')[0] for key in [*stack, *project['config']]}
+    namespaces = {key.partition(':')[0] for key in [*stack, *project.get('config', {})]}
     packages = set(stack['pulumi:disable-default-providers'])
 
     assert packages, 'the stack file names no package'
     assert namespaces.isdisjoint(packages), sorted(namespaces & packages)
-    assert namespaces <= {project['name'], 'pulumi', 'versions'}, sorted(namespaces)
+    assert namespaces <= {project['name'], 'pulumi'}, sorted(namespaces)
 
 
 #: Every site fact the stack takes as configuration, and every secret its two
@@ -1825,7 +1825,12 @@ SITE_FACTS = [
 @pytest.mark.parametrize('key', SITE_FACTS)
 @pytest.mark.asyncio
 async def test_a_site_fact_the_configuration_lacks_refuses_by_name(key: str) -> None:
-    pulumi.runtime.set_all_config({name: value for name, value in STACK_CONFIG.items() if name != key})
+    if key.startswith('versions:'):
+        from kluster.lib.versions import set_pins
+
+        set_pins({name: value for name, value in VERSIONS_CONFIG.items() if name != key})
+    else:
+        pulumi.runtime.set_all_config({name: value for name, value in STACK_CONFIG.items() if name != key})
 
     # A version pin is refused by its accessor rather than by Pulumi, because
     # the accessor is what knows the kind and can name the whole key.
@@ -1884,7 +1889,9 @@ def test_a_pin_naming_a_repository_that_does_not_publish_the_build_is_refused() 
     """
     alice, _ = conventions.gateway.RESOLVERS
     key = f'versions:image-{conventions.gateway.image_pin(alice)}'
-    pulumi.runtime.set_all_config(dict(STACK_CONFIG) | {key: f'ghcr.io/somebody/else:{ROOTFS_TAG}@{DIGEST}'})
+    from kluster.lib.versions import set_pins
+
+    set_pins(dict(VERSIONS_CONFIG) | {key: f'ghcr.io/somebody/else:{ROOTFS_TAG}@{DIGEST}'})
 
     with pytest.raises(ValueError, match=key):
         _ = physical._rootfs(alice)  # pyright: ignore[reportPrivateUsage]

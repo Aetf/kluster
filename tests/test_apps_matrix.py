@@ -43,6 +43,7 @@ from kluster import conventions
 from kluster.components.apps.matrix import NAMESPACE, OIDC, Matrix, delegation, server_configuration
 from kluster.components.apps.storage import claim_name
 from kluster.conventions.routes import Exposure
+from kluster.lib.versions import set_pins
 
 NAMESPACE_TYPE = 'kubernetes:core/v1:Namespace'
 SERVICE = 'kubernetes:core/v1:Service'
@@ -92,7 +93,7 @@ def declare(*, exposure: Exposure = EXPOSURE, client: conventions.sso.Client = C
 async def homeserver() -> Recorder:
     """The homeserver, declared from the census's client with the test's route, pin and ciphertexts."""
     monitor = await run_with(Generating(), stack='apps')
-    runtime.set_all_config(VERSIONS_CONFIG)
+    set_pins(VERSIONS_CONFIG)
     async with declaring():
         _ = declare()
     return monitor

@@ -3,15 +3,15 @@
 `mise x -- uv run update_crds`, which puts the `pulumi` CLI and the Helm
 `mise.toml` pins on `PATH`. The bundle (`packages/crds/crds.yaml`)
 and the SDK (`sdks/crds`) are generated, not written, so this is the only
-supported way to change anything under either. The pins are the `versions:`
-block of `Pulumi.yaml`; the run reads the operator version each chart it reads
-declares and checks the floors, reads the value paths every pinned chart has,
-renders the definitions for the Kubernetes release the block pins
-(`versions:kubernetes`), writes the bundle to the path the same file's
-`packages:` entry names, writes beside it the volume snapshot definitions, as
-upstream publishes them at the release of the snapshot controller's image, and
-the record of the pins it read, of the operator versions the charts declare and
-of the charts' value paths (`record`), and regenerates the SDK from that entry.
+supported way to change anything under either. The pins live under `versions/`;
+the run reads the operator version each chart it reads declares and checks the
+floors, reads the value paths every pinned chart has, renders the definitions
+for the Kubernetes release pinned there (`versions:kubernetes`), writes the
+bundle to the path `Pulumi.yaml`'s `packages:` entry names, writes beside it the
+volume snapshot definitions, as upstream publishes them at the release of the
+snapshot controller's image, and the record of the pins it read, of the operator
+versions the charts declare and of the charts' value paths (`record`), and
+regenerates the SDK from that entry.
 """
 
 # `tqdm` is only partially typed.
@@ -34,7 +34,7 @@ from tqdm.contrib.logging import logging_redirect_tqdm
 
 from kluster.lib import Refused, snapshot_definitions
 from kluster.lib.release_assets import fetch_manifest
-from kluster.lib.versions import CHART, MANIFEST, ProjectFile, Versions, read_project
+from kluster.lib.versions import CHART, MANIFEST, VersionFiles, Versions, read_versions
 from kluster.scripts.update_crds import pins, record, sources
 from kluster.scripts.update_crds.values import ValuePaths
 
@@ -58,7 +58,7 @@ log = logging.getLogger(f'{LOG_NAME}.cli')
 
 
 def collect_documents(
-    workdir: Path, project: ProjectFile
+    workdir: Path, files: VersionFiles
 ) -> tuple[list[str], dict[str, sources.AppVersions], dict[str, ValuePaths]]:
     """Every YAML document the pinned sources produce, unfiltered, the operator version each chart declares,
     and the value paths every pinned chart has.
@@ -75,14 +75,14 @@ def collect_documents(
     `pins.RECORDED_SUBCHARTS` that is no chart pin's is refused before that,
     since no chart the run reads would carry its subcharts.
     """
-    unpinned = sorted(pins.RECORDED_SUBCHARTS.keys() - set(project.names(CHART)))
+    unpinned = sorted(pins.RECORDED_SUBCHARTS.keys() - set(files.names(CHART)))
     if unpinned:
         raise Refused(f'pins.RECORDED_SUBCHARTS names charts no versions:{CHART}- pin does: {", ".join(unpinned)}')
-    versions = Versions(project)
-    charts = [versions.chart[name] for name in project.names(CHART)]
-    manifests = [versions.manifest[name] for name in project.names(MANIFEST)]
+    versions = Versions(files)
+    charts = [versions.chart[name] for name in files.names(CHART)]
+    manifests = [versions.manifest[name] for name in files.names(MANIFEST)]
     rendered = [chart for chart in charts if chart.definitions]
-    read = [versions.chart[name] for name in record.read_charts(project)]
+    read = [versions.chart[name] for name in record.read_charts(files)]
     log.info(
         f'Collecting from {len(rendered)} charts, '
         f'{len(manifests)} release manifests and {len(pins.SOURCE_TREES)} source trees'
@@ -116,9 +116,9 @@ def collect_documents(
     return documents, declared, value_paths
 
 
-def collect_snapshot_definitions(project: ProjectFile) -> str:
+def collect_snapshot_definitions(files: VersionFiles) -> str:
     """The volume snapshot definitions as upstream wrote them, one stream, at the tag of the controller's image."""
-    tag = Versions(project).image[pins.SNAPSHOT_CONTROLLER].tag
+    tag = Versions(files).image[pins.SNAPSHOT_CONTROLLER].tag
     return '\n---\n'.join(sources.fetch_files(pins.SNAPSHOT_REPOSITORY, tag, pins.SNAPSHOT_FILES))
 
 
@@ -247,7 +247,7 @@ def _run(argv: list[str] | None) -> int:
         '--project',
         type=Path,
         default=Path('./Pulumi.yaml'),
-        help='the project file whose `versions:` block pins the chart set (default: %(default)s)',
+        help='the project file whose `packages:` block names the bundle and whose sibling `versions/` directory pins the chart set (default: %(default)s)',
     )
     _ = parser.add_argument(
         '--bundle',
@@ -275,9 +275,9 @@ def _run(argv: list[str] | None) -> int:
         workdir = Path(name)
         log.info(f'Working directory: {workdir}')
 
-        # The record is written from the block as it was read here, not as it
-        # stands when the run ends a few minutes later.
-        project: ProjectFile | None = None
+        # The record is written from the pins as they were read here, not as they
+        # stand when the run ends a few minutes later.
+        files: VersionFiles | None = None
         declared: dict[str, sources.AppVersions] = {}
         value_paths: dict[str, ValuePaths] = {}
         snapshots = ''
@@ -285,10 +285,11 @@ def _run(argv: list[str] | None) -> int:
             log.info(f'Reading the rendered bundle from {from_bundle}')
             documents = [from_bundle.read_text()]
         else:
-            log.info(f'Reading the pins in {project_file}')
-            project = read_project(project_file)
-            documents, declared, value_paths = collect_documents(workdir, project)
-            snapshots = collect_snapshot_definitions(project)
+            versions_dir = project_file.parent / 'versions'
+            log.info(f'Reading the pins in {versions_dir}')
+            files = read_versions(versions_dir)
+            documents, declared, value_paths = collect_documents(workdir, files)
+            snapshots = collect_snapshot_definitions(files)
 
         crds = sources.select_crds(documents)
         groups = sorted({crd.group for crd in crds})
@@ -303,15 +304,15 @@ def _run(argv: list[str] | None) -> int:
         target = sources.bundle_path(project_file)
         _ = target.write_text(sources.dump_bundle(crds))
         log.info(f'Wrote the bundle to {target}')
-        if project is not None:
+        if files is not None:
             written = target.parent / snapshot_definitions.FILE_NAME
             _ = written.write_text(snapshots, encoding='utf-8')
             log.info(f'Wrote the volume snapshot definitions to {written}')
-            written = record.write(project, target.parent)
+            written = record.write(files, target.parent)
             log.info(f'Recorded the pins the bundle was rendered from in {written}')
-            written = record.write_app_versions(project, declared, target.parent)
+            written = record.write_app_versions(files, declared, target.parent)
             log.info(f'Recorded the operator versions the charts declare in {written}')
-            written = record.write_chart_values(project, value_paths, target.parent)
+            written = record.write_chart_values(files, value_paths, target.parent)
             log.info(f'Recorded the value paths the charts have in {written}')
         generate(project_file, pulumi=pulumi, workdir=workdir)
         log.info('Regenerated the SDK from the bundle')

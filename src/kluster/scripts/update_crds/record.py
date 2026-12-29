@@ -1,15 +1,16 @@
 """The record of the pins the CRD bundle in `packages/crds` was rendered from.
 
-Renovate moves a chart or manifest pin in `Pulumi.yaml`, and cannot run
+Renovate moves a chart or manifest pin under `versions/`, and cannot run
 `update_crds`, so a bump arrives with the bundle and the SDK generated from it
 still describing the release before it. The record is what makes that visible:
 `update_crds` writes beside the bundle every chart and manifest pin it read, as
-the file held it, with the minor of the Kubernetes release it rendered for and
-the tag it read the volume snapshot definitions at, and a test holds the record
-to the block. A bump of one of those pins, a move of `versions:kubernetes` onto
-another minor, or a new release of the snapshot controller is therefore red in
-`checks` until someone runs `update_crds` on the branch, and a bump of a chart
-pin the script reads nothing else from leaves this record as it is.
+the version files held it, with the minor of the Kubernetes release it rendered
+for and the tag it read the volume snapshot definitions at, and a test holds the
+record to those files. A bump of one of those pins, a move of
+`versions:kubernetes` onto another minor, or a new release of the snapshot
+controller is therefore red in `checks` until someone runs `update_crds` on the
+branch, and a bump of a chart pin the script reads nothing else from leaves this
+record as it is.
 
 The chart and manifest pins are the kinds that carry what the bundle is
 rendered from (`READ_KINDS`): the chart pins it renders definitions from, the
@@ -19,16 +20,16 @@ floor it checks, the chart pins it records a subchart of
 
 `versions:kubernetes` is recorded by its minor alone, under a key of its own
 (`KUBERNETES_MINOR`) outside the `versions:` namespace, where an entry is a
-pin as the block holds it. A move within the minor leaves the record as it is
-(docs/framework/pulumi.md §4 says why the minor). The snapshot controller's
-image is recorded by its tag alone, under `SNAPSHOT_CONTROLLER_TAG`: the tag is
-what the definitions are read at, so a digest that moves under it leaves the
-record as it is.
+pin as the version files hold it. A move within the minor leaves the record as
+it is (docs/framework/pulumi.md §4 says why the minor). The snapshot
+controller's image is recorded by its tag alone, under
+`SNAPSHOT_CONTROLLER_TAG`: the tag is what the definitions are read at, so a
+digest that moves under it leaves the record as it is.
 
 Beside the pin record, in a file of its own, the script records the operator
 version each chart it reads declares, its `Chart.yaml`'s `appVersion`, at the
-version the pin names. That is a fact of the chart rather than of the block,
-so it cannot live in the pin record, which a test rebuilds from the block
+version the pin names. That is a fact of the chart rather than of the pin files,
+so it cannot live in the pin record, which a test rebuilds from the pin files
 alone; it is what a pin elsewhere that has to agree with a chart's operator is
 held to -- `kubeseal` in `mise.toml`, which seals for the sealed-secrets
 controller the chart installs. A chart's entry also holds the `appVersion` of
@@ -51,7 +52,7 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
-from kluster.lib.versions import CHART, MANIFEST, NAMESPACE, ProjectFile, Versions
+from kluster.lib.versions import CHART, MANIFEST, NAMESPACE, VersionFiles, Versions
 from kluster.scripts.update_crds import pins, sources
 from kluster.scripts.update_crds.values import ValuePaths
 
@@ -80,50 +81,50 @@ APP_VERSIONS_FILE_NAME = 'app-versions.json'
 CHART_VALUES_FILE_NAME = 'chart-values.json'
 
 
-def read_charts(project: ProjectFile) -> list[str]:
-    """The `<name>` of every chart pin the script reads, in the file's order."""
-    versions = Versions(project)
+def read_charts(files: VersionFiles) -> list[str]:
+    """The `<name>` of every chart pin the script reads, in load order."""
+    versions = Versions(files)
     trees = {tree.chart for tree in pins.SOURCE_TREES}
     read: list[str] = []
-    for name in project.names(CHART):
+    for name in files.names(CHART):
         pin = versions.chart[name]
         if pin.definitions or pin.floor is not None or name in trees or name in pins.RECORDED_SUBCHARTS:
             read.append(name)
     return read
 
 
-def record(project: ProjectFile) -> dict[str, object]:
-    """Every chart and manifest pin the script reads, as the file holds it, the Kubernetes minor and the controller's tag.
+def record(files: VersionFiles) -> dict[str, object]:
+    """Every chart and manifest pin the script reads, as the files hold it, the Kubernetes minor and the controller's tag.
 
-    A pin is keyed as the file keys it. Each value is parsed on the way in, so
+    A pin is keyed as the files key it. Each value is parsed on the way in, so
     a record is only ever written of a pin the program would accept.
     """
-    versions = Versions(project)
+    versions = Versions(files)
     major, minor, _ = sources.version_tuple(versions.kubernetes)
     entries: dict[str, object] = {
         KUBERNETES_MINOR: f'v{major}.{minor}',
         SNAPSHOT_CONTROLLER_TAG: versions.image[pins.SNAPSHOT_CONTROLLER].tag,
     }
-    for name in read_charts(project):
-        entries[f'{NAMESPACE}:{CHART}-{name}'] = project.structured(f'{CHART}-{name}')
-    for name in project.names(MANIFEST):
+    for name in read_charts(files):
+        entries[f'{NAMESPACE}:{CHART}-{name}'] = files.get(f'{CHART}-{name}')
+    for name in files.names(MANIFEST):
         _ = versions.manifest[name]
-        entries[f'{NAMESPACE}:{MANIFEST}-{name}'] = project.structured(f'{MANIFEST}-{name}')
+        entries[f'{NAMESPACE}:{MANIFEST}-{name}'] = files.get(f'{MANIFEST}-{name}')
     return entries
 
 
-def app_versions(project: ProjectFile, declared: Mapping[str, sources.AppVersions]) -> dict[str, object]:
+def app_versions(files: VersionFiles, declared: Mapping[str, sources.AppVersions]) -> dict[str, object]:
     """Each chart the script reads, keyed as the pin record keys it, with the `appVersion` it declares.
 
     `declared` is chart name to what the run read off that chart's
     `Chart.yaml` and its recorded subcharts', which an entry holds under
     `subcharts` where the chart has any. Each entry carries the chart version
-    it was read at, so a test can hold the file to the block's versions and a
+    it was read at, so a test can hold the file to the pin files' versions and a
     bump leaves it visibly stale, as it does the pin record.
     """
-    versions = Versions(project)
+    versions = Versions(files)
     entries: dict[str, object] = {}
-    for name in read_charts(project):
+    for name in read_charts(files):
         entry: dict[str, object] = {'version': versions.chart[name].version, 'appVersion': declared[name].chart}
         if declared[name].subcharts:
             entry['subcharts'] = dict(declared[name].subcharts)
@@ -131,15 +132,15 @@ def app_versions(project: ProjectFile, declared: Mapping[str, sources.AppVersion
     return entries
 
 
-def chart_values(project: ProjectFile, read: Mapping[str, ValuePaths]) -> dict[str, object]:
+def chart_values(files: VersionFiles, read: Mapping[str, ValuePaths]) -> dict[str, object]:
     """Every chart pin, keyed as the pin record keys it, with the value paths its chart has.
 
     `read` is chart name to the paths the run read off that chart. Each entry
     carries the chart version it was read at, as `app_versions` does.
     """
-    versions = Versions(project)
+    versions = Versions(files)
     return {
-        f'{NAMESPACE}:{CHART}-{name}': read[name].entry(versions.chart[name].version) for name in project.names(CHART)
+        f'{NAMESPACE}:{CHART}-{name}': read[name].entry(versions.chart[name].version) for name in files.names(CHART)
     }
 
 
@@ -148,22 +149,22 @@ def render(entries: dict[str, object]) -> str:
     return json.dumps(entries, indent=2, sort_keys=True, ensure_ascii=False) + '\n'
 
 
-def write(project: ProjectFile, directory: Path) -> Path:
+def write(files: VersionFiles, directory: Path) -> Path:
     """Write the record into `directory`, the bundle's."""
     path = directory / FILE_NAME
-    _ = path.write_text(render(record(project)), encoding='utf-8')
+    _ = path.write_text(render(record(files)), encoding='utf-8')
     return path
 
 
-def write_app_versions(project: ProjectFile, declared: Mapping[str, sources.AppVersions], directory: Path) -> Path:
+def write_app_versions(files: VersionFiles, declared: Mapping[str, sources.AppVersions], directory: Path) -> Path:
     """Write the operator versions the charts declare into `directory`, beside the pin record."""
     path = directory / APP_VERSIONS_FILE_NAME
-    _ = path.write_text(render(app_versions(project, declared)), encoding='utf-8')
+    _ = path.write_text(render(app_versions(files, declared)), encoding='utf-8')
     return path
 
 
-def write_chart_values(project: ProjectFile, read: Mapping[str, ValuePaths], directory: Path) -> Path:
+def write_chart_values(files: VersionFiles, read: Mapping[str, ValuePaths], directory: Path) -> Path:
     """Write the value paths every chart pin's chart has into `directory`, beside the pin record."""
     path = directory / CHART_VALUES_FILE_NAME
-    _ = path.write_text(render(chart_values(project, read)), encoding='utf-8')
+    _ = path.write_text(render(chart_values(files, read)), encoding='utf-8')
     return path

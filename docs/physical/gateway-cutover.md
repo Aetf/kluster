@@ -211,7 +211,7 @@ without its state.
     with the packages above installed:
 
     ```sh
-    IMAGE=$(sed -n 's/^ *versions:image-gateway-zerotier: \(.*\):[^:@/]*\(@sha256:[0-9a-f]*\)$/\1\2/p' Pulumi.yaml)
+    IMAGE=$(sed -n 's/^ *versions:image-gateway-zerotier: \(.*\):[^:@/]*\(@sha256:[0-9a-f]*\)$/\1\2/p' versions/physical.yaml)
     echo "$IMAGE"       # <repository>@sha256:<digest>, tag dropped as the provider drops it;
                         # an empty line means the pin did not parse
     T=/data/kluster-probe/rootfs
@@ -811,7 +811,7 @@ without its state.
 -   **The gateway's pins are no older than what the device runs.**
     Until step 0 stops it, the reconciler deploys the `main` branch of
     homelab-containers to the device (§4 says how), so a merge there
-    puts the machines ahead of the build `Pulumi.yaml` pins, and step 3
+    puts the machines ahead of the build `versions/physical.yaml` pins, and step 3
     would then replace each tree with an older one. The reading holds
     every `versions:image-gateway-*` pin's source commit against the
     commit the reconciler last deployed for the same machine: the
@@ -831,7 +831,7 @@ without its state.
     STAMPS=${XDG_STATE_HOME:-$HOME/.local/state}/autodeploy-containers
     HC=$(mktemp -d)
     git clone -q --bare --filter=tree:0 https://github.com/Aetf/homelab-containers "$HC"
-    sed -n 's/^ *versions:image-gateway-\([a-z-]*\): ghcr\.io\/\([^:@]*\):[^:@/]*@\(sha256:[0-9a-f]*\)$/\1 \2 \3/p' Pulumi.yaml |
+    sed -n 's/^ *versions:image-gateway-\([a-z-]*\): ghcr\.io\/\([^:@]*\):[^:@/]*@\(sha256:[0-9a-f]*\)$/\1 \2 \3/p' versions/physical.yaml |
     while read -r member repo digest; do
         token=$(curl -fsS "https://ghcr.io/token?scope=repository:$repo:pull" | "$JQ" -r .token)
         config=$(curl -fsS -H "Authorization: Bearer $token" \
@@ -2149,7 +2149,7 @@ for n in "${CP[@]}" "$WORKER"; do tal -n "$n" version --short; done
 ```
 
 It passes when every node answers with a server version, and the
-version is the `versions:talos` pin in `Pulumi.yaml`. Each control
+version is the `versions:talos` pin in `versions/physical.yaml`. Each control
 plane that answers is an A1 launch that found capacity. Every answer
 came through a control plane: `talosctl` dials only the talosconfig's
 endpoint, the balancer, and names the node to whichever control plane

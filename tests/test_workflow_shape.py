@@ -1594,14 +1594,14 @@ def _listed(items: list[dict[str, object]]) -> str:
 
 
 def _recorded_cluster(directory: Path, *, behind: bool) -> None:
-    """The recordings the reading step reads, for a cluster at the pin `Pulumi.yaml` holds, or one release behind it.
+    """The recordings the reading step reads, for a cluster at the pin `versions/physical.yaml` holds, or one release behind it.
 
     Each `kubectl` listing carries the fields of a `Node` and a `Pod` the
     reading reads, as Kubernetes v1.36 serves them; `tests/test_kubernetes_upgrade.py`
     says where each recording's form comes from. The pinned Talos release
     defaults to the pin itself, so a cluster at it is at the pin.
     """
-    pinned = versions.Versions(versions.read_project(ROOT / 'Pulumi.yaml'))
+    pinned = versions.Versions(versions.read_versions(ROOT / 'versions'))
     pin = kubernetes_upgrade.Release.parse(pinned.kubernetes)
     running = str(kubernetes_upgrade.Release(pin.major, pin.minor - 1, 0) if behind else pin)
     nodes: list[dict[str, object]] = [

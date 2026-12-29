@@ -77,7 +77,7 @@ from kluster.lib.k8s import at_home
 from kluster.lib.monitoring.vmsingle import STACK_CHART
 from kluster.lib.versions import CHART as CHART_PIN
 from kluster.lib.versions import NAMESPACE as PIN_NAMESPACE
-from kluster.lib.versions import ChartPin, ImagePin, Versions, read_project
+from kluster.lib.versions import ChartPin, ImagePin, Versions, read_versions
 from kluster.scripts.update_crds import record, sources
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -133,8 +133,8 @@ DEFECT, DETOUR, CONTROL = 'defect', 'detour', 'control'
 
 
 def stack_chart() -> ChartPin:
-    """The stack chart as `Pulumi.yaml` pins it, which installs the operator."""
-    return Versions(read_project(ROOT / 'Pulumi.yaml')).chart[STACK_CHART]
+    """The stack chart as `versions/k8s-base.yaml` pins it, which installs the operator."""
+    return Versions(read_versions(ROOT / 'versions')).chart[STACK_CHART]
 
 
 def definitions() -> list[dict[str, Any]]:

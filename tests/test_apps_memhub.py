@@ -19,7 +19,6 @@ from collections.abc import Generator
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-import pulumi
 import pytest
 import pytest_asyncio
 import waiting
@@ -37,6 +36,7 @@ from kluster.components.apps.memhub import DIRECTORY, NAME, PATHS
 from kluster.components.apps.memhub import NOTES as NOTES_PATH
 from kluster.conventions.routes import PROXIED, REWRITE, Exposure, Gate, Held, Route
 from kluster.conventions.sso import Issuer
+from kluster.lib.versions import set_pins
 
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 POLICY = 'crds:cilium.io/v2:CiliumNetworkPolicy'
@@ -50,7 +50,7 @@ START_TIMEOUT = 30
 
 async def _declared(exposure: Exposure = NOTES, issuer: Issuer = ISSUER) -> Recorder:
     monitor = await run_with(Autonaming(), stack='apps')
-    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
+    set_pins(VERSIONS_CONFIG)
     async with declaring():
         _ = memhub(exposure, issuer)
     return monitor

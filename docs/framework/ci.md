@@ -670,29 +670,32 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     prior successful run, or returns a commit that is not an ancestor of
     `github.sha`, it falls back conservatively to every deployed stack.
     Over the effective commit range, it classifies every changed path
-    (both sides of a rename or copy): inert paths such as `docs/`,
-    `tests/`, `docker/`, markdown files, operator stack files,
-    operator-only stack modules, and workstation scripts affect no
-    deployed stack; `Pulumi.<stack>.yaml` affects that stack alone;
-    Python modules under `src/` are attributed through each deployed
-    stack's static import closure (excluding parent fan-out through
-    `kluster.stacks` and `kluster.scripts`), with unimported Python files
-    (such as embedded template programs loaded via `templates.load`) and
-    data files attributed through their enclosing package, while scripts
-    invoked by `deploy.yml` and modules they import affect every deployed
-    stack; and `Pulumi.yaml` is diffed at `config.versions:*` key
-    granularity via `yq`, mapping each changed pin to the stacks whose
-    closures read it. Any event or edit whose scope cannot be statically
-    proven — `workflow_dispatch`, a missing or all-zero base revision, a
-    failed `git` or `yq` call, a `Pulumi.yaml` change outside
-    `config.versions:*` or on a key with no resolved consumer, or any
-    shared infrastructure file (`.github/`, `mise.toml`,
+    (both sides of a rename or copy) with a fail-closed leaf-node
+    allowlist and no AST or YAML parsing: inert paths (`docs/`, `tests/`,
+    `docker/`, `.vscode/`, any `*.md` file, root `LICENSE*` files,
+    repo config files, `checkpoints/`, `escrow/`, `bin/`, `.claude/`,
+    operator stack files, operator-only stack modules under
+    `src/kluster/stacks/`, and inert workstation scripts under
+    `src/kluster/scripts/`) affect no deployed stack; the `apps` leaf
+    paths (`Pulumi.apps.yaml`, `versions/apps.yaml`,
+    `src/kluster/stacks/apps.py`, and application packages under
+    `src/kluster/components/apps/<app>/`, leaving shared modules directly
+    under `src/kluster/components/apps/` to fall back) affect `apps`
+    alone. The boundaries that keep those leaf paths isolated — only the
+    `apps` stack imports application packages, and deploy scripts import
+    no inert script — are enforced by `import-linter` contracts in
+    `pyproject.toml`. Any event or path outside that allowlist —
+    `workflow_dispatch`, a missing or all-zero base revision, a failed
+    `git` call, non-`apps` stack or version files (`Pulumi.<stack>.yaml`,
+    `versions/physical.yaml`, `versions/k8s-base.yaml`,
+    `versions/shared.yaml`), `Pulumi.yaml`, any other file under `src/`,
+    or any shared infrastructure file (`.github/`, `mise.toml`,
     `pyproject.toml`, `uv.lock`, `sdks/`, `packages/`) — falls back
     conservatively to every deployed stack. `detect` writes `physical`,
     `dns`, `k8s-base`, and `apps` as boolean outputs, and `alert`
     includes `detect` in `needs`, so a detector failure is never silent.
-    `tests/test_deploy_affected.py` holds the classifier and its
-    standalone `python3 -I -S` invocation.
+    `tests/test_deploy_affected.py` holds the classifier, its standalone
+    `python3 -I -S` invocation, and the contract coverage.
 -   **Merge side runs `up` only — except `physical`, which gets a plan
     job** (2026-08-24, superseding the pure-up shape): for
     `dns`, `k8s-base` and `apps`, each `Up` step runs `stack-up` with
@@ -1296,8 +1299,7 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     author is `renovate[bot]`
     and the document with `packages` removed is equal at base and head —
     compared **parsed**, not by hunk, so a comment and a reordering of
-    keys do not count while an edit to any other key does, `versions:`
-    above all. A person's edit to the recipe is a new provider, a design
+    keys do not count while an edit to any other key does. A person's edit to the recipe is a new provider, a design
     change, and keeps the human route. `classify` reads both revisions
     through the API rather than from its checkout. The admission rests on
     `checks` rather than on a second judgment of its own: `checks`
@@ -2336,7 +2338,7 @@ rules hold that, and `tests/test_images.py` holds each:
 
 **A self-built image is pinned by its version's tag and digest**,
 `ghcr.io/aetf/golinks:20260821-df12751@sha256:…`, the form of every
-image pin in `Pulumi.yaml`. The digest is what holds the bytes: the tag
+image pin under `versions/`. The digest is what holds the bytes: the tag
 moves, and what a pod runs does not until the pin does. So a rebuild
 under an unchanged version is a digest that moves under an unchanged
 tag, and renovate proposes it as it does any image's. A rule in

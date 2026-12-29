@@ -1,14 +1,13 @@
 """Regenerate the CRD bundle in `packages/crds` and the SDK in `sdks/crds` from the pinned chart set.
 
-The chart set is the `versions:` block of `Pulumi.yaml`, read through
-`kluster.lib.versions`; `pins` holds what only this script reads. `sources`
-turns the pins into CRD YAML without touching a cluster and the selection into
-the bundle, `cli` writes the bundle where the `packages:` block names it and
-regenerates the SDK from that block with `pulumi install`, and `record` writes
-beside the bundle the pins it was rendered from and the Kubernetes minor it was
-rendered for. `cli` writes one file more beside it, which nothing is generated
-from: the volume snapshot definitions `k8s-base` installs
-(`kluster.lib.snapshot_definitions`).
+The chart set lives under `versions/`, read through `kluster.lib.versions`;
+`pins` holds what only this script reads. `sources` turns the pins into CRD YAML
+without touching a cluster and the selection into the bundle, `cli` writes the
+bundle where `Pulumi.yaml`'s `packages:` block names it and regenerates the SDK
+from that block with `pulumi install`, and `record` writes beside the bundle the
+pins it was rendered from and the Kubernetes minor it was rendered for. `cli`
+writes one file more beside it, which nothing is generated from: the volume
+snapshot definitions `k8s-base` installs (`kluster.lib.snapshot_definitions`).
 """
 
 from kluster.scripts.update_crds.cli import main

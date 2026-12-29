@@ -41,7 +41,6 @@ from k8s_base_installation import Run, applied
 
 from kluster import conventions
 from kluster.components.apps import storage
-from kluster.lib.versions import versions
 
 CHART = 'kubernetes:helm.sh/v4:Chart'
 NAMESPACE = 'kubernetes:core/v1:Namespace'
@@ -112,7 +111,9 @@ async def applied_fixture() -> Run:
 @pytest.mark.parametrize(('chart', 'pin'), PINS.items(), ids=list(PINS))
 def test_each_chart_is_installed_from_its_pin(applied: Run, chart: str, pin: str) -> None:
     """The reference and the version are the pin's; an HTTP repository's address is passed beside the name."""
-    pinned = versions.chart[pin]
+    from k8s_base_installation import VERSIONS
+
+    pinned = VERSIONS.chart[pin]
     inputs = applied.inputs(CHART, chart)
 
     assert (inputs['chart'], inputs['version']) == (pinned.reference, pinned.version)

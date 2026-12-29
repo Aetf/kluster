@@ -735,7 +735,7 @@ class World:
 
 def read_pins(world: World, outputs: Mapping[str, object]) -> Pins:
     """The pin, the release `physical` last applied, `versions:talos` and its Kubernetes default."""
-    pinned = versions.Versions(versions.read_project(world.project() / 'Pulumi.yaml'))
+    pinned = versions.Versions(versions.read_versions(world.project() / 'versions'))
     applied = outputs.get(conventions.PHYSICAL_OUTPUTS.kubernetes_version)
     images = world.run(['talosctl', 'images', 'default'], None)
     if images.returncode != 0:

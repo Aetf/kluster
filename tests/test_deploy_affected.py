@@ -1,34 +1,37 @@
 """Which deployed stacks `deploy.yml`'s `detect` job selects for a push to `main` (framework/ci.md §3).
 
-`deploy_affected` inspects the commit range's changed paths against each
-deployed stack's AST import closure and `Pulumi.yaml`'s `versions:*` pins,
-falling back conservatively to all deployed stacks whenever impact cannot
-be statically proven.
+`deploy_affected` applies a fail-closed leaf-node path allowlist backed by
+structural boundaries (`import-linter` Contracts 7 and 8 in `pyproject.toml`
+and stack-scoped version loading in `kluster.lib.versions`).
 
 The cases below verify:
-- every `versions:*` key currently in `Pulumi.yaml` resolves to a non-empty
-  subset of deployed stacks (with `not fallback` for every wired key), with
-  exact spot-checks across literals, imported module constants (`STACK_CHART`),
-  gateway service pins, and component-level version reads;
-- real repository import closures for stack modules, embedded `.py` template
-  programs loaded via `templates.load`, shared conventions, data and template
-  files, deleted/renamed paths, deploy scripts, and operator-only stacks;
+- Contract 7 in `pyproject.toml` covers every application subpackage under
+  `src/kluster/components/apps/` and Contract 8's `forbidden_modules` stays
+  equal to `deploy_affected.INERT_SCRIPTS` (with `credentials` excluded);
+- every `versions/*.yaml` file loads under its stack scope and non-`apps`
+  stacks cannot read keys from `versions/apps.yaml`;
+- `apps` leaf paths (`versions/apps.yaml`, `Pulumi.apps.yaml`,
+  `src/kluster/stacks/apps.py`, and subdirectories under
+  `src/kluster/components/apps/`) narrow deploys to `apps` alone;
+- top-level files under `src/kluster/components/apps/`, `credentials/`
+  scripts, non-`apps` `versions/*.yaml` files, `Pulumi.yaml`, non-`apps`
+  stack files, shared code, and unknown paths fall back conservatively to all
+  deployed stacks;
+- inert paths (docs, tests, operator stacks, workstation/non-deploy scripts)
+  affect no deployed stack;
 - effective base widening against the last successful `deploy.yml` run on
-  `main` so cancelled pending runs and failed deploys are never skipped;
-- fail-closed `versions` AST scanning for bare/relative imports and
-  non-subscripted or dynamic accesses;
-- inert paths that affect no deployed stack;
-- conservative fallbacks on `workflow_dispatch`, missing/zero SHAs, API and
-  tool failures, non-`versions:` `Pulumi.yaml` edits, unknown `versions:*`
-  keys, and shared infrastructure files;
+  `main` covers cancelled pending runs and failed deploys, and fails closed
+  on API/transport/git errors (`OSError` and `http.client.HTTPException`);
 - standalone execution under `python3 -I -S` with no virtualenv.
 """
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import sys
+import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -36,9 +39,9 @@ from typing import cast
 
 import process_sessions
 import pytest
-import yaml
 from workflow_files import GITHUB, mapping, read_workflow, workflow_jobs
 
+from kluster.lib.versions import VERSIONS_DIR, Versions, read_versions
 from kluster.scripts import deploy_affected
 
 ROOT = Path(__file__).parent.parent
@@ -47,9 +50,6 @@ BASE = 'b' * 40
 HEAD = 'a' * 40
 EARLIER = 'c' * 40
 DIVERGED = 'd' * 40
-
-#: Wave D pins present in `Pulumi.yaml` before `apps.py` wires them in.
-UNWIRED_VERSION_KEYS: frozenset[str] = frozenset({'versions:image-qbittorrent', 'versions:image-seedwatch'})
 
 
 def _diff_z(*entries: tuple[str, ...]) -> str:
@@ -62,24 +62,18 @@ def _diff_z(*entries: tuple[str, ...]) -> str:
 
 @dataclass
 class FakeRunner:
-    """Stand-in for `git` and `yq`, parsing YAML via PyYAML."""
+    """Stand-in for `git` commands invoked by `deploy_affected`."""
 
     diff_stdout: str = ''
     diff_by_range: dict[str, str] = field(default_factory=dict)
     diff_returncode: int = 0
-    files: dict[tuple[str, str], str] = field(default_factory=dict)
     ancestors: set[tuple[str, str]] = field(default_factory=set)
     merge_base_error: bool = False
-    yq_fails: bool = False
     diff_ranges_called: list[str] = field(default_factory=list)
 
     def __call__(self, command: Sequence[str], stdin: str) -> deploy_affected.Ran:
-        if command[0] == 'yq':
-            if self.yq_fails:
-                return deploy_affected.Ran(1, '', 'yq error')
-            return deploy_affected.Ran(0, json.dumps(yaml.safe_load(stdin)), '')
+        _ = stdin
         if command[0] == 'git':
-            # Format: ['git', '-C', '<root>', subcommand, ...]
             sub = command[3] if len(command) > 3 and command[1] == '-C' else command[1]
             if sub == 'diff':
                 spec = command[-1]
@@ -94,22 +88,16 @@ class FakeRunner:
                 ancestor, descendant = command[-2], command[-1]
                 is_anc = ancestor == descendant or (ancestor, descendant) in self.ancestors
                 return deploy_affected.Ran(0 if is_anc else 1, '', '')
-            if sub == 'show':
-                spec = command[-1]
-                rev, _, path = spec.partition(':')
-                if (rev, path) not in self.files:
-                    return deploy_affected.Ran(128, '', f'path {spec} not found')
-                return deploy_affected.Ran(0, self.files[(rev, path)], '')
-        raise AssertionError(f'unexpected command: {command}')
+        return deploy_affected.Ran(1, '', f'unexpected command: {command!r}')
 
 
 @dataclass
 class FakeFetcher:
-    """Stand-in for GitHub Actions REST API GET calls."""
+    """Stand-in for `deploy_affected.HttpGet`."""
 
     status: int = 200
     body: str = ''
-    error: OSError | None = None
+    error: Exception | None = None
     calls: list[tuple[str, Mapping[str, str]]] = field(default_factory=list)
 
     def __call__(self, url: str, headers: Mapping[str, str]) -> tuple[int, str]:
@@ -119,173 +107,114 @@ class FakeFetcher:
         return self.status, self.body
 
 
-@pytest.fixture(scope='module')
-def repo_graph() -> deploy_affected.RepoGraph:
-    """Build the repository's static import and version-consumer graph once for the module."""
-    return deploy_affected.build_repo_graph(ROOT)
-
-
 def _detect(
     *entries: tuple[str, ...],
-    graph: deploy_affected.RepoGraph | None = None,
     event_name: str = 'push',
     base: str = BASE,
     head: str = HEAD,
-    files: dict[tuple[str, str], str] | None = None,
     diff_returncode: int = 0,
-    yq_fails: bool = False,
 ) -> deploy_affected.Detection:
-    runner = FakeRunner(
-        diff_stdout=_diff_z(*entries),
-        diff_returncode=diff_returncode,
-        files=files or {},
-        yq_fails=yq_fails,
-    )
+    runner = FakeRunner(diff_stdout=_diff_z(*entries), diff_returncode=diff_returncode)
     return deploy_affected.detect_affected(
         event_name=event_name,
         base=base,
         head=head,
         root=ROOT,
         runner=runner,
-        graph=graph,
     )
+
+
+def _import_contracts() -> list[dict[str, object]]:
+    config = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))
+    linter = cast('dict[str, object]', cast('dict[str, object]', config['tool'])['importlinter'])
+    return cast('list[dict[str, object]]', linter['contracts'])
 
 
 # --------------------------------------------------------------------------
-# Pulumi.yaml versions:* key resolution.
+# Structural contract alignment with `pyproject.toml` and `versions/`.
 
 
-def test_every_versions_key_in_pulumi_yaml_resolves_to_non_empty_deployed_stacks(
-    repo_graph: deploy_affected.RepoGraph,
-) -> None:
-    """Every wired `versions:*` key resolves without fallback; unwired Wave D keys fall back conservatively."""
-    raw = (ROOT / 'Pulumi.yaml').read_text(encoding='utf-8')
-    doc = cast('dict[str, object]', yaml.safe_load(raw))
-    config = cast('dict[str, object]', doc['config'])
-    version_keys = sorted(key for key in config if key.startswith(deploy_affected.VERSIONS_PREFIX))
-    assert version_keys, 'no versions:* keys found in Pulumi.yaml'
-
-    # Static consumer map must have no unresolved dynamic subscripts on the real tree.
-    assert repo_graph.unresolved_version_kinds == {}
-
-    for key in version_keys:
-        mutated_doc = {
-            **doc,
-            'config': {**config, key: 'mutated-sentinel-value'},
-        }
-        mutated_yaml = yaml.safe_dump(mutated_doc, sort_keys=False)
-        result = _detect(
-            ('M', 'Pulumi.yaml'),
-            graph=repo_graph,
-            files={(BASE, 'Pulumi.yaml'): raw, (HEAD, 'Pulumi.yaml'): mutated_yaml},
-        )
-        assert result.stacks, f'{key} resolved to empty stack set'
-        assert result.stacks <= deploy_affected.ALL_STACKS
-        if key in UNWIRED_VERSION_KEYS:
-            assert result.fallback, f'{key} is now wired; remove it from UNWIRED_VERSION_KEYS'
-        else:
-            assert not result.fallback, f'wired key {key} unexpectedly fell back to all stacks: {result.reasons}'
+def test_inert_scripts_matches_import_linter_contract_8() -> None:
+    """`deploy_affected.INERT_SCRIPTS` and Contract 8's `forbidden_modules` stay one list."""
+    (contract,) = [c for c in _import_contracts() if c.get('name') == 'Deploy scripts import no inert scripts']
+    forbidden = set(cast('list[str]', contract['forbidden_modules']))
+    expected = {f'kluster.scripts.{entry.removesuffix(".py")}' for entry in deploy_affected.INERT_SCRIPTS}
+    assert forbidden == expected
+    assert 'credentials' not in deploy_affected.INERT_SCRIPTS
 
 
-@pytest.mark.parametrize(
-    ('key', 'expected'),
-    [
-        ('versions:image-immich-database', frozenset({'apps'})),
-        ('versions:chart-cilium', frozenset({'k8s-base'})),
-        ('versions:chart-victoria-metrics-k8s-stack', frozenset({'k8s-base'})),
-        ('versions:manifest-gateway-api', frozenset({'k8s-base'})),
-        ('versions:image-gateway-caddy', frozenset({'physical'})),
-        ('versions:image-gateway-adguard-alice', frozenset({'physical'})),
-        ('versions:image-start-wait', frozenset({'apps'})),
-        ('versions:image-claim-release', frozenset({'apps', 'k8s-base'})),
-        ('versions:talos', frozenset({'physical'})),
-        ('versions:kubernetes', frozenset({'physical'})),
-    ],
-)
-def test_versions_key_exact_stack_mappings(
-    repo_graph: deploy_affected.RepoGraph, key: str, expected: frozenset[str]
-) -> None:
-    """Spot-check exact stack attribution across literals, imported constants, gateway pins, and components."""
-    assert repo_graph.version_consumers[key] == expected
+def test_app_subpackage_contract_7_covers_every_app_subpackage() -> None:
+    """Contract 7 forbids every subdirectory under `src/kluster/components/apps/` from non-`apps` stacks."""
+    (contract,) = [
+        c for c in _import_contracts() if c.get('name') == 'Only the apps stack imports application subpackages'
+    ]
+    forbidden = set(cast('list[str]', contract['forbidden_modules']))
+    apps_dir = ROOT / 'src' / 'kluster' / 'components' / 'apps'
+    subpackages = {
+        f'kluster.components.apps.{entry.name}'
+        for entry in apps_dir.iterdir()
+        if entry.is_dir() and not entry.name.startswith('_')
+    }
+    assert subpackages, 'no application subpackages found'
+    assert forbidden == subpackages
 
-    base_yaml = f'name: kluster-py\nconfig:\n  {key}: old\n'
-    head_yaml = f'name: kluster-py\nconfig:\n  {key}: new\n'
-    result = _detect(
-        ('M', 'Pulumi.yaml'),
-        graph=repo_graph,
-        files={(BASE, 'Pulumi.yaml'): base_yaml, (HEAD, 'Pulumi.yaml'): head_yaml},
+
+def test_stack_scoped_versions_files_isolate_apps_yaml() -> None:
+    """Every `versions/*.yaml` parses under its stack scope, and non-`apps` stacks never see `versions/apps.yaml`."""
+    apps_only_keys = set(read_versions(VERSIONS_DIR, stack='apps').keys()) - set(
+        read_versions(VERSIONS_DIR, stack='shared').keys()
     )
-    assert result.stacks == expected
-    assert not result.fallback
-
-
-def test_pulumi_yaml_comment_only_change_affects_no_stacks(repo_graph: deploy_affected.RepoGraph) -> None:
-    base_yaml = 'name: kluster-py\n# old comment\nconfig:\n  versions:talos: v1.0.0\n'
-    head_yaml = 'name: kluster-py\n# new comment\nconfig:\n  versions:talos: v1.0.0\n'
-    result = _detect(
-        ('M', 'Pulumi.yaml'),
-        graph=repo_graph,
-        files={(BASE, 'Pulumi.yaml'): base_yaml, (HEAD, 'Pulumi.yaml'): head_yaml},
+    assert apps_only_keys, 'versions/apps.yaml holds no apps-only pins'
+    sample_image = next(
+        k.removeprefix('versions:image-') for k in sorted(apps_only_keys) if k.startswith('versions:image-')
     )
-    assert result.stacks == frozenset()
-    assert not result.fallback
 
+    assert Versions(read_versions(VERSIONS_DIR, stack='apps')).image[sample_image].digest
+    assert Versions(read_versions(VERSIONS_DIR, stack='physical')).talos
+    assert Versions(read_versions(VERSIONS_DIR, stack='k8s-base')).chart['cilium'].version
 
-def test_pulumi_yaml_multiple_keys_union_their_stacks(repo_graph: deploy_affected.RepoGraph) -> None:
-    base_yaml = 'name: kluster-py\nconfig:\n  versions:talos: v1.0.0\n  versions:image-immich-database: a\n'
-    head_yaml = 'name: kluster-py\nconfig:\n  versions:talos: v1.1.0\n  versions:image-immich-database: b\n'
-    result = _detect(
-        ('M', 'Pulumi.yaml'),
-        graph=repo_graph,
-        files={(BASE, 'Pulumi.yaml'): base_yaml, (HEAD, 'Pulumi.yaml'): head_yaml},
-    )
-    assert result.stacks == frozenset({'physical', 'apps'})
-    assert not result.fallback
+    for stack in ('physical', 'dns', 'k8s-base'):
+        scoped = Versions(read_versions(VERSIONS_DIR, stack=stack))
+        with pytest.raises(KeyError, match=f'versions:image-{sample_image}'):
+            _ = scoped.image[sample_image]
 
 
 # --------------------------------------------------------------------------
-# Real repository import closures and src/ paths.
+# Leaf `apps` paths.
 
 
 @pytest.mark.parametrize(
-    ('path', 'expected'),
+    'path',
     [
-        ('src/kluster/components/apps/immich/__init__.py', frozenset({'apps'})),
-        ('src/kluster/components/dns/zone.py', frozenset({'dns', 'k8s-base', 'apps'})),
-        ('src/kluster/components/gateway/unifi.py', frozenset({'physical'})),
-        ('src/kluster/conventions/routes.py', deploy_affected.ALL_STACKS),
-        ('src/kluster/components/homelab/templates/domain.xslt.j2', frozenset({'physical'})),
-        ('src/kluster/components/apps/authelia/templates/configuration.yml.j2', frozenset({'apps'})),
-        ('src/kluster/components/local_path/templates/setup', frozenset({'k8s-base'})),
-        ('src/kluster/stacks/github.py', frozenset[str]()),
-        ('src/kluster/stacks/state_backend.py', frozenset[str]()),
-        ('Pulumi.physical.yaml', frozenset({'physical'})),
-        ('Pulumi.dns.yaml', frozenset({'dns'})),
-        ('Pulumi.k8s-base.yaml', frozenset({'k8s-base'})),
-        ('Pulumi.apps.yaml', frozenset({'apps'})),
+        'versions/apps.yaml',
+        'Pulumi.apps.yaml',
+        'src/kluster/stacks/apps.py',
+        'src/kluster/components/apps/immich/__init__.py',
+        'src/kluster/components/apps/authelia/templates/configuration.yml.j2',
+        'src/kluster/components/apps/memhub/server.py',
+        'src/kluster/components/apps/qbittorrent/settings.py',
     ],
 )
-def test_real_repo_paths_map_to_expected_stacks(
-    repo_graph: deploy_affected.RepoGraph, path: str, expected: frozenset[str]
-) -> None:
-    result = _detect(('M', path), graph=repo_graph)
-    assert result.stacks == expected
+def test_apps_leaf_paths_select_apps_only(path: str) -> None:
+    result = _detect(('M', path))
+    assert result.stacks == frozenset({'apps'})
     assert not result.fallback
 
 
-def test_deleted_and_renamed_python_files_use_both_paths_and_enclosing_package(
-    repo_graph: deploy_affected.RepoGraph,
-) -> None:
-    deleted = _detect(('D', 'src/kluster/components/apps/immich/removed_helper.py'), graph=repo_graph)
+def test_deleted_and_renamed_paths_check_both_sides() -> None:
+    deleted = _detect(('D', 'src/kluster/components/apps/immich/removed_helper.py'))
     assert deleted.stacks == frozenset({'apps'})
     assert not deleted.fallback
 
-    renamed = _detect(
-        ('R100', 'src/kluster/components/gateway/removed_helper.py', 'src/kluster/components/apps/immich/__init__.py'),
-        graph=repo_graph,
+    inert_to_apps = _detect(('R100', 'docs/old.md', 'versions/apps.yaml'))
+    assert inert_to_apps.stacks == frozenset({'apps'})
+    assert not inert_to_apps.fallback
+
+    apps_to_shared = _detect(
+        ('R100', 'src/kluster/components/apps/immich/helper.py', 'src/kluster/components/apps/storage.py')
     )
-    assert renamed.stacks == frozenset({'physical', 'apps'})
-    assert not renamed.fallback
+    assert apps_to_shared.stacks == deploy_affected.ALL_STACKS
+    assert apps_to_shared.fallback
 
 
 # --------------------------------------------------------------------------
@@ -311,24 +240,72 @@ def test_deleted_and_renamed_python_files_use_both_paths_and_enclosing_package(
         'LICENSE-MIT',
         'Pulumi.github.yaml',
         'Pulumi.state-backend.yaml',
+        'src/kluster/stacks/github.py',
+        'src/kluster/stacks/state_backend.py',
         'src/kluster/scripts/dispatch/cli.py',
-        'src/kluster/scripts/credentials/cli.py',
         'src/kluster/scripts/alert.py',
         'src/kluster/scripts/noop_automerge.py',
+        'src/kluster/scripts/prose.py',
     ],
 )
-def test_inert_paths_affect_no_deployed_stacks(repo_graph: deploy_affected.RepoGraph, path: str) -> None:
-    result = _detect(('M', path), graph=repo_graph)
+def test_inert_paths_affect_no_deployed_stacks(path: str) -> None:
+    result = _detect(('M', path))
     assert result.stacks == frozenset()
     assert not result.fallback
 
 
+def test_inert_plus_apps_leaf_selects_apps_only() -> None:
+    result = _detect(('M', 'docs/framework/ci.md'), ('M', 'versions/apps.yaml'))
+    assert result.stacks == frozenset({'apps'})
+    assert not result.fallback
+
+
 # --------------------------------------------------------------------------
-# Conservative fallbacks.
+# Conservative fallbacks (everything outside inert and `apps` leaf).
 
 
-def test_workflow_dispatch_falls_back_to_all_stacks(repo_graph: deploy_affected.RepoGraph) -> None:
-    result = _detect(('M', 'docs/framework/ci.md'), graph=repo_graph, event_name='workflow_dispatch')
+@pytest.mark.parametrize(
+    'path',
+    [
+        'versions/physical.yaml',
+        'versions/k8s-base.yaml',
+        'versions/shared.yaml',
+        'Pulumi.yaml',
+        'Pulumi.physical.yaml',
+        'Pulumi.dns.yaml',
+        'Pulumi.k8s-base.yaml',
+        'src/kluster/components/apps/storage.py',
+        'src/kluster/components/apps/database.py',
+        'src/kluster/components/apps/exposure.py',
+        'src/kluster/components/apps/__init__.py',
+        'src/kluster/components/gateway/unifi.py',
+        'src/kluster/components/dns/zone.py',
+        'src/kluster/components/monitoring/oci_pull.py',
+        'src/kluster/conventions/routes.py',
+        'src/kluster/lib/versions.py',
+        'src/kluster/providers/device_files/provider.py',
+        'src/kluster/scripts/credentials/workstation.py',
+        'src/kluster/scripts/stack_up.py',
+        'src/kluster/scripts/deploy_affected.py',
+        'src/kluster/scripts/__init__.py',
+        'src/kluster/main.py',
+        'pyproject.toml',
+        'uv.lock',
+        'mise.toml',
+        '.github/workflows/deploy.yml',
+        'sdks/crds/pulumi_crds/__init__.py',
+        'packages/crds/crds.yaml',
+        'unknown/top-level/file.txt',
+    ],
+)
+def test_non_leaf_and_shared_paths_fall_back_to_all_stacks(path: str) -> None:
+    result = _detect(('M', path))
+    assert result.stacks == deploy_affected.ALL_STACKS
+    assert result.fallback
+
+
+def test_workflow_dispatch_falls_back_to_all_stacks() -> None:
+    result = _detect(('M', 'docs/framework/ci.md'), event_name='workflow_dispatch')
     assert result.stacks == deploy_affected.ALL_STACKS
     assert result.fallback
 
@@ -342,117 +319,217 @@ def test_workflow_dispatch_falls_back_to_all_stacks(repo_graph: deploy_affected.
     ],
     ids=['empty-base', 'zero-base', 'empty-head'],
 )
-def test_missing_or_zero_sha_falls_back_to_all_stacks(
-    repo_graph: deploy_affected.RepoGraph, base: str, head: str
-) -> None:
-    result = _detect(('M', 'docs/framework/ci.md'), graph=repo_graph, base=base, head=head)
+def test_missing_or_zero_sha_falls_back_to_all_stacks(base: str, head: str) -> None:
+    result = _detect(('M', 'docs/framework/ci.md'), base=base, head=head)
     assert result.stacks == deploy_affected.ALL_STACKS
     assert result.fallback
 
 
-def test_git_diff_failure_falls_back_to_all_stacks(repo_graph: deploy_affected.RepoGraph) -> None:
-    result = _detect(graph=repo_graph, diff_returncode=128)
+def test_git_diff_failure_falls_back_to_all_stacks() -> None:
+    result = _detect(diff_returncode=128)
     assert result.stacks == deploy_affected.ALL_STACKS
     assert result.fallback
+
+
+def test_empty_diff_affects_no_stacks() -> None:
+    result = _detect()
+    assert result.stacks == frozenset()
+    assert not result.fallback
+
+
+# --------------------------------------------------------------------------
+# Effective base widening via Actions API.
+
+
+def _runs_payload(head_sha: str | None) -> str:
+    runs = [] if head_sha is None else [{'head_sha': head_sha}]
+    return json.dumps({'workflow_runs': runs})
+
+
+def test_matching_last_deployed_sha_diffs_base_to_head() -> None:
+    runner = FakeRunner(
+        diff_by_range={f'{BASE}..{HEAD}': _diff_z(('M', 'docs/framework/ci.md'))},
+        ancestors={(BASE, HEAD)},
+    )
+    fetcher = FakeFetcher(status=200, body=_runs_payload(BASE))
+
+    result = deploy_affected.detect_affected(
+        event_name='push',
+        base=BASE,
+        head=HEAD,
+        root=ROOT,
+        runner=runner,
+        repository='Aetf/kluster',
+        token='tok-test',
+        fetcher=fetcher,
+    )
+    assert result.stacks == frozenset()
+    assert not result.fallback
+    assert runner.diff_ranges_called == [f'{BASE}..{HEAD}']
+    assert len(fetcher.calls) == 1
+    url, headers = fetcher.calls[0]
+    assert 'repos/Aetf/kluster/actions/workflows/deploy.yml/runs?branch=main&status=success&per_page=1' in url
+    assert headers['Authorization'] == 'Bearer tok-test'
+
+
+def test_widened_last_deployed_sha_covers_cancelled_pending_commit() -> None:
+    """When a pending `apps` commit was cancelled before a docs-only push, widening to `EARLIER` catches `apps`."""
+    runner = FakeRunner(
+        diff_by_range={
+            f'{BASE}..{HEAD}': _diff_z(('M', 'docs/framework/ci.md')),
+            f'{EARLIER}..{HEAD}': _diff_z(
+                ('M', 'versions/apps.yaml'),
+                ('M', 'docs/framework/ci.md'),
+            ),
+        },
+        ancestors={(EARLIER, BASE), (EARLIER, HEAD), (BASE, HEAD)},
+    )
+    fetcher = FakeFetcher(status=200, body=_runs_payload(EARLIER))
+
+    result = deploy_affected.detect_affected(
+        event_name='push',
+        base=BASE,
+        head=HEAD,
+        root=ROOT,
+        runner=runner,
+        repository='Aetf/kluster',
+        token='tok-test',
+        fetcher=fetcher,
+    )
+    assert result.stacks == frozenset({'apps'})
+    assert not result.fallback
+    assert runner.diff_ranges_called == [f'{EARLIER}..{HEAD}']
+    assert any('widened base' in reason for reason in result.reasons)
+
+
+def test_last_deployed_between_base_and_head_keeps_base() -> None:
+    runner = FakeRunner(
+        diff_by_range={f'{BASE}..{HEAD}': _diff_z(('M', 'docs/framework/ci.md'))},
+        ancestors={(BASE, HEAD)},
+    )
+    fetcher = FakeFetcher(status=200, body=_runs_payload(HEAD))
+
+    result = deploy_affected.detect_affected(
+        event_name='push',
+        base=BASE,
+        head=HEAD,
+        root=ROOT,
+        runner=runner,
+        repository='Aetf/kluster',
+        fetcher=fetcher,
+    )
+    assert result.stacks == frozenset()
+    assert not result.fallback
+    assert runner.diff_ranges_called == [f'{BASE}..{HEAD}']
 
 
 @pytest.mark.parametrize(
-    ('base_yaml', 'head_yaml'),
+    'fetcher',
     [
-        (
-            'name: kluster-py\npackages:\n  b2:\n    version: 1.0.0\nconfig:\n  versions:talos: v1.0.0\n',
-            'name: kluster-py\npackages:\n  b2:\n    version: 1.1.0\nconfig:\n  versions:talos: v1.0.0\n',
-        ),
-        (
-            'name: kluster-py\nconfig:\n  other:key: true\n',
-            'name: kluster-py\nconfig:\n  other:key: 1\n',
-        ),
-        (
-            'name: kluster-py\nconfig:\n  versions:image-nonexistent: a\n',
-            'name: kluster-py\nconfig:\n  versions:image-nonexistent: b\n',
-        ),
+        pytest.param(FakeFetcher(status=500, body=''), id='http-500'),
+        pytest.param(FakeFetcher(status=403, body=''), id='http-403'),
+        pytest.param(FakeFetcher(error=OSError('network down')), id='transport-error'),
+        pytest.param(FakeFetcher(error=http.client.IncompleteRead(b'')), id='http-exception'),
+        pytest.param(FakeFetcher(status=200, body='not-json'), id='invalid-json'),
+        pytest.param(FakeFetcher(status=200, body=_runs_payload(None)), id='no-prior-runs'),
     ],
-    ids=['packages-block-changed', 'non-versions-config-retyped', 'unknown-versions-key'],
 )
-def test_pulumi_yaml_ambiguous_changes_fall_back_to_all_stacks(
-    repo_graph: deploy_affected.RepoGraph, base_yaml: str, head_yaml: str
-) -> None:
-    result = _detect(
-        ('M', 'Pulumi.yaml'),
-        graph=repo_graph,
-        files={(BASE, 'Pulumi.yaml'): base_yaml, (HEAD, 'Pulumi.yaml'): head_yaml},
+def test_actions_api_failure_falls_back_to_all_stacks(fetcher: FakeFetcher) -> None:
+    runner = FakeRunner(diff_stdout=_diff_z(('M', 'docs/framework/ci.md')))
+    result = deploy_affected.detect_affected(
+        event_name='push',
+        base=BASE,
+        head=HEAD,
+        root=ROOT,
+        runner=runner,
+        repository='Aetf/kluster',
+        fetcher=fetcher,
     )
     assert result.stacks == deploy_affected.ALL_STACKS
     assert result.fallback
 
 
-def test_yq_failure_falls_back_to_all_stacks(repo_graph: deploy_affected.RepoGraph) -> None:
-    yaml_text = 'name: kluster-py\nconfig:\n  versions:talos: v1.0.0\n'
-    result = _detect(
-        ('M', 'Pulumi.yaml'),
-        graph=repo_graph,
-        files={(BASE, 'Pulumi.yaml'): yaml_text, (HEAD, 'Pulumi.yaml'): yaml_text},
-        yq_fails=True,
+def test_non_ancestor_last_deployed_sha_falls_back_to_all_stacks() -> None:
+    runner = FakeRunner(
+        diff_stdout=_diff_z(('M', 'docs/framework/ci.md')),
+        ancestors={(BASE, HEAD)},
+    )
+    fetcher = FakeFetcher(status=200, body=_runs_payload(DIVERGED))
+    result = deploy_affected.detect_affected(
+        event_name='push',
+        base=BASE,
+        head=HEAD,
+        root=ROOT,
+        runner=runner,
+        repository='Aetf/kluster',
+        fetcher=fetcher,
     )
     assert result.stacks == deploy_affected.ALL_STACKS
     assert result.fallback
 
 
-@pytest.mark.parametrize(
-    'path',
-    [
-        '.github/workflows/deploy.yml',
-        'mise.toml',
-        'mise.lock',
-        'pyproject.toml',
-        'uv.lock',
-        '.python-version',
-        '__main__.py',
-        'sdks/b2/pulumi_b2/provider.py',
-        'packages/crds/crds.yaml',
-        'src/kluster/stacks/__init__.py',
-        'src/kluster/main.py',
-        'src/kluster/scripts/stack_up.py',
-        'src/kluster/scripts/state_backend/locks.py',
-        'src/kluster/scripts/credentials/workstation.py',
-        'src/kluster/scripts/deploy_affected.py',
-        'src/kluster/scripts/unclassified_new_script.py',
-        'src/kluster/lib/state_only.py',
-    ],
-)
-def test_shared_and_deploy_script_paths_fall_back_to_all_stacks(
-    repo_graph: deploy_affected.RepoGraph, path: str
-) -> None:
-    result = _detect(('M', path), graph=repo_graph)
+def test_merge_base_error_falls_back_to_all_stacks() -> None:
+    runner = FakeRunner(diff_stdout=_diff_z(('M', 'docs/framework/ci.md')), merge_base_error=True)
+    fetcher = FakeFetcher(status=200, body=_runs_payload(EARLIER))
+    result = deploy_affected.detect_affected(
+        event_name='push',
+        base=BASE,
+        head=HEAD,
+        root=ROOT,
+        runner=runner,
+        repository='Aetf/kluster',
+        fetcher=fetcher,
+    )
     assert result.stacks == deploy_affected.ALL_STACKS
     assert result.fallback
 
 
 # --------------------------------------------------------------------------
-# Standalone `python3 -I -S` execution and workflow wiring.
+# CLI output, `deploy.yml` contract, and standalone `python3 -I -S` execution.
 
 
-def test_runs_under_isolated_python_without_site_packages(tmp_path: Path) -> None:
-    """`deploy_affected.py` runs under `python3 -I -S` with no virtualenv and writes all stack outputs."""
-    output_file = tmp_path / 'github_output'
-    output_file.touch()
+def test_main_writes_github_output_flags(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    output = tmp_path / 'github_output'
+    runner = FakeRunner(diff_stdout=_diff_z(('M', 'versions/apps.yaml')))
+    rc = deploy_affected.main(
+        argv=['--event', 'push', '--base', BASE, '--head', HEAD, '--root', str(ROOT)],
+        environ={'GITHUB_OUTPUT': str(output)},
+        runner=runner,
+    )
+    assert rc == 0
+    captured = capsys.readouterr().out
+    assert 'Affected stacks: apps' in captured
+    assert output.read_text(encoding='utf-8').splitlines() == [
+        'physical=false',
+        'dns=false',
+        'k8s-base=false',
+        'apps=true',
+    ]
 
+
+def test_standalone_isolated_python_execution(tmp_path: Path) -> None:
+    """`python3 -I -S src/kluster/scripts/deploy_affected.py` runs with zero third-party packages."""
+    output = tmp_path / 'github_output'
+    env = {
+        'PATH': os.environ.get('PATH', ''),
+        'EVENT_NAME': 'workflow_dispatch',
+        'GITHUB_OUTPUT': str(output),
+    }
     done = process_sessions.run(
         [sys.executable, '-I', '-S', 'src/kluster/scripts/deploy_affected.py'],
         cwd=ROOT,
-        env={
-            'PATH': os.environ.get('PATH', '/usr/bin:/bin'),
-            'EVENT_NAME': 'workflow_dispatch',
-            'BASE_SHA': '',
-            'HEAD_SHA': '',
-            'GITHUB_OUTPUT': str(output_file),
-        },
+        env=env,
         text=True,
         timeout=30,
     )
-    assert done.returncode == 0, done.stdout + done.stderr
-    written = dict(line.split('=', 1) for line in output_file.read_text(encoding='utf-8').splitlines())
-    assert written == dict.fromkeys(deploy_affected.DEPLOYED_STACKS, 'true')
+    assert done.returncode == 0, done.stderr
+    assert 'Affected stacks: physical, dns, k8s-base, apps' in done.stdout
+    assert output.read_text(encoding='utf-8').splitlines() == [
+        'physical=true',
+        'dns=true',
+        'k8s-base=true',
+        'apps=true',
+    ]
 
 
 def test_deploy_workflow_detect_job_wires_script_and_outputs() -> None:
@@ -471,291 +548,3 @@ def test_deploy_workflow_detect_job_wires_script_and_outputs() -> None:
     env = mapping(run_step.get('env'), 'deploy.yml detect step env:')
     assert env['GITHUB_REPOSITORY'] == '${{ github.repository }}'
     assert env['GITHUB_TOKEN'] == '${{ github.token }}'
-
-
-# --------------------------------------------------------------------------
-# Embedded `.py` template programs loaded via `templates.load` (Blocking 1).
-
-
-@pytest.mark.parametrize(
-    ('path', 'expected'),
-    [
-        ('src/kluster/components/gateway/ddns_program.py', frozenset({'physical'})),
-        ('src/kluster/components/apps/memhub/server.py', frozenset({'apps'})),
-        ('src/kluster/components/apps/restore_drill.py', frozenset({'apps', 'k8s-base'})),
-        ('src/kluster/components/monitoring/commenter.py', frozenset({'apps', 'k8s-base'})),
-        ('src/kluster/components/monitoring/node_disk_check.py', frozenset({'apps', 'k8s-base'})),
-        ('src/kluster/components/monitoring/oci_pull.py', frozenset({'apps', 'k8s-base'})),
-        ('src/kluster/components/monitoring/state_backend_check.py', frozenset({'apps', 'k8s-base'})),
-        ('src/kluster/components/monitoring/state_backend_checkpoint.py', frozenset({'apps', 'k8s-base'})),
-    ],
-)
-def test_embedded_python_template_programs_attribute_to_enclosing_package(
-    repo_graph: deploy_affected.RepoGraph, path: str, expected: frozenset[str]
-) -> None:
-    """Existing `.py` files loaded as text via `templates.load` never silently skip their owning stack."""
-    result = _detect(('M', path), graph=repo_graph)
-    assert result.stacks == expected
-    assert not result.fallback
-
-
-def test_unwired_component_python_file_falls_back_conservatively(repo_graph: deploy_affected.RepoGraph) -> None:
-    """An existing `.py` file neither in any deployed stack nor in an operator-only stack falls back to all stacks."""
-    result = _detect(('M', 'src/kluster/components/apps/qbittorrent/settings.py'), graph=repo_graph)
-    assert result.stacks == deploy_affected.ALL_STACKS
-    assert result.fallback
-
-
-# --------------------------------------------------------------------------
-# Effective base widening via Actions API (Blocking 2).
-
-
-def _runs_payload(head_sha: str | None) -> str:
-    runs = [] if head_sha is None else [{'head_sha': head_sha}]
-    return json.dumps({'workflow_runs': runs})
-
-
-def test_matching_last_deployed_sha_diffs_base_to_head(repo_graph: deploy_affected.RepoGraph) -> None:
-    runner = FakeRunner(
-        diff_by_range={f'{BASE}..{HEAD}': _diff_z(('M', 'docs/framework/ci.md'))},
-        ancestors={(BASE, HEAD)},
-    )
-    fetcher = FakeFetcher(status=200, body=_runs_payload(BASE))
-
-    result = deploy_affected.detect_affected(
-        event_name='push',
-        base=BASE,
-        head=HEAD,
-        root=ROOT,
-        runner=runner,
-        graph=repo_graph,
-        repository='Aetf/kluster',
-        token='tok-test',
-        fetcher=fetcher,
-    )
-    assert result.stacks == frozenset()
-    assert not result.fallback
-    assert runner.diff_ranges_called == [f'{BASE}..{HEAD}']
-    assert len(fetcher.calls) == 1
-    url, headers = fetcher.calls[0]
-    assert 'repos/Aetf/kluster/actions/workflows/deploy.yml/runs?branch=main&status=success&per_page=1' in url
-    assert headers['Authorization'] == 'Bearer tok-test'
-
-
-def test_widened_last_deployed_sha_covers_cancelled_pending_commit(repo_graph: deploy_affected.RepoGraph) -> None:
-    """When a pending `apps` commit was cancelled before a docs-only push, widening to `EARLIER` catches `apps`."""
-    runner = FakeRunner(
-        diff_by_range={
-            f'{BASE}..{HEAD}': _diff_z(('M', 'docs/framework/ci.md')),
-            f'{EARLIER}..{HEAD}': _diff_z(
-                ('M', 'src/kluster/components/apps/immich/__init__.py'),
-                ('M', 'docs/framework/ci.md'),
-            ),
-        },
-        ancestors={(EARLIER, BASE), (EARLIER, HEAD), (BASE, HEAD)},
-    )
-    fetcher = FakeFetcher(status=200, body=_runs_payload(EARLIER))
-
-    result = deploy_affected.detect_affected(
-        event_name='push',
-        base=BASE,
-        head=HEAD,
-        root=ROOT,
-        runner=runner,
-        graph=repo_graph,
-        repository='Aetf/kluster',
-        token='tok-test',
-        fetcher=fetcher,
-    )
-    assert result.stacks == frozenset({'apps'})
-    assert not result.fallback
-    assert runner.diff_ranges_called == [f'{EARLIER}..{HEAD}']
-    assert any('widened base' in reason for reason in result.reasons)
-
-
-def test_widened_base_is_also_used_for_pulumi_yaml_diff(repo_graph: deploy_affected.RepoGraph) -> None:
-    """A `Pulumi.yaml` edit from a cancelled run is diffed against `EARLIER`, not `BASE`."""
-    old_yaml = 'name: kluster-py\nconfig:\n  versions:image-immich-database: old\n'
-    new_yaml = 'name: kluster-py\nconfig:\n  versions:image-immich-database: new\n'
-    runner = FakeRunner(
-        diff_by_range={f'{EARLIER}..{HEAD}': _diff_z(('M', 'Pulumi.yaml'), ('M', 'docs/framework/ci.md'))},
-        files={(EARLIER, 'Pulumi.yaml'): old_yaml, (HEAD, 'Pulumi.yaml'): new_yaml},
-        ancestors={(EARLIER, BASE), (EARLIER, HEAD), (BASE, HEAD)},
-    )
-    fetcher = FakeFetcher(status=200, body=_runs_payload(EARLIER))
-
-    result = deploy_affected.detect_affected(
-        event_name='push',
-        base=BASE,
-        head=HEAD,
-        root=ROOT,
-        runner=runner,
-        graph=repo_graph,
-        repository='Aetf/kluster',
-        fetcher=fetcher,
-    )
-    assert result.stacks == frozenset({'apps'})
-    assert not result.fallback
-
-
-def test_last_deployed_between_base_and_head_keeps_base(repo_graph: deploy_affected.RepoGraph) -> None:
-    runner = FakeRunner(
-        diff_by_range={f'{BASE}..{HEAD}': _diff_z(('M', 'docs/framework/ci.md'))},
-        ancestors={(BASE, HEAD)},
-    )
-    fetcher = FakeFetcher(status=200, body=_runs_payload(HEAD))
-
-    result = deploy_affected.detect_affected(
-        event_name='push',
-        base=BASE,
-        head=HEAD,
-        root=ROOT,
-        runner=runner,
-        graph=repo_graph,
-        repository='Aetf/kluster',
-        fetcher=fetcher,
-    )
-    assert result.stacks == frozenset()
-    assert not result.fallback
-    assert runner.diff_ranges_called == [f'{BASE}..{HEAD}']
-
-
-@pytest.mark.parametrize(
-    'fetcher',
-    [
-        pytest.param(FakeFetcher(status=500, body=''), id='http-500'),
-        pytest.param(FakeFetcher(status=403, body=''), id='http-403'),
-        pytest.param(FakeFetcher(error=OSError('network down')), id='transport-error'),
-        pytest.param(FakeFetcher(status=200, body='not-json'), id='invalid-json'),
-        pytest.param(FakeFetcher(status=200, body=_runs_payload(None)), id='no-prior-runs'),
-    ],
-)
-def test_actions_api_failure_falls_back_to_all_stacks(
-    repo_graph: deploy_affected.RepoGraph, fetcher: FakeFetcher
-) -> None:
-    runner = FakeRunner(diff_stdout=_diff_z(('M', 'docs/framework/ci.md')))
-    result = deploy_affected.detect_affected(
-        event_name='push',
-        base=BASE,
-        head=HEAD,
-        root=ROOT,
-        runner=runner,
-        graph=repo_graph,
-        repository='Aetf/kluster',
-        fetcher=fetcher,
-    )
-    assert result.stacks == deploy_affected.ALL_STACKS
-    assert result.fallback
-
-
-def test_non_ancestor_last_deployed_sha_falls_back_to_all_stacks(repo_graph: deploy_affected.RepoGraph) -> None:
-    runner = FakeRunner(
-        diff_stdout=_diff_z(('M', 'docs/framework/ci.md')),
-        ancestors={(BASE, HEAD)},  # DIVERGED is not an ancestor of HEAD
-    )
-    fetcher = FakeFetcher(status=200, body=_runs_payload(DIVERGED))
-    result = deploy_affected.detect_affected(
-        event_name='push',
-        base=BASE,
-        head=HEAD,
-        root=ROOT,
-        runner=runner,
-        graph=repo_graph,
-        repository='Aetf/kluster',
-        fetcher=fetcher,
-    )
-    assert result.stacks == deploy_affected.ALL_STACKS
-    assert result.fallback
-
-
-def test_merge_base_error_falls_back_to_all_stacks(repo_graph: deploy_affected.RepoGraph) -> None:
-    runner = FakeRunner(diff_stdout=_diff_z(('M', 'docs/framework/ci.md')), merge_base_error=True)
-    fetcher = FakeFetcher(status=200, body=_runs_payload(EARLIER))
-    result = deploy_affected.detect_affected(
-        event_name='push',
-        base=BASE,
-        head=HEAD,
-        root=ROOT,
-        runner=runner,
-        graph=repo_graph,
-        repository='Aetf/kluster',
-        fetcher=fetcher,
-    )
-    assert result.stacks == deploy_affected.ALL_STACKS
-    assert result.fallback
-
-
-# --------------------------------------------------------------------------
-# Fail-closed `versions` AST scanning (Should-fix 3).
-
-
-def _write_mini_repo(tmp_path: Path, apps_body: str, k8s_body: str = '') -> Path:
-    """Create a minimal repo layout under `tmp_path` with the deployed stack entrypoints."""
-    src = tmp_path / 'src' / 'kluster'
-    (src / '__init__.py').parent.mkdir(parents=True)
-    (src / '__init__.py').write_text('', encoding='utf-8')
-    (src / 'lib').mkdir()
-    (src / 'lib' / '__init__.py').write_text('', encoding='utf-8')
-    (src / 'lib' / 'versions.py').write_text('versions = None\n', encoding='utf-8')
-    (src / 'stacks').mkdir()
-    (src / 'stacks' / '__init__.py').write_text('', encoding='utf-8')
-    for stack in ('physical', 'dns', 'github', 'state_backend'):
-        (src / 'stacks' / f'{stack}.py').write_text('', encoding='utf-8')
-    (src / 'stacks' / 'k8s_base.py').write_text(k8s_body, encoding='utf-8')
-    (src / 'stacks' / 'apps.py').write_text(apps_body, encoding='utf-8')
-    return tmp_path
-
-
-def test_versions_scanner_resolves_bare_and_relative_imports(tmp_path: Path) -> None:
-    mini = _write_mini_repo(
-        tmp_path,
-        apps_body="import kluster.lib.versions\nX = kluster.lib.versions.versions.image['bare-img']\n",
-        k8s_body="from ..lib.versions import versions as v\nY = v.chart['rel-chart']\n",
-    )
-    graph = deploy_affected.build_repo_graph(mini)
-    assert graph.unresolved_version_kinds == {}
-    assert graph.version_consumers['versions:image-bare-img'] == frozenset({'apps'})
-    assert graph.version_consumers['versions:chart-rel-chart'] == frozenset({'k8s-base'})
-
-
-def test_versions_scanner_fails_closed_on_unsubscripted_mapping_and_helper_passing(tmp_path: Path) -> None:
-    mini = _write_mini_repo(
-        tmp_path,
-        apps_body='from kluster.lib.versions import versions\nIMGS = versions.image\n',
-        k8s_body="from kluster.lib.versions import versions\nX = versions.image['shared']\n",
-    )
-    graph = deploy_affected.build_repo_graph(mini)
-    assert graph.unresolved_version_kinds == {'image': frozenset({'apps'})}
-
-    base_yaml = 'name: kluster-py\nconfig:\n  versions:image-shared: old\n'
-    head_yaml = 'name: kluster-py\nconfig:\n  versions:image-shared: new\n'
-    runner = FakeRunner(
-        diff_stdout=_diff_z(('M', 'Pulumi.yaml')),
-        files={(BASE, 'Pulumi.yaml'): base_yaml, (HEAD, 'Pulumi.yaml'): head_yaml},
-    )
-    result = deploy_affected.detect_affected(
-        event_name='push',
-        base=BASE,
-        head=HEAD,
-        root=mini,
-        runner=runner,
-        graph=graph,
-    )
-    # `k8s-base` reads it directly, and `apps` has an unresolved `.image` reference -> both run!
-    assert result.stacks == frozenset({'k8s-base', 'apps'})
-    assert not result.fallback
-
-
-@pytest.mark.parametrize(
-    'apps_body',
-    [
-        pytest.param('from kluster.lib.versions import versions\nf(versions)\n', id='passed-to-helper'),
-        pytest.param('from kluster.lib.versions import *\n', id='star-import'),
-        pytest.param("from kluster.lib.versions import versions\ngetattr(versions, 'talos')\n", id='getattr-versions'),
-    ],
-)
-def test_versions_scanner_fails_closed_on_unrecognized_versions_uses(tmp_path: Path, apps_body: str) -> None:
-    mini = _write_mini_repo(tmp_path, apps_body=apps_body)
-    graph = deploy_affected.build_repo_graph(mini)
-    for kind in deploy_affected.ALL_VERSION_KINDS:
-        assert 'apps' in graph.unresolved_version_kinds.get(kind, frozenset())

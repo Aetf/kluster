@@ -488,3 +488,91 @@ source_modules = [
     "putils",
 ]
 forbidden_modules = ["kluster.stacks"]
+
+# Application subpackages under `kluster.components.apps/` belong to the `apps`
+# leaf stack alone. Keeping every other stack from importing them — directly or
+# transitively — makes edits inside any application subpackage safe to deploy
+# on `apps` alone without static AST analysis in `deploy.yml`
+# (framework/ci.md §3). Shared shapes that `k8s-base` also imports live as
+# top-level modules directly under `kluster.components.apps` (`database.py`,
+# `exposure.py`, `sign_in.py`, `storage.py`). Each subpackage is listed so
+# those top-level shared modules stay allowed, and a test holds this list equal
+# to every subpackage directory under `src/kluster/components/apps/`.
+[[tool.importlinter.contracts]]
+name = "Only the apps stack imports application subpackages"
+type = "forbidden"
+source_modules = [
+    "kluster.stacks.physical",
+    "kluster.stacks.dns",
+    "kluster.stacks.k8s_base",
+    "kluster.stacks.github",
+    "kluster.stacks.state_backend",
+]
+forbidden_modules = [
+    "kluster.components.apps.authelia",
+    "kluster.components.apps.blog",
+    "kluster.components.apps.device",
+    "kluster.components.apps.doors",
+    "kluster.components.apps.emailproxy",
+    "kluster.components.apps.exim",
+    "kluster.components.apps.golinks",
+    "kluster.components.apps.hath",
+    "kluster.components.apps.immich",
+    "kluster.components.apps.jellyfin",
+    "kluster.components.apps.library",
+    "kluster.components.apps.matrix",
+    "kluster.components.apps.memhub",
+    "kluster.components.apps.qbittorrent",
+    "kluster.components.apps.shoko",
+    "kluster.components.apps.splitpro",
+    "kluster.components.apps.spoolman",
+    "kluster.components.apps.static_site",
+    "kluster.components.apps.stdiscosrv",
+    "kluster.components.apps.syncthing",
+]
+
+# `deploy.yml` classifies workstation-only and non-deploy-CI scripts under
+# `kluster.scripts` as inert (`deploy_affected.INERT_SCRIPTS`). Forbidding
+# every script invoked by `deploy.yml` from importing those modules — directly
+# or transitively — proves that edits to inert scripts cannot reach a deploy
+# run (framework/ci.md §3). `stack_plan` as a whole (including its `__init__`
+# and `cli` deploy entrypoint) is guarded; only `stack_plan.local`'s
+# workstation-only `local-stack-plan` imports are exempted.
+[[tool.importlinter.contracts]]
+name = "Deploy scripts import no inert scripts"
+type = "forbidden"
+source_modules = [
+    "kluster.scripts.stack_plan",
+    "kluster.scripts.stack_up",
+    "kluster.scripts.refresh_before_update",
+    "kluster.scripts.ci_bundle",
+    "kluster.scripts.kubernetes_upgrade",
+    "kluster.scripts.zt_reading",
+    "kluster.scripts.state_backend",
+    "kluster.scripts.deploy_affected",
+]
+forbidden_modules = [
+    "kluster.scripts.dispatch",
+    "kluster.scripts.drill",
+    "kluster.scripts.perf",
+    "kluster.scripts.update_crds",
+    "kluster.scripts.make_again",
+    "kluster.scripts.operator_stack",
+    "kluster.scripts.etcd_snapshot",
+    "kluster.scripts.backup_bucket",
+    "kluster.scripts.ci_stack",
+    "kluster.scripts.prose",
+    "kluster.scripts.typecheck",
+    "kluster.scripts.gate_run",
+    "kluster.scripts.ltex_config",
+    "kluster.scripts.appliance_image",
+    "kluster.scripts.images",
+    "kluster.scripts.alert",
+    "kluster.scripts.noop_automerge",
+    "kluster.scripts.interpreter",
+    "kluster.scripts.manual_run",
+]
+ignore_imports = [
+    "kluster.scripts.stack_plan.local -> kluster.scripts.ci_stack",
+    "kluster.scripts.stack_plan.local -> kluster.scripts.manual_run",
+]

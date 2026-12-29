@@ -1,0 +1,123 @@
+# Version pins read by the `apps` stack (docs/framework/pulumi.md §3.2).
+#
+# Hand-edited YAML maintained by renovate, one kind per key prefix under the
+# `versions:` namespace. `kluster.lib.versions` loads this file (alongside
+# `versions/shared.yaml`) when running `apps`; non-`apps` stacks never load it.
+
+# The images the applications' components run, `apps` and the shapes it
+# builds them from (rfc-008 §4 and §5): one pin per container a component
+# declares, keyed by the component and the container's role in it rather
+# than by the software, so that a component changing what it runs keeps its
+# key. A component that is to run the very image of another's container
+# declares no pin and is handed that one's, so that a bump moves both, and
+# the pin says so. Each digest is the image index's where the publisher has one. A pin
+# may name one architecture only where its component's pods are held to
+# nodes of that architecture: by `on_architecture`, by the home site, or by
+# a device only that architecture offers.
+#
+# Renovate reads each the way it reads every image pin under `versions/`. A release line
+# that moves by patches alone, which it would never move by default, has a
+# rule in `renovate.json5` naming the dependency, and so has every tag with a
+# suffix, whose rule says how the suffix is read: a packaging revision, a
+# commit's hash, or a flavour that stays (docs/framework/pulumi.md §3.2).
+#
+# An image built in `docker/` is pinned by its version's tag,
+# its conf's `TAG` alone, which follows the recipe `main` holds
+# (framework/ci.md §4). A rebuild of the pinned version moves the digest under
+# that tag, and renovate proposes it as it does any image's. Which build a
+# digest is, only the build's own tag says, the one that ends in a
+# fingerprint, which no pin names.
+
+# Wave A1. exim's pods are held to amd64 (`on_architecture`), so its image
+# and the exporter's of its queue, which runs beside it, may publish amd64
+# alone.
+versions:image-exim: docker.io/devture/exim-relay:4.94.2-r0-2@sha256:4bafb3a859befd9e4c6c0dfd810588129112e8c97f350030857edd91be3ce38d
+versions:image-exim-exporter: docker.io/gvengel/exim_exporter:v1.6.2@sha256:24bc1d36806f9514f837ca95e1f39b4e91ea163f35c6052df93cb3b43b222715
+versions:image-authelia: ghcr.io/authelia/authelia:4.39.4@sha256:64b356c30fd817817a4baafb4dbc0f9f8702e46b49e1edb92ff42e19e487b517
+# authelia's sessions, in a Redis of its own.
+versions:image-authelia-redis: docker.io/library/redis:7.4.1@sha256:bb142a9c18ac18a16713c1491d779697b4e107c22a97266616099d288237ef47
+# The authentication canary's unauthenticated request, and the protected
+# path it requests, a static responder in the canary's own namespace,
+# `auth-canary`.
+versions:image-auth-canary: docker.io/curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+versions:image-auth-canary-target: docker.io/nginxinc/nginx-unprivileged:1.28.0@sha256:cd33960e98e93d4d63385790ff7f8f5bf2ca95184c581b7f42ae8aea1139fbfc
+
+# Wave A2, and the static sites of Waves A2 and B: the stock static server,
+# and the sidecar that pulls a git source's built branch.
+versions:image-static-site: docker.io/nginxinc/nginx-unprivileged:1.28.0@sha256:cd33960e98e93d4d63385790ff7f8f5bf2ca95184c581b7f42ae8aea1139fbfc
+versions:image-static-site-git-sync: registry.k8s.io/git-sync/git-sync:v4.8.0@sha256:a20644562fba94773e594885cb001aadb5a3172175f13ac1215e5b2033c9200e
+versions:image-splitpro: ghcr.io/oss-apps/splitpro:v2.1.5@sha256:efaa52b30d009573c4bf70e5711d6447536914469420db58680e1e6779acde6e
+# splitpro's database, on the `pg_cron` operand built in `docker/`.
+versions:image-splitpro-database: ghcr.io/aetf/pgcron-cnpg:17.10-standard-trixie@sha256:e8ed81d29bf838af718028acfc0b694eda412f18e23367c47a7658d9d1eb2b39
+versions:image-matrix: ghcr.io/continuwuity/continuwuity:v26.9.1@sha256:c9c62bc5c0a641f3f713945c701b069c7bc30d2612b54d4a5de80a5be19d5420
+# syncthing, built by this repository (`docker/syncthing.conf`) from the
+# upstream release, and the step that merges the configuration the
+# component renders into the one the instance keeps. syncthing's digest is
+# the image index's.
+#
+# The instance announces the names it is dialed at through listen addresses
+# it never binds, which syncthing announces all the same and upstream calls
+# inadvertent (syncthing/syncthing#8445), to the discovery server below.
+# `tests/test_syncthing_announcement.py` runs the two pins together, and is
+# red where the names no longer reach the server. Where the new syncthing
+# takes an option that states an address to announce, the component renders
+# that option in place of the named addresses (operations.md §2.6).
+versions:image-syncthing: ghcr.io/aetf/syncthing:2.2.0@sha256:29a262741972cd85d6fa64a006e84c4d6fd36f9030a804a88aa7de78ee63c60e
+versions:image-syncthing-config: docker.io/mikefarah/yq:4.54.1@sha256:4b3d9475d65571d28cbb19544d3820ec2945e4c8b2f18279394282b8dc3a592e
+# The WebDAV server beside syncthing, and the library.
+versions:image-webdav: docker.io/sigoden/dufs:v0.47.0@sha256:e5152c04e41d5a9d785546278b632bf035c8a08c52d7e8d35f4b59681f5ff35a
+# The discovery server keeps an announced address's hostname as it is, which
+# the names syncthing announces above lean on as well (operations.md §2.6).
+versions:image-stdiscosrv: docker.io/syncthing/discosrv:2.1.2@sha256:77f065d5d02555679eb746a0f0776c8afe9b386bf0d36ca9d416018cfc21a153
+
+# hath, on the dedicated cloud node, and the exporter of its readings, which
+# runs beside it there and so needs `linux/arm64`.
+versions:image-hath: docker.io/frosty5689/hath:1.6.5@sha256:d412b08d9a5ba6700c9674fb81824cca03b70fd02cd01041bbbf86d6bd90c6e1
+versions:image-hath-exporter: ghcr.io/fluent/fluent-bit:5.2.1@sha256:8db4e4fc1009fd6dabac7e6a3366ad006ca0c3a140ea938db79044d52964943d
+
+# Wave B, and the device relay that backs every row naming a device.
+versions:image-spoolman: ghcr.io/donkie/spoolman:0.27.0@sha256:7aba565eff774c6dda212d4204de8fa30bf68d513127ef875cc7ef3197a4664e
+versions:image-device-relay: docker.io/alpine/socat:1.8.1.3@sha256:e8a6e8868a8e6e01d9c2c321a8f8d4474d2d741d962462e5c5a124a8e66a0055
+versions:image-golinks: ghcr.io/aetf/golinks:20260821-df12751@sha256:141b0c5c19264b189b43942afd93e54b177d346f287414bf45ade84397f3dbea
+versions:image-emailproxy: ghcr.io/aetf/emailproxy:2026.7.3@sha256:277d838c15aaaf29b4329eee7cce9bf01d6d5110deafad35adc8e8b07c96e4bb
+
+# Wave C. immich's server and its machine-learning service are one release
+# in two flavours, which a test holds, and move in a pull request of their
+# own, the `immich` group's; the machine-learning flavour is OpenVINO, for
+# the worker's Intel GPU, and may publish amd64 alone. Its queue store is a
+# Valkey of its own (Redis-compatible), with its metrics exporter beside it.
+versions:image-immich-server: ghcr.io/immich-app/immich-server:v4.0.1@sha256:f77527b0defb6cb2a031913d654664096258383d80888cae77c15661b9593907
+versions:image-immich-machine-learning: ghcr.io/immich-app/immich-machine-learning:v4.0.1-openvino@sha256:c2134c95f5c721825a799852f27be7399bbb3fe84744425dc24ee9c998017ff4
+versions:image-immich-redis: docker.io/valkey/valkey:9.2.2@sha256:4f4df4329a2987d49cc51196136f523cbba2f8bd331cca23a7d85ca058e2d28d
+versions:image-immich-redis-exporter: docker.io/oliver006/redis_exporter:v1.100.0@sha256:726d1dfe7f19aba7118541081a4991e367f6e6fda012756ab3cea3a3a9852ea9
+# immich's database: upstream CloudNativePG's `standard-bookworm` operand
+# with VectorChord mounted as a CNPG `ImageVolume` extension. Both pins share
+# one PostgreSQL major (`immich-vchord`'s `-<major>` suffix matches
+# `immich-database`'s `<major>` prefix), which `tests/test_versions.py` and
+# `Immich` both enforce.
+versions:image-immich-database: ghcr.io/cloudnative-pg/postgresql:19.0-standard-bookworm@sha256:dad86ff20ec356a58f653192af33c16d02813aad8d6b749fc3e658dcce5a0034
+versions:image-immich-vchord: ghcr.io/pgsty/cnpg/vchord:1.5.0-19@sha256:b153163e0c6d131f946849c9fb18b4e40bd5da375d83585a0bcc45af84c0893f
+versions:image-jellyfin: ghcr.io/jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771
+# The source of jellyfin's live TV.
+versions:image-iptv: docker.io/guovern/iptv-api:3.1.0@sha256:f1ddb8285f22c0bde82b3562c49836f5f481ccf6498075265c797dcdaaac1866
+versions:image-shoko: docker.io/shokoanime/server:v5.3.0@sha256:1e7304146c1a8a24345a0be55896fae5d2b12515960564ae8afbb9345131b70a
+
+# The restore drill every database shape carries (rfc-008 §4.3), in the
+# database's namespace, on either architecture.
+versions:image-database-restore-drill: docker.io/alpine/k8s:1.37.0@sha256:b421c2e9419edb98db39b6ab641669f4db7bb2acf354f22450c6b7e7176d1ff4
+
+# The wait of a pod for what its start needs (declarative/workloads.md §1,
+# Start), in the application's namespace, on either architecture: a shell,
+# `curl` and BusyBox's `nc`.
+versions:image-start-wait: docker.io/curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+
+# Wave D. seedwatch is built in `docker/`, from the commit of its source the
+# conf pins.
+versions:image-qbittorrent: docker.io/qbittorrentofficial/qbittorrent-nox:5.3.1-1@sha256:e1f616788e97894585e831da5a104aa09c6d91526fd00d5d931fff047dc3d8bf
+versions:image-seedwatch: ghcr.io/aetf/seedwatch:20261128-49c1992@sha256:f25c5ca61b9510324bab901f446cd83ebfdfdda84ce5a4142e35824384525228
+
+# The memory service, of no wave. Its image is the runtime alone, the
+# interpreter with FastMCP and PyYAML, built by this repository
+# (`docker/mcp-sdk.conf`), with the program a ConfigMap of the component's
+# (`kluster.components.apps.memhub`). The digest is the image index's.
+versions:image-memhub: ghcr.io/aetf/mcp-sdk:4.2.6@sha256:c8360a916bfcbc1cef6898d7cc0410c13501f815b0017563cde458e4e7ca6752

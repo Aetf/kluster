@@ -4,7 +4,7 @@ The NAS's instance announces each name its peer port is dialed at through a
 listen address that never binds, which upstream calls inadvertent
 ([syncthing#8445](https://github.com/syncthing/syncthing/issues/8445)), and
 the discovery server keeps the name as it was announced. The case runs both
-images as `Pulumi.yaml` pins them (`tests/pinned_image.py`): the instance, on the
+images as `versions/apps.yaml` pins them (`tests/pinned_image.py`): the instance, on the
 configuration the component renders, announces to the server over the TLS a
 device uses, and the case reads the server's record of it back.
 
@@ -48,7 +48,6 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import process_sessions
-import pulumi
 import pytest
 import pytest_asyncio
 import waiting
@@ -62,6 +61,7 @@ from rendered_pods import CONFIG_MAP, the_one
 
 from kluster.components.apps import stdiscosrv, syncthing
 from kluster.components.apps.exposure import dialed_names
+from kluster.lib.versions import set_pins
 
 #: The label of a container the case starts, and so the census of what a run
 #: has left: `podman ps --all --filter label=kluster-test=test_syncthing_announcement`.
@@ -87,7 +87,7 @@ API_KEY = uuid.uuid4().hex
 async def rendered() -> str:
     """The configuration the component renders for the exposure of `apps_syncthing`."""
     monitor = await run_with(Recorder(), stack='apps')
-    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
+    set_pins(VERSIONS_CONFIG)
     async with declaring():
         _ = declared()
     return the_one(monitor, CONFIG_MAP, namespace=syncthing.NAME)['data']['config.xml']

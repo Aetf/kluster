@@ -215,8 +215,11 @@ async def declare(
         secrets[f'kluster:{conventions.CLOUDFLARE_API_TOKEN}'] = zones_token
     if kubeconfig is not None:
         secrets[f'kluster:{KUBECONFIG_KEY}'] = kubeconfig
+    from kluster.lib.versions import set_pins
+
     plain = {f'kluster:{conventions.sealed.CONFIG_KEY}': json.dumps(sealed_values(name) if sealed is None else sealed)}
-    pulumi.runtime.set_all_config(secrets | plain | VERSIONS_CONFIG, secret_keys=list(secrets))
+    pulumi.runtime.set_all_config(secrets | plain, secret_keys=list(secrets))
+    set_pins(VERSIONS_CONFIG)
     monitor = await run_under_backstop(Run(dns_outputs), stack=name, preview=preview)
 
     def recording(read: Callable[..., Any]) -> Callable[..., Any]:

@@ -1,0 +1,267 @@
+# Version pins read by the `k8s-base` stack (docs/framework/pulumi.md §3.2).
+#
+# Hand-edited YAML maintained by renovate, one kind per key prefix under the
+# `versions:` namespace. `kluster.lib.versions` loads this file (alongside
+# `versions/shared.yaml`) when running `k8s-base`.
+
+# local-path-provisioner, which `k8s-base` declares as resources rather than
+# installing from a chart (declarative/cluster-infra.md §1): the provisioner,
+# and the helper pod it starts on a node to create and remove a volume's
+# directory. Each digest is the image index's, since the cluster's nodes run
+# both amd64 and arm64.
+versions:image-local-path-provisioner: docker.io/rancher/local-path-provisioner:v0.0.37@sha256:e757967a5ec338f6a9b371c5a9688bedaa8c3578ea3dd4db329ea0084be0a86f
+versions:image-local-path-helper: docker.io/library/busybox:1.38.0@sha256:fd7dc98638c8e305f4dc34e979f1c0fdfdcaeb0fbf8fcff77ae834b6da3d7e6e
+
+# The volume snapshot controller, which `k8s-base` declares as resources
+# beside the volume snapshot definitions (`components/backup/snapshots.py`).
+# `update_crds` reads those at this tag and writes them into `packages/crds`,
+# whose record holds the tag, so a new release is red until the script has run
+# on its branch (framework/pulumi.md §4). It is placed by the scheduler on
+# either architecture, so the digest is the image index's.
+versions:image-snapshot-controller: registry.k8s.io/sig-storage/snapshot-controller:v8.7.1@sha256:d3c3893704c86f0fe428a6429c705b7103a653bea151db0fc5ab0fdb25bb2290
+
+# TopoLVM, every container of its driver, and the one that builds each
+# node's thin pool (`components/topolvm`), built by this repository
+# (`docker/topolvm.conf`). It is the release the chart below starts, its
+# `appVersion`, which a test holds, and the two move in one pull request.
+# Every node with a thin pool runs it, on either architecture, so the digest
+# is the image index's.
+versions:image-topolvm: ghcr.io/aetf/topolvm:0.43.0@sha256:15935f9e40419f76d855fad7643e91b5a42adccfa044a9841c846e29e023ad01
+
+# The hourly etcd snapshot, Sidero's `talos-backup`: it takes the snapshot
+# through the Talos API, encrypts it to the escrowed backup generations and
+# the restore-verify's recipient, and uploads it to the backup bucket
+# (cluster/storage.md §5). It is a free pod, which may run on either
+# architecture, so the digest is the image index's.
+versions:image-etcd-backup: ghcr.io/siderolabs/talos-backup:v0.1.0@sha256:3635df0be0862d71bba7a34dca3e7f7c790887f5c5d0129002191c4c2d92dd15
+# The daily etcd restore-verify's run, after its fetch: curl's image with
+# etcd, `etcdctl` and `etcdutl` at the cluster's etcd minor and `age`,
+# built by this repository (`docker/etcd-age.conf`), with the script a
+# ConfigMap of the etcd backup's component. The job is a free pod, which
+# may run on either architecture, so the digest is the image index's,
+# which carries both as framework/ci.md §4 requires of every image built
+# here.
+versions:image-etcd-verify: ghcr.io/aetf/etcd-age:v3.6.16@sha256:3b298b6e328a86d990e4c0f42175195dc99b088eb07aff677d7f93a81eed3048
+# The restore-verify's fetch, which lists and downloads the newest snapshot
+# ahead of the run: rclone's own image, whose busybox runs the fetch's
+# script (`kluster.lib.bucket`). The digest is the image index's.
+versions:image-etcd-verify-bucket: docker.io/rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
+
+# The monitoring component's own VictoriaMetrics images, beside the stack
+# chart's (declarative/cluster-infra.md §1 item 6): the history store, which
+# the operator would otherwise run at its own default release rather than
+# the chart's; `vmbackup`, which copies each metrics store to the backup bucket; and
+# `vmrestore`, which restores an empty metrics store before it starts. All three are
+# the release the chart runs the recent store at, its `appVersion`, which
+# `update_crds` records beside the bundle, and a test holds them to it. They
+# travel with the chart in a renovate group of their own: VictoriaMetrics
+# publishes its images before the chart takes the release, so that group's
+# pull request is red until a chart release records it, and holds back its
+# own pins alone. Each digest is the image index's.
+versions:image-metrics-history: docker.io/victoriametrics/victoria-metrics:v1.150.0@sha256:54467c7764a3e6579199af1914bb779f01ce32265cd552eb5ae0d4f8a2b80a97
+versions:image-metrics-backup: docker.io/victoriametrics/vmbackup:v1.150.0@sha256:43dc2cb6e36e265ac5f5197c831cf29eed3078f1610f3b04961361a1bc4159db
+versions:image-metrics-restore: docker.io/victoriametrics/vmrestore:v1.150.0@sha256:7d684cfce7c6ab904611582ce6a4ae3929efee5a268bef495771b71f31aac8e0
+# The client the stores' backups and restores reach the bucket with beside
+# `vmbackup` and `vmrestore`: rclone's own image, whose busybox runs the
+# scripts that read and write it (`kluster.lib.bucket`). The digest is the
+# image index's.
+versions:image-metrics-bucket: docker.io/rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
+# The client that takes and deletes the snapshot each metrics store's backup
+# copies, posting the store's snapshot key from its file: curl's image, for
+# as long as the snapshot layer of `components/monitoring/stores.py` stands.
+versions:image-metrics-snapshot: docker.io/curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+# The log store and its agents (`components/monitoring/logs.py`), which the
+# operator would otherwise run at its own default releases. VictoriaLogs
+# releases the two together and apart from VictoriaMetrics, so they travel in
+# a renovate group of their own. Each digest is the image index's.
+versions:image-logs-store: docker.io/victoriametrics/victoria-logs:v1.56.0@sha256:66f069eca6c23ac2480e4344df62e70875834d90659d54897ab8ab46380ab673
+versions:image-logs-agent: docker.io/victoriametrics/vlagent:v1.56.0@sha256:e23adaea225dfbccb1c7667779e48389225b398570485b43d587e00c46312063
+# The runtime the pull of OCI's volume and VNIC series runs in: the interpreter
+# and the `oci` SDK, built by this repository (`docker/oci-sdk.conf`), with
+# the program a ConfigMap of the monitoring component's. The digest is the
+# image index's.
+versions:image-oci-sdk: ghcr.io/aetf/oci-sdk:2.191.0@sha256:475a520f8c5b876b4470466152aa2386be41ac6452e0705aa75d18c52b888582
+# The runtime the backup-sizes reader runs in, a program of the monitoring
+# component's on the standard library alone: the same image as the OCI
+# pull's, for the interpreter on `.python-version`'s line it carries, under a
+# pin of its own, the reader's layer's, which goes with the layer
+# (`components/monitoring/backup_sizes.py`). Renovate moves it with the pin
+# above, the two being one dependency.
+versions:image-backup-sizes: ghcr.io/aetf/oci-sdk:2.191.0@sha256:475a520f8c5b876b4470466152aa2386be41ac6452e0705aa75d18c52b888582
+# The runtime the worker IPv6 reconciler runs in, a program of `k8s-base` on
+# the standard library alone (`components/cilium/worker_gua_sync.py`): the
+# same image as the OCI pull's, for the interpreter on `.python-version`'s
+# line it carries, under a pin of its own. Renovate moves it with the pins
+# above, the three being one dependency.
+versions:image-worker-gua-sync: ghcr.io/aetf/oci-sdk:2.191.0@sha256:475a520f8c5b876b4470466152aa2386be41ac6452e0705aa75d18c52b888582
+# The state backend's dump-age check, which lists the dump prefix of the
+# appliance's bucket: rclone's own image, whose busybox runs the check's
+# script, a ConfigMap of the monitoring component's (`kluster.lib.bucket`).
+# The digest is the image index's.
+versions:image-state-backend-dumps: docker.io/rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
+# The runtime the state table's daily upkeep runs in: the interpreter and the
+# Postgres client at the state backend's major, built by this repository
+# (`docker/postgres-client.conf`), with the program a ConfigMap of the
+# `state_upkeep` component's. The digest is the image index's.
+versions:image-postgres-client: ghcr.io/aetf/postgres-client:17@sha256:b26c5740cb5ef772f444d2f68a312ba55e299f7da68f6cfcf00628dd203d94f8
+# The responder that answers the node check from the home site,
+# behind `internet-gw` (`kluster.components.cilium.node_check`): the stock
+# static server, the same image as the authentication canary's target,
+# under a pin of its own. The digest is the image index's.
+versions:image-node-check: docker.io/nginxinc/nginx-unprivileged:1.28.0@sha256:cd33960e98e93d4d63385790ff7f8f5bf2ca95184c581b7f42ae8aea1139fbfc
+# The issue receiver, which writes each alert's issue in the ops repository
+# from alertmanager's posts (`kluster.components.monitoring.issues`): the
+# upstream image as its project publishes it. Its releases move mostly by
+# patches, which the global `patch: enabled: false` would drop, so
+# `renovate.json5` re-enables them in a rule naming it. The digest is the
+# image index's.
+versions:image-issue-receiver: ghcr.io/pfnet-research/alertmanager-to-github:v0.3.2@sha256:f509dde2b1ec5d1cdddc9a73a426a0cb35a3384bf9e7ec98777a19c1e2874c3c
+# The runtime the issue receiver's commenter runs in: the interpreter and
+# PyGithub, built by this repository (`docker/github-sdk.conf`), with the
+# program a ConfigMap of the monitoring component's
+# (`kluster.components.monitoring.commenter`). The digest is the image
+# index's.
+versions:image-github-sdk: ghcr.io/aetf/github-sdk:2.11.0@sha256:c3fe33e0326854fce15b5bf3ba79e4492396fa181da2bc137de7c7788c081199
+
+# VolSync's own restic mover at the chart's release, which `k8s-base` sets
+# as the image the chart runs every restic mover in, so the movers run an
+# image by digest, and the backup-sizes reader's tripwire runs the script the
+# movers run (`tests/test_backup_sizes.py`). A test holds its tag to the
+# chart's version, and the two move in the in-cluster group's pull request.
+versions:image-volsync-mover: quay.io/backube/volsync:0.16.0@sha256:0d03a6aad57569eba2c0eaa0848cf4a908d9744b372ff2224bb291a320f36d76
+
+# The charts `k8s-base` installs (declarative/cluster-infra.md §1), one
+# mapping per chart. The key's `<name>` is the chart's name in its
+# repository. Beside where the chart is served and its version, a pin carries
+# what `update_crds` needs to render it: whether it renders definitions into
+# the CRD bundle (`packages/crds`), the `render-values` that make it render
+# them, and a `floor` its operator version has to clear, with the section
+# that states it. The script checks a floor against the `appVersion` the
+# chart itself declares, so no operator version is kept by hand here.
+#
+# Renovate reads `repository` and moves `version` and `digest`, which are
+# the first three fields of each mapping, in that order. It cannot finish a
+# bump of a pin `update_crds` reads: `packages/crds` records the pins the
+# bundle was rendered from, and a test holds that record to these files, so
+# such a bump is red until `update_crds` has run on its branch
+# (framework/pulumi.md §4).
+#
+# A chart carries the digest of its manifest wherever its publisher's OCI
+# registry has the pinned version. Helm pulls the chart by that digest and
+# refuses one the version's tag no longer resolves to, so the pin holds the
+# bytes it was proposed at. Cilium's bump travels alone in renovate, the
+# way Talos's does (operations.md §2.2).
+#
+# A bump of Cilium reads whether the new version serves a TLS passthrough
+# listener on an exact hostname beside an HTTPS listener on a wildcard that
+# matches it, on one port (cilium/cilium#48092, after
+# kubernetes-sigs/gateway-api#4271). The pinned one drops both. Where the
+# new one serves them, the `PortRedirect` row of `conventions.routes` is
+# removable, and the discovery server's row becomes the `Passthrough` it
+# stands in for (Aetf/kluster-ops#723). No offline test reads what Cilium
+# accepts, so the bump's preview run reads it (operations.md §2.2).
+versions:chart-cilium:
+  repository: oci://quay.io/cilium/charts
+  version: 1.20.4
+  digest: sha256:712e1f65bf30533d117d1996ac3ace3efdb2521302d31ee887b1e45806bd6b64
+  # The chart installs no definitions: the agent registers its own at
+  # runtime, and `update_crds` reads them from the source tree at this
+  # version's tag instead.
+  definitions: false
+  # ExternalAuth fails closed from 1.20.2 (cilium/cilium#47929): below it,
+  # a route whose filter names a backend Cilium cannot use is served with
+  # the filter dropped, unauthenticated.
+  floor:
+    operator: '1.20.2'
+    document: 'cluster-infra.md §2: the ExternalAuth route filter (GEP-1494), which fails closed from 1.20.2'
+versions:chart-cert-manager:
+  repository: oci://quay.io/jetstack/charts
+  version: v1.21.1
+  digest: sha256:15c0b46d9006ce8eb9ff14d1bf54d1bbfcc587bb9e24cd9fe186fb8fec56af1f
+  definitions: true
+  # The definitions are templates behind this switch rather than the
+  # chart's `crds/` directory, so the render has to ask for them.
+  render-values:
+    crds.enabled: 'true'
+versions:chart-cloudnative-pg:
+  repository: oci://ghcr.io/cloudnative-pg/charts
+  version: 0.29.0
+  digest: sha256:209c588b902982bf283a0073db83edd422d9710a2c8a670fe57c0329abe789a4
+  definitions: true
+  floor:
+    operator: '1.26'
+    document: 'cluster-infra.md §1 item 5: declarative offline in-place major upgrades (workloads.md §4)'
+versions:chart-plugin-barman-cloud:
+  repository: oci://ghcr.io/cloudnative-pg/charts
+  version: 0.7.1
+  digest: sha256:fc5683ec655b140e2f82219ffc9ae468e9cf2c0f204251b7da2294e5ce52b625
+  definitions: true
+versions:chart-victoria-metrics-k8s-stack:
+  repository: oci://ghcr.io/victoriametrics/helm-charts
+  version: 0.91.2
+  digest: sha256:9783c9b651fdece12a03ba4c62b84689b6df6c6e7c92d4f4949b3bc4114020a5
+  definitions: true
+versions:chart-node-feature-discovery:
+  repository: oci://registry.k8s.io/nfd/charts
+  version: 0.19.0
+  digest: sha256:c74eeb7fe33c060e49e42cc8d588eeeddfbda6ae9bcd0835e0e398e02c5c2223
+  definitions: true
+versions:chart-reloader:
+  repository: oci://ghcr.io/stakater/charts
+  version: 2.2.16
+  digest: sha256:af2e01b729b9460048ed9482bf6c391154270903072f0e7b1e01db9aba9ea7a5
+  definitions: false
+
+versions:chart-sealed-secrets:
+  repository: oci://registry-1.docker.io/bitnamicharts
+  version: 2.19.3
+  digest: sha256:0a22f95d56c30e5e9778bf887ba7e3e68b6570356c3d9de4921f3816edf098f5
+  definitions: true
+versions:chart-intel-device-plugins-operator:
+  repository: oci://ghcr.io/intel/helm-charts
+  version: 0.36.0
+  digest: sha256:24ec70426a851c04e97efb61a4664479fbe1986ac74e39f497c03cce9b7bc282
+  definitions: true
+versions:chart-intel-device-plugins-gpu:
+  repository: oci://ghcr.io/intel/helm-charts
+  version: 0.36.0
+  digest: sha256:6f09a445227e1bec9d625f0c384182480ce7fc3c63c634549c8f813f1a77a3d0
+  # The `GpuDevicePlugin` object it creates is defined by the operator
+  # chart above; this one is a plain workload.
+  definitions: false
+
+# The charts below come from HTTP chart repositories, and carry no digest
+# because there is none to check: Helm downloads an archive from such a
+# repository and checks nothing about it but an optional provenance
+# signature against its publisher's key, so the version is all a pin can
+# hold. A chart carries a digest wherever its publisher's registry has the
+# pinned version, and none of these is published to one: volsync's release
+# workflows push no chart, and the chart workflows of metrics-server and
+# TopoLVM run chart-releaser alone, which publishes to the HTTP repository.
+versions:chart-volsync:
+  repository: https://backube.github.io/helm-charts/
+  version: 0.16.0
+  definitions: true
+versions:chart-metrics-server:
+  repository: https://kubernetes-sigs.github.io/metrics-server/
+  version: 3.14.0
+  # `metrics.k8s.io` is an aggregated APIService, not a definition.
+  definitions: false
+versions:chart-topolvm:
+  repository: https://topolvm.github.io/topolvm
+  version: 17.4.0
+  definitions: true
+
+# The Gateway API definitions, which are no chart (cluster-infra.md §1
+# item 1): a release asset, applied by the program and rendered by
+# `update_crds`, both through `kluster.lib.release_assets.fetch_manifest`,
+# which refuses an asset whose sha256 is not this one. The experimental
+# channel is the one carrying the ExternalAuth route filter (GEP-1494) every
+# app that does not speak OIDC is gated by (cluster-infra.md §2). Renovate
+# moves `release` and `sha256` together, hashing the same asset of the next
+# release.
+versions:manifest-gateway-api:
+  repository: kubernetes-sigs/gateway-api
+  release: v1.6.1
+  asset: experimental-install.yaml
+  sha256: d7fa77650e4ef28fca0411536fcb5e237deb4d50301cfded3be49d9a1b7bbd02

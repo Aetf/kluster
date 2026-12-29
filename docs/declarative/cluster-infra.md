@@ -963,8 +963,8 @@ classes its objects fall into (§1.2):
     `WorkerHomePrefixDenyDegraded`, and
     `WorkerGuaSyncReconcileFailing`, operations.md §16).
 
-Every chart this list installs is pinned in `Pulumi.yaml`'s `versions:`
-block as `versions:chart-<name>`, the Gateway API definitions as
+Every chart this list installs is pinned in `versions/k8s-base.yaml`
+as `versions:chart-<name>`, the Gateway API definitions as
 `versions:manifest-gateway-api`, and the images a component runs beside
 a chart, local-path-provisioner's two among them, the provisioner's and
 its helper pod's, `TopoLVM`'s, `worker-gua-sync`'s, the etcd snapshot's and its
@@ -993,7 +993,7 @@ floor is checked by `update_crds` against the `appVersion` the chart
 declares. Renovate moves the pins (operations.md §1), and a bump of one
 the script reads is finished by running `update_crds` on its branch:
 the bundle records the pins it was rendered from, and a test holds that
-record to the block (framework/pulumi.md §4).
+record to `versions/` (framework/pulumi.md §4).
 
 Rendering is **offline**: a pinned Helm 3 binary renders each chart
 and the CRDs are filtered out of the result, so the bundle describes

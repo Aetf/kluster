@@ -1,44 +1,39 @@
-"""Version pins: one configuration namespace, the kind in the key.
+"""Version pins: stack-scoped YAML files under `versions/`, one kind per key prefix.
 
-Every pin a stack program reads is the same kind of fact — a build somebody
-else produced, selected by version — so the Talos and Kubernetes releases, the
-Helm charts, the release manifests and the container images share one
-`versions:` namespace and differ by a prefix on the key
+Every pin a stack program or script reads is the same kind of fact — a build
+somebody else produced, selected by version — so the Talos and Kubernetes
+releases, the Helm charts, the release manifests and the container images share
+one `versions:` namespace and differ by a prefix on the key
 (docs/framework/pulumi.md §3.2):
 
     versions:talos: v1.13.9
     versions:kubernetes: v1.36.0
     versions:image-gateway-caddy: ghcr.io/aetf/homelab-containers/caddy:3@sha256:8258d234…
     versions:chart-cert-manager:
-      value:
-        repository: oci://quay.io/jetstack/charts
-        version: v1.21.1
-        digest: sha256:15c0b46d…
-        definitions: true
+      repository: oci://quay.io/jetstack/charts
+      version: v1.21.1
+      digest: sha256:15c0b46d…
+      definitions: true
     versions:manifest-gateway-api:
-      value:
-        repository: kubernetes-sigs/gateway-api
-        release: v1.6.1
-        asset: experimental-install.yaml
-        sha256: d7fa7765…
+      repository: kubernetes-sigs/gateway-api
+      release: v1.6.1
+      asset: experimental-install.yaml
+      sha256: d7fa7765…
 
 The gateway's container root filesystems are in the image kind rather than a
 kind of their own: they are published as registry images, so an image reference
 is what pins them and there is nothing left that made them special.
 
 The prefix is what lets one renovate manager per kind match its own entries and
-nothing else. The keys live in the project-level `config:` block of
-`Pulumi.yaml` rather than in a stack's file, so five stack programs read one
-copy; `pulumi config set` cannot write there, which is what a
-renovate-maintained pin wants anyway.
+nothing else. Pins live in stack-scoped files under `versions/` (`physical.yaml`,
+`k8s-base.yaml`, `apps.yaml`) plus `shared.yaml` for pins shared across stacks.
 
-**One parser, two sources.** A stack program reads the block through its
-configuration (`ProgramConfig`), and a script reads it out of `Pulumi.yaml`
-itself (`read_project`, which gives a `ProjectFile`), so a pin a program and a script both read is read the
-same way by both and lives in the block whatever reads it. The two sources
-hand a value over in different shapes — the engine passes a structured pin to
-the program as the JSON text of its `value:`, the file holds the object under
-that key — and each source undoes its own shape, so `Versions` parses one.
+**One parser, stack-scoped loading.** `read_versions` loads the YAML mappings
+directly: when called with a stack name, it loads only `shared.yaml` and
+`<stack>.yaml`, structurally preventing any other stack from reading
+`versions/apps.yaml`. When called without a stack name, it loads every `*.yaml`
+file in the directory. Duplicate keys across files are refused, naming both
+files.
 
 Each accessor checks the pin's shape and returns it parsed, and each refuses a
 missing or malformed pin by naming the key.
@@ -46,10 +41,12 @@ missing or malformed pin by naming the key.
 
 from __future__ import annotations
 
-import json
 import re
-from collections.abc import Mapping
+from collections.abc import Generator, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 from typing import NamedTuple, Protocol, cast, final
 
@@ -58,6 +55,12 @@ from ruamel.yaml import YAML
 
 #: The one namespace every pin a stack program reads lives in.
 NAMESPACE = 'versions'
+
+#: The repository-root directory holding stack-scoped version pin files.
+VERSIONS_DIR = Path(__file__).resolve().parents[3] / 'versions'
+
+#: The filename loaded alongside every stack's own pin file.
+SHARED_FILE = 'shared.yaml'
 
 #: The whole keys of the pins there is exactly one of.
 TALOS = 'talos'
@@ -105,119 +108,143 @@ HTTP_SCHEME = 'https://'
 def is_digest(value: str) -> bool:
     """Whether `value` is a registry digest, in the one spelling a registry uses.
 
-    Read here, where an image or chart pin is parsed, and by the `check` of the
-    provider that pulls by one (`providers.device_files.provider`), which
-    imports it rather than spelling its own: the shape a pin is accepted in and
-    the shape a pull is performed by are then one function and cannot drift
-    apart. That `check` is the other boundary -- it holds a digest to this
-    spelling and a repository to one naming its registry host, because the
-    device resolves the reference itself and compares the marker beside its
-    tree byte for byte.
+    Held to one function across pin parsing and pull validation so the shape a
+    pin is accepted in and the shape a pull is performed by cannot drift apart.
     """
     return _DIGEST.fullmatch(value) is not None
 
 
-# --- The two sources --------------------------------------------------------
+# --- Pin sources --------------------------------------------------------------
 
 
 class PinSource(Protocol):
-    """Where the `versions:` block is read from, keyed by the name inside the namespace.
+    """Where `versions:*` pins are read from, keyed by the name inside the namespace."""
 
-    A plain pin and a structured one are asked for separately because the
-    engine hands them to a program differently: a plain value as itself, an
-    object as JSON text. `None` is a pin nobody wrote.
-    """
-
-    def plain(self, key: str) -> object | None:
-        """The value of a pin written as a scalar."""
-        ...
-
-    def structured(self, key: str) -> object | None:
-        """The value of a pin written as an object under `value:`."""
+    def get(self, key: str) -> object | None:
+        """The raw value of `versions:<key>`, or `None` when absent."""
         ...
 
 
 @final
-class ProgramConfig:
-    """The block as a running stack program's configuration hands it over.
+class VersionFiles:
+    """Loaded `versions:*` mappings from one or more YAML files, or an in-memory mapping."""
 
-    The engine passes a project-level `value:` object to the program as the
-    JSON text of that object, which is what the SDK's own
-    `Config.get_object` decodes. A value that is not JSON is handed back as
-    the string it is, so the kind that wanted an object refuses it by name.
-    """
-
-    def __init__(self) -> None:
-        # A `Config` holds a name and reads the runtime at every call, so one
-        # is all the accessors need between them.
-        self._config = pulumi.Config(NAMESPACE)
-
-    def plain(self, key: str) -> object | None:
-        return self._config.get(key)
-
-    def structured(self, key: str) -> object | None:
-        raw = self._config.get(key)
-        if raw is None:
-            return None
-        try:
-            return cast('object', json.loads(raw))
-        except json.JSONDecodeError:
-            return raw
-
-
-@final
-class ProjectFile:
-    """The block as `Pulumi.yaml` holds it: the file's `config:` mapping, loaded.
-
-    A structured value is written under `value:`, the one form Pulumi's project
-    schema accepts for an object; written directly under the key, the object is
-    refused by the CLI as an invalid type declaration. So an object here is
-    accepted only in that form, and refused by name otherwise, before a script
-    reads a pin the program could never be handed.
-    """
-
-    def __init__(self, config: Mapping[str, object]) -> None:
-        self._config = config
+    def __init__(self, entries: Mapping[str, object]) -> None:
+        self._entries = entries
 
     def names(self, kind: str) -> list[str]:
-        """The `<name>` of every `versions:<kind>-<name>` key the file writes, in its order."""
+        """The `<name>` of every `versions:<kind>-<name>` key, preserving load order."""
         prefix = f'{NAMESPACE}:{kind}-'
-        return [key.removeprefix(prefix) for key in self._config if key.startswith(prefix)]
+        return [key.removeprefix(prefix) for key in self._entries if key.startswith(prefix)]
 
-    def plain(self, key: str) -> object | None:
-        return self._unwrapped(key)
+    def keys(self) -> tuple[str, ...]:
+        """Every key loaded, preserving load order."""
+        return tuple(self._entries)
 
-    def structured(self, key: str) -> object | None:
-        return self._unwrapped(key)
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._entries)
 
-    def _unwrapped(self, key: str) -> object | None:
-        value = self._config.get(f'{NAMESPACE}:{key}')
-        if not isinstance(value, Mapping):
-            return value
-        if set(cast('Mapping[str, object]', value)) != {'value'}:
-            raise ValueError(
-                f'{NAMESPACE}:{key} is an object written outside `value:`, which Pulumi refuses as an invalid '
-                'type declaration; write it as `value:` followed by the object'
-            )
-        return cast('Mapping[str, object]', value)['value']
+    def get(self, key: str) -> object | None:
+        """The raw scalar or mapping for `versions:<key>`, or `None` when absent."""
+        return self._entries.get(f'{NAMESPACE}:{key}')
 
 
-def read_project(path: Path) -> ProjectFile:
-    """The `versions:` block of the Pulumi project file at `path`, as a script reads it.
-
-    The file rather than `pulumi config`: the CLI answers only for a selected
-    stack, which means reaching the state backend and holding its passphrase,
-    and a pin needs neither. A file with no `config:` block is refused by
-    name, as a file the block was never written to rather than one that pins
-    nothing.
-    """
+def _load_yaml_mapping(path: Path) -> Mapping[str, object]:
     # ruamel.yaml ships no annotation for what `load` returns; the document is
     # narrowed below, as any parsed document is.
-    document: object = YAML(typ='safe').load(path.read_text())  # pyright: ignore[reportUnknownMemberType]
-    config = cast('Mapping[str, object]', document).get('config') if isinstance(document, Mapping) else None
-    if not isinstance(config, Mapping):
-        raise RuntimeError(f'{path} has no `config:` block')
-    return ProjectFile(cast('Mapping[str, object]', config))
+    document: object = YAML(typ='safe').load(path.read_text(encoding='utf-8'))  # pyright: ignore[reportUnknownMemberType]
+    if not isinstance(document, Mapping):
+        raise RuntimeError(f'{path} is not a YAML mapping')
+    raw = cast('Mapping[object, object]', document)
+    for key in raw:
+        if not isinstance(key, str):
+            raise RuntimeError(f'{path} has non-string key {key!r}')
+    return cast('Mapping[str, object]', raw)
+
+
+def read_versions(directory: Path = VERSIONS_DIR, *, stack: str | None = None) -> VersionFiles:
+    """Load `versions:*` pins from `directory`.
+
+    When `stack` is `None`, loads every `*.yaml` file in `directory` in sorted
+    order and refuses an empty directory. When `stack` is given, loads only
+    `shared.yaml` (if present) and `<stack>.yaml` (if present), so a stack can
+    never read another stack's pin file. Every loaded file must be a YAML
+    mapping, and duplicate keys across files are refused naming both files.
+    """
+    if not directory.is_dir():
+        raise RuntimeError(f'{directory} is not a directory')
+
+    if stack is None:
+        paths = sorted(directory.glob('*.yaml'))
+        if not paths:
+            raise RuntimeError(f'{directory} has no `*.yaml` version files')
+    else:
+        candidates = [directory / SHARED_FILE]
+        stack_file = f'{stack}.yaml'
+        if stack_file != SHARED_FILE:
+            candidates.append(directory / stack_file)
+        paths = [path for path in candidates if path.is_file()]
+
+    merged: dict[str, object] = {}
+    origin: dict[str, Path] = {}
+    for path in paths:
+        mapping = _load_yaml_mapping(path)
+        for key, value in mapping.items():
+            if key in origin:
+                raise ValueError(f'duplicate version pin {key!r} in {origin[key]} and {path}')
+            origin[key] = path
+            merged[key] = value
+    return VersionFiles(merged)
+
+
+@cache
+def _cached_versions(directory: Path, stack: str) -> VersionFiles:
+    return read_versions(directory, stack=stack)
+
+
+_PINS_OVERRIDE: ContextVar[PinSource | None] = ContextVar('kluster_versions_override', default=None)
+
+
+def set_pins(pins: PinSource | Mapping[str, object] | None) -> Token[PinSource | None]:
+    """Override the module-level `versions` source in the current context.
+
+    Passing a mapping wraps it in `VersionFiles`; passing `None` clears the
+    override so `versions` reads stack-scoped `versions/*.yaml` again.
+    """
+    source: PinSource | None
+    if pins is None:
+        source = None
+    elif isinstance(pins, Mapping):
+        source = VersionFiles(pins)
+    else:
+        source = pins
+    return _PINS_OVERRIDE.set(source)
+
+
+def reset_pins(token: Token[PinSource | None]) -> None:
+    """Restore the previous `versions` override from a token returned by `set_pins`."""
+    _PINS_OVERRIDE.reset(token)
+
+
+@contextmanager
+def override(pins: PinSource | Mapping[str, object] | None) -> Generator[None]:
+    """Temporarily override the module-level `versions` source for this context."""
+    token = set_pins(pins)
+    try:
+        yield
+    finally:
+        reset_pins(token)
+
+
+@final
+class ActivePins:
+    """Pin source for a running stack program: context override if set, else stack-scoped `versions/*.yaml`."""
+
+    def get(self, key: str) -> object | None:
+        active = _PINS_OVERRIDE.get()
+        if active is not None:
+            return active.get(key)
+        return _cached_versions(VERSIONS_DIR, pulumi.get_stack()).get(key)
 
 
 # --- The kinds ----------------------------------------------------------------
@@ -321,8 +348,11 @@ class _Fields:
     def __init__(self, key: str, value: object) -> None:
         self.key = key
         if not isinstance(value, Mapping):
-            raise ValueError(f'{key} is not an object written under `value:`')
-        self._value = cast('Mapping[str, object]', value)
+            raise ValueError(f'{key} is not a YAML mapping')
+        mapping = cast('Mapping[str, object]', value)
+        if set(mapping) == {'value'}:
+            raise ValueError(f'{key} wraps its fields under `value:`; write the fields directly under {key}')
+        self._value = mapping
         self._read: set[str] = set()
 
     def malformed(self, why: str) -> ValueError:
@@ -373,7 +403,7 @@ class _Kind:
         return f'{NAMESPACE}:{self._kind}-{name}'
 
     def _missing(self, name: str) -> KeyError:
-        return KeyError(f'nothing pins {name}: set {self.key(name)} in Pulumi.yaml')
+        return KeyError(f'nothing pins {name}: set {self.key(name)} under versions/')
 
     def malformed(self, name: str, why: str) -> ValueError:
         """A refusal that names the key, so the operator knows which line to fix."""
@@ -381,7 +411,7 @@ class _Kind:
 
     def plain(self, name: str) -> str:
         """The pin as configured, or a `KeyError` naming the key that is absent."""
-        value = self._source.plain(f'{self._kind}-{name}')
+        value = self._source.get(f'{self._kind}-{name}')
         if value is None:
             raise self._missing(name)
         if not isinstance(value, str):
@@ -389,7 +419,7 @@ class _Kind:
         return value
 
     def structured(self, name: str) -> _Fields:
-        value = self._source.structured(f'{self._kind}-{name}')
+        value = self._source.get(f'{self._kind}-{name}')
         if value is None:
             raise self._missing(name)
         return _Fields(self.key(name), value)
@@ -437,7 +467,7 @@ class ImageVersions(_Kind):
 
 @final
 class ChartVersions(_Kind):
-    """Helm charts, each an object under `value:`.
+    """Helm charts, each a YAML mapping.
 
     The repository decides what the pin can hold. An `oci://` registry serves
     the chart by digest, and Helm refuses a pulled chart whose digest is not
@@ -496,7 +526,7 @@ class ChartVersions(_Kind):
 
 @final
 class ManifestVersions(_Kind):
-    """Release manifests, each an object under `value:`: the repository, release, asset and its sha256."""
+    """Release manifests, each a YAML mapping: the repository, release, asset and its sha256."""
 
     def __init__(self, source: PinSource) -> None:
         super().__init__(source, MANIFEST)
@@ -520,7 +550,7 @@ class ManifestVersions(_Kind):
 
 @final
 class Versions:
-    """Every pin in the `versions:` block, by kind, read from one source."""
+    """Every pin in the `versions:` namespace, by kind, read from one source."""
 
     def __init__(self, source: PinSource) -> None:
         self._source = source
@@ -541,9 +571,9 @@ class Versions:
         The value is the release tag itself, since that is what every reader
         passes on, and it is checked to be one before any of them does.
         """
-        release = self._source.plain(TALOS)
+        release = self._source.get(TALOS)
         if release is None:
-            raise KeyError(f'nothing pins the Talos release: set {NAMESPACE}:{TALOS} in Pulumi.yaml')
+            raise KeyError(f'nothing pins the Talos release: set {NAMESPACE}:{TALOS} under versions/')
         if not isinstance(release, str) or _TALOS_RELEASE.fullmatch(release) is None:
             raise ValueError(f'{NAMESPACE}:{TALOS} is not a Talos release tag (`v<major>.<minor>.<patch>`)')
         return release
@@ -561,13 +591,13 @@ class Versions:
         The value is the release tag, `v<major>.<minor>.<patch>`, the spelling
         the tags of the component images carry, and it is checked to be one.
         """
-        release = self._source.plain(KUBERNETES)
+        release = self._source.get(KUBERNETES)
         if release is None:
-            raise KeyError(f'nothing pins the Kubernetes release: set {NAMESPACE}:{KUBERNETES} in Pulumi.yaml')
+            raise KeyError(f'nothing pins the Kubernetes release: set {NAMESPACE}:{KUBERNETES} under versions/')
         if not isinstance(release, str) or _KUBERNETES_RELEASE.fullmatch(release) is None:
             raise ValueError(f'{NAMESPACE}:{KUBERNETES} is not a Kubernetes release tag (`v<major>.<minor>.<patch>`)')
         return release
 
 
 #: The pins a running stack program reads.
-versions = Versions(ProgramConfig())
+versions = Versions(ActivePins())

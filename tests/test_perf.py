@@ -86,7 +86,7 @@ from kluster.lib.monitoring.readings import (
 )
 from kluster.lib.monitoring.selectors import selectors
 from kluster.lib.monitoring.vmsingle import STACK_CHART, STACK_RELEASE
-from kluster.lib.versions import Versions, read_project
+from kluster.lib.versions import Versions, read_versions
 from kluster.scripts import manual_run
 from kluster.scripts.perf import cli, cluster, exposition, gate, history, procfs, record
 
@@ -1991,7 +1991,7 @@ def test_the_recent_store_refuses_a_query_past_its_bound_naming_the_flag(binary:
     store runs as many requests at once as its fit counts
     (`memory.RECENT_QUERIES_AT_ONCE`), however many CPUs it sees.
     """
-    pinned = Versions(read_project(Path(__file__).resolve().parents[1] / 'Pulumi.yaml')).chart[STACK_CHART]
+    pinned = Versions(read_versions(Path(__file__).resolve().parents[1] / 'versions')).chart[STACK_CHART]
     values = cast('Mapping[str, Any]', stack_values(STACK_RELEASE, pinned, restore=[]))
     flags = [f'-{flag}={value}' for flag, value in values['vmsingle']['spec']['extraArgs'].items()]
     now = int(time.time())  # noqa: TID251 -- the date: the store's retention reads the real one

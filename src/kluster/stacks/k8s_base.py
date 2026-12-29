@@ -70,10 +70,9 @@ declares it (rfc-007 §6.2). One the stack does not hold stops the run,
 naming the value and the command that seals it.
 
 The chart set is pinned on first contact (declarative/README.md, "Deliberately
-not pre-decided"), and each chart is a project-level `versions:chart-<name>`
-pin in `Pulumi.yaml`'s `config:` block, which renovate moves
-(framework/pulumi.md §3.2), as the Gateway API definitions are a
-`versions:manifest-<name>` pin and the images a component runs beside a chart,
+not pre-decided"), and each chart is a `versions:chart-<name>` pin in
+`versions/k8s-base.yaml`, which renovate moves (framework/pulumi.md §3.2), as
+the Gateway API definitions are a `versions:manifest-<name>` pin and the images a component runs beside a chart,
 local-path-provisioner's and its helper's, the snapshot controller's, TopoLVM's, the monitoring stack's history store, log store,
 log agents, backups, restores, OCI pull, issue receiver and its commenter, the etcd snapshot, its restore-verify, the state
 table's upkeep and the node check's responder, `versions:image-<name>` pins; a component installs what the program reads

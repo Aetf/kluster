@@ -51,7 +51,7 @@ from workflow_files import Condition, mapping, read_workflow, workflow_on
 
 from kluster.lib import Refused
 from kluster.lib.state_backend import settings
-from kluster.lib.versions import IMAGE, Versions, read_project
+from kluster.lib.versions import IMAGE, Versions, read_versions
 from kluster.scripts import images
 
 ROOT = Path(__file__).parent.parent
@@ -952,15 +952,21 @@ def test_renovate_offers_a_self_built_image_by_its_versions_tag_and_no_other(ima
     """
     conf = _run_conf(ROOT, image)
     (name, tag), (_, build) = (ref.rsplit(':', 1) for ref in (conf.version_ref, conf.ref))
-    project = read_project(ROOT / 'Pulumi.yaml')
-    pinned = [pin for key in project.names(IMAGE) if (pin := Versions(project).image[key]).repository == name]
+    files = read_versions(ROOT / 'versions')
+    pinned = [pin for key in files.names(IMAGE) if (pin := Versions(files).image[key]).repository == name]
     if not pinned:
-        pytest.skip(f'Pulumi.yaml pins no {name}')
+        pytest.skip(f'versions/ pins no {name}')
     of_a_build = re.compile(rf'-[0-9a-f]{{12}}(?:-(?:{"|".join(_architectures())}))?$')
     assert [pin.tag for pin in pinned if of_a_build.search(pin.tag)] == [], f'{name} is pinned at the tag of a build'
 
     config = renovate_config()
-    (scheme,) = {versioning(config, pin, 'Pulumi.yaml') for pin in pins_off(config, 'Pulumi.yaml') if pin.name == name}
+    (scheme,) = {
+        versioning(config, pin, rel)
+        for path in sorted((ROOT / 'versions').glob('*.yaml'))
+        for rel in (str(path.relative_to(ROOT)),)
+        for pin in pins_off(config, rel)
+        if pin.name == name
+    }
 
     version = as_version(scheme, tag)
     assert version is not None, f'{tag} is no version under {scheme}'

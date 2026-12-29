@@ -45,7 +45,7 @@ from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinne
 from kluster import conventions
 from kluster.components.monitoring import backup_size_reader, backup_sizes
 from kluster.components.monitoring.backup_size_reader import Cluster
-from kluster.lib.versions import Versions, read_project
+from kluster.lib.versions import Versions, read_versions
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -282,7 +282,7 @@ def test_the_program_told_to_stop_exits_0() -> None:
 
 def test_the_mover_pin_is_the_release_of_the_volsync_chart_pin() -> None:
     """The controller expects its own release's mover, and renovate moves the image and the chart in separate managers."""
-    versions = Versions(read_project(ROOT / 'Pulumi.yaml'))
+    versions = Versions(read_versions(ROOT / 'versions'))
     assert pinned(MOVER).tag == versions.chart['volsync'].version
 
 

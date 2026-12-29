@@ -674,7 +674,7 @@ spends its way back (rfc-008 §5.9).
         canary in `apps`, whose run is the first work the card does in
         the worker (operations.md §11). Before the worker offers the
         card, each run would wait until its deadline, and its alerts
-        would fire. The canary's two images, which `Pulumi.yaml` pins as
+        would fire. The canary's two images, which `versions/apps.yaml` pins as
         `versions:image-immich-server` and
         `versions:image-immich-machine-learning`, are pulled to the
         worker ahead of that merge, each with
@@ -744,7 +744,7 @@ spends its way back (rfc-008 §5.9).
         holds the host's units stopped is written and not committed.
     2.  **The head's readings**, while the legacy client runs:
         -   the server's release on the host, against its pin in
-            `Pulumi.yaml`. A later release on the host moves the pin
+            `versions/apps.yaml`. A later release on the host moves the pin
             first, after the readings its rule in `renovate.json5` asks
             for;
         -   the entity IDs of Home Assistant's `qBittorrent` entry;

@@ -125,7 +125,7 @@ from kluster.lib.monitoring.jobs import (
 from kluster.lib.monitoring.selectors import JOB_LABEL, Selector, selectors
 from kluster.lib.monitoring.vmsingle import STACK_CHART
 from kluster.lib.state_backend import settings as backend_settings
-from kluster.lib.versions import ImagePin, versions
+from kluster.lib.versions import ImagePin
 from putils import Component
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -207,6 +207,7 @@ async def declare(
     `routes` and `client` are what `k8s-base` hands the monitoring component
     as Grafana's roll and its client.
     """
+    from kluster.lib.versions import set_pins
     from kluster.stacks import k8s_base
 
     config = {
@@ -214,7 +215,8 @@ async def declare(
         f'kluster:{conventions.sealed.CONFIG_KEY}': json.dumps(sealed),
         f'kluster:{conventions.CLOUDFLARE_API_TOKEN}': 'a-zones-token',
     }
-    pulumi.runtime.set_all_config(config | VERSIONS_CONFIG, secret_keys=[f'kluster:{KUBECONFIG_KEY}'])
+    pulumi.runtime.set_all_config(config, secret_keys=[f'kluster:{KUBECONFIG_KEY}'])
+    set_pins(VERSIONS_CONFIG)
     monitor = await run_under_backstop(Generating(), stack=conventions.STACK_NAMES.k8s_base)
     with release_assets() as fetched, pytest.MonkeyPatch.context() as patch:
         patch.setattr(k8s_base, 'GRAFANA_ROUTES', routes)
@@ -313,7 +315,9 @@ def _backup_sizes_container(run: Run) -> dict[str, Any]:
 @pytest.mark.parametrize('chart', [STACK, METRICS_SERVER])
 def test_each_chart_is_installed_from_its_pin(applied: Run, chart: str) -> None:
     """The reference and the version are the pin's; an HTTP repository's address is passed beside the name."""
-    pin = versions.chart[{STACK: 'victoria-metrics-k8s-stack', METRICS_SERVER: 'metrics-server'}[chart]]
+    from k8s_base_installation import VERSIONS
+
+    pin = VERSIONS.chart[{STACK: 'victoria-metrics-k8s-stack', METRICS_SERVER: 'metrics-server'}[chart]]
     inputs = applied.inputs(CHART, chart)
 
     assert (inputs['chart'], inputs['version']) == (pin.reference, pin.version)
@@ -626,9 +630,9 @@ def test_the_stack_chart_still_installs_the_grafana_the_token_filter_answers() -
     move off the line, which is when the Grafana the new chart installs is to
     be read against the removal condition at the filter.
     """
-    from kluster.lib.versions import Versions, read_project
+    from kluster.lib.versions import Versions, read_versions
 
-    pinned = Versions(read_project(ROOT / 'Pulumi.yaml')).chart[STACK_CHART].version
+    pinned = Versions(read_versions(ROOT / 'versions')).chart[STACK_CHART].version
 
     assert pinned.split('.')[:2] == grafana.TOKEN_FILTER_CHART_LINE.split('.'), (
         f'the stack chart moves to {pinned}, off {grafana.TOKEN_FILTER_CHART_LINE}: where the Grafana it installs is '
@@ -2700,10 +2704,10 @@ def test_the_chart_and_the_pins_renovate_reads_at_its_release_are_a_group_of_the
     """
     import tomllib
 
-    from kluster.lib.versions import Versions, read_project
+    from kluster.lib.versions import Versions, read_versions
 
     config = renovate_config()
-    chart_name = Versions(read_project(ROOT / 'Pulumi.yaml')).chart['victoria-metrics-k8s-stack'].name
+    chart_name = Versions(read_versions(ROOT / 'versions')).chart['victoria-metrics-k8s-stack'].name
     images = sorted(pin.repository for pin in _at_the_charts_release(applied))
     tools: dict[str, Any] = tomllib.loads((ROOT / 'mise.toml').read_text())['tools']
     # The pin that puts `vmalert-tool` on the path: the subject of the test
@@ -2716,7 +2720,7 @@ def test_the_chart_and_the_pins_renovate_reads_at_its_release_are_a_group_of_the
     ]
 
     updates = {
-        name: {**presented(config, 'Pulumi.yaml', name), 'matchUpdateTypes': ('minor',)}
+        name: {**presented(config, 'versions/k8s-base.yaml', name), 'matchUpdateTypes': ('minor',)}
         for name in (chart_name, *images)
     }
     # The mise manager names a GitHub backend's tool by its key and its

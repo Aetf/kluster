@@ -316,7 +316,7 @@ class PortRedirect:
         listen port, Services and certificate come from it, and
         `kluster.components.apps.syncthing._announce_server`, which renders
         the NAS instance's discovery address with that port;
-    -   the comment on the Cilium pin in `Pulumi.yaml` and the reading of
+    -   the comment on the Cilium pin in `versions/k8s-base.yaml` and the reading of
         operations.md §2.2 that a Cilium bump makes for it;
     -   the cases of the tests that build one, in `test_conventions`,
         `test_apps`, `test_apps_stdiscosrv`, `test_dns_rewrites` and

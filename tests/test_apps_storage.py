@@ -53,6 +53,7 @@ from kluster.lib.k8s import (
     Ciphertext,
     node_selector,
 )
+from kluster.lib.versions import set_pins
 
 CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'
 VOLUME = 'kubernetes:core/v1:PersistentVolume'
@@ -107,7 +108,7 @@ class Generating(Recorder):
 async def declared() -> Recorder:
     """One of each kind of claim, each in its own namespace, and a NAS claim."""
     monitor = await run_with(Generating(), stack='apps')
-    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
+    set_pins(VERSIONS_CONFIG)
     async with declaring():
         # Two backed claims in one namespace, of two workloads.
         _ = claim(
@@ -338,7 +339,7 @@ NAMED_COPY = AsOf(dt.datetime(2026, 12, 1, 8, 30, tzinfo=dt.timezone(dt.timedelt
 async def restoring(uid: str = 'a-uid', restore_as_of: AsOf | None = None) -> Recorder:
     """One making of a backed claim of `local`, the claim's uid in it, restored from the newest copy or a named one."""
     monitor = await run_with(Making(uid), stack='apps')
-    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
+    set_pins(VERSIONS_CONFIG)
     async with declaring():
         _ = claim(
             'restored',
@@ -717,7 +718,7 @@ def test_a_nas_path_stays_under_the_export(path: str) -> None:
 async def template(declare: Callable[[], Mounted]) -> tuple[Recorder, dict[str, Any]]:
     """The template of a pod whose component declares no constraint and which mounts what `declare` declares, with the run it is of."""
     monitor = await run_with(Recorder(), stack='apps')
-    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
+    set_pins(VERSIONS_CONFIG)
     async with declaring():
         _ = k8s.core.v1.PodTemplate(
             'mounting',
@@ -797,7 +798,7 @@ async def test_a_pod_carries_a_read_only_nas_claims_flag_onto_container_and_init
     mount a writable claim read-only where it needs to.
     """
     monitor = await run_with(Recorder(), stack='apps')
-    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
+    set_pins(VERSIONS_CONFIG)
     ro_mount = k8s.core.v1.VolumeMountArgs(name='ro', mount_path='/ro')
     rw_mount = k8s.core.v1.VolumeMountArgs(name='rw', mount_path='/rw')
     rw_capped = k8s.core.v1.VolumeMountArgs(name='rw', mount_path='/rw-ro', read_only=True)

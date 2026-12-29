@@ -413,29 +413,24 @@ Which values take which route here is a design decision:
 
 ### 3.2 Version pins, and where a value shared by every stack lives
 
-Pulumi has no include between stack configuration files, so a value
-every stack agrees on would otherwise be one copy per stack, drifting
-apart.
-What it does have is **project-level configuration**: a `config:` block
-in `Pulumi.yaml` whose values apply to every stack, which a stack's own
-file overrides only where it deliberately differs. Two limits come with
-it, neither of which bites for a pin: `pulumi config set` cannot write
-there, so the values are hand-edited YAML; and a key in someone else's
-namespace may carry a value but neither a type nor a default.
-
-Every version pin a stack program reads lives in that block, in one
-`versions:` namespace with **the kind in the key** —
+Every version pin a stack program reads lives under `versions/`, split by
+stack into `versions/physical.yaml`, `versions/k8s-base.yaml`,
+`versions/apps.yaml`, and `versions/shared.yaml` for a pin read by more
+than one stack (`versions:image-claim-release`). Each file is a flat YAML
+mapping of keys in one `versions:` namespace with **the kind in the key** —
 `versions:talos`, `versions:kubernetes`, `versions:image-<name>`,
 `versions:chart-<name>` and `versions:manifest-<name>`, a container root
 filesystem being an image like any other. One namespace because they are
 one kind of fact, a build somebody else produced and this repository selects by version;
 the prefix because it is what lets renovate's managers for a kind match
-its own entries and nothing else.
+its own entries and nothing else; and one file per stack so a pin edit
+names the stack it touches by path alone, allowing `deploy.yml` to run
+`apps` alone on `versions/apps.yaml` edits while falling back to every
+deployed stack on non-`apps` pin files ([ci.md](ci.md) §3).
 
 The Talos and Kubernetes releases and an image are plain values. A chart
-and a manifest are objects, and **an object is written under `value:`**, the one form
-Pulumi's project schema accepts for one: written directly under the key,
-the CLI refuses the whole file as an invalid type declaration. A chart
+and a manifest are YAML mappings written directly under their key, with
+no Pulumi `value:` wrapper (which the parser refuses if present). A chart
 pin holds where the chart is served, its version and, for a chart from
 an OCI registry, the digest of its manifest, which Helm pulls the chart
 by; beside those, what `update_crds` needs to render it (§4) — whether
@@ -477,7 +472,7 @@ registry, so a rule that says the wrong one of the two passes it.
 **Resource definitions a program installs, and their project publishes
 only in its source tree, are kept in this repository and have no pin of
 their own.** `update_crds` writes them into `packages/crds/` as that
-project wrote them, at the release of a pin the block already holds, and
+project wrote them, at the release of a pin `versions/` already holds, and
 the program reads them from there, so a run of the program does not
 fetch them, and what a new release changed in them is a diff in its pull
 request. `external-snapshotter`'s volume snapshot definitions
@@ -517,28 +512,28 @@ workstation and a run on a runner differ by whatever each installed,
 and fails where neither did. Today that is `xsltproc`, which the libvirt
 provider runs for every `xml.xslt` a declaration hands it.
 
-**A pin that a stack program and a script both read lives in the
-`versions:` block, and the script reads `Pulumi.yaml` itself, through
-the parser the program's accessor uses.** `lib/versions.py` parses a
-pin out of one of two sources: a program hands it its configuration
-(`ProgramConfig`), where the engine passes an object's `value:` as JSON
-text, and a script hands it the file's `config:` block (`ProjectFile`),
-which refuses an object written outside `value:`. Each source undoes its
-own shape, so one parse serves both, and the script and the program
-cannot disagree on a pin's shape. The script reads the file rather than
-asking `pulumi config`, which answers only for a selected stack — that
-means reaching the state backend and holding the stack passphrase, and
-a pin needs neither. **A pin a script reads is never overridden in a
-stack's own file**, which the script does not read; a test holds that no
-stack file carries one. Today `update_crds` reads the chart and manifest
-pins the `k8s-base` program installs from, the snapshot controller's
-image pin, and the Kubernetes release the `physical` program hands every
-node (§4), `kubernetes-upgrade` that release and the Talos release, and `drill` the Talos release. The
-state-backend appliance's pins are read the other way, from
+**A stack program and a script both read `versions/` directly through
+`lib/versions.py`.** `read_versions(stack=...)` loads `versions/shared.yaml`
+and `versions/<stack>.yaml` when a stack name is given, or every file
+under `versions/` when `stack` is omitted (which scripts use, refusing
+duplicate keys across files). A running stack program loads only its own
+stack file and `versions/shared.yaml`, so a non-`apps` stack cannot read
+a pin from `versions/apps.yaml`; no `Pulumi.<stack>.yaml` file carries a
+`versions:*` key, which a test enforces. One YAML parser (`VersionFiles`)
+serves both programs and scripts, so the two cannot disagree on a pin's
+shape, and scripts read pins without reaching the state backend or
+holding a stack passphrase. Tests override active pins through
+`versions.set_pins` or `versions.override`, backed by a `ContextVar`
+cleared before every test case. Today `update_crds` reads the chart and
+manifest pins the `k8s-base` program installs from, the snapshot
+controller's image pin, and the Kubernetes release the `physical`
+program hands every node (§4), `kubernetes-upgrade` that release and the
+Talos release, and `drill` the Talos release. The state-backend
+appliance's pins are read the other way, from
 `kluster.lib.state_backend.settings`, the module the appliance's render
 shares with the `state-backend` script
 ([style/pulumi.md](../style/pulumi.md), "Layering"); moving them into
-the block is that appliance's own change.
+`versions/` is that appliance's own change.
 
 ### 3.3 Operator stacks
 
@@ -1359,7 +1354,7 @@ on the workstation.
 
 **The bundle records the pins it was rendered from.** The script
 reads the pins of the kinds the bundle is rendered from or checked
-against out of the `versions:` block (§3.2) — the chart and manifest
+against out of `versions/` (§3.2) — the chart and manifest
 pins, `update_crds/record.py`'s `READ_KINDS` — and, of the other kinds,
 the Kubernetes release, which every render is for, and the snapshot
 controller's image, at whose tag it reads the volume snapshot
@@ -1374,7 +1369,7 @@ as the file holds it — a chart that renders definitions, the chart whose
 version is the ref of the Cilium source tree the script reads Cilium's
 definitions from, a chart carrying a floor, a chart the script records a
 dependency's version of, and every manifest. A test
-holds that record to the block. Renovate moves those pins and cannot run
+holds that record to `versions/`. Renovate moves those pins and cannot run
 the script, so a bump of one is red in `checks` until someone runs
 `update_crds` on the branch; a bump of a chart the script reads nothing
 else from leaves this record as it is, and only the value record below
@@ -1395,12 +1390,13 @@ bundle it selects from was not rendered from the pins.
 **Beside it, the operator version each of those charts declares.**
 `packages/crds/app-versions.json` holds, for every chart in the record,
 the version the script read it at and the `appVersion` its `Chart.yaml`
-declares there. That is a fact of the chart rather than of the block, so
-it is a file of its own: the pin record is rebuilt from the block alone
-in its test, which no test can do for this one without the network. A
-test holds its chart versions to the block's, so a chart bump leaves it
-as visibly stale as the pin record. It is what a pin outside the block
-that has to agree with a chart's operator is held to: `mise.toml`'s
+declares there. That is a fact of the chart rather than of the pin
+files, so it is a file of its own: the pin record is rebuilt from
+`versions/` alone in its test, which no test can do for this one without
+the network. A test holds its chart versions to `versions/k8s-base.yaml`,
+so a chart bump leaves it as visibly stale as the pin record. It is what
+a pin outside `versions/` that has to agree with a chart's operator is
+held to: `mise.toml`'s
 `kubeseal`, which `credentials` seals the cluster's values with, equals
 the `appVersion` of the sealed-secrets chart, whose controller opens
 them. A floor on that pin would not do, since a floor passes a chart
@@ -1459,10 +1455,10 @@ definition's `x-kubernetes-preserve-unknown-fields`.
 `tests/test_chart_values.py`
 runs the `k8s-base` program under mocks and holds every path each
 installed chart's values set to the record, naming the component, the
-chart and the path it lacks. A test holds the record's versions to the
-block's, so any chart bump is red until `update_crds` has read the chart
-again on its branch, and stays red if a component sets a key the new
-version does not have.
+chart and the path it lacks. A test holds the record's versions to
+`versions/k8s-base.yaml`, so any chart bump is red until `update_crds`
+has read the chart again on its branch, and stays red if a component sets
+a key the new version does not have.
 
 **The Kubernetes provider is pinned exactly, and the `crds` entry names
 the same release.** `pyproject.toml` holds `pulumi-kubernetes==<v>`

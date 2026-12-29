@@ -102,7 +102,7 @@ PGBOUNCER_DIGEST = 'sha256:8de393efefa500815547af9008474a8af5ae7b1d50ef2197a0274
 #: with. renovate moves the digest by a pull request opened on the first of
 #: the month, with the other images' refreshes, and the tag to a new
 #: release, with its digest, by a pull request in the appliance's group. The
-#: cluster's bucket steps pin rclone in `Pulumi.yaml` apart from this, and
+#: cluster's bucket steps pin rclone in `versions/k8s-base.yaml` apart from this, and
 #: nothing holds the two equal. The three lines are one pair for renovate's
 #: manager, which reads them in this order.
 RCLONE_REPOSITORY = 'docker.io/rclone/rclone'

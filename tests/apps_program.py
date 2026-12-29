@@ -101,6 +101,7 @@ async def declared(*beside: Callable[[], object]) -> Recorder:
     `beside` is declared in the same run after the program, as a land wires a
     component into it.
     """
+    from kluster.lib.versions import set_pins
     from kluster.stacks import apps as program
 
     secrets = {
@@ -108,7 +109,8 @@ async def declared(*beside: Callable[[], object]) -> Recorder:
         f'kluster:{conventions.CLOUDFLARE_API_TOKEN}': 'a-zones-token-that-reaches-no-account',
     }
     plain = {f'kluster:{conventions.sealed.CONFIG_KEY}': json.dumps(sealed_values(conventions.STACK_NAMES.apps))}
-    pulumi.runtime.set_all_config(secrets | plain | VERSIONS_CONFIG, secret_keys=list(secrets))
+    pulumi.runtime.set_all_config(secrets | plain, secret_keys=list(secrets))
+    set_pins(VERSIONS_CONFIG)
     monitor = await run_under_backstop(Physical(), stack=conventions.STACK_NAMES.apps)
     async with declaring():
         await program.main()

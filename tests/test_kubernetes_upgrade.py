@@ -449,10 +449,10 @@ def world(tmp_path: Path, recorded: Recorded, *, applied: str | None = PIN) -> k
     `applied` is the release `physical` last applied, `None` for a state that holds none.
     """
     project = tmp_path / 'project'
-    project.mkdir(parents=True, exist_ok=True)
-    _ = (project / 'Pulumi.yaml').write_text(
-        f'name: kluster\nconfig:\n  versions:talos: {TALOS}\n  versions:kubernetes: {PIN}\n'
-    )
+    versions_dir = project / 'versions'
+    versions_dir.mkdir(parents=True, exist_ok=True)
+    _ = (project / 'Pulumi.yaml').write_text('name: kluster\n')
+    _ = (versions_dir / 'physical.yaml').write_text(f'versions:talos: {TALOS}\nversions:kubernetes: {PIN}\n')
     names = conventions.PHYSICAL_OUTPUTS
     outputs: dict[str, object] = {
         names.kubeconfig: 'apiVersion: v1\nkind: Config\n',

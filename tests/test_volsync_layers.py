@@ -14,7 +14,7 @@ from __future__ import annotations
 from pinned_image import ROOT
 
 from kluster.components.apps import storage
-from kluster.lib.versions import Versions, read_project
+from kluster.lib.versions import Versions, read_versions
 
 #: What a reader of another release of VolSync looks for, in its source, and
 #: what each finding decides.
@@ -79,7 +79,7 @@ the layer.
 
 def test_the_layers_for_what_volsync_lacks_were_read_at_the_release_the_chart_installs() -> None:
     """A release that fixed the defect would leave a layer standing for nothing, and one that moved what it leans on would break it unseen."""
-    installed = Versions(read_project(ROOT / 'Pulumi.yaml')).chart['volsync'].version
+    installed = Versions(read_versions(ROOT / 'versions')).chart['volsync'].version
 
     assert installed in storage.VOLSYNC_READ, (
         f'VolSync {installed} is none of the releases the layers were read at, {", ".join(storage.VOLSYNC_READ)}.\n'
@@ -89,7 +89,7 @@ def test_the_layers_for_what_volsync_lacks_were_read_at_the_release_the_chart_in
 
 def test_the_layer_for_what_the_scheduler_lacks_was_read_at_the_version_the_nodes_run() -> None:
     """A scheduler that raises the event would leave the layer standing for nothing, and one that names a claim's node earlier would have it act too soon."""
-    installed = Versions(read_project(ROOT / 'Pulumi.yaml')).kubernetes
+    installed = Versions(read_versions(ROOT / 'versions')).kubernetes
     minor = installed.rpartition('.')[0]
 
     assert minor in storage.KUBERNETES_READ, (

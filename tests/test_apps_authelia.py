@@ -7,7 +7,7 @@ rendered from it.
 The configuration is the one the declared ConfigMap carries. Read here, it is
 YAML once each `secret` expression of Authelia's template filter stands as
 the file it names. The cases that need Authelia to read it run the image
-`Pulumi.yaml` pins, with podman, with the filter on and a test value in every
+`versions/apps.yaml` pins, with podman, with the filter on and a test value in every
 file a `secret` and an `AUTHELIA_*_FILE` variable name: Authelia's own
 validation, its own evaluation of the access-control rules, and its answers to
 requests composed as Envoy's ext_authz composes them, beside the pinned Redis,
@@ -103,6 +103,7 @@ from kluster.conventions.routes import PROXIED, REWRITE, Direct, Exposure, Gate,
 from kluster.conventions.sso import Factor
 from kluster.lib.k8s import REMOTE_NODE_ENTITY, Memory, sealed_ciphertext
 from kluster.lib.monitoring.jobs import CILIUM_ENVOY_JOB
+from kluster.lib.versions import set_pins
 from kluster.scripts.dispatch.paths import sections
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -141,7 +142,7 @@ class Generating(Autonaming):
 async def portal() -> Recorder:
     """The portal, declared with the test's route, pins and ciphertexts, and beside it a gated row's routes in `GATED`."""
     monitor = await run_with(Generating(), stack='apps')
-    runtime.set_all_config(VERSIONS_CONFIG)
+    set_pins(VERSIONS_CONFIG)
     async with declaring():
         _ = declare()
         for gate in Gate:

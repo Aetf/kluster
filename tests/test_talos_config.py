@@ -113,7 +113,7 @@ SHAPES: dict[str, dict[str, Any]] = {
     },
 }
 
-#: What the pinned Talos release (`versions:talos` in Pulumi.yaml, v1.13)
+#: What the pinned Talos release (`versions:talos` in `versions/physical.yaml`, v1.13)
 #: deprecates among the fields this component has used, by path into the
 #: `v1alpha1` document. Every field of `machine.network` is deprecated there
 #: for the multi-document network configuration, so the section itself is

@@ -75,7 +75,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, PublicFormat
 from pod_containers import joining
 
-from kluster.lib.versions import ImagePin, Versions, read_project
+from kluster.lib.versions import ImagePin, Versions, read_versions
 
 #: The Kubernetes components whose images run here, each published as
 #: `registry.k8s.io/<name>` under the release's tag.
@@ -96,7 +96,7 @@ def _kubernetes_pins() -> dict[str, ImagePin]:
     run that release under the pin's name. A pin whose release lacks a digest
     in `_KUBERNETES_DIGESTS` is refused, naming every image it lacks one for.
     """
-    release = Versions(read_project(pinned_image.ROOT / 'Pulumi.yaml')).kubernetes
+    release = Versions(read_versions(pinned_image.ROOT / 'versions')).kubernetes
     digests = _KUBERNETES_DIGESTS.get(release, {})
     lacking = [f'registry.k8s.io/{name}:{release}' for name in _KUBERNETES_IMAGES if name not in digests]
     if lacking:

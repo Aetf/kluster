@@ -79,7 +79,7 @@ def installed(run: Run) -> list[tuple[str, str, Mapping[str, Any]]]:
 def test_every_value_a_component_sets_is_one_its_pinned_chart_has(applied: Run) -> None:
     """A key the pinned chart lacks is red, naming the component, the chart and the path.
 
-    The record is read for the chart at the version the block pins
+    The record is read for the chart at the version `versions/k8s-base.yaml` pins
     (`test_update_crds.py` holds the record to those versions), so a bump
     that dropped a key a component sets is red once `update_crds` has
     rewritten the record on its branch.

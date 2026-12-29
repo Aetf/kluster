@@ -36,14 +36,14 @@ from pathlib import Path
 
 from talos_images import default_images
 
-from kluster.lib.versions import Versions, read_project
+from kluster.lib.versions import Versions, read_versions
 from kluster.scripts.kubernetes_upgrade import Release
 
 ROOT = Path(__file__).parent.parent
 
 
 def test_the_pin_is_at_or_after_the_talos_default_on_its_minor_or_on_the_minor_before() -> None:
-    pins = Versions(read_project(ROOT / 'Pulumi.yaml'))
+    pins = Versions(read_versions(ROOT / 'versions'))
     pin = Release.parse(pins.kubernetes)
     default = Release.parse(default_images()['kube-apiserver'].tag)
     at_or_after = (pin.major, pin.minor) == (default.major, default.minor) and pin >= default

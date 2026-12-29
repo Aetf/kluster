@@ -52,9 +52,9 @@ name: sdk-regenerate
 #
 # **Recognized by outcome, not by parsing.** The block is regenerated whenever
 # a renovate branch touches `Pulumi.yaml` at all, and a regeneration that
-# changes nothing under `sdks/` -- a `versions:` bump, or a second run on a
-# head already regenerated -- ends here with nothing to do. What decides that
-# is the tree, so a new entry, a removed one and a moved pin all count.
+# changes nothing under `sdks/` -- a second run on a head already regenerated,
+# or an edit outside `packages:` -- ends here with nothing to do. What decides
+# that is the tree, so a new entry, a removed one and a moved pin all count.
 #
 # **Only renovate's branches, and only this repository's.** A person's branch
 # is theirs to push to (dispatch.md §2 rule 3), and a fork's is one the token

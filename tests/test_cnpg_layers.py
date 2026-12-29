@@ -12,7 +12,7 @@ from __future__ import annotations
 from pinned_image import ROOT
 
 from kluster.components.apps import database
-from kluster.lib.versions import Versions, read_project
+from kluster.lib.versions import Versions, read_versions
 
 #: What a reader of another release of CloudNativePG looks for, in its source,
 #: and what each finding decides.
@@ -64,7 +64,7 @@ Read each passage in the release's source, then add the chart to `BARMAN_PLUGIN_
 
 def test_the_layer_for_what_cloudnativepg_lacks_was_read_at_the_release_the_chart_installs() -> None:
     """A release that fixed the defect would leave the retries standing for nothing, and one that bounds the sidecar's calls would cut them short unseen."""
-    installed = Versions(read_project(ROOT / 'Pulumi.yaml')).chart['cloudnative-pg'].version
+    installed = Versions(read_versions(ROOT / 'versions')).chart['cloudnative-pg'].version
 
     assert installed in database.CNPG_READ, (
         f'the cloudnative-pg chart {installed} is none of those whose release was read, {database.CNPG_READ}.\n'
@@ -74,7 +74,7 @@ def test_the_layer_for_what_cloudnativepg_lacks_was_read_at_the_release_the_char
 
 def test_the_retries_were_read_at_the_release_of_the_plugin_the_chart_installs() -> None:
     """The sidecar's client decides how long the declared tries last, so a release of the plugin can shorten them with nothing here changed."""
-    installed = Versions(read_project(ROOT / 'Pulumi.yaml')).chart['plugin-barman-cloud'].version
+    installed = Versions(read_versions(ROOT / 'versions')).chart['plugin-barman-cloud'].version
 
     assert installed in database.BARMAN_PLUGIN_READ, (
         f'the plugin-barman-cloud chart {installed} is none of those whose release was read, '

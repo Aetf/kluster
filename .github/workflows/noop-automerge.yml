@@ -115,9 +115,8 @@ name: noop-automerge
 # readily as for the block. So both revisions are read through the API rather
 # than from the checkout, parsed, stripped of `packages`, and compared as
 # documents. A comment does not count, and neither does a reordering of keys;
-# an edit to any other key does. `versions:` is the key that matters: a pin
-# there is what a stack program reads, so a bump that moved one is a change to
-# what gets deployed, and it keeps the human route.
+# an edit to any other key (`name:`, `runtime:`, `config:`, or anything else)
+# does, and keeps the human route.
 #
 # **A person's edit to the recipe keeps the human route as well**, even when
 # it is packages-only: an added entry is a new provider, and a pin moved by

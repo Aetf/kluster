@@ -2,12 +2,12 @@
 
 What is worth holding still is which CRDs survive the filter, that the
 committed bundle is the script's own output, that the pins the script reads
-are the block's and the bundle was rendered from them, that a chart below its
+are `versions/`'s and the bundle was rendered from them, that a chart below its
 floor is refused, that the operator version each chart declares is recorded
-and `kubeseal` is the sealed-secrets one, that renovate's managers read the
-block, that the Helm the script renders with is the one `mise.toml` pins and
+and `kubeseal` is the sealed-secrets one, that renovate's managers read
+`versions/`, that the Helm the script renders with is the one `mise.toml` pins and
 that pin the Helm SDK the kubernetes provider embeds, that a chart renders for
-the Kubernetes release it is given, the block's pin, and what the script
+the Kubernetes release it is given, `versions/physical.yaml`'s pin, and what the script
 leaves behind when it regenerates the SDK. Nothing here reaches the network
 but the provider plugin that one case reads the embedded release out of
 (framework/testing.md §8): the pinned Helm runs against a chart
@@ -51,7 +51,17 @@ from renovate_config import (
 from tqdm import tqdm
 
 from kluster.lib import Refused
-from kluster.lib.versions import CHART, IMAGE, KUBERNETES, MANIFEST, TALOS, ChartPin, Floor, ProjectFile, Versions
+from kluster.lib.versions import (
+    CHART,
+    IMAGE,
+    MANIFEST,
+    NAMESPACE,
+    ChartPin,
+    Floor,
+    VersionFiles,
+    Versions,
+    read_versions,
+)
 from kluster.scripts.update_crds import cli, pins, record, sources, values
 from kluster.scripts.update_crds.values import (
     CustomResourceSpec,
@@ -62,15 +72,21 @@ from kluster.scripts.update_crds.values import (
 ROOT = Path(__file__).parent.parent
 
 
+def project_versions() -> VersionFiles:
+    """Every `versions:*` pin committed under `versions/`, loaded as `update_crds` loads them."""
+    return read_versions(ROOT / 'versions')
+
+
 def project_config() -> dict[str, object]:
-    """The `config:` block of the repository's own `Pulumi.yaml`, loaded as the script loads it."""
-    return sources.read_config(ROOT / 'Pulumi.yaml')
+    """Every `versions:*` pin as a mutable dict for test mutations."""
+    files = project_versions()
+    return {key: files.get(key.removeprefix('versions:')) for key in files}
 
 
 def with_version(config: Mapping[str, object], key: str, version: str) -> dict[str, object]:
     """`config` with the pin at `key` moved to `version`, and nothing else changed."""
-    pin = cast('dict[str, dict[str, object]]', config[key])
-    return dict(config) | {key: {'value': pin['value'] | {'version': version}}}
+    pin = cast('dict[str, object]', config[key])
+    return dict(config) | {key: pin | {'version': version}}
 
 
 CRD = """
@@ -307,11 +323,7 @@ def test_version_tuple(version: str, expected: tuple[int, ...]) -> None:
 
 
 def test_no_stack_file_overrides_a_pin_a_script_reads(committed_stack_files: StackFiles) -> None:
-    """A stack's own file can override a project value, and a script reads only `Pulumi.yaml`.
-
-    A pin a script reads, overridden in `Pulumi.<stack>.yaml`, would be one
-    release to the stack and another to the script, with every check green.
-    """
+    """No committed `Pulumi.<stack>.yaml` duplicates a `versions:*` pin, which live under `versions/`."""
     stack_files = [committed_stack_files.path(stack) for stack in committed_stack_files.stacks()]
     # Not vacuous: the stacks have files of their own.
     assert stack_files
@@ -319,14 +331,13 @@ def test_no_stack_file_overrides_a_pin_a_script_reads(committed_stack_files: Sta
         f'{path.name}: {key}'
         for path in stack_files
         for key in sources.read_config(path, required=False)
-        if key in {f'versions:{TALOS}', f'versions:{KUBERNETES}', f'versions:{IMAGE}-{pins.SNAPSHOT_CONTROLLER}'}
-        or key.startswith(tuple(f'versions:{kind}-' for kind in record.READ_KINDS))
+        if key.startswith(f'{NAMESPACE}:')
     ]
     assert overriding == []
 
 
 def test_the_record_is_the_pins_the_bundle_was_rendered_from() -> None:
-    """`packages/crds` records the pins `update_crds` read, and they are the block's.
+    """`packages/crds` records the pins `update_crds` read, and they are the version files'.
 
     Renovate moves a pin and cannot run `update_crds`, so a bump arrives with
     the bundle and the SDK describing the release before it. This is what
@@ -336,9 +347,9 @@ def test_the_record_is_the_pins_the_bundle_was_rendered_from() -> None:
     """
     written = json.loads((sources.bundle_path(ROOT / 'Pulumi.yaml').parent / record.FILE_NAME).read_text())
 
-    assert written == record.record(ProjectFile(project_config())), (
+    assert written == record.record(project_versions()), (
         'packages/crds was written from other chart or manifest pins, for another minor of versions:kubernetes, '
-        'or at another tag of the snapshot controller, than Pulumi.yaml holds; run `mise x -- uv run update_crds`'
+        'or at another tag of the snapshot controller, than versions/ holds; run `mise x -- uv run update_crds`'
     )
 
 
@@ -349,19 +360,19 @@ def app_versions_written() -> dict[str, dict[str, Any]]:
 
 
 def test_the_operator_versions_are_of_the_charts_the_script_reads_at_the_pinned_versions() -> None:
-    """Each chart the script reads, at the version the block pins, so a bump leaves the record visibly stale.
+    """Each chart the script reads, at the version `versions/` pins, so a bump leaves the record visibly stale.
 
     The `appVersion` is a fact of the chart, which no test can read without
     the network, so what is held here is that the record was written for the
-    pins the block holds -- the same charts the pin record names, each at its
+    pins `versions/` holds -- the same charts the pin record names, each at its
     version. A bump of one is red until `update_crds` reads it again.
     """
-    project = ProjectFile(project_config())
-    versions = Versions(project)
+    files = project_versions()
+    versions = Versions(files)
 
     assert {key: entry['version'] for key, entry in app_versions_written().items()} == {
-        f'versions:{CHART}-{name}': versions.chart[name].version for name in record.read_charts(project)
-    }, 'packages/crds records operator versions of other chart pins than Pulumi.yaml holds; run update_crds'
+        f'versions:{CHART}-{name}': versions.chart[name].version for name in record.read_charts(files)
+    }, 'packages/crds records operator versions of other chart pins than versions/ holds; run update_crds'
 
 
 def test_the_recorded_subcharts_are_the_ones_the_script_names() -> None:
@@ -372,9 +383,11 @@ def test_the_recorded_subcharts_are_the_ones_the_script_names() -> None:
 
 
 def test_a_charts_entry_holds_its_recorded_subcharts_and_no_key_for_a_chart_with_none() -> None:
-    config = {
+    config: dict[str, object] = {
         f'versions:{CHART}-{name}': {
-            'value': {'repository': 'https://charts.example.invalid/', 'version': version, 'definitions': True}
+            'repository': 'https://charts.example.invalid/',
+            'version': version,
+            'definitions': True,
         }
         for name, version in (('alone', '1.0.0'), ('stack', '2.0.0'))
     }
@@ -383,7 +396,7 @@ def test_a_charts_entry_holds_its_recorded_subcharts_and_no_key_for_a_chart_with
         'stack': sources.AppVersions('v2.2.0', {'engine': 'v4.5.6'}),
     }
 
-    assert record.app_versions(ProjectFile(config), declared) == {
+    assert record.app_versions(VersionFiles(config), declared) == {
         f'versions:{CHART}-alone': {'version': '1.0.0', 'appVersion': 'v1.1.0'},
         f'versions:{CHART}-stack': {'version': '2.0.0', 'appVersion': 'v2.2.0', 'subcharts': {'engine': 'v4.5.6'}},
     }
@@ -396,30 +409,30 @@ def chart_values_written() -> dict[str, dict[str, object]]:
 
 
 def test_the_value_paths_are_of_every_chart_pin_at_its_pinned_version() -> None:
-    """Every chart pin, at the version the block pins, so any chart bump leaves the record visibly stale.
+    """Every chart pin, at the version `versions/` pins, so any chart bump leaves the record visibly stale.
 
     The paths are facts of the charts, which no test can read without the
     network, so what is held here is that the record was written for the pins
-    the block holds. Every chart pin rather than the ones read for definitions:
+    `versions/` holds. Every chart pin rather than the ones read for definitions:
     a component can install a chart that has none (`test_chart_values.py`).
     """
-    project = ProjectFile(project_config())
-    versions = Versions(project)
+    files = project_versions()
+    versions = Versions(files)
 
     assert {key: entry['version'] for key, entry in chart_values_written().items()} == {
-        f'versions:{CHART}-{name}': versions.chart[name].version for name in project.names(CHART)
-    }, 'packages/crds records value paths of other chart pins than Pulumi.yaml holds; run update_crds'
+        f'versions:{CHART}-{name}': versions.chart[name].version for name in files.names(CHART)
+    }, 'packages/crds records value paths of other chart pins than versions/ holds; run update_crds'
 
 
 def test_the_value_record_lists_the_paths_in_order_and_reads_back_as_what_the_run_read() -> None:
     """Sorted, so the file is a function of the paths and not of the order a chart declared them in."""
-    project = ProjectFile(project_config())
+    files = project_versions()
     read = {
         name: ValuePaths(paths=frozenset({f'{name}.b', f'{name}.a'}), free_form=frozenset({f'{name}.a'}))
-        for name in project.names(CHART)
+        for name in files.names(CHART)
     }
 
-    cilium = cast('Mapping[str, object]', record.chart_values(project, read)[f'versions:{CHART}-cilium'])
+    cilium = cast('Mapping[str, object]', record.chart_values(files, read)[f'versions:{CHART}-cilium'])
 
     assert cilium['paths'] == ['cilium.a', 'cilium.b']
     assert ValuePaths.from_entry(cilium) == read['cilium']
@@ -746,28 +759,28 @@ def test_the_record_holds_what_the_script_reads_and_nothing_else() -> None:
     what the volume snapshot definitions are read at.
     """
     config = project_config()
-    project = ProjectFile(config)
-    read = record.read_charts(project)
-    unread = [name for name in project.names(CHART) if name not in read]
-    # Not vacuous: the block holds charts of both kinds.
+    files = VersionFiles(config)
+    read = record.read_charts(files)
+    unread = [name for name in files.names(CHART) if name not in read]
+    # Not vacuous: the pin files hold charts of both kinds.
     assert read
     assert unread
 
-    before = record.record(project)
+    before = record.record(files)
     for name in read:
         moved = with_version(config, f'versions:chart-{name}', '99.0.0')
-        assert record.record(ProjectFile(moved)) != before, name
+        assert record.record(VersionFiles(moved)) != before, name
     for name in unread:
         moved = with_version(config, f'versions:chart-{name}', '99.0.0')
-        assert record.record(ProjectFile(moved)) == before, name
+        assert record.record(VersionFiles(moved)) == before, name
 
-    controller = Versions(project).image[pins.SNAPSHOT_CONTROLLER]
+    controller = Versions(files).image[pins.SNAPSHOT_CONTROLLER]
     key = f'versions:{IMAGE}-{pins.SNAPSHOT_CONTROLLER}'
     digest = f'sha256:{"0" * 64}'
     released = dict(config) | {key: f'{controller.repository}:v99.0.0@{controller.digest}'}
     rebuilt = dict(config) | {key: f'{controller.repository}:{controller.tag}@{digest}'}
-    assert record.record(ProjectFile(released)) != before
-    assert record.record(ProjectFile(rebuilt)) == before
+    assert record.record(VersionFiles(released)) != before
+    assert record.record(VersionFiles(rebuilt)) == before
 
 
 def test_a_chart_the_script_reads_only_for_its_floor_is_recorded() -> None:
@@ -776,18 +789,16 @@ def test_a_chart_the_script_reads_only_for_its_floor_is_recorded() -> None:
     Bumped, such a chart could fall below its floor with nothing checking it
     but the next run of `update_crds`, so its bump waits for one.
     """
-    floored = {
+    floored: dict[str, object] = {
         'versions:chart-floored': {
-            'value': {
-                'repository': 'https://charts.example.invalid/',
-                'version': '1.0.0',
-                'definitions': False,
-                'floor': {'operator': '1.0', 'document': 'a section that states it'},
-            }
+            'repository': 'https://charts.example.invalid/',
+            'version': '1.0.0',
+            'definitions': False,
+            'floor': {'operator': '1.0', 'document': 'a section that states it'},
         }
     }
 
-    assert record.read_charts(ProjectFile(floored)) == ['floored']
+    assert record.read_charts(VersionFiles(floored)) == ['floored']
 
 
 def test_a_chart_the_script_reads_only_for_its_source_tree_is_recorded() -> None:
@@ -798,13 +809,15 @@ def test_a_chart_the_script_reads_only_for_its_source_tree_is_recorded() -> None
     as it was, and the bundle would keep describing the previous release.
     """
     (tree,) = pins.SOURCE_TREES
-    tree_only = {
+    tree_only: dict[str, object] = {
         f'versions:chart-{tree.chart}': {
-            'value': {'repository': 'https://charts.example.invalid/', 'version': '1.0.0', 'definitions': False}
+            'repository': 'https://charts.example.invalid/',
+            'version': '1.0.0',
+            'definitions': False,
         }
     }
 
-    assert record.read_charts(ProjectFile(tree_only)) == [tree.chart]
+    assert record.read_charts(VersionFiles(tree_only)) == [tree.chart]
 
 
 def test_a_chart_the_script_reads_only_for_a_subchart_is_recorded(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -815,14 +828,16 @@ def test_a_chart_the_script_reads_only_for_a_subchart_is_recorded(monkeypatch: p
     run.
     """
     monkeypatch.setattr(pins, 'RECORDED_SUBCHARTS', {'stack': ('engine',)})
-    config = {
+    config: dict[str, object] = {
         f'versions:{CHART}-{name}': {
-            'value': {'repository': 'https://charts.example.invalid/', 'version': '1.0.0', 'definitions': False}
+            'repository': 'https://charts.example.invalid/',
+            'version': '1.0.0',
+            'definitions': False,
         }
         for name in ('alone', 'stack')
     }
 
-    assert record.read_charts(ProjectFile(config)) == ['stack']
+    assert record.read_charts(VersionFiles(config)) == ['stack']
 
 
 def test_a_subchart_recorded_under_a_chart_no_pin_names_stops_the_run_by_name(
@@ -837,7 +852,7 @@ def test_a_subchart_recorded_under_a_chart_no_pin_names_stops_the_run_by_name(
     monkeypatch.setattr(sources, 'find_helm', find_helm)
 
     with pytest.raises(Refused, match='unpinned-stack'):
-        _ = cli.collect_documents(tmp_path, ProjectFile(project_config()))
+        _ = cli.collect_documents(tmp_path, project_versions())
 
 
 def test_the_cilium_source_tree_is_read_at_the_cilium_chart_version() -> None:
@@ -905,7 +920,7 @@ def test_a_run_reads_every_source_from_the_pins(tmp_path: Path, monkeypatch: pyt
     """
     config = with_version(project_config(), 'versions:chart-cilium', '9.9.9')
     controller = f'registry.example.invalid/snapshot-controller:v8.8.8@sha256:{"0" * 64}'
-    project = ProjectFile(
+    project = VersionFiles(
         config | {'versions:kubernetes': 'v1.35.9', f'versions:{IMAGE}-{pins.SNAPSHOT_CONTROLLER}': controller}
     )
     versions = Versions(project)
@@ -1218,8 +1233,14 @@ def test_a_stack_file_with_no_config_block_overrides_nothing(tmp_path: Path) -> 
 
 
 def read_by_renovate(kind: str) -> list[Pin]:
-    """The pins of a kind that renovate's custom managers read off `Pulumi.yaml`, found by their keys."""
-    return [pin for pin in pins_off(renovate_config(), 'Pulumi.yaml') if pin.text.startswith(f'versions:{kind}-')]
+    """The pins of a kind that renovate's custom managers read off `versions/*.yaml`, found by their keys."""
+    config = renovate_config()
+    return [
+        pin
+        for path in sorted((ROOT / 'versions').glob('*.yaml'))
+        for pin in pins_off(config, str(path.relative_to(ROOT)))
+        if pin.text.startswith(f'versions:{kind}-')
+    ]
 
 
 def test_renovate_reads_every_chart_pin_through_its_repositorys_data_source() -> None:
@@ -1230,9 +1251,9 @@ def test_renovate_reads_every_chart_pin_through_its_repositorys_data_source() ->
     name appended, and its version and digest are read together, so a bump
     moves both.
     """
-    project = ProjectFile(project_config())
-    pins = [Versions(project).chart[name] for name in project.names(CHART)]
-    # Not vacuous: the block pins charts of both kinds.
+    files = project_versions()
+    pins = [Versions(files).chart[name] for name in files.names(CHART)]
+    # Not vacuous: the pin files hold charts of both kinds.
     assert {pin.oci for pin in pins} == {True, False}
 
     read = {
@@ -1249,8 +1270,8 @@ def test_renovate_reads_every_chart_pin_through_its_repositorys_data_source() ->
 
 def test_the_manifest_manager_moves_the_release_and_its_digest_in_one_match() -> None:
     """Apart, a release bump would land with a digest the fetch then refuses."""
-    project = ProjectFile(project_config())
-    pins = [Versions(project).manifest[name] for name in project.names(MANIFEST)]
+    files = project_versions()
+    pins = [Versions(files).manifest[name] for name in files.names(MANIFEST)]
     assert pins
 
     assert [(pin.datasource, pin.package, pin.value, pin.digest) for pin in read_by_renovate(MANIFEST)] == [
@@ -1258,13 +1279,16 @@ def test_the_manifest_manager_moves_the_release_and_its_digest_in_one_match() ->
     ]
 
 
-#: The data sources the block's in-cluster pins are read through: the two chart
-#: managers', the manifest manager's and the image manager's.
+#: The data sources the pin files' in-cluster pins are read through: the two
+#: chart managers', the manifest manager's and the image manager's.
 IN_CLUSTER_DATASOURCES = {'helm', 'docker', 'github-release-attachments'}
+
+#: Renovate regex pattern matching every stack-scoped version file under `versions/`.
+VERSIONS_FILE_PATTERN = '/^versions\\/[^/]+\\.yaml$/'
 
 
 def in_cluster_rule(rules: list[Json5Object]) -> int:
-    """The index of the rule that groups the block's in-cluster pins: by the file, not by a dependency.
+    """The index of the rule that groups the version files' in-cluster pins: by file, not by dependency.
 
     Its group is shared: the `kubeseal` rule names it too, so the slug alone
     does not find it.
@@ -1272,7 +1296,7 @@ def in_cluster_rule(rules: list[Json5Object]) -> int:
     (found,) = [
         index
         for index, rule in enumerate(rules)
-        if rule.get('groupSlug') == 'in-cluster' and rule.get('matchFileNames') == ['Pulumi.yaml']
+        if rule.get('groupSlug') == 'in-cluster' and rule.get('matchFileNames') == [VERSIONS_FILE_PATTERN]
     ]
     return found
 
@@ -1292,8 +1316,8 @@ def sibling_slugs(rules: list[Json5Object], index: int) -> set[str]:
 def test_the_in_cluster_rule_groups_what_the_block_managers_read() -> None:
     """The group the chart, manifest and in-cluster image bumps travel in.
 
-    Matched by the file the managers read and the data sources they read
-    through. The gateway's root filesystems are images in the same file, so
+    Matched by the files the managers read and the data sources they read
+    through. The gateway's root filesystems are images under `versions/`, so
     the rule that takes them into their own group has to sit after this one:
     the last matching rule wins a field. Nothing goes red in renovate itself
     when this breaks -- renovate reads its configuration from the default
@@ -1304,7 +1328,7 @@ def test_the_in_cluster_rule_groups_what_the_block_managers_read() -> None:
     (gateway,) = [index for index, rule in enumerate(rules) if rule.get('groupSlug') == 'gateway-rootfs']
     rule = rules[in_cluster]
 
-    assert rule['matchFileNames'] == ['Pulumi.yaml']
+    assert rule['matchFileNames'] == [VERSIONS_FILE_PATTERN]
     assert set(rule['matchDatasources']) == IN_CLUSTER_DATASOURCES
     read_through = {pin.datasource for kind in (CHART, MANIFEST) for pin in read_by_renovate(kind)}
     assert read_through <= IN_CLUSTER_DATASOURCES
@@ -1516,10 +1540,10 @@ def test_the_cilium_chart_travels_alone() -> None:
     rule = rules[cilium]
 
     assert rule['matchDepNames'] == ['cilium']
-    assert rule['matchFileNames'] == ['Pulumi.yaml']
+    assert rule['matchFileNames'] == ['versions/k8s-base.yaml']
     assert own_slug(rules, cilium) not in sibling_slugs(rules, cilium)
     assert in_cluster < cilium
-    presents = presented(config, 'Pulumi.yaml', 'cilium')
+    presents = presented(config, 'versions/k8s-base.yaml', 'cilium')
     for later in rules[cilium + 1 :]:
         if 'groupName' not in later and 'groupSlug' not in later:
             continue
@@ -1536,15 +1560,15 @@ def test_the_topolvm_chart_travels_with_the_image_it_runs() -> None:
     """
     config = renovate_config()
     rules = config['packageRules']
-    image = Versions(ProjectFile(project_config())).image['topolvm'].repository
+    image = Versions(project_versions()).image['topolvm'].repository
     (group,) = [index for index, rule in enumerate(rules) if rule.get('groupSlug') == 'topolvm']
     rule = rules[group]
 
     assert set(rule['matchDepNames']) == {'topolvm', image}
-    assert rule['matchFileNames'] == ['Pulumi.yaml']
+    assert rule['matchFileNames'] == ['versions/k8s-base.yaml']
     assert in_cluster_rule(rules) < group
     for name in ('topolvm', image):
-        presents = presented(config, 'Pulumi.yaml', name)
+        presents = presented(config, 'versions/k8s-base.yaml', name)
         for later in rules[group + 1 :]:
             if 'groupName' not in later and 'groupSlug' not in later:
                 continue
@@ -1555,7 +1579,7 @@ def test_the_topolvm_chart_is_of_the_release_the_image_is_built_from() -> None:
     """Red on a pull request that moves one of the two before the other."""
     started = app_versions_written()[f'versions:{CHART}-topolvm']['appVersion']
 
-    assert Versions(ProjectFile(project_config())).image['topolvm'].tag == started
+    assert Versions(project_versions()).image['topolvm'].tag == started
 
 
 def test_the_mise_action_rule_outranks_the_github_actions_group() -> None:

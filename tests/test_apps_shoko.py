@@ -4,7 +4,7 @@ Every row here is the test's own, under a name no census row carries, and so
 are the pin and the writer key: what is held is how the component composes
 what it is handed, never what the census happens to say.
 
-The case that starts the server runs the image `Pulumi.yaml` pins, with
+The case that starts the server runs the image `versions/apps.yaml` pins, with
 podman, as the pod runs it: the declared command, user, group and environment,
 with every capability dropped, on a read-only root that podman adds no scratch
 filesystem and no password-file entry to, as the kubelet adds none, with a
@@ -26,7 +26,6 @@ from pathlib import Path
 from typing import Any
 
 import process_sessions
-import pulumi
 import pytest
 import pytest_asyncio
 from apps_shoko import IMAGE, LIBRARY, WRITER_KEY
@@ -52,6 +51,7 @@ from kluster.conventions.routes import (
     Vip,
 )
 from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
+from kluster.lib.versions import set_pins
 
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 SERVICE = 'kubernetes:core/v1:Service'
@@ -83,7 +83,7 @@ SERVER_CASE_TIMEOUT = PULL_TIMEOUT + 2 * COMMAND_TIMEOUT + 60
 
 async def _declared(exposure: Exposure) -> Recorder:
     monitor = await run_with(Recorder(), stack='apps')
-    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
+    set_pins(VERSIONS_CONFIG)
     async with declaring():
         _ = Shoko(
             'shoko',

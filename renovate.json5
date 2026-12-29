@@ -209,8 +209,8 @@
       // age (the top-level `minimumReleaseAge` says which routes wait, and
       // why): the container images and the Helm charts. Matched by data
       // source, so an image is one whichever manager reads it -- a
-      // Containerfile's `FROM`, a `.conf` pin, a `versions:image-` pin in
-      // `Pulumi.yaml`, the appliance's images in its settings. A self-built
+      // Containerfile's `FROM`, a `.conf` pin, a `versions:image-` pin under
+      // `versions/`, the appliance's images in its settings. A self-built
       // image's base is an image too, and exempt with the rest, though CI's
       // image build runs its layers; so is a release read off its upstream's
       // image whose source the recipe builds and runs in place of the image's
@@ -484,20 +484,19 @@
     },
     {
       // Inside the cluster: the charts, the definitions and the container
-      // images the in-cluster stacks install, read off the `versions:` block
-      // of `Pulumi.yaml` by the chart, manifest and image managers below
-      // and applied by a rollout. Matched by the file those managers read and
-      // the data sources they read through, which no other pin in the file
-      // shares but the gateway's root filesystems: those are images too, and
-      // the gateway rule further down takes them back into a group of their
-      // own.
+      // images the in-cluster stacks install, read off `versions/*.yaml` by
+      // the chart, manifest and image managers below and applied by a rollout.
+      // Matched by the files those managers read and the data sources they
+      // read through, which no other pin in those files shares but the
+      // gateway's root filesystems: those are images too, and the gateway rule
+      // further down takes them back into a group of their own.
       //
       // Position is load-bearing, as for the `jdx/mise-action` rule: this sits
       // *before* the gateway rule, so the later rule's group wins for the
       // gateway's images, and before the Cilium rule, which takes the Cilium
       // chart into a group of its own. A test holds both orders.
       matchFileNames: [
-        'Pulumi.yaml',
+        '/^versions\\/[^/]+\\.yaml$/',
       ],
       matchDatasources: [
         'helm',
@@ -519,7 +518,7 @@
       // *after* the in-cluster rule, which matches the same pin by file and
       // data source, so its group wins. A test holds the order.
       matchFileNames: [
-        'Pulumi.yaml',
+        'versions/k8s-base.yaml',
       ],
       matchDepNames: [
         'cilium',
@@ -535,7 +534,7 @@
       // The note joins the pull request of whatever group the chart travels
       // in, since this rule names no group.
       matchFileNames: [
-        'Pulumi.yaml',
+        'versions/k8s-base.yaml',
       ],
       matchDepNames: [
         'intel-device-plugins-operator',
@@ -551,7 +550,7 @@
       // The image travels in the in-cluster group, and the note joins that
       // pull request, since this rule names no group.
       matchFileNames: [
-        'Pulumi.yaml',
+        'versions/k8s-base.yaml',
       ],
       matchDepNames: [
         'registry.k8s.io/sig-storage/snapshot-controller',
@@ -564,7 +563,7 @@
       // The VictoriaMetrics stack chart and every pin at its release that a
       // manager here reads, out of the groups that would otherwise take them
       // and into one of their own: the three images the monitoring component
-      // runs at the chart's release, from `Pulumi.yaml`, and the `vmutils`
+      // runs at the chart's release, from `versions/k8s-base.yaml`, and the `vmutils`
       // archive that puts `vmalert-tool` on the suite's path, from
       // `mise.toml`, whose key under `[tools]` is the mise manager's name for
       // it. A test holds each to the release the chart records, so apart from
@@ -585,7 +584,7 @@
       // the in-cluster rule and the rule grouping the whole mise manager as
       // the toolchain, so its group wins over both. A test holds it.
       matchFileNames: [
-        'Pulumi.yaml',
+        'versions/k8s-base.yaml',
         'mise.toml',
       ],
       matchDepNames: [
@@ -612,7 +611,7 @@
       // the in-cluster rule, which matches the same pins by file and data
       // source, so its group wins.
       matchFileNames: [
-        'Pulumi.yaml',
+        'versions/k8s-base.yaml',
       ],
       matchDepNames: [
         'docker.io/victoriametrics/victoria-logs',
@@ -637,7 +636,7 @@
       // the in-cluster rule, which matches the same pins by file and data
       // source, so its group wins.
       matchFileNames: [
-        'Pulumi.yaml',
+        'versions/apps.yaml',
       ],
       matchDepNames: [
         'ghcr.io/immich-app/immich-server',
@@ -893,11 +892,8 @@
       // preview by design (framework/ci.md §3), so this one is read as code
       // and approved before it is opened at all.
       //
-      // Matched by dependency and not by file. Its pin lives in the
-      // project-level `versions:` block of `Pulumi.yaml` (framework/pulumi.md
-      // §3.2), which the chart and image pins share — and
-      // an in-cluster chart bump must not inherit a gate that exists because
-      // `physical` cannot be previewed.
+      // Matched by dependency and not by file. Its pin lives in
+      // `versions/physical.yaml` (framework/pulumi.md §3.2).
       //
       // Two dependencies, one release. `siderolabs/talos` is the custom
       // manager's name for `versions:talos`; `talosctl` is the mise manager's
@@ -1367,7 +1363,7 @@
       // whose group keeps a rebuild of TopoLVM's image, a roll of the driver
       // on every node with a thin pool. A test holds it.
       matchFileNames: [
-        'Pulumi.yaml',
+        '/^versions\\/[^/]+\\.yaml$/',
       ],
       matchDepNames: [
         '/^ghcr\\.io/aetf/[^/]+$/',
@@ -1433,7 +1429,7 @@
         'syncthing/syncthing',
       ],
       prBodyNotes: [
-        'This moves the syncthing release `docker/syncthing.Containerfile` builds. Re-read upstream\'s `.github/workflows/build-syncthing.yaml` at the new tag: another `GO_VERSION` line moves the `golang` base of the build stage and its `allowedVersions` bound in `renovate.json5`, and another `TAGS_LINUX`, or another build of the binary in the `docker-ghcr` job, moves the build\'s. Re-read its `Dockerfile` too: the runtime stage copies its packages, environment, ports and volume, so a change there moves the runtime stage\'s. Read too whether that job still builds with Zig 0.16 or later and its own `malloc` (syncthing/syncthing#10913): once an upstream release is built with an allocator that returns memory, `versions:image-syncthing` in `Pulumi.yaml` returns to upstream\'s image, and `docker/syncthing.Containerfile`, its conf, and every rule and line that names this image are removed with it.',
+        'This moves the syncthing release `docker/syncthing.Containerfile` builds. Re-read upstream\'s `.github/workflows/build-syncthing.yaml` at the new tag: another `GO_VERSION` line moves the `golang` base of the build stage and its `allowedVersions` bound in `renovate.json5`, and another `TAGS_LINUX`, or another build of the binary in the `docker-ghcr` job, moves the build\'s. Re-read its `Dockerfile` too: the runtime stage copies its packages, environment, ports and volume, so a change there moves the runtime stage\'s. Read too whether that job still builds with Zig 0.16 or later and its own `malloc` (syncthing/syncthing#10913): once an upstream release is built with an allocator that returns memory, `versions:image-syncthing` in `versions/apps.yaml` returns to upstream\'s image, and `docker/syncthing.Containerfile`, its conf, and every rule and line that names this image are removed with it.',
       ],
     },
     {
@@ -1487,7 +1483,7 @@
       // *after* the in-cluster rule, which matches the same two pins by file
       // and data source, so its group wins. A test holds the order.
       matchFileNames: [
-        'Pulumi.yaml',
+        'versions/k8s-base.yaml',
       ],
       matchDepNames: [
         'topolvm',
@@ -1797,12 +1793,11 @@
       versioningTemplate: 'loose',
     },
     {
-      // The Talos version is a Pulumi config value, which no manager reads. It
-      // lives in the project-level `versions:` namespace, so one file holds it
-      // for every stack (framework/pulumi.md §3.2).
+      // The Talos version is a hand-edited pin under `versions/`, which no
+      // built-in manager reads (framework/pulumi.md §3.2).
       customType: 'regex',
       managerFilePatterns: [
-        '/^Pulumi\\.yaml$/',
+        '/^versions\\/[^/]+\\.yaml$/',
       ],
       matchStrings: [
         'versions:talos:\\s*(?<currentValue>v[\\d.]+)',
@@ -1888,16 +1883,16 @@
       // The chart pins served from an HTTP chart repository: the key's
       // `<name>` is the chart, `repository` the repository and `version` the
       // version, read through the Helm data source off the repository's
-      // index. Each pin is an object under `value:`, and the three are the
-      // first lines after it (framework/pulumi.md §3.2). A bump of a pin
-      // `update_crds` reads is finished by running it on the branch, which
-      // rewrites the record `packages/crds` carries of the block.
+      // index. Each pin is a YAML mapping, and those fields are its first
+      // lines (framework/pulumi.md §3.2). A bump of a pin `update_crds` reads
+      // is finished by running it on the branch, which rewrites the record
+      // `packages/crds` carries of the pins.
       customType: 'regex',
       managerFilePatterns: [
-        '/^Pulumi\\.yaml$/',
+        '/^versions\\/[^/]+\\.yaml$/',
       ],
       matchStrings: [
-        'versions:chart-(?<depName>[\\w-]+):\\s+value:\\s+repository: (?<registryUrl>https://\\S+)\\s+version: (?<currentValue>\\S+)',
+        'versions:chart-(?<depName>[\\w-]+):\\s+repository: (?<registryUrl>https://\\S+)\\s+version: (?<currentValue>\\S+)',
       ],
       datasourceTemplate: 'helm',
     },
@@ -1912,10 +1907,10 @@
       // the reference Helm pulls.
       customType: 'regex',
       managerFilePatterns: [
-        '/^Pulumi\\.yaml$/',
+        '/^versions\\/[^/]+\\.yaml$/',
       ],
       matchStrings: [
-        'versions:chart-(?<depName>[\\w-]+):\\s+value:\\s+repository: oci://(?<registry>\\S+)\\s+version: (?<currentValue>\\S+)\\s+digest: (?<currentDigest>sha256:[0-9a-f]{64})',
+        'versions:chart-(?<depName>[\\w-]+):\\s+repository: oci://(?<registry>\\S+)\\s+version: (?<currentValue>\\S+)\\s+digest: (?<currentDigest>sha256:[0-9a-f]{64})',
       ],
       packageNameTemplate: '{{{registry}}}/{{{depName}}}',
       datasourceTemplate: 'docker',
@@ -1931,10 +1926,10 @@
       // A bump is finished by running `update_crds`, as for a chart.
       customType: 'regex',
       managerFilePatterns: [
-        '/^Pulumi\\.yaml$/',
+        '/^versions\\/[^/]+\\.yaml$/',
       ],
       matchStrings: [
-        'versions:manifest-[\\w-]+:\\s+value:\\s+repository: (?<depName>[\\w.-]+/[\\w.-]+)\\s+release: (?<currentValue>\\S+)\\s+asset: \\S+\\s+sha256: (?<currentDigest>[0-9a-f]{64})',
+        'versions:manifest-[\\w-]+:\\s+repository: (?<depName>[\\w.-]+/[\\w.-]+)\\s+release: (?<currentValue>\\S+)\\s+asset: \\S+\\s+sha256: (?<currentDigest>[0-9a-f]{64})',
       ],
       datasourceTemplate: 'github-release-attachments',
     },
@@ -1958,7 +1953,7 @@
       datasourceTemplate: 'github-release-attachments',
     },
     {
-      // The image pins in the same project-level block. Each value is a whole
+      // The image pins under `versions/`. Each value is a whole
       // reference, so repository, tag and digest all come off the line and no
       // annotation comment is needed to say what is being pinned
       // (framework/pulumi.md §3.2).
@@ -1986,7 +1981,7 @@
       // `docker`, stated.
       customType: 'regex',
       managerFilePatterns: [
-        '/^Pulumi\\.yaml$/',
+        '/^versions\\/[^/]+\\.yaml$/',
       ],
       matchStrings: [
         'versions:image-[\\w-]+:\\s*(?<depName>\\S+?):(?<currentValue>[^\\s:@/]+)@(?<currentDigest>sha256:[0-9a-f]{64})',

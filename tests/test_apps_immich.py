@@ -32,7 +32,6 @@ from typing import Any
 
 import pod_containers
 import process_sessions
-import pulumi
 import pytest
 import pytest_asyncio
 from apps_immich import (
@@ -69,6 +68,7 @@ from kluster.components.apps import immich as immich_app
 from kluster.components.apps.immich import Immich
 from kluster.components.gpu import GPU_RESOURCE
 from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
+from kluster.lib.versions import set_pins
 
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 SERVICE = 'kubernetes:core/v1:Service'
@@ -92,7 +92,7 @@ LABEL = f'kluster-test={Path(__file__).stem}'
 async def declared() -> Recorder:
     """immich, as the `apps` program declares it."""
     monitor = await run_with(Autonaming(), stack='apps')
-    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
+    set_pins(VERSIONS_CONFIG)
     async with declaring():
         _ = Immich('immich', **arguments())
     return monitor
@@ -853,7 +853,7 @@ def run_on_the_operand(script: str) -> tuple[int, str]:
 async def test_an_empty_database_with_the_declared_extensions_lets_the_server_create_its_extensions() -> None:
     require_podman(WHY)
     monitor = await run_with(Autonaming(), stack='apps')
-    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
+    set_pins(VERSIONS_CONFIG)
     async with declaring():
         _ = Immich(
             'immich',

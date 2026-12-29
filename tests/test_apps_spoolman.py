@@ -5,7 +5,7 @@ gated from outside and rewritten at the media VIP for the home. So what is held
 is how the row a component is handed decides what it declares, never what the
 census happens to say. The pin is the test's own too.
 
-The user the entrypoint needs is read from the image `Pulumi.yaml` pins: its
+The user the entrypoint needs is read from the image `versions/apps.yaml` pins: its
 `/etc/passwd`, copied out of it as `image_busybox` has it, which runs where
 podman is on `PATH`.
 
@@ -20,7 +20,6 @@ from __future__ import annotations
 from typing import Any
 
 import image_busybox
-import pulumi
 import pytest
 import pytest_asyncio
 from apps_spoolman import IMAGE, SPOOLS, WRITER_KEY
@@ -34,6 +33,7 @@ from kluster.components.apps import spoolman as spoolman_app
 from kluster.components.apps.exposure import PORTAL
 from kluster.components.apps.spoolman import Spoolman
 from kluster.conventions.routes import Gate
+from kluster.lib.versions import set_pins
 
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 SERVICE = 'kubernetes:core/v1:Service'
@@ -45,7 +45,7 @@ SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
 async def declared() -> Recorder:
     """spoolman, as the `apps` program declares it."""
     monitor = await run_with(Recorder(), stack='apps')
-    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
+    set_pins(VERSIONS_CONFIG)
     async with declaring():
         _ = Spoolman(
             'spoolman',

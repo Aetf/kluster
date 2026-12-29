@@ -94,7 +94,7 @@ from pulumi.runtime import mocks
 from pulumi.runtime.settings import SETTINGS
 from pykeepass import PyKeePass
 
-from kluster.lib import workstation
+from kluster.lib import versions, workstation
 from kluster.scripts.credentials import oci_iam
 from kluster.scripts.credentials.kdbx import KdbxStore
 
@@ -502,6 +502,7 @@ def pytest_runtest_setup() -> None:
     (framework/testing.md §2).
     """
     asyncio.set_event_loop(None)
+    versions.set_pins(None)
     mock_monitor.begin_case()
 
 

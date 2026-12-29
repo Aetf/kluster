@@ -2338,7 +2338,7 @@ def _nothing_else_moved(ctx: Context) -> Verdict:
 
 
 def _talos_pin(ctx: Context) -> str:
-    return versions.Versions(versions.read_project(ctx.checkout / 'Pulumi.yaml')).talos
+    return versions.Versions(versions.read_versions(ctx.checkout / 'versions')).talos
 
 
 def _all_nodes(ctx: Context) -> list[str] | None:

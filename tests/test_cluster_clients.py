@@ -27,7 +27,7 @@ from typing import Any
 import pytest
 from renovate_config import allowed_versions, next_line, renovate_config
 
-from kluster.lib.versions import Versions, read_project
+from kluster.lib.versions import Versions, read_versions
 
 ROOT = Path(__file__).parent.parent
 
@@ -61,7 +61,7 @@ def bound(key: str) -> re.Pattern[str]:
 
 
 def test_kubectl_is_on_the_minor_of_the_pinned_kubernetes_release() -> None:
-    release = Versions(read_project(ROOT / 'Pulumi.yaml')).kubernetes
+    release = Versions(read_versions(ROOT / 'versions')).kubernetes
     assert minor(str(pins()[KUBECTL])) == minor(release), f'versions:kubernetes is {release}'
 
 

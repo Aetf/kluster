@@ -50,7 +50,6 @@ from kluster import conventions
 from kluster.components import talos
 from kluster.components.cilium import worker_gua_sync
 from kluster.components.gateway import routing
-from kluster.lib.versions import versions
 
 CONFIG_GROUP = 'kubernetes:yaml/v2:ConfigGroup'
 NAMESPACE = 'kubernetes:core/v1:Namespace'
@@ -131,7 +130,9 @@ def test_the_gateway_api_definitions_are_the_asset_their_pin_names(applied: Run)
 
 def test_the_chart_is_installed_from_its_pin_after_the_definitions(applied: Run) -> None:
     """The chart reads its pin, and waits for the Gateway API definitions the operator looks for when it starts."""
-    pin = versions.chart['cilium']
+    from k8s_base_installation import VERSIONS
+
+    pin = VERSIONS.chart['cilium']
     chart = applied.inputs(CHART, 'cilium')
 
     assert (chart['chart'], chart['version']) == (pin.reference, pin.version)

@@ -20,7 +20,6 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import apps_jellyfin
-import pulumi
 import pytest
 import pytest_asyncio
 import waiting
@@ -34,6 +33,7 @@ from rendered_pods import config_files, container_of, mount_path, mounts, pod_of
 from kluster import conventions
 from kluster.components.apps import jellyfin
 from kluster.components.apps.jellyfin import iptv
+from kluster.lib.versions import set_pins
 
 SERVICE = 'kubernetes:core/v1:Service'
 
@@ -45,7 +45,7 @@ START_TIMEOUT = 30
 async def declared() -> Recorder:
     """jellyfin, whose component declares the source."""
     monitor = await run_with(Autonaming(), stack='apps')
-    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
+    set_pins(VERSIONS_CONFIG)
     async with declaring():
         _ = apps_jellyfin.declared()
     return monitor

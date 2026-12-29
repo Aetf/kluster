@@ -284,8 +284,8 @@ def helm_chart(
     installing the chart reads it with `versions.chart[<name>]`
     (`lib/versions.py`) and passes the result down, as it does every other pin
     (docs/style/pulumi.md, "Layering"). Where the pin lives is the
-    `versions:chart-<name>` key in `Pulumi.yaml`'s project-level `config:`
-    block, which renovate moves (docs/framework/pulumi.md §3.2).
+    `versions:chart-<name>` key in `versions/k8s-base.yaml`, which renovate
+    moves (docs/framework/pulumi.md §3.2).
 
     A chart from an OCI registry is located by its digest-pinned reference,
     `oci://<registry path>/<name>@sha256:<digest>`, with the version beside it.

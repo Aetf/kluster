@@ -226,8 +226,8 @@ still names what it named. Today:
     release's archive, which `bin/prepare-container` records and checks
     the download against before it unpacks it;
 -   every container image this repository writes a reference to, by the
-    digest in it. Today these are the images the `versions:` block of
-    `Pulumi.yaml` pins, whose parser refuses a reference without a digest:
+    digest in it. Today these are the images the files under `versions/`
+    pin, whose parser refuses a reference without a digest:
     the gateway's root filesystems, local-path-provisioner's images and
     the images the applications' components run, those built in `docker/`
     among them. They are also the images the test suite pulls beside
@@ -243,7 +243,7 @@ still names what it named. Today:
     `chart-sealed-secrets`, `chart-intel-device-plugins-operator` and
     `chart-intel-device-plugins-gpu`;
 -   the definitions `k8s-base` applies from a release's asset rather than
-    from a chart, by the sha256 their pin in the `versions:` block
+    from a chart, by the sha256 their pin in `versions/k8s-base.yaml`
     records, which the fetch checks before anything reads the asset
     (`kluster.lib.release_assets`): today `manifest-gateway-api`, the
     Gateway API definitions;
@@ -287,8 +287,8 @@ Each of these carries its reason, and these are accepted residuals:
 
 -   a Helm chart served only from an HTTP repository, which offers
     nothing to check a download against: today `chart-volsync`,
-    `chart-metrics-server` and `chart-topolvm` (`Pulumi.yaml` says why
-    beside them);
+    `chart-metrics-server` and `chart-topolvm` (`versions/k8s-base.yaml`
+    says why beside them);
 -   the Pulumi provider plugins, the bridge and the providers it fetches
     (`Pulumi.yaml` says why beside its `packages:` block);
 -   every Talos image fetched from the Image Factory, by schematic and
@@ -333,8 +333,8 @@ Each of these carries its reason, and these are accepted residuals:
     build seedwatch's package, which its `uv.lock` does not hold, and a
     distribution's packages by name, from the sources the base
     configures. A hash could be recorded for the `.deb` and for the
-    Python packages, and none is, because the digest `Pulumi.yaml` pins
-    each image by is what the cluster is held to: what a build fetched
+    Python packages, and none is, because the digest pinned under
+    `versions/` for each image is what the cluster is held to: what a build fetched
     stays in the image it published, so an upload made after the build
     reaches the cluster only by another build and the pull request that
     moves the pin. Go's public checksum database refuses a module
@@ -925,8 +925,8 @@ What holds a poisoned release there is its age, and the age holds at
 resolution: uv's `exclude-newer` holds every `uv lock`, whoever runs it,
 a session, CI or Renovate's lock-file maintenance, so a Python release
 younger than the span enters the lock only where the operator admits it
-by name. A pin a person or a session moves by hand in `mise.toml` or
-`Pulumi.yaml` waits for nothing. An image waits for nothing either,
+by name. A pin a person or a session moves by hand in `mise.toml`,
+`Pulumi.yaml` or `versions/` waits for nothing. An image waits for nothing either,
 whoever moved its pin: the gate runs the images the suite pulls
 (`tests/pinned_image.py`) wherever podman is on `PATH`, some of them as
 files copied out of the image and run as the operator's user. Accepted,

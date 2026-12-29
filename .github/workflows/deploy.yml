@@ -1,9 +1,9 @@
 name: deploy
 
 # The merge chain (framework/ci.md §3). `detect` classifies the commit range
-# statically and skips any stack the push cannot affect; `workflow_dispatch`
-# and any change whose impact cannot be statically proven run every deployed
-# stack.
+# with a fail-closed leaf-node path allowlist: inert paths run nothing, `apps`
+# leaf paths run only `apps`, and `workflow_dispatch` or any other path runs
+# every deployed stack.
 # Downstream stacks (`dns`, `k8s-base`, `apps`) apply directly with
 # `--skip-preview` because PR previews already ran before merge and an `up`
 # with nothing to do is a fast no-op. `physical` differs: its resource changes

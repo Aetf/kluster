@@ -114,7 +114,7 @@ def interpreter(binary: bytes) -> str | None:
     return None
 
 
-def pins_of(config: Mapping[str, str]) -> dict[str, str]:
+def pins_of(config: Mapping[str, object]) -> dict[str, str]:
     """The name of the pin each image reference `config` configures an installation with comes from, by the reference.
 
     A suite's installation is configured with references of its own, which no
@@ -123,7 +123,11 @@ def pins_of(config: Mapping[str, str]) -> dict[str, str]:
     reference are refused, since the reference then names neither.
     """
     prefix = 'versions:image-'
-    images = {key.removeprefix(prefix): value for key, value in config.items() if key.startswith(prefix)}
+    images = {
+        key.removeprefix(prefix): value
+        for key, value in config.items()
+        if key.startswith(prefix) and isinstance(value, str)
+    }
     names: dict[str, str] = {}
     for name, reference in images.items():
         first = names.setdefault(reference, name)
@@ -131,7 +135,7 @@ def pins_of(config: Mapping[str, str]) -> dict[str, str]:
     return names
 
 
-def history_store_pin(monitor: Recorder, config: Mapping[str, str]) -> ImagePin:
+def history_store_pin(monitor: Recorder, config: Mapping[str, object]) -> ImagePin:
     """The pin of the image the history store a run declared names, the run's installation configured with `config`.
 
     Its operator takes the image as two fields, the repository, and the tag

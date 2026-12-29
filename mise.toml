@@ -205,9 +205,9 @@ jj = "0.48.0"
 # also checks it against its own running state, which no document alone can
 # answer and this does not reach. The suite also reads, from `images default`,
 # the `etcd` the pinned Talos runs, and the Kubernetes release it defaults to,
-# which bounds `versions:kubernetes` in Pulumi.yaml. It is also the client the
+# which bounds `versions:kubernetes` in versions/physical.yaml. It is also the client the
 # runbooks read and steer the nodes with, through `mise x`. This version is the fleet's release,
-# `versions:talos` in Pulumi.yaml, so the verdict is the pinned release's own,
+# `versions:talos` in versions/physical.yaml, so the verdict is the pinned release's own,
 # and a runbook's client speaks the nodes' release -- a test holds the two
 # equal, and one renovate rule moves both.
 talosctl = "1.13.14"
@@ -229,7 +229,7 @@ etcd = "3.7.5"
 # rclone is the client a workstation command lists, reads and hides names of
 # the backup bucket with, over B2's S3-compatible API, configured from its
 # environment (`kluster.lib.bucket`). It is the client the cluster's
-# bucket steps run, from the image their pins name in Pulumi.yaml; nothing
+# bucket steps run, from the image their pins name in versions/k8s-base.yaml; nothing
 # holds this pin equal to theirs, since a workstation a release apart from
 # the cluster reads the same bucket. Its releases are static binaries.
 rclone = "1.76.0"
@@ -257,7 +257,7 @@ gh = "2.108.0"
 # kubectl is the client a runbook reads and steers the cluster with, under the
 # kubeconfig `physical`'s outputs carry. kubectl is supported within one
 # minor of the API server, so its minor is the one of the Kubernetes release
-# the cluster runs, `versions:kubernetes` in Pulumi.yaml (operations.md §1,
+# the cluster runs, `versions:kubernetes` in versions/physical.yaml (operations.md §1,
 # the Kubernetes version row). A test holds the two minors equal, and an
 # `allowedVersions` bound in `renovate.json5` keeps renovate on that line, so
 # the pull request that moves the Kubernetes pin onto another minor moves
@@ -271,7 +271,7 @@ kubectl = "1.36.6"
 # a certificate's state is and renews one on demand (`cmctl renew`). It is
 # versioned apart from cert-manager and built against one cert-manager
 # release, so the pin is the line built against the release line of the
-# cluster's chart (`versions:chart-cert-manager` in Pulumi.yaml): the cmctl
+# cluster's chart (`versions:chart-cert-manager` in versions/k8s-base.yaml): the cmctl
 # 2.6 line is built against cert-manager 1.21. An `allowedVersions` bound in
 # `renovate.json5` keeps renovate on that line, so a chart bump to another
 # minor moves this pin and the bound by hand, to the line built against it,

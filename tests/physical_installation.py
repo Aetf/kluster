@@ -27,7 +27,7 @@ from unifi_controller import Controller
 
 from kluster import conventions
 from kluster.components.gateway.prefix import WAN_INTERFACE
-from kluster.lib import workstation
+from kluster.lib import versions, workstation
 from kluster.providers import pd_lease
 
 LB_ADDRESS = '203.0.113.10'
@@ -81,10 +81,9 @@ GATEWAY_CONFIG = {
 }
 
 #: The version pins a stack program reads, in the namespace they share
-#: (framework/pulumi.md §3.2). They are project-level configuration in the
-#: committed tree — one copy for every stack — and the runtime cannot tell that
-#: from a stack's own key, which is exactly why one namespace works.
-VERSIONS_CONFIG = {
+#: (framework/pulumi.md §3.2). In the committed tree they live under
+#: `versions/`; tests inject them via `versions.set_pins`.
+VERSIONS_CONFIG: dict[str, object] = {
     'versions:talos': 'v1.11.0',
     'versions:kubernetes': 'v1.34.0',
     **{
@@ -246,7 +245,6 @@ STACK_CONFIG = {
     # directory either: the host's own configuration management has to name the
     # same one, which makes it a convention.
     'kluster:libvirtPrivateKey': LIBVIRT_KEY,
-    **VERSIONS_CONFIG,
     **ACCOUNT_CONFIG,
     **GATEWAY_CONFIG,
 }
@@ -263,4 +261,5 @@ async def install(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Installati
     # write into it is refused (framework/testing.md §1.1).
     monkeypatch.setattr(workstation, 'repo_root', lambda: tmp_path)
     pulumi.runtime.set_all_config(dict(STACK_CONFIG))
+    versions.set_pins(VERSIONS_CONFIG)
     return await run_under_backstop(Installation(), stack='physical')

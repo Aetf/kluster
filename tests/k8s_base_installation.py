@@ -75,116 +75,90 @@ DNS_PUBLISHED: dict[str, object] = {conventions.DNS_OUTPUTS.zone_ids: ZONE_IDS}
 
 DIGEST = f'sha256:{"d" * 64}'
 
-#: The pins the program reads, as the engine hands them to a stack program: a
-#: project-level object as the JSON text of its `value:`, a scalar as itself
+#: The pins the program reads, in the direct YAML shape `versions/` holds:
+#: a chart or manifest as a mapping, a scalar as itself
 #: (framework/pulumi.md §3.2). Each chart and image added beside Cilium's is
 #: at a version and a digest no real pin names, and one chart is served from
 #: an HTTP repository, so one installed from anything but its pin reads
 #: differently.
-VERSIONS_CONFIG = {
-    'versions:chart-cilium': json.dumps(
-        {
-            'repository': 'oci://registry.example.invalid/charts',
-            'version': '1.20.1',
-            'digest': DIGEST,
-            'definitions': False,
-        }
-    ),
-    'versions:chart-sealed-secrets': json.dumps(
-        {
-            'repository': 'oci://registry.example.invalid/charts',
-            'version': '9.1.0',
-            'digest': f'sha256:{"1" * 64}',
-            'definitions': True,
-        }
-    ),
-    'versions:chart-cert-manager': json.dumps(
-        {
-            'repository': 'oci://registry.example.invalid/charts',
-            'version': 'v9.2.0',
-            'digest': f'sha256:{"2" * 64}',
-            'definitions': True,
-            'render-values': {'crds.enabled': 'true'},
-        }
-    ),
-    'versions:chart-reloader': json.dumps(
-        {
-            'repository': 'https://charts.example.invalid/',
-            'version': '9.3.0',
-            'definitions': False,
-        }
-    ),
-    'versions:chart-cloudnative-pg': json.dumps(
-        {
-            'repository': 'oci://registry.example.invalid/charts',
-            'version': '9.6.0',
-            'digest': f'sha256:{"5" * 64}',
-            'definitions': True,
-            'floor': {'operator': '1.26', 'document': 'a stand-in floor'},
-        }
-    ),
-    'versions:chart-plugin-barman-cloud': json.dumps(
-        {
-            'repository': 'oci://registry.example.invalid/charts',
-            'version': '9.7.0',
-            'digest': f'sha256:{"6" * 64}',
-            'definitions': True,
-        }
-    ),
-    'versions:chart-volsync': json.dumps(
-        {
-            'repository': 'oci://registry.example.invalid/charts',
-            'version': '9.8.0',
-            'digest': f'sha256:{"7" * 64}',
-            'definitions': True,
-        }
-    ),
-    'versions:chart-node-feature-discovery': json.dumps(
-        {
-            'repository': 'oci://registry.example.invalid/charts',
-            'version': '9.9.0',
-            'digest': f'sha256:{"8" * 64}',
-            'definitions': True,
-        }
-    ),
-    'versions:chart-intel-device-plugins-operator': json.dumps(
-        {
-            'repository': 'oci://registry.example.invalid/charts',
-            'version': '9.10.0',
-            'digest': f'sha256:{"9" * 64}',
-            'definitions': True,
-        }
-    ),
-    'versions:chart-intel-device-plugins-gpu': json.dumps(
-        {
-            'repository': 'oci://registry.example.invalid/charts',
-            'version': '9.11.0',
-            'digest': f'sha256:{"a" * 64}',
-            'definitions': False,
-        }
-    ),
-    'versions:chart-victoria-metrics-k8s-stack': json.dumps(
-        {
-            'repository': 'oci://registry.example.invalid/charts',
-            'version': '9.12.0',
-            'digest': f'sha256:{"b" * 64}',
-            'definitions': True,
-        }
-    ),
-    'versions:chart-metrics-server': json.dumps(
-        {
-            'repository': 'https://charts.example.invalid/',
-            'version': '9.13.0',
-            'definitions': False,
-        }
-    ),
-    'versions:chart-topolvm': json.dumps(
-        {
-            'repository': 'https://charts.example.invalid/',
-            'version': '9.39.0',
-            'definitions': True,
-        }
-    ),
+VERSIONS_CONFIG: dict[str, object] = {
+    'versions:chart-cilium': {
+        'repository': 'oci://registry.example.invalid/charts',
+        'version': '1.20.1',
+        'digest': DIGEST,
+        'definitions': False,
+    },
+    'versions:chart-sealed-secrets': {
+        'repository': 'oci://registry.example.invalid/charts',
+        'version': '9.1.0',
+        'digest': f'sha256:{"1" * 64}',
+        'definitions': True,
+    },
+    'versions:chart-cert-manager': {
+        'repository': 'oci://registry.example.invalid/charts',
+        'version': 'v9.2.0',
+        'digest': f'sha256:{"2" * 64}',
+        'definitions': True,
+        'render-values': {'crds.enabled': 'true'},
+    },
+    'versions:chart-reloader': {
+        'repository': 'https://charts.example.invalid/',
+        'version': '9.3.0',
+        'definitions': False,
+    },
+    'versions:chart-cloudnative-pg': {
+        'repository': 'oci://registry.example.invalid/charts',
+        'version': '9.6.0',
+        'digest': f'sha256:{"5" * 64}',
+        'definitions': True,
+        'floor': {'operator': '1.26', 'document': 'a stand-in floor'},
+    },
+    'versions:chart-plugin-barman-cloud': {
+        'repository': 'oci://registry.example.invalid/charts',
+        'version': '9.7.0',
+        'digest': f'sha256:{"6" * 64}',
+        'definitions': True,
+    },
+    'versions:chart-volsync': {
+        'repository': 'oci://registry.example.invalid/charts',
+        'version': '9.8.0',
+        'digest': f'sha256:{"7" * 64}',
+        'definitions': True,
+    },
+    'versions:chart-node-feature-discovery': {
+        'repository': 'oci://registry.example.invalid/charts',
+        'version': '9.9.0',
+        'digest': f'sha256:{"8" * 64}',
+        'definitions': True,
+    },
+    'versions:chart-intel-device-plugins-operator': {
+        'repository': 'oci://registry.example.invalid/charts',
+        'version': '9.10.0',
+        'digest': f'sha256:{"9" * 64}',
+        'definitions': True,
+    },
+    'versions:chart-intel-device-plugins-gpu': {
+        'repository': 'oci://registry.example.invalid/charts',
+        'version': '9.11.0',
+        'digest': f'sha256:{"a" * 64}',
+        'definitions': False,
+    },
+    'versions:chart-victoria-metrics-k8s-stack': {
+        'repository': 'oci://registry.example.invalid/charts',
+        'version': '9.12.0',
+        'digest': f'sha256:{"b" * 64}',
+        'definitions': True,
+    },
+    'versions:chart-metrics-server': {
+        'repository': 'https://charts.example.invalid/',
+        'version': '9.13.0',
+        'definitions': False,
+    },
+    'versions:chart-topolvm': {
+        'repository': 'https://charts.example.invalid/',
+        'version': '9.39.0',
+        'definitions': True,
+    },
     'versions:image-local-path-provisioner': f'registry.example.invalid/local-path-provisioner:v9.4.0@sha256:{"3" * 64}',
     'versions:image-local-path-helper': f'registry.example.invalid/busybox:9.5.0@sha256:{"4" * 64}',
     'versions:image-metrics-history': f'registry.example.invalid/victoria-metrics:v9.15.0@sha256:{"0" * 64}',
@@ -242,15 +216,18 @@ VERSIONS_CONFIG = {
     'versions:image-jellyfin': f'registry.example.invalid/jellyfin:9.47.0@sha256:{"e" * 32}{"7" * 32}',
     'versions:image-iptv': f'registry.example.invalid/iptv-api:9.49.0@sha256:{"a" * 32}{"9" * 32}',
     'versions:image-shoko': f'registry.example.invalid/shoko:v9.48.0@sha256:{"f" * 32}{"8" * 32}',
-    'versions:manifest-gateway-api': json.dumps(
-        {
-            'repository': 'example/gateway-api',
-            'release': 'v1.6.1',
-            'asset': 'experimental-install.yaml',
-            'sha256': 'e' * 64,
-        }
-    ),
+    'versions:manifest-gateway-api': {
+        'repository': 'example/gateway-api',
+        'release': 'v1.6.1',
+        'asset': 'experimental-install.yaml',
+        'sha256': 'e' * 64,
+    },
 }
+
+from kluster.lib.versions import VersionFiles, Versions  # noqa: E402 -- parsed view of VERSIONS_CONFIG above
+
+#: Parsed view of `VERSIONS_CONFIG` for assertions against `applied` runs.
+VERSIONS = Versions(VersionFiles(VERSIONS_CONFIG))
 
 #: The release asset's bytes, as a fetch that matched the pin returns them.
 #: Nothing parses them under mocks; the case asks that these, and nothing
@@ -400,6 +377,7 @@ async def declare(physical: Physical, *, preview: bool = False, sealed: dict[str
     `sealed` is what the stack holds under its sealed key: what the committed
     stack file holds unless given.
     """
+    from kluster.lib.versions import set_pins
     from kluster.stacks import k8s_base
 
     config = {
@@ -407,7 +385,8 @@ async def declare(physical: Physical, *, preview: bool = False, sealed: dict[str
         f'kluster:{conventions.sealed.CONFIG_KEY}': json.dumps(sealed),
         f'kluster:{conventions.CLOUDFLARE_API_TOKEN}': 'a-zones-token',
     }
-    pulumi.runtime.set_all_config(config | VERSIONS_CONFIG, secret_keys=[f'kluster:{KUBECONFIG_KEY}'])
+    pulumi.runtime.set_all_config(config, secret_keys=[f'kluster:{KUBECONFIG_KEY}'])
+    set_pins(VERSIONS_CONFIG)
     monitor = await run_under_backstop(physical, stack=conventions.STACK_NAMES.k8s_base, preview=preview)
     refused = None
     with release_assets() as fetched:

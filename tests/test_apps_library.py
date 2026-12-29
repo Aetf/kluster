@@ -12,7 +12,6 @@ from __future__ import annotations
 from pathlib import PurePosixPath
 
 import apps_library
-import pulumi
 import pytest
 from apps_library import SHARED
 from k8s_base_installation import VERSIONS_CONFIG
@@ -23,6 +22,7 @@ from kluster import conventions
 from kluster.components.apps import library
 from kluster.components.apps.exposure import PORTAL
 from kluster.conventions.routes import Gate
+from kluster.lib.versions import set_pins
 
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 SERVICE = 'kubernetes:core/v1:Service'
@@ -36,7 +36,7 @@ async def _declared(monkeypatch: pytest.MonkeyPatch, roots: dict[str, str]) -> R
     """The library sharing `roots`."""
     monkeypatch.setattr(library, 'ROOTS', roots)
     monitor = await run_with(Autonaming(), stack='apps')
-    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
+    set_pins(VERSIONS_CONFIG)
     async with declaring():
         _ = apps_library.declared()
     return monitor

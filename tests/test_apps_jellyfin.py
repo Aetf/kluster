@@ -8,12 +8,12 @@ component is handed decide what it declares, never what the census happens to
 say. The server's pin is the test's own too.
 
 The cases that run the merge, and the server after it, run the image
-`Pulumi.yaml` pins, with podman, as the pod runs it: the declared command,
+`versions/apps.yaml` pins, with podman, as the pod runs it: the declared command,
 user, group and environment, with every capability dropped and no network, the
 claim and the rendered files' mount each a scratch filesystem the case lays
 the files out in. The merges that differ in the file the server kept alone run
 one after another in one container (`merges`), and each case reads its own.
-The server's callers ask from a container of the curl image `Pulumi.yaml`
+The server's callers ask from a container of the curl image `versions/apps.yaml`
 pins, which holds the network the server's container joins and gives it the
 callers' addresses. They run as `pinned_image` has it: skipped where podman is
 not on `PATH`, and failed on CI's runner, which has podman; each image pulled
@@ -49,7 +49,6 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 import process_sessions
-import pulumi
 import pytest
 import pytest_asyncio
 from apps_jellyfin import DISCOVERY, IMAGE, IPTV_IMAGE, ROUTE, writer_key
@@ -82,6 +81,7 @@ from kluster.conventions.routes import (
 )
 from kluster.conventions.sso import Client, Factor, Grant, Issuer, Scope, TokenEndpointAuth
 from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
+from kluster.lib.versions import set_pins
 
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 SERVICE = 'kubernetes:core/v1:Service'
@@ -146,7 +146,7 @@ NETWORK_ELEMENTS = frozenset(
 async def declared() -> Recorder:
     """The server, as the `apps` program declares it."""
     monitor = await run_with(Recorder(), stack='apps')
-    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
+    set_pins(VERSIONS_CONFIG)
     async with declaring():
         _ = Jellyfin(
             'jellyfin',

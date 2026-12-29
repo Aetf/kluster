@@ -1011,6 +1011,10 @@ def drill(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Drill:
     checkout = tmp_path / 'kluster'
     checkout.mkdir()
     _ = (checkout / 'Pulumi.yaml').write_text((ROOT / 'Pulumi.yaml').read_text())
+    versions_dir = checkout / 'versions'
+    versions_dir.mkdir()
+    for pin_file in (ROOT / 'versions').glob('*.yaml'):
+        _ = (versions_dir / pin_file.name).write_text(pin_file.read_text())
     stand = estate()
     held = Stores(stand)
     held.install()

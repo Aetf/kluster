@@ -22,7 +22,6 @@ from typing import cast
 import apps_program
 import image_busybox
 import process_sessions
-import pulumi
 import pulumi_kubernetes as k8s
 import pytest
 import sso_portal
@@ -34,7 +33,7 @@ from kluster.components.apps.database import Database
 from kluster.components.apps.exposure import PORTAL
 from kluster.components.apps.startup import Need, Store, starts_after
 from kluster.conventions.sso import Issuer
-from kluster.lib.versions import ImagePin
+from kluster.lib.versions import ImagePin, set_pins
 
 #: The `sleep` between two attempts: it opens the port, whose bound socket is
 #: the command's standard input, and returns at once.
@@ -70,7 +69,7 @@ async def test_a_wait_ends_once_its_need_takes_a_connection(
     request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory, tmp_path: Path, bound: socket.socket
 ) -> None:
     host, port = cast('tuple[str, int]', bound.getsockname())
-    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
+    set_pins(VERSIONS_CONFIG)
     (wait,) = starts_after(Database(host=host, port=port, owner_secret='unread'))
     path = path_of(wait, image_busybox.cache_directory(request.config, tmp_path_factory), tmp_path)
     shell, *arguments = cast('list[str]', wait.command)
@@ -120,7 +119,7 @@ PATH="/tmp:$PATH" "$@" || exit
 async def test_a_wait_for_the_portal_outlasts_an_error_and_ends_at_the_document() -> None:
     require_podman('the wait runs in the image it is pinned to')
     _ = await run_with(Recorder(), stack='apps')
-    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
+    set_pins(VERSIONS_CONFIG)
     async with declaring():
         (wait,) = starts_after(sso_portal.portal(Issuer('http://127.0.0.1:8080')))
     name = f'kluster-test-startup-{uuid.uuid4().hex[:12]}'
@@ -191,7 +190,7 @@ async def test_a_pod_that_waits_is_declared_behind_the_workload_of_its_need(
 ) -> None:
     """The wait is all it states, so nothing but the edge itself would show that an apply no longer rolls the need first."""
     monitor = await run_with(Recorder(), stack='apps')
-    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
+    set_pins(VERSIONS_CONFIG)
     async with declaring():
         _ = deployment('dependent', init=starts_after(need()))
 

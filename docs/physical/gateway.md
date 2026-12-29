@@ -2621,7 +2621,7 @@ The procedure holds each of these, for the reason given:
 In the same shell, once `probe up` has passed:
 
 ```sh
-IMAGE=$(sed -n 's/^ *versions:image-gateway-zerotier: \(.*\):[^:@/]*\(@sha256:[0-9a-f]*\)$/\1\2/p' Pulumi.yaml)
+IMAGE=$(sed -n 's/^ *versions:image-gateway-zerotier: \(.*\):[^:@/]*\(@sha256:[0-9a-f]*\)$/\1\2/p' versions/physical.yaml)
 NETWORK=$(probe stack output network_id)
 on() { m=$1; shift; podman exec "kluster-probe-$m-tools" "$@"; }   # a command in a stand-in's namespace
 zt() { on "$1" ip -o -4 addr show to 10.145.0.0/16 | awk '{print $2; exit}'; }   # its ZeroTier interface, once

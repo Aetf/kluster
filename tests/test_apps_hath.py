@@ -6,7 +6,7 @@ component is handed decides what it declares, never what the census happens to
 say. The pin in the declared cases and the ciphertexts are the test's own too.
 
 The cases that read the image, or run the client or its liveness probe, use
-the image `Pulumi.yaml` pins, with podman, as the pod runs it
+the image `versions/apps.yaml` pins, with podman, as the pod runs it
 (`pod_containers`) and with no network, each directory the pod mounts a
 scratch filesystem. The exporter's cases run its pinned image the same way,
 with its declared configuration and a log directory of the case's own at the

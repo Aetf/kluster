@@ -27,14 +27,14 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 import yaml
-from k8s_base_installation import AUTONAME_SUFFIX, Run, applied
+from k8s_base_installation import AUTONAME_SUFFIX, VERSIONS, Run, applied
 from mock_monitor import Recorder, declaring, run_with
 from renovate_config import enabled, looked_up, pins_off, renovate_config
 
 from kluster import conventions
 from kluster.components import talos
 from kluster.lib.k8s import LooserLevel, PodSecurity, namespace
-from kluster.lib.versions import Versions, read_project, versions
+from kluster.lib.versions import Versions, read_versions
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -115,7 +115,7 @@ async def applied_fixture() -> Run:
 @pytest.mark.parametrize('chart', [SEALING, CERT_MANAGER, RELOADER])
 def test_each_chart_is_installed_from_its_pin(applied: Run, chart: str) -> None:
     """The reference and the version are the pin's; an HTTP repository's address is passed beside the name."""
-    pin = versions.chart[chart]
+    pin = VERSIONS.chart[chart]
     inputs = applied.inputs(CHART, chart)
 
     assert (inputs['chart'], inputs['version']) == (pin.reference, pin.version)
@@ -225,8 +225,8 @@ def test_both_local_path_images_come_from_their_pins(applied: Run) -> None:
     (container,) = applied.inputs(DEPLOYMENT, LOCAL_PATH)['spec']['template']['spec']['containers']
     helper = yaml.safe_load(local_path_configuration(applied)['helperPod.yaml'])
 
-    assert container['image'] == str(versions.image['local-path-provisioner'])
-    assert [it['image'] for it in helper['spec']['containers']] == [str(versions.image['local-path-helper'])]
+    assert container['image'] == str(VERSIONS.image['local-path-provisioner'])
+    assert [it['image'] for it in helper['spec']['containers']] == [str(VERSIONS.image['local-path-helper'])]
 
 
 def test_the_provisioner_reads_the_configmap_the_component_declares(applied: Run) -> None:
@@ -289,11 +289,11 @@ def test_renovate_keeps_a_patch_of_the_provisioner() -> None:
     one it dropped.
     """
     config = renovate_config()
-    repository = Versions(read_project(ROOT / 'Pulumi.yaml')).image['local-path-provisioner'].repository
-    (pin,) = [pin for pin in pins_off(config, 'Pulumi.yaml') if pin.name == repository]
+    repository = Versions(read_versions(ROOT / 'versions')).image['local-path-provisioner'].repository
+    (pin,) = [pin for pin in pins_off(config, 'versions/k8s-base.yaml') if pin.name == repository]
 
     assert re.fullmatch(r'v0\.0\.\d+', pin.value or '')
-    assert enabled(config, {**looked_up(pin, 'Pulumi.yaml'), 'matchUpdateTypes': ('patch',)})
+    assert enabled(config, {**looked_up(pin, 'versions/k8s-base.yaml'), 'matchUpdateTypes': ('patch',)})
 
 
 # -- reloader -----------------------------------------------------------------

@@ -81,13 +81,14 @@ DIGEST = f'sha256:{"c" * 64}'
 #: §3.2), and each is an object the engine hands the program as JSON text. The
 #: fixture below resolves them the way a stack program does and passes them
 #: down; the helper itself reads none of them.
-CHART_CONFIG = {
-    'versions:chart-cilium': json.dumps(
-        {'repository': 'https://helm.cilium.io/', 'version': '1.20.0', 'definitions': False}
-    ),
-    'versions:chart-thing': json.dumps(
-        {'repository': 'oci://example.invalid/charts', 'version': '0.4.0', 'digest': DIGEST, 'definitions': False}
-    ),
+CHART_CONFIG: dict[str, object] = {
+    'versions:chart-cilium': {'repository': 'https://helm.cilium.io/', 'version': '1.20.0', 'definitions': False},
+    'versions:chart-thing': {
+        'repository': 'oci://example.invalid/charts',
+        'version': '0.4.0',
+        'digest': DIGEST,
+        'definitions': False,
+    },
 }
 
 #: A pin handed to the helper that no configuration holds, for the same chart
@@ -102,8 +103,9 @@ EXPLICIT = ChartPin(
 async def declarations() -> Recorder:
     """One of each helper, declared once; the cases below read what they became."""
     from kluster.lib.k8s import SealingScope, SecretTemplate, helm_chart, sealed_secret
+    from kluster.lib.versions import set_pins
 
-    pulumi.runtime.set_all_config(CHART_CONFIG)
+    set_pins(CHART_CONFIG)
     monitor = await run_with(Recorder(), stack='k8s-base')
     async with declaring():
         helm_chart(

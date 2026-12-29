@@ -1,0 +1,10 @@
+# Version pins shared across more than one stack (docs/framework/pulumi.md §3.2).
+#
+# `kluster.lib.versions` loads this file alongside every stack's own
+# `versions/<stack>.yaml`, so a pin shared by `k8s-base` and `apps` lives here
+# once and stays in sync across both.
+
+# The Job that deletes the image a claim was restored from (cluster/storage.md
+# §3.1), in the claim's namespace, on either architecture. Shared between
+# `k8s-base` and `apps` through `src/kluster/components/apps/storage.py`.
+versions:image-claim-release: docker.io/alpine/k8s:1.37.0@sha256:b421c2e9419edb98db39b6ab641669f4db7bb2acf354f22450c6b7e7176d1ff4

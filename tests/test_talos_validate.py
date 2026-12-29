@@ -28,7 +28,7 @@ arguments it hands the provider for each node go to the plugin the locked
 downloads the plugin (framework/testing.md §8).
 
 `talosctl` is the one `mise.toml` pins, and it has to be the fleet's release
-(`versions:talos` in `Pulumi.yaml`): the validation is the fleet release's only
+(`versions:talos` in `versions/physical.yaml`): the validation is the fleet release's only
 if that release does it. It is stricter than a node on warnings, which a
 node's apply returns without refusing the document, and it does not reach the
 checks a node makes against its own running state on top of the document.
@@ -186,8 +186,8 @@ PROVIDER_CASE_TIMEOUT = talos_provider.INSTALL_TIMEOUT + 10 * talos_provider.CAL
 
 
 def pinned(key: str) -> str:
-    """The release `Pulumi.yaml` pins under `key`."""
-    return str(yaml.safe_load((ROOT / 'Pulumi.yaml').read_text())['config'][key])
+    """The release `versions/physical.yaml` pins under `key`."""
+    return str(yaml.safe_load((ROOT / 'versions' / 'physical.yaml').read_text())[key])
 
 
 def pinned_release() -> str:
@@ -400,7 +400,7 @@ def test_talosctl_is_the_fleets_release() -> None:
 def test_renovate_moves_both_pins_in_one_pull_request() -> None:
     """The pair the test above holds equal has to move together, from one list of releases.
 
-    Two managers read them: the custom manager for `Pulumi.yaml` reads
+    Two managers read them: the custom manager for `versions/*.yaml` reads
     `versions:talos`, and the mise manager reads `mise.toml`. The rule that
     groups the Talos release has to name both dependencies, so one pull
     request carries both halves under one approval, and it has to sit after
@@ -414,7 +414,7 @@ def test_renovate_moves_both_pins_in_one_pull_request() -> None:
     """
     config = renovate_config()
 
-    (pin,) = [pin for pin in pins_off(config, 'Pulumi.yaml') if pin.text.startswith('versions:talos:')]
+    (pin,) = [pin for pin in pins_off(config, 'versions/physical.yaml') if pin.text.startswith('versions:talos:')]
     assert pin.value == pinned_release()
     depname = pin.name
     datasource = pin.datasource
@@ -434,7 +434,7 @@ def test_renovate_moves_both_pins_in_one_pull_request() -> None:
     assert rule.get('groupSlug') is not None
     # No later rule that sets a group can match either half, by any matcher.
     halves = {
-        depname: looked_up(pin, 'Pulumi.yaml'),
+        depname: looked_up(pin, 'versions/physical.yaml'),
         # Renovate's mise manager resolves `talosctl` to that same repository.
         TOOL: {
             'matchDepNames': (TOOL,),

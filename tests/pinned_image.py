@@ -1,13 +1,13 @@
 """A pinned image, pulled by its digest for a case that runs it or reads a file out of it.
 
-A pin is the one `Pulumi.yaml` holds (`pinned`) where the deployment pulls
+A pin is the one `versions/` holds (`pinned`) where the deployment pulls
 the image, so a move of the pin moves what the suite runs with it. An image
 nothing deploys is pinned in the helper module the suites that run it share,
 beside what keeps the pin on the fleet's: today the control plane's, in
 `tests/control_plane.py`, the Kubernetes components' at the release
 `versions:kubernetes` pins and `etcd`'s held to the Talos release's listing.
 An image the deployment pulls through a chart's default, with no pin of its
-own in `Pulumi.yaml`, is pinned here, beside the census: today the
+own under `versions/`, is pinned here, beside the census: today the
 VictoriaMetrics operator's (`VICTORIA_METRICS_OPERATOR`), which
 `tests/test_operator_updates.py` runs, and whose tag, and the release the
 image itself declares, it holds to the release `update_crds` records of the
@@ -63,7 +63,7 @@ import process_sessions
 import pytest
 
 from kluster.lib.state_backend import settings
-from kluster.lib.versions import ImagePin, Versions, read_project
+from kluster.lib.versions import ImagePin, Versions, read_versions
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -111,10 +111,10 @@ VICTORIA_METRICS_OPERATOR = ImagePin(
 )
 
 #: The image the state-backend box uploads its dumps with, as its settings
-#: pin it, apart from the cluster's rclone pins in `Pulumi.yaml`.
+#: pin it, apart from the cluster's rclone pins under `versions/`.
 APPLIANCE_RCLONE = ImagePin(settings.RCLONE_REPOSITORY, settings.RCLONE_TAG, settings.RCLONE_DIGEST)
 
-#: The `Pulumi.yaml` pins a case pulls, by the name `pinned` takes.
+#: The pins under `versions/` a case pulls, by the name `pinned` takes.
 DEPLOYED = (
     'auth-canary',
     'authelia',
@@ -186,8 +186,8 @@ TOO_MANY_REQUESTS = re.compile(r'too\s*many\s*requests', re.IGNORECASE)
 
 
 def pinned(name: str) -> ImagePin:
-    """The image `versions:image-<name>` pins in `Pulumi.yaml`, the reference the deployment pulls."""
-    return Versions(read_project(ROOT / 'Pulumi.yaml')).image[name]
+    """The image `versions:image-<name>` pins under `versions/`, the reference the deployment pulls."""
+    return Versions(read_versions(ROOT / 'versions')).image[name]
 
 
 def require_podman(why: str) -> None:

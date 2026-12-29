@@ -3,7 +3,7 @@
 The relay is declared with an image pin and ciphertexts of the test's own,
 so what is held is how the component composes what it is handed.
 Its configuration is the one the declared ConfigMap carries. The cases that
-need exim to read it run the image `Pulumi.yaml` pins, with podman, as the
+need exim to read it run the image `versions/apps.yaml` pins, with podman, as the
 pod runs it (`pod_containers`), with the configuration owned by root, as the
 kubelet writes a ConfigMap's file. exim's
 answers to an SMTP session, and what it does with a queued message, are what

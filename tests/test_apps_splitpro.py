@@ -28,7 +28,6 @@ from pathlib import Path
 from typing import Any
 
 import process_sessions
-import pulumi
 import pytest
 import pytest_asyncio
 from apps_splitpro import (
@@ -57,6 +56,7 @@ from kluster.components.apps.splitpro import AUTH, NAMESPACE, SplitPro
 from kluster.components.apps.storage import claim_name
 from kluster.conventions.routes import Exposure
 from kluster.lib.k8s import Ciphertext
+from kluster.lib.versions import set_pins
 
 NAMESPACE_TYPE = 'kubernetes:core/v1:Namespace'
 SERVICE = 'kubernetes:core/v1:Service'
@@ -105,7 +105,7 @@ def declare(
 async def declared() -> Recorder:
     """The server, declared from the census's client with the test's route, pins and ciphertexts."""
     monitor = await run_with(Recorder(), stack='apps')
-    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
+    set_pins(VERSIONS_CONFIG)
     async with declaring():
         _ = declare()
     return monitor

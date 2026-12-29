@@ -23,7 +23,6 @@ from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-import pulumi
 import pytest
 import pytest_asyncio
 from apps_emailproxy import CIPHERTEXT, CIPHERTEXT_DATA, IMAGE, MAIL, PROXY, WRITER_KEY, WRITER_KEY_DATA
@@ -37,6 +36,7 @@ from kluster.components.apps import emailproxy as emailproxy_app
 from kluster.components.apps.emailproxy import EmailProxy
 from kluster.components.certificates import ISSUER
 from kluster.conventions.routes import REWRITE, Dedicated, Exposure, Port, Route, Vip
+from kluster.lib.versions import set_pins
 
 SERVICE = 'kubernetes:core/v1:Service'
 CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'
@@ -67,7 +67,7 @@ def declare(**changed: Any) -> None:
 async def declared() -> Recorder:
     """The proxy, as the `apps` program declares it."""
     monitor = await run_with(Recorder(), stack='apps')
-    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
+    set_pins(VERSIONS_CONFIG)
     async with declaring():
         declare()
     return monitor

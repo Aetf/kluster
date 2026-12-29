@@ -43,8 +43,7 @@ state is compared by default, and the answer errs toward an `up` rather than
 away from one. The lists of a state that hold sets compare by their members
 (`kluster.lib.dependency_sets`). **Default-provider outputs are skipped**
 (`default_provider`): Pulumi mirrors project-level `Pulumi.yaml` `config:`
-entries (such as `versions:*` pins for other stacks) into engine-managed
-default providers such as `pulumi:providers:pulumi-python::default`, which
+entries into engine-managed default providers such as `pulumi:providers:pulumi-python::default`, which
 hold no user-registered stack, component or resource output; explicit
 providers declared by the program remain fully compared.
 

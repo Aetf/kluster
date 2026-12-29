@@ -10,9 +10,9 @@ happens to say.
 The merge is exercised two ways: in-process, over configurations written here,
 for what it keeps and what it refuses; and as the init container runs it, in
 the server's image, ahead of the server, which then answers its callers. The
-cases that run an image run the one `Pulumi.yaml` pins, with podman, as the
+cases that run an image run the one `versions/apps.yaml` pins, with podman, as the
 pod runs it (`pod_containers`), but for the address in seedwatch's URL. The
-callers ask from a container of the curl image `Pulumi.yaml` pins, which holds
+callers ask from a container of the curl image `versions/apps.yaml` pins, which holds
 the network the others join, gives it the callers' addresses, and holds the
 server's profile. They run as `pinned_image` has it: skipped where
 podman is not on `PATH`, and failed on CI's runner, which has podman; each
@@ -42,7 +42,6 @@ from typing import Any
 from urllib.parse import SplitResult, urlsplit
 
 import process_sessions
-import pulumi
 import pytest
 import pytest_asyncio
 from apps_qbittorrent import (
@@ -90,6 +89,7 @@ from kluster.conventions.routes import (
     SiteForward,
     Vip,
 )
+from kluster.lib.versions import set_pins
 from kluster.scripts.credentials import devices
 
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
@@ -179,7 +179,7 @@ WATCH_CASE_TIMEOUT = 3 * PULL_TIMEOUT + 19 * COMMAND_TIMEOUT + 60
 
 async def _declared(exposure: Exposure = SERVER, watch: Exposure = WATCH) -> Recorder:
     monitor = await run_with(Autonaming(), stack='apps')
-    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
+    set_pins(VERSIONS_CONFIG)
     async with declaring():
         _ = Qbittorrent(
             'qbittorrent',

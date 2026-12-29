@@ -5,10 +5,10 @@ name at the balancer and another at the LAN VIP, a discovery port, and the
 WebDAV server's route, each under a name no census row carries. So what is held
 is how the rows a component is handed decide what it declares, never what the
 census happens to say. The pins of syncthing and the WebDAV server are the
-test's own too; the merge's is the one `Pulumi.yaml` pins, because the merge
+test's own too; the merge's is the one `versions/apps.yaml` pins, because the merge
 script runs here under that image's busybox and its `yq`, the bytes the init
 container runs (`image_busybox`). The script the instance starts by runs in
-the syncthing image `Pulumi.yaml` pins, as the declared pod runs it, over a
+the syncthing image `versions/apps.yaml` pins, as the declared pod runs it, over a
 home with an index of its own. That home's configuration is one the
 merge wrote and the image then saved, from which the last section reads what
 syncthing keeps of it.
@@ -36,7 +36,6 @@ from urllib.parse import urlsplit
 
 import image_busybox
 import process_sessions
-import pulumi
 import pytest
 import pytest_asyncio
 import waiting
@@ -79,7 +78,7 @@ from kluster.components.apps.syncthing import Syncthing
 from kluster.components.apps.syncthing import webdav as webdav_app
 from kluster.components.apps.syncthing.webdav import WebDav
 from kluster.conventions.routes import Balancer, Exposure, Gate, Host, Port, Route
-from kluster.lib.versions import ImagePin
+from kluster.lib.versions import ImagePin, set_pins
 
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 SERVICE = 'kubernetes:core/v1:Service'
@@ -107,7 +106,7 @@ MISTYPED = '3RC4PLI-37YMKAT-PKEXMJM-QKPPZ4Z-T7IG4QT-OM7E3O2-JZ6GWX5-RSKBJQN'
 async def declared() -> Recorder:
     """The instance, retiring two devices, and the WebDAV server, as the `apps` program declares them."""
     monitor = await run_with(Autonaming(), stack='apps')
-    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
+    set_pins(VERSIONS_CONFIG)
     async with declaring():
         _ = Syncthing(
             'syncthing',
@@ -133,7 +132,7 @@ async def declared() -> Recorder:
 async def tcp_only() -> Recorder:
     """The instance on a peer port on TCP alone, retiring no device."""
     monitor = await run_with(Autonaming(), stack='apps')
-    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
+    set_pins(VERSIONS_CONFIG)
     async with declaring():
         _ = Syncthing(
             'syncthing',
@@ -298,7 +297,7 @@ async def with_the_discovery_server() -> Recorder:
     """The instance and the discovery server, each from its row of the census, the server admitting the instance."""
     discovery = conventions.routes.EXPOSURES['stdiscosrv']
     monitor = await run_with(Autonaming(), stack='apps')
-    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
+    set_pins(VERSIONS_CONFIG)
     async with declaring():
         _ = Syncthing(
             'syncthing',

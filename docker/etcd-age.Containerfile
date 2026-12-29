@@ -23,7 +23,7 @@ RUN CGO_ENABLED=0 GOTOOLCHAIN=local GOBIN=/out \
     go install -trimpath "filippo.io/age/cmd/age@v${AGE_VERSION}"
 
 # curl's image at the digest `versions:image-metrics-snapshot` pins in
-# `Pulumi.yaml`: its busybox is the shell `etcd-restore-verify.sh` runs under.
+# `versions/k8s-base.yaml`: its busybox is the shell `etcd-restore-verify.sh` runs under.
 FROM docker.io/curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c
 COPY --from=etcd /usr/local/bin/etcd /usr/local/bin/etcdctl /usr/local/bin/etcdutl /usr/local/bin/
 COPY --from=age /out/age /usr/local/bin/age

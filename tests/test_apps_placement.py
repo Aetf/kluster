@@ -54,7 +54,6 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, cast, get_args
 
 import component_census
-import pulumi
 import pytest
 import pytest_asyncio
 from k8s_base_installation import VERSIONS_CONFIG, Run, applied
@@ -69,6 +68,7 @@ from kluster.components.apps.authelia import Authelia
 from kluster.components.gpu import GPU_RESOURCE
 from kluster.components.monitoring.operator_objects import type_token
 from kluster.conventions.sso import Client
+from kluster.lib.versions import set_pins
 from putils import Component
 
 DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
@@ -254,7 +254,7 @@ class Program:
 async def program() -> Program:
     """Every application component, each declared by its application's helper module, in one run."""
     monitor = await run_with(Autonaming(), stack='apps')
-    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
+    set_pins(VERSIONS_CONFIG)
     declared: dict[Application, Sequence[Component]] = {}
     async with declaring():
         for application in applications():

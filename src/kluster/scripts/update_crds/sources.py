@@ -5,7 +5,7 @@ release asset, and as YAML that exists only in a source tree.
 None of them reads a live cluster: what the script writes describes the
 releases this repository pins, not whatever happens to be installed somewhere.
 
-The pins are read out of `Pulumi.yaml` (`kluster.lib.versions.read_project`),
+The pins are read out of `versions/` (`kluster.lib.versions.read_versions`),
 through the parser the stack program reads them with, so the script and the program cannot
 disagree on a pin's shape.
 """

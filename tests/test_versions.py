@@ -1,21 +1,18 @@
-"""Version pins: one namespace, the kind in the key, a parsed value out.
+"""Version pins: stack-scoped YAML under `versions/`, one kind per key prefix.
 
 What is under test is the boundary (docs/framework/pulumi.md §3.2). Every pin
-is a string or an object an operator or a renovate branch edited, and the
+is a string or a YAML mapping an operator or a renovate branch edited, and the
 parser is the one place that turns it into something typed and refuses a
-missing or malformed one by naming the key rather than failing further in. It
-reads two sources -- a program's configuration and the `Pulumi.yaml` a script
-opens -- and they have to agree.
+missing or malformed one by naming the key rather than failing further in.
+Stack-scoped loading guarantees non-`apps` stacks cannot read `versions/apps.yaml`.
 """
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
-from typing import cast
 
 import pulumi
 import pytest
@@ -37,31 +34,32 @@ from kluster.lib.versions import (
     CHART,
     IMAGE,
     MANIFEST,
+    VERSIONS_DIR,
     ChartPin,
     Floor,
     ImagePin,
     ManifestPin,
-    ProgramConfig,
-    ProjectFile,
+    VersionFiles,
     Versions,
-    read_project,
+    override,
+    read_versions,
+    set_pins,
     versions,
 )
-from kluster.scripts.update_crds import sources
 
 ROOT = Path(__file__).parent.parent
 
 DIGEST = f'sha256:{"a" * 64}'
 REPOSITORY = 'ghcr.io/aetf/homelab-containers/caddy'
 
-OCI_CHART = {
+OCI_CHART: dict[str, object] = {
     'repository': 'oci://registry.example.invalid/charts',
     'version': 'v1.21.1',
     'digest': DIGEST,
     'definitions': True,
     'render-values': {'crds.enabled': 'true'},
 }
-HTTP_CHART = {
+HTTP_CHART: dict[str, object] = {
     'repository': 'https://charts.example.invalid/',
     'version': '0.29.0',
     'definitions': False,
@@ -74,55 +72,98 @@ MANIFEST_PIN = {
     'sha256': 'b' * 64,
 }
 
-#: The configuration a program is handed: a plain pin as itself, an object as
-#: the JSON text of its `value:`, which is how the engine passes a
-#: project-level object to the language host and what `Config.get_object`
-#: decodes.
-PINS = {
+PINS: dict[str, object] = {
     'versions:talos': 'v1.13.9',
-    'versions:chart-cert-manager': json.dumps(OCI_CHART),
-    'versions:chart-cloudnative-pg': json.dumps(HTTP_CHART),
-    'versions:manifest-gateway-api': json.dumps(MANIFEST_PIN),
+    'versions:chart-cert-manager': dict(OCI_CHART),
+    'versions:chart-cloudnative-pg': dict(HTTP_CHART),
+    'versions:manifest-gateway-api': dict(MANIFEST_PIN),
     'versions:image-gateway-caddy': f'{REPOSITORY}:3@{DIGEST}',
 }
 
 
 @pytest.fixture(autouse=True)
 def pinned() -> Iterator[None]:
-    """The pins every case starts from, and whatever was configured before restored once it ends.
-
-    The cases here set program configuration in pytest's main context, which
-    pytest-asyncio copies into every async case after them, so a pin a case
-    breaks on purpose would otherwise be what those read.
-    """
-    before = dict(pulumi.runtime.config.CONFIG.get())
-    pulumi.runtime.set_all_config(dict(PINS))
-    yield
-    pulumi.runtime.set_all_config(before)
+    """The pins every case starts from, restored once the case ends."""
+    with override(dict(PINS)):
+        yield
 
 
-def project_block() -> dict[str, object]:
-    """The `config:` block of the repository's own `Pulumi.yaml`, loaded as `update_crds` loads it."""
-    return sources.read_config(ROOT / 'Pulumi.yaml')
+def _version_files() -> list[str]:
+    """Repository-relative paths of every committed `versions/*.yaml` file."""
+    return [str(path.relative_to(ROOT)) for path in sorted(VERSIONS_DIR.glob('*.yaml'))]
 
 
-def test_a_project_file_with_no_config_block_is_refused_by_name(tmp_path: Path) -> None:
-    # Read as a block that pins nothing, it would send its reader to the pin
-    # the refusal names rather than to the file.
-    project = tmp_path / 'Pulumi.yaml'
-    _ = project.write_text('name: kluster\nruntime: python\n')
+def test_read_versions_refuses_missing_or_empty_directory(tmp_path: Path) -> None:
+    missing = tmp_path / 'does-not-exist'
+    with pytest.raises(RuntimeError, match=re.escape(str(missing))):
+        _ = read_versions(missing)
 
-    with pytest.raises(RuntimeError, match=re.escape(str(project))):
-        _ = read_project(project)
+    empty = tmp_path / 'empty'
+    empty.mkdir()
+    with pytest.raises(RuntimeError, match=re.escape(str(empty))):
+        _ = read_versions(empty)
+
+
+def test_read_versions_refuses_non_mapping_file(tmp_path: Path) -> None:
+    bad = tmp_path / 'bad.yaml'
+    _ = bad.write_text('- just\n- a-list\n', encoding='utf-8')
+    with pytest.raises(RuntimeError, match=re.escape(str(bad))):
+        _ = read_versions(tmp_path)
+
+
+def test_read_versions_refuses_duplicate_keys_naming_both_files(tmp_path: Path) -> None:
+    first = tmp_path / 'a.yaml'
+    second = tmp_path / 'b.yaml'
+    _ = first.write_text('versions:talos: v1.13.9\n', encoding='utf-8')
+    _ = second.write_text('versions:talos: v1.13.10\n', encoding='utf-8')
+    with pytest.raises(ValueError, match='versions:talos') as exc:
+        _ = read_versions(tmp_path)
+    assert str(first) in str(exc.value)
+    assert str(second) in str(exc.value)
+
+
+def test_stack_scoped_loading_isolates_apps_pins_from_other_stacks() -> None:
+    """`physical`, `dns`, and `k8s-base` load `shared.yaml` and their own file, never `versions/apps.yaml`."""
+    all_files = read_versions(VERSIONS_DIR)
+    assert all_files.names(CHART)
+    assert all_files.names(MANIFEST)
+    assert all_files.names(IMAGE)
+
+    apps = Versions(read_versions(VERSIONS_DIR, stack='apps'))
+    assert apps.image['immich-server'].repository
+    assert apps.image['claim-release'].repository
+
+    k8s_base = Versions(read_versions(VERSIONS_DIR, stack='k8s-base'))
+    assert k8s_base.chart['cilium'].version
+    assert k8s_base.image['claim-release'].repository
+    with pytest.raises(KeyError, match='versions:image-immich-server'):
+        _ = k8s_base.image['immich-server']
+
+    physical = Versions(read_versions(VERSIONS_DIR, stack='physical'))
+    assert physical.talos
+    assert physical.kubernetes
+    with pytest.raises(KeyError, match='versions:image-immich-server'):
+        _ = physical.image['immich-server']
+    with pytest.raises(KeyError, match='versions:chart-cilium'):
+        _ = physical.chart['cilium']
+
+    dns = Versions(read_versions(VERSIONS_DIR, stack='dns'))
+    with pytest.raises(KeyError, match='versions:image-immich-server'):
+        _ = dns.image['immich-server']
+
+
+def test_active_pins_reads_stack_scoped_versions_when_no_override_is_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without a test override, the module-level `versions` loads `versions/<stack>.yaml` + `shared.yaml`."""
+    monkeypatch.setattr(pulumi, 'get_stack', lambda: 'k8s-base')
+    with override(None):
+        assert versions.chart['cilium'].version == Versions(read_versions(VERSIONS_DIR)).chart['cilium'].version
+        assert versions.image['claim-release'].repository
+        with pytest.raises(KeyError, match='versions:image-immich-server'):
+            _ = versions.image['immich-server']
 
 
 def test_every_kind_shares_one_namespace_and_differs_by_key_prefix() -> None:
-    """Which is what lets one renovate manager per kind match its own entries.
-
-    Every kind in one `versions:` namespace, read the same way from any stack
-    because the keys are project-level configuration rather than one copy of
-    the same value per stack.
-    """
+    """Which is what lets one renovate manager per kind match its own entries."""
     assert versions.talos == 'v1.13.9'
     assert versions.image['gateway-caddy'] == ImagePin(REPOSITORY, '3', DIGEST)
     assert versions.chart['cert-manager'] == ChartPin(
@@ -150,55 +191,33 @@ def test_a_chart_is_located_by_its_digest_where_its_registry_serves_one() -> Non
     assert versions.chart['cloudnative-pg'].reference == 'cloudnative-pg'
 
 
-def test_the_parser_reads_the_same_pins_from_a_program_and_from_the_file() -> None:
-    """The program and `update_crds` read one block through one parser, and cannot disagree on a pin.
-
-    Every pin in the repository's own `Pulumi.yaml`, read the way a script
-    reads it -- the file's `config:` block -- and the way a program is handed
-    it: a structured pin's `value:` as JSON text, a plain one as itself
-    (`pulumi.Config.get_object` is the SDK's own decoder of that text). The
-    two sources hand over different shapes and each undoes its own, so a
-    source that did not would give a different pin or none.
-    """
-    block = project_block()
-    project = ProjectFile(block)
-    program: dict[str, str] = {}
-    for key, value in block.items():
-        if not key.startswith('versions:'):
-            continue
-        inner = cast('dict[str, object]', value)['value'] if isinstance(value, dict) else value
-        program[key] = json.dumps(inner) if isinstance(inner, dict) else cast('str', inner)
-    pulumi.runtime.set_all_config(program)
-    from_file = Versions(project)
-    from_program = Versions(ProgramConfig())
-
-    charts = project.names(CHART)
-    manifests = project.names(MANIFEST)
-    images = project.names(IMAGE)
-    # Not vacuous: the block pins every kind.
+def test_every_committed_pin_under_versions_parses_cleanly() -> None:
+    """Every pin committed across `versions/*.yaml` passes its kind's parser."""
+    files = read_versions(VERSIONS_DIR)
+    parsed = Versions(files)
+    assert parsed.talos
+    assert parsed.kubernetes
+    charts = files.names(CHART)
+    manifests = files.names(MANIFEST)
+    images = files.names(IMAGE)
     assert charts
     assert manifests
     assert images
     for name in charts:
-        assert from_program.chart[name] == from_file.chart[name], name
+        assert parsed.chart[name].version
     for name in manifests:
-        assert from_program.manifest[name] == from_file.manifest[name], name
+        assert parsed.manifest[name].release
     for name in images:
-        assert from_program.image[name] == from_file.image[name], name
-    assert from_program.talos == from_file.talos
+        assert parsed.image[name].digest
 
 
-def test_a_structured_pin_written_outside_value_is_refused_by_name() -> None:
-    """Pulumi refuses an object written directly under a key, so a script reading the file does too.
+def test_a_structured_pin_wrapped_under_value_is_refused_by_name() -> None:
+    """Chart and manifest pins are direct mappings under `versions/`; a stray `value:` wrapper is refused."""
+    wrapped = VersionFiles({'versions:chart-cert-manager': {'value': dict(OCI_CHART)}})
 
-    Otherwise the script would read a pin no program can ever be handed: the
-    CLI fails the whole project file over it, `additionalProperties ...
-    not allowed` against its config type declaration.
-    """
-    project = ProjectFile({'versions:chart-cert-manager': dict(OCI_CHART)})
-
-    with pytest.raises(ValueError, match='versions:chart-cert-manager'):
-        _ = Versions(project).chart['cert-manager']
+    with pytest.raises(ValueError, match='versions:chart-cert-manager') as exc:
+        _ = Versions(wrapped).chart['cert-manager']
+    assert 'value:' in str(exc.value)
 
 
 @pytest.mark.parametrize(
@@ -213,12 +232,8 @@ def test_a_structured_pin_written_outside_value_is_refused_by_name() -> None:
     ids=['talos', 'kubernetes', 'chart', 'manifest', 'image'],
 )
 def test_a_pin_nothing_configures_is_refused_by_name(missing: str, read: Callable[[], object]) -> None:
-    """A half-filled configuration is the ordinary state of a first run.
-
-    So what matters is that the run stops naming the key an operator has to go
-    and write, rather than somewhere downstream holding an empty string.
-    """
-    pulumi.runtime.set_all_config({})
+    """A half-filled configuration stops naming the key an operator has to write."""
+    set_pins({})
 
     with pytest.raises(KeyError, match=missing):
         _ = read()
@@ -229,49 +244,34 @@ def test_a_pin_nothing_configures_is_refused_by_name(missing: str, read: Callabl
     [
         OCI_CHART | {'digest': None},
         OCI_CHART | {'digest': DIGEST.upper()},
+        OCI_CHART | {'digest': 'a' * 64},
         HTTP_CHART | {'digest': DIGEST},
-        HTTP_CHART | {'repository': 'charts.example.invalid'},
-        HTTP_CHART | {'version': 1.2},
-        HTTP_CHART | {'definitions': 'yes'},
+        OCI_CHART | {'repository': 'http://charts.example.invalid/'},
+        OCI_CHART | {'version': 1.21},
+        OCI_CHART | {'definitions': 'true'},
         HTTP_CHART | {'render-values': {'crds.enabled': 'true'}},
         OCI_CHART | {'render-values': {'crds.enabled': True}},
-        HTTP_CHART | {'floor': {'operator': '1.26'}},
-        HTTP_CHART | {'versoin': '0.30.0'},
-        'https://charts.example.invalid:0.29.0',
+        OCI_CHART | {'floor': {'operator': '1.26'}},
+        OCI_CHART | {'unknown': 'field'},
+        'not-a-mapping',
     ],
     ids=[
         'oci without digest',
-        'upper-case digest',
+        'oci upper-case digest',
+        'oci unqualified digest',
         'http with digest',
-        'no scheme',
-        'unquoted version',
-        'definitions not a flag',
-        'values without definitions',
-        'value not a string',
+        'plain http repository',
+        'numeric version',
+        'string definitions',
+        'render-values without definitions',
+        'non-string render-value',
         'floor without document',
-        'misspelled field',
-        'the old one-line form',
+        'unknown field',
+        'not a mapping',
     ],
 )
 def test_a_chart_pin_of_the_wrong_shape_is_refused_by_name(pin: object) -> None:
-    """Checked where the pin is read, so a mistake is a configuration error with a key on it.
-
-    The repository decides the digest: an OCI registry serves one and Helm
-    checks it, so an OCI pin without one would install whatever the tag names
-    today, while an HTTP repository offers none, so a digest on one would read
-    as a check that nothing makes.
-
-    Each row is a pin that parses with one thing changed, so only the check
-    of what changed can refuse it.
-    """
-    pulumi.runtime.set_all_config(
-        dict(PINS)
-        | {
-            'versions:chart-cert-manager': pin
-            if isinstance(pin, str)
-            else json.dumps({key: value for key, value in cast('dict[str, object]', pin).items() if value is not None})
-        }
-    )
+    set_pins(dict(PINS) | {'versions:chart-cert-manager': pin})
 
     with pytest.raises(ValueError, match='versions:chart-cert-manager'):
         _ = versions.chart['cert-manager']
@@ -281,13 +281,14 @@ def test_a_chart_pin_of_the_wrong_shape_is_refused_by_name(pin: object) -> None:
     'pin',
     [
         MANIFEST_PIN | {'sha256': f'sha256:{"b" * 64}'},
-        MANIFEST_PIN | {'repository': 'gateway-api'},
-        {key: value for key, value in MANIFEST_PIN.items() if key != 'asset'},
+        MANIFEST_PIN | {'sha256': 'B' * 64},
+        MANIFEST_PIN | {'repository': 'not-an-owner-repo'},
+        MANIFEST_PIN | {'asset': ''},
     ],
-    ids=['prefixed digest', 'no owner', 'no asset'],
+    ids=['prefixed sha256', 'upper-case sha256', 'no owner', 'no asset'],
 )
 def test_a_manifest_pin_of_the_wrong_shape_is_refused_by_name(pin: dict[str, str]) -> None:
-    pulumi.runtime.set_all_config(dict(PINS) | {'versions:manifest-gateway-api': json.dumps(pin)})
+    set_pins(dict(PINS) | {'versions:manifest-gateway-api': pin})
 
     with pytest.raises(ValueError, match='versions:manifest-gateway-api'):
         _ = versions.manifest['gateway-api']
@@ -314,7 +315,7 @@ def test_an_image_pin_that_is_not_a_whole_reference_is_refused(value: str) -> No
     registry serves and the one a device's marker is compared byte for byte
     against — a differently-spelled digest is a pin that never matches.
     """
-    pulumi.runtime.set_all_config(dict(PINS) | {'versions:image-gateway-caddy': value})
+    set_pins(dict(PINS) | {'versions:image-gateway-caddy': value})
 
     with pytest.raises(ValueError, match='versions:image-gateway-caddy'):
         _ = versions.image['gateway-caddy']
@@ -322,9 +323,7 @@ def test_an_image_pin_that_is_not_a_whole_reference_is_refused(value: str) -> No
 
 def test_a_registry_named_with_a_port_keeps_it_out_of_the_tag() -> None:
     """The tag is what follows the *last* colon, and never contains a slash."""
-    pulumi.runtime.set_all_config(
-        dict(PINS) | {'versions:image-gateway-caddy': f'registry.invalid:5000/installation/caddy:3@{DIGEST}'}
-    )
+    set_pins(dict(PINS) | {'versions:image-gateway-caddy': f'registry.invalid:5000/installation/caddy:3@{DIGEST}'})
 
     assert versions.image['gateway-caddy'] == ImagePin('registry.invalid:5000/installation/caddy', '3', DIGEST)
 
@@ -342,7 +341,7 @@ def test_a_talos_pin_that_is_not_a_release_tag_is_refused_by_name(value: str) ->
     pre-release is refused as well, because the renovate manager for the key
     would track it as the release it precedes.
     """
-    pulumi.runtime.set_all_config(dict(PINS) | {'versions:talos': value})
+    set_pins(dict(PINS) | {'versions:talos': value})
 
     with pytest.raises(ValueError, match='versions:talos'):
         _ = versions.talos
@@ -351,14 +350,19 @@ def test_a_talos_pin_that_is_not_a_release_tag_is_refused_by_name(value: str) ->
 # --------------------------------------------------------------------------
 # Renovate moves every image pin.
 
-#: An image pin's key in `Pulumi.yaml`, whose `<name>` renovate does not capture.
+#: An image pin's key under `versions/`, whose `<name>` renovate does not capture.
 IMAGE_KEY = re.compile(r'versions:image-([\w-]+):')
 
 
-def _read_by_renovate() -> list[tuple[str, Pin]]:
-    """Every image pin the custom managers read off `Pulumi.yaml`, beside the name in its key."""
-    read = pins_off(renovate_config(), 'Pulumi.yaml')
-    return [(key[1], pin) for pin in read if (key := IMAGE_KEY.search(pin.text))]
+def _read_by_renovate() -> list[tuple[str, str, Pin]]:
+    """Every image pin the custom managers read off `versions/*.yaml`, beside its key name and file path."""
+    config = renovate_config()
+    found: list[tuple[str, str, Pin]] = []
+    for rel in _version_files():
+        for pin in pins_off(config, rel):
+            if key := IMAGE_KEY.search(pin.text):
+                found.append((key[1], rel, pin))
+    return found
 
 
 def test_renovate_reads_every_image_pin_whole() -> None:
@@ -369,22 +373,24 @@ def test_renovate_reads_every_image_pin_whole() -> None:
     without a word: a pin with no digest is not read at all, and one whose
     repository the pattern cut short would be looked up as another image.
     """
-    project = ProjectFile(project_block())
-    pins = Versions(project).image
-    names = project.names(IMAGE)
+    files = read_versions(VERSIONS_DIR)
+    pins = Versions(files).image
+    names = files.names(IMAGE)
     assert names
 
-    read = [(name, pin.datasource, pin.name, pin.package, pin.value, pin.digest) for name, pin in _read_by_renovate()]
+    read = [
+        (name, pin.datasource, pin.name, pin.package, pin.value, pin.digest) for name, _, pin in _read_by_renovate()
+    ]
     assert sorted(read, key=lambda pin: pin[0]) == [
         (name, 'docker', pins[name].repository, pins[name].repository, pins[name].tag, pins[name].digest)
         for name in sorted(names)
     ]
 
 
-#: The name in the key of each image pin. They are read off the file alone, so
+#: The name in the key of each image pin. They are read off the files alone, so
 #: that a manager renovate's reading refuses fails the cases that read by it,
 #: and not the module's collection.
-IMAGE_PINS = ProjectFile(project_block()).names(IMAGE)
+IMAGE_PINS = read_versions(VERSIONS_DIR).names(IMAGE)
 
 
 @pytest.mark.parametrize('name', IMAGE_PINS)
@@ -400,17 +406,18 @@ def test_every_image_pin_is_a_release_renovate_can_replace(name: str) -> None:
     right.
     """
     config = renovate_config()
-    (pin,) = [pin for key, pin in _read_by_renovate() if key == name]
+    (rel, pin) = next((rel, pin) for key, rel, pin in _read_by_renovate() if key == name)
+    assert sum(1 for key, _, _ in _read_by_renovate() if key == name) == 1
     assert pin.value is not None
-    read = as_version(versioning(config, pin, 'Pulumi.yaml'), pin.value)
+    read = as_version(versioning(config, pin, rel), pin.value)
 
     assert read is not None, f'{pin.value} is no version'
     assert not read.prerelease, f'{pin.value} is a prerelease'
     if '-' in pin.value:
-        rule = effective(config, looked_up(pin, 'Pulumi.yaml'), 'versioning')
+        rule = effective(config, looked_up(pin, rel), 'versioning')
         assert rule is not None, f'no rule says how the suffix of {pin.value} moves'
         another = f'{pin.name}-by-another-name'
-        beside = looked_up(replace(pin, name=another, package=another), 'Pulumi.yaml')
+        beside = looked_up(replace(pin, name=another, package=another), rel)
         assert not reaches(rule, beside), f'the versioning of {pin.value} is stated of other images as well:\n{rule}'
 
 
@@ -422,7 +429,7 @@ def test_immichs_two_images_are_one_release() -> None:
     one image and not for the other. The machine-learning tag is its release
     and then its flavour, after the last hyphen.
     """
-    pins = Versions(ProjectFile(project_block())).image
+    pins = Versions(read_versions(VERSIONS_DIR)).image
     release, _, _ = pins['immich-machine-learning'].tag.rpartition('-')
 
     assert release == pins['immich-server'].tag
@@ -434,7 +441,7 @@ def test_immichs_database_and_vchord_share_one_postgres_major() -> None:
     Renovate looks each image up by itself: `immich-database` leads with
     `<major>.<minor>-…` and `immich-vchord` ends with `-<major>`.
     """
-    pins = Versions(ProjectFile(project_block())).image
+    pins = Versions(read_versions(VERSIONS_DIR)).image
     database_major, dot, _ = pins['immich-database'].tag.partition('.')
     _, sep, vchord_major = pins['immich-vchord'].tag.rpartition('-')
 
@@ -455,7 +462,11 @@ def test_a_rebuild_of_a_self_built_image_is_proposed_of_its_own_accord(image: st
     and an approval on the dashboard.
     """
     config = renovate_config()
-    rebuild = {**presented(config, 'Pulumi.yaml', f'ghcr.io/aetf/{image}'), 'matchUpdateTypes': ('digest',)}
+    dep = f'ghcr.io/aetf/{image}'
+    matches = [rel for _, rel, pin in _read_by_renovate() if pin.name == dep]
+    assert matches, f'no versions/*.yaml pin references {dep}'
+    rel = matches[0]
+    rebuild = {**presented(config, rel, dep), 'matchUpdateTypes': ('digest',)}
     unnamed = ('registry.example.invalid/image',)
     in_no_rule = {**rebuild, 'matchDepNames': unnamed, 'matchPackageNames': unnamed}
 
