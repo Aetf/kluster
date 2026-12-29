@@ -39,7 +39,7 @@ starts a run of its own, so the image at `main`'s recipe is that run's to
 name.
 
 The conf is a shell file and is *sourced* by `bash`, because a value may be an
-expression over the other keys (`TAG="${PG_TAG%-*}-${VECTORCHORD_SEMVER}"`),
+expression over the other keys (such as `TAG="${ETCD%%@*}"`),
 which keeps a version bump the one-line edit renovate makes. `IMAGE` and
 `TAG` address the registry and every other key the Containerfile, so the two
 are reserved. The image and architecture are arguments, so no key of the conf

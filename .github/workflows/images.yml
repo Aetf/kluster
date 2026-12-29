@@ -20,10 +20,8 @@ name: images
 # Multi-arch is mandatory (the cloud pool is arm64) and is done by building
 # each architecture on its own native runner and stitching a manifest, never by
 # qemu: emulation multiplies the cost of every `RUN` step, while on a native
-# runner the arm64 build costs what the amd64 one does -- the vchord operand
-# installs its two extensions as prebuilt per-architecture packages and
-# compiles nothing. Free `ubuntu-26.04-arm` runners are a public-repo feature,
-# which this repo has been since 2026-08-25.
+# runner the arm64 build costs what the amd64 one does. Free `ubuntu-26.04-arm`
+# runners are a public-repo feature, which this repo has been since 2026-08-25.
 #
 # A run that fails outside a pull request raises a `routine` alert through
 # the producer (`alert.yml`), by framework/ci.md §3's rule.
