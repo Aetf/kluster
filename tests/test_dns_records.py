@@ -38,13 +38,11 @@ from kluster.conventions import routes
 
 RECORD = 'cloudflare:index/dnsRecord:DnsRecord'
 
-#: Addresses that stand in for the `physical` stack's, so the fronts' and hosts'
-#: blocks are part of what the census assertions see.
+#: Addresses that stand in for the `physical` stack's, so the cluster front's
+#: and served apexes' blocks are part of what the census assertions see.
 ANCHORS = base.AnchorAddresses(
     cluster_v4='203.0.113.10',
     cluster_v6='2001:db8::10',
-    home_v6='2001:db8:70::10',
-    hosts_v6=invented_hosts.ADDRESSES,
 )
 
 #: The names of the home `ZONE_SHORT` holds beside its web origin.
@@ -493,8 +491,23 @@ def test_a_record_whose_address_the_edge_cannot_reach_is_published_direct() -> N
     assert _proxied_where_the_edge_cannot_reach(census) == ['member.zt']
 
 
-def test_declared_hosts_publish_aaaa_when_ssh_reachable_and_overlay_a_otherwise() -> None:
-    """A host with `internet_ssh` publishes its global `AAAA`; every other declared host publishes its overlay `A` direct."""
+def test_the_homes_front_publishes_only_its_caa_and_no_address_record() -> None:
+    """`kluster-ddns` owns both `A` and `AAAA` at `home.front`; `dns` publishes only its `CAA` `issue ";"`."""
+    declared = [
+        record
+        for zone in conventions.ALL_ZONES
+        for record in _records(zone)
+        if record.fqdn(zone) == conventions.FRONT_HOME.name
+    ]
+
+    assert [(record.type, record.data) for record in declared] == [
+        ('CAA', {'flags': 0, 'tag': 'issue', 'value': ';'}),
+    ]
+
+
+def test_declared_hosts_publish_overlay_a_only_when_not_ssh_reachable() -> None:
+    """`internet_ssh` hosts publish no `A` or `AAAA` in `dns` (`kluster-ddns` owns both); every other declared host publishes its overlay `A` direct."""
+    assert invented_hosts.SSH_HOSTS
     host_names = {host.name for host in invented_hosts.HOSTS}
     published = {
         (record.fqdn(conventions.ZONE_SHORT), record.type, record.content, record.proxied, record.ttl)
@@ -503,14 +516,8 @@ def test_declared_hosts_publish_aaaa_when_ssh_reachable_and_overlay_a_otherwise(
     }
 
     assert published == {
-        *(
-            (host.name, 'AAAA', invented_hosts.GUAS[host.label], False, conventions.ANCHOR_TTL)
-            for host in invented_hosts.SSH_HOSTS
-        ),
-        *(
-            (host.name, 'A', str(host.overlay.address), False, conventions.ANCHOR_TTL)
-            for host in invented_hosts.OVERLAY_ONLY_HOSTS
-        ),
+        (host.name, 'A', str(host.overlay.address), False, conventions.ANCHOR_TTL)
+        for host in invented_hosts.OVERLAY_ONLY_HOSTS
     }
 
 

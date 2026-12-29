@@ -1395,8 +1395,6 @@ def _dns_blocks() -> tuple[Block, ...]:
     anchors = dns_base.AnchorAddresses(
         cluster_v4='203.0.113.10',
         cluster_v6='2001:db8::10',
-        home_v6='2001:db8:70::10',
-        hosts_v6=invented_hosts.ADDRESSES,
     )
     return (*dns_base.blocks(anchors=anchors), *dns_legacy.LEGACY)
 
@@ -3739,8 +3737,6 @@ def test_the_dkim_key_every_mail_zone_publishes_is_the_one_conventions_holds() -
     anchors = dns_base.AnchorAddresses(
         cluster_v4='203.0.113.10',
         cluster_v6='2001:db8::10',
-        home_v6='2001:db8:70::10',
-        hosts_v6=invented_hosts.ADDRESSES,
     )
     for zone in dns_base.MAIL_ZONES:
         published = [

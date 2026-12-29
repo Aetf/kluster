@@ -4142,11 +4142,11 @@ unless the entry says otherwise.
         5, 9 and 10) follow by themselves, and `kluster-ddns` moves the
         public `AAAA` records automatically. The `worker_gua` and
         `host_guas` exports, the worker's pool, and the peer Service still
-        name the old address until `physical`, `dns`, `k8s-base`, and
-        `apps` run in order. Dispatch the deploy chain and approve
-        `up-physical`; the chain's `up-dns`, `up-k8s-base` and `up-apps`
+        name the old address until `physical`, `k8s-base`, and `apps` run
+        in order (`dns` reads neither). Dispatch the deploy chain and
+        approve `up-physical`; the chain's `up-k8s-base` and `up-apps`
         follow in the same run. From a workstation it is an `up` of
-        `physical`, then of `dns`, then of `k8s-base`, then of `apps`.
+        `physical`, then of `k8s-base`, then of `apps`.
     -   **The lease names the old prefix at another /64**: the firmware
         numbered the bridge anew, which is its own decision (§1). The
         external IPv6 allows and `kluster-ddns` follow automatically, while
@@ -5366,8 +5366,8 @@ leg itself, and the controller stores the shape with the flag off (read
     prefix rotations leave inbound IPv6 in force with no apply — the same
     network-scoped pattern rule 10 uses on the server LAN. The `physical`
     stack's `worker_gua` export still derives the worker's GUA from the
-    read lease for `k8s-base`, `apps`, and `dns` (§3, "The site's
-    delegated prefix rotated").
+    read lease for `k8s-base` and `apps` (§3, "The site's delegated prefix
+    rotated").
 6.  **qbittorrent v4 peer-port forward** — target the worker at
     `192.168.70.10`, on the same row's port and transports as the
     pinhole. The census's other forwards are those of
@@ -5659,8 +5659,8 @@ leg itself, and the controller stores the shape with the flag off (read
 
     **The name** is the host's own, `homelab.h.ucw.phd`: `kluster-ddns`
     keeps both its `A` and its `AAAA` from `eth8` and `br0` as it keeps the
-    front's (rule 9); `physical` also exports `host_guas` for `dns`
-    (declarative/dns.md §2).
+    front's (rule 9), and `dns` declares neither (declarative/dns.md §2);
+    `physical` also exports `host_guas`.
 
 Nothing else is declared. The WAN address also answers on whatever a
 device on the server LAN maps for itself through rule 8, and such a

@@ -2,8 +2,8 @@
 
 Per-app records live beside their apps in `apps` (docs/declarative/dns.md);
 what lands here is what has no app to co-locate with — mail, the overlay host
-block, verifications, the family and parked zones — plus the fronts app
-records point at, plus the whole configuration of the AdGuard pair the LAN
+block, verifications, the family and parked zones — plus the cluster's front
+app records point at, plus the whole configuration of the AdGuard pair the LAN
 resolves through: the split-horizon rewrites for every app, read from the same
 plain-data route declaration `apps` builds its routes from, the overlay names,
 the gateway's own and legacy names, and every setting the instances hold. That
@@ -12,22 +12,20 @@ configuration is the reason this stack joins ZeroTier.
 The records themselves are data, written as blocks — the records that appear
 together, in every zone of one set (`kluster.components.dns.base`,
 `kluster.components.dns.legacy`). This program is only the wiring: which zones
-exist, which addresses the fronts and the ssh-reachable hosts carry, and which
-censuses the resolvers' rule list is derived from. What each zone carries is
+exist, which addresses the cluster's front carries, and which censuses the
+resolvers' rule list is derived from. What each zone carries is
 derived from the blocks by `zone_records`, so no zone set is spelled out here,
 and which instances are configured is the gateway census's answer
 (`conventions.gateway.RESOLVERS`), so no instance is spelled out here either.
 
 The addresses of these blocks are not written down: the cluster's front,
-`kluster.front`; the apex of each zone an `Apex` row of the
+`kluster.front`, and the apex of each zone an `Apex` row of the
 exposure census names (`conventions.routes.apex_zones`), which carries
-that front's addresses rather than alias it (dns.md §2); the IPv6 of the
-home site's front, `home.front`; and the IPv6 of each host the internet
-reaches by ssh (`conventions.hosts.ssh_entries`). Those addresses are machine
-facts the `physical` stack hands out, so they come across the StackReference,
-and they are the only thing that does. The blocks' shape — labels, families,
-TTLs and comments — is census data and lives with the rest of it; what this
-program supplies is those addresses.
+that front's addresses rather than alias it (dns.md §2). Those addresses are
+machine facts the `physical` stack hands out, so they come across the
+StackReference, and they are the only thing that does. The blocks' shape —
+labels, families, TTLs and comments — is census data and lives with the rest
+of it; what this program supplies is those addresses.
 """
 
 from __future__ import annotations
@@ -163,7 +161,7 @@ def resolver_configuration() -> Configuration:
 
 
 def _anchor_addresses(physical: pulumi.StackReference) -> base.AnchorAddresses:
-    """The addresses the fronts and the hosts carry, out of the physical stack, each refused unless it is one.
+    """The addresses the cluster's front carries, out of the physical stack, each refused unless it is one.
 
     Reading them is a job the census cannot do for itself, and this is the one
     place in the stack that reaches across a StackReference. The names asked
@@ -175,11 +173,7 @@ def _anchor_addresses(physical: pulumi.StackReference) -> base.AnchorAddresses:
     the record's family by name, in a preview as in an update.
     """
     outputs = conventions.PHYSICAL_OUTPUTS
-    hosts = conventions.hosts.ssh_entries()
-    host_v6 = stack_addresses.addresses_named(physical, outputs.host_guas, (host.label for host, _ in hosts), 6)
     return base.AnchorAddresses(
         cluster_v4=stack_addresses.address(physical, outputs.cluster_endpoint, 4),
         cluster_v6=stack_addresses.address(physical, outputs.cluster_endpoint_v6, 6),
-        home_v6=stack_addresses.address(physical, outputs.worker_gua, 6),
-        hosts_v6={host: host_v6[host.label] for host, _ in hosts},
     )

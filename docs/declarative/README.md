@@ -69,21 +69,21 @@ an operator supplies or rotates is stack configuration, not a census.
 
 Tables here have several readers each: `physical` admits overlay
 members by the roster while `dns` publishes the `*.zt` host block from
-the same roster, `physical` opens the home's firewall and keeps the `A`
-for each host the internet reaches by ssh (`conventions/hosts.py`) while
-`dns` publishes every declared host's public record (`AAAA` for
-ssh-reachable hosts, direct overlay `A` for the rest) and its
-split-horizon rules, and both `apps` and `dns` read the route census
-(`conventions/routes.py`) — so each is stated once rather than imported
-across a package boundary. A script counts as a reader because it can
-import `conventions` and `lib` and nothing else (AGENTS.md's import
-contract), which is what makes this package the only shared home.
+the same roster, `physical` opens the home's firewall and keeps `A` and
+`AAAA` for each host the internet reaches by ssh (`conventions/hosts.py`)
+while `dns` publishes direct overlay `A` records for the remaining
+declared hosts and split-horizon rules for all of them, and both `apps`
+and `dns` read the route census (`conventions/routes.py`) — so each is
+stated once rather than imported across a package boundary. A script
+counts as a reader because it can import `conventions` and `lib` and
+nothing else (AGENTS.md's import contract), which is what makes this
+package the only shared home.
 
 A `StackReference` therefore carries only machine facts — values no
 program can know until an apply produces them. Nearly all of them are
 the `physical` stack's outputs, enumerated in
-[physical.md](physical.md) §0: the `dns` stack reads the fronts' and
-the ssh-reachable hosts' addresses; `k8s-base` and `apps` read the addresses the pools are made
+[physical.md](physical.md) §0: the `dns` stack reads the cluster front's
+addresses; `k8s-base` and `apps` read the addresses the pools are made
 of, each read so that anything but an address stops the run, `k8s-base`
 to declare the pools and `apps` to hand a raw port's Service the
 addresses of its front (rfc-008 §4.1); and `k8s-base` reads the OCID

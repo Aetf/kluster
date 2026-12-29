@@ -939,8 +939,9 @@ read directly until it is back (§7.2, §7.4).
 The host is reached by ssh from the internet as `homelab.h.ucw.phd`, port
 59902, with no overlay to open first. The row `homelab` of
 `conventions.hosts` declares the site gateway's openings in both
-families and the name's `A`, and the `dns` stack's `AAAA`
-([gateway.md](gateway.md) §4.2 rule 10). What answers is on the host, and is the host's own
+families and the `kluster-ddns` target that keeps both `A` and `AAAA` at
+the name ([gateway.md](gateway.md) §4.2 rule 10). What answers is on the
+host, and is the host's own
 configuration, the aconfmgr role `sshd-internet`:
 
 | Piece | What it is |

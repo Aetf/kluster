@@ -15,7 +15,6 @@ update, so the check is shown to run where a plain `apply` would skip it.
 
 from __future__ import annotations
 
-import pulumi
 import pytest
 from pulumi.output import UNKNOWN
 from referenced_stack import read_through
@@ -25,7 +24,6 @@ from kluster.lib.stack_addresses import (
     UnusableAddressOutput,
     address,
     addresses_by_name,
-    addresses_named,
     usable_address,
     usable_addresses,
 )
@@ -156,40 +154,3 @@ async def test_a_published_mapping_reads_through_unchanged() -> None:
     nodes = {'node-a': '192.0.2.1'}
 
     assert await read(nodes, preview=False, mapping=True) == nodes
-
-
-@pytest.mark.asyncio
-async def test_addresses_named_returns_each_requested_name() -> None:
-    nodes = {'node-a': '2001:db8::1', 'node-b': '2001:db8::2', 'node-c': '2001:db8::3'}
-
-    found = await read_through(
-        lambda reference: pulumi.Output.all(**addresses_named(reference, 'the_output', ('node-a', 'node-b'), 6)),
-        {'the_output': nodes},
-        preview=False,
-    )
-
-    assert found == {'node-a': '2001:db8::1', 'node-b': '2001:db8::2'}
-
-
-@pytest.mark.asyncio
-async def test_addresses_named_refuses_a_name_the_output_does_not_hold() -> None:
-    with pytest.raises(ValueError) as refused:
-        _ = await read_through(
-            lambda reference: addresses_named(reference, 'the_output', ('node-a', 'node-b'), 6)['node-b'],
-            {'the_output': {'node-a': '2001:db8::1'}},
-            preview=True,
-        )
-
-    assert "'the_output'" in str(refused.value)
-    assert "'node-b'" in str(refused.value)
-
-
-@pytest.mark.asyncio
-async def test_addresses_named_reads_nothing_for_no_names() -> None:
-    found = await read_through(
-        lambda reference: pulumi.Output.from_input(addresses_named(reference, 'the_output', (), 6)),
-        {},
-        preview=True,
-    )
-
-    assert found == {}

@@ -22,7 +22,6 @@ from ipaddress import IPv4Address, IPv6Address
 from typing import Any
 
 import grimp
-import invented_hosts
 import pytest
 import pytest_asyncio
 from mock_monitor import Recorder, declaring, run_with
@@ -758,8 +757,6 @@ def test_each_record_is_a_cname_to_the_front_its_row_is_at(exposed: Recorder) ->
     anchors = dns_base.AnchorAddresses(
         cluster_v4='203.0.113.10',
         cluster_v6='2001:db8::10',
-        home_v6='2001:db8:70::10',
-        hosts_v6=invented_hosts.ADDRESSES,
     )
     declared = {
         record.fqdn(zone)

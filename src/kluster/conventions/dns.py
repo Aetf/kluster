@@ -95,10 +95,10 @@ class FrontName:
 
 #: `kluster.front.unlimited-code.works`: the cluster's balancer.
 FRONT_CLUSTER = FrontName('kluster', ZONE_PRIMARY)
-#: `home.front.ucw.phd`: the home site's front on the internet. The `dns` stack
-#: declares its `AAAA`, the worker's own address, and never an `A`: the home's
-#: IPv4 address is leased to the site gateway, which is the one writer of a
-#: record at it (declarative/dns.md §2).
+#: `home.front.ucw.phd`: the home site's front on the internet. Neither its `A`
+#: nor its `AAAA` is declared by the `dns` stack: `kluster-ddns` on the site
+#: gateway is the sole writer of both, while `dns` declares only its `CAA`
+#: (`issue ";"`) record (declarative/dns.md §2).
 FRONT_HOME = FrontName('home', ZONE_SHORT)
 
 #: The overlay host block — private addresses in public DNS, an existing

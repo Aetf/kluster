@@ -8,9 +8,8 @@ output and what it held and never the value itself. The check runs unknowns
 included, so a preview refuses what an update would.
 
 Two shapes of output are read: one address (`address`), and a mapping from a
-name the producer chose -- a node's -- to one address each, whole
-(`addresses_by_name`) or at each name the reader holds (`addresses_named`). A
-mapping refuses an empty mapping too, since an
+name the producer chose -- a node's -- to one address each
+(`addresses_by_name`). A mapping refuses an empty mapping too, since an
 elided secret reads back as one and no reader of a set of node addresses wants
 none.
 """
@@ -18,7 +17,7 @@ none.
 from __future__ import annotations
 
 import ipaddress
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from typing import Literal, cast
 
 import pulumi
@@ -30,7 +29,6 @@ __all__ = (
     'UnusableAddressOutput',
     'address',
     'addresses_by_name',
-    'addresses_named',
     'usable_address',
     'usable_addresses',
 )
@@ -55,33 +53,6 @@ def address(reference: pulumi.StackReference, output: str, family: Family) -> pu
 def addresses_by_name(reference: pulumi.StackReference, output: str, family: Family) -> pulumi.Output[dict[str, str]]:
     """The output `output` of the referenced stack, refused unless it maps names to IPv`family` addresses."""
     return stack_outputs.read(reference, output, lambda value: usable_addresses(output, family, value))
-
-
-def addresses_named(
-    reference: pulumi.StackReference, output: str, names: Iterable[str], family: Family
-) -> dict[str, pulumi.Output[str]]:
-    """The address at each of `names` in the mapping `output`, which is refused as `addresses_by_name` refuses it, and at a name it does not hold.
-
-    The mapping is read once, so what is wrong with it is one refusal however
-    many names are read from it. No name reads nothing.
-    """
-    wanted = tuple(names)
-    if not wanted:
-        return {}
-    whole = addresses_by_name(reference, output, family)
-
-    def at(name: str) -> pulumi.Output[str]:
-        def pick(found: dict[str, str]) -> str:
-            if name not in found:
-                raise ValueError(
-                    f'the {output!r} output has no entry for {name!r}: the producing stack publishes one once it '
-                    'has applied what declares that name'
-                )
-            return found[name]
-
-        return whole.apply(pick)
-
-    return {name: at(name) for name in wanted}
 
 
 def usable_address(output: str, family: Family, value: object) -> str:

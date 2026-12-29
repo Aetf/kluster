@@ -101,9 +101,6 @@ OVERLAY_ONLY_HOSTS: tuple[conventions.hosts.HostEntry, ...] = tuple(host for hos
 #: each host the internet reaches by ssh, by its label.
 GUAS = {host.label: f'2001:db8:71::{index + 10}' for index, host in enumerate(SSH_HOSTS)}
 
-#: The same addresses as the `dns` stack hands its census, by host.
-ADDRESSES = {host: GUAS[host.label] for host in SSH_HOSTS}
-
 
 @contextmanager
 def standing_in() -> Generator[None]:
