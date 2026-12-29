@@ -1,17 +1,19 @@
-"""The ZeroTier action joins, installs the routes it is given and waits for its targets, each ending in its own error.
+"""The ZeroTier action installs, joins, installs the routes it is given and waits for its targets, each ending in its own error.
 
-The action's waits run against one wall-clock deadline set by its first step,
-so the install and the waits share one budget, and the deadline has to pass
-early enough that a wait's own error -- which names what it waited for and how
-long -- prints before the caller's cap ends the step without one. The first
-cases hold that relation between the deadline the action declares and every cap
-a workflow puts on a step that uses it, both read out of the files and neither
-restated.
+The action's install and waits run against one wall-clock deadline set by its
+first step, so the install and the waits share one budget, and the deadline has
+to pass early enough that a step's own error -- which names what it waited for
+and how long -- prints before the caller's cap ends the step without one. The
+first cases hold that relation between the deadline the action declares and
+every cap a workflow puts on a step that uses it, both read out of the files
+and neither restated.
 
-The waits are `zt_reading`'s `join`, `install-routes` and `wait`, and the cases
-run them against a host that stands in for the runner: a clock that moves only
-when a wait sleeps, commands answered as the ZeroTier service and the kernel
-answer them, and targets that accept a connection from a given attempt on.
+The install and waits are `zt_reading`'s `install`, `join`, `install-routes`
+and `wait`, and the cases run them against a host that stands in for the
+runner: a clock that moves only when a wait sleeps or a drop times out, HTTP
+fetches answered from in-memory bytes, commands answered as GPG, `dpkg-deb`,
+the ZeroTier service and the kernel answer them, and targets that accept a
+connection from a given attempt on.
 
 Every job that joins takes the join's reading again as its last step when it
 fails, and the last cases find those jobs in the workflows and run that step
@@ -20,6 +22,7 @@ after the action's own reading, as the runner would.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -125,10 +128,11 @@ def test_no_composite_action_uses_the_zerotier_action() -> None:
 
 
 def test_every_wait_reads_the_deadline_the_actions_first_step_sets() -> None:
-    """The install shares the deadline only if the clock every waiting step reads starts before it."""
+    """The install and waits share the deadline only if the clock every bounded step reads starts before them."""
     waiting = [step for step in _steps() if 'DEADLINE' in mapping(step.get('env', {}), 'a step env:')]
-    # A read that stopped finding the waits would pass the loop below on nothing.
+    # A read that stopped finding the steps would pass the loop below on nothing.
     assert {step.get('name') for step in waiting} >= {
+        'Install ZeroTier',
         'Install the member identity',
         "Install the run's routes",
         'Wait for the target',
@@ -148,26 +152,35 @@ AHEAD = START + 240
 SILENT = (0, '')
 
 
+def _no_fetch(url: str, _bound: float) -> bytes:
+    raise AssertionError(f'unexpected fetch of {url}')
+
+
 @dataclass
 class Host:
-    """The runner the script runs on: a clock that moves only when a wait sleeps, and every command and connect made.
+    """The runner the script runs on: a clock that moves only when a wait sleeps, and every command, fetch and connect made.
 
     `answer` answers each command, given as its words joined by spaces, with
     its exit and output, and `complaints` names the error output of any that
-    prints one. `tee` echoes what it is handed, as the real one does. A target
-    accepts a connection from the attempt `answers_from` names on, counting
-    from 1; a target it does not name never does. A failed attempt at a target
-    in `drops` takes its whole bound, as a connect to a host that drops the
-    packets does, where a refused one ends at once.
+    prints one. `tee` echoes what it is handed, as the real one does. `fetch`
+    answers each URL with its bytes (raising by default so tests that do not
+    expect HTTP never touch the network). A target accepts a connection from
+    the attempt `answers_from` names on, counting from 1; a target it does not
+    name never does. A failed attempt at a target in `drops` takes its whole
+    bound, as a connect to a host that drops the packets does, where a refused
+    one ends at once.
     """
 
     answer: Callable[[str], tuple[int, str]] = lambda _: SILENT
     complaints: dict[str, str] = field(default_factory=dict[str, str])
+    fetch: Callable[[str, float], bytes] = _no_fetch
     answers_from: dict[str, int] = field(default_factory=dict[str, int])
     drops: frozenset[str] = frozenset()
     now: float = START
     commands: list[str] = field(default_factory=list[str])
+    urls: list[str] = field(default_factory=list[str])
     tried: Counter[str] = field(default_factory=Counter[str])
+    probe_bounds: list[tuple[str, float]] = field(default_factory=list[tuple[str, float]])
 
     def runner(self) -> zt_reading.Runner:
         def run(argv: Sequence[str], *, bound: float, stdin: str = '') -> subprocess.CompletedProcess[str]:
@@ -179,6 +192,7 @@ class Host:
 
         def connects(target: str, bound: float) -> bool:
             self.tried[target] += 1
+            self.probe_bounds.append((target, bound))
             first = self.answers_from.get(target)
             answered = first is not None and self.tried[target] >= first
             if not answered and target in self.drops:
@@ -188,7 +202,11 @@ class Host:
         def sleep(seconds: float) -> None:
             self.now += seconds
 
-        return zt_reading.Runner(run=run, connects=connects, now=lambda: self.now, sleep=sleep)
+        def fetch(url: str, bound: float) -> bytes:
+            self.urls.append(url)
+            return self.fetch(url, bound)
+
+        return zt_reading.Runner(run=run, connects=connects, now=lambda: self.now, sleep=sleep, fetch=fetch)
 
 
 def _error(unmet: pytest.ExceptionInfo[Refused]) -> str:
@@ -198,19 +216,30 @@ def _error(unmet: pytest.ExceptionInfo[Refused]) -> str:
 @pytest.mark.parametrize(
     'argv',
     [
+        [
+            'install',
+            '--version',
+            '1.16.2',
+            '--suite',
+            'resolute',
+            '--fingerprint',
+            '74A5E9C458E1A431F1DA57A71657198823E52A61',
+            '--repo',
+            'https://download.zerotier.com/debian/resolute',
+        ],
         ['join', '0123456789abcdef'],
         ['install-routes', '--routes', '192.0.2.3/32 via 198.51.100.1'],
         ['wait', '--every', '192.0.2.3:22', '--any', '192.0.2.4:80'],
     ],
-    ids=['join', 'install-routes', 'wait'],
+    ids=['install', 'join', 'install-routes', 'wait'],
 )
 def test_a_wait_with_no_deadline_refuses_by_name_before_it_touches_the_host(
     argv: list[str], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A skipped clock step, or one writing another output name, hands each wait an empty `DEADLINE`.
+    """A skipped clock step, or one writing another output name, hands each bounded step an empty `DEADLINE`.
 
-    Read as the epoch it would fail the wait at once and blame what it waited
-    for: the service, a next hop, a target.
+    Read as the epoch it would fail the step at once and blame what it waited
+    for: the install, the service, a next hop, a target.
     """
     host = Host()
 
@@ -219,7 +248,352 @@ def test_a_wait_with_no_deadline_refuses_by_name_before_it_touches_the_host(
     assert status == 1
     assert re.fullmatch(r'::error::.*\bclock\b.*\n', capsys.readouterr().out)
     assert host.commands == []
+    assert host.urls == []
     assert host.tried == {}
+
+
+##
+## The install
+##
+
+INSTALL_FINGERPRINT = '74A5E9C458E1A431F1DA57A71657198823E52A61'
+INSTALL_SUBKEY = '41CA9BC62B9FBDC669DB74225A4011580999FBE0'
+INSTALL_OTHER_FINGERPRINT = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+INSTALL_SUITE = 'resolute'
+INSTALL_VERSION = '1.16.2'
+INSTALL_REPO = f'https://download.zerotier.com/debian/{INSTALL_SUITE}'
+INSTALL_KEY_URL = zt_reading.ZEROTIER_KEY_URL
+INSTALL_DEB_FILENAME = f'pool/main/z/zerotier-one/zerotier-one_{INSTALL_VERSION}_amd64.deb'
+
+
+def _colons(primaries: Sequence[str], *, subkey: str = INSTALL_SUBKEY) -> str:
+    """Synthetic `gpg --show-keys --with-colons` output for `primaries`."""
+    lines: list[str] = []
+    for fpr in primaries:
+        lines.extend(
+            [
+                f'pub:-:4096:1:{fpr[-16:]}:1464904634:::-:::scESC::::::23::0:',
+                f'fpr:::::::::{fpr}:',
+                'uid:-::::1464904634::::ZeroTier <contact@zerotier.com>::::::::::0:',
+            ]
+        )
+    if primaries and subkey:
+        lines.extend([f'sub:-:4096:1:{subkey[-16:]}:1464904634::::::e::::::23:', f'fpr:::::::::{subkey}:'])
+    return '\n'.join(lines) + '\n'
+
+
+def _validsig(signing_fpr: str, primary_fpr: str) -> str:
+    return (
+        '[GNUPG:] PLAINTEXT 74 0 \n'
+        '[GNUPG:] NEWSIG contact@zerotier.com\n'
+        f'[GNUPG:] KEY_CONSIDERED {primary_fpr} 0\n'
+        f'[GNUPG:] GOODSIG {primary_fpr[-16:]} ZeroTier <contact@zerotier.com>\n'
+        f'[GNUPG:] VALIDSIG {signing_fpr} 2026-05-27 1779899142 0 4 0 1 8 01 {primary_fpr}\n'
+    )
+
+
+def _packages_text(*, version: str = INSTALL_VERSION, filename: str = INSTALL_DEB_FILENAME, deb_sha256: str) -> str:
+    other_sha = hashlib.sha256(b'other').hexdigest()
+    return (
+        'Package: zerotier-one\n'
+        'Version: 1.14.2\n'
+        'Filename: pool/main/z/zerotier-one/zerotier-one_1.14.2_amd64.deb\n'
+        f'SHA256: {other_sha}\n'
+        'Description: ZeroTier network service\n'
+        ' Continuation line with a colon: https://example.invalid/\n'
+        '\n'
+        'Package: zerotier-one\n'
+        f'Version: {version}\n'
+        f'Filename: {filename}\n'
+        f'SHA256: {deb_sha256}\n'
+        'Description: ZeroTier network service\n'
+        ' See https://example.invalid/ for details.\n'
+    )
+
+
+def _inrelease_plain(packages_sha256: str, packages_size: int) -> str:
+    other = hashlib.sha256(b'other-index').hexdigest()
+    return (
+        f'Suite: {INSTALL_SUITE}\n'
+        f'Codename: {INSTALL_SUITE}\n'
+        'SHA1:\n'
+        f' {"0" * 40} {packages_size} {zt_reading.PACKAGES_INDEX}\n'
+        'SHA256:\n'
+        f' {packages_sha256} {packages_size} {zt_reading.PACKAGES_INDEX}\n'
+        f' {other} 620 {zt_reading.PACKAGES_INDEX}.gz\n'
+    )
+
+
+@dataclass
+class _InstallScenario:
+    host: Host
+    extracted_paths: list[Path]
+    extracted_bytes: list[bytes]
+
+
+def _install_scenario(
+    *,
+    deb_bytes: bytes = b'!<arch>\nfake-deb-payload',
+    served_deb_bytes: bytes | None = None,
+    deb_filename: str = INSTALL_DEB_FILENAME,
+    packages_version: str = INSTALL_VERSION,
+    served_packages_bytes: bytes | None = None,
+    shown_primaries: Sequence[str] = (INSTALL_FINGERPRINT,),
+    decrypt_rc: int = 0,
+    decrypt_status: str | None = None,
+    inrelease_raw_override: bytes | None = None,
+    dpkg_rc: int = 0,
+    fetch_override: Callable[[str, float, dict[str, bytes]], bytes] | None = None,
+) -> _InstallScenario:
+    """Build a pure-memory host for `zt_reading.install`, with consistent hashes unless a case mutates one."""
+    deb_sha = hashlib.sha256(deb_bytes).hexdigest()
+    packages_bytes = _packages_text(version=packages_version, filename=deb_filename, deb_sha256=deb_sha).encode()
+    packages_sha = hashlib.sha256(packages_bytes).hexdigest()
+    plain = _inrelease_plain(packages_sha, len(packages_bytes))
+    raw_inrelease = (
+        f'-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA256\n\n{plain}'
+        '-----BEGIN PGP SIGNATURE-----\nfake-sig\n-----END PGP SIGNATURE-----\n'
+    ).encode()
+    files: dict[str, bytes] = {
+        INSTALL_KEY_URL: b'fake-published-key',
+        f'{INSTALL_REPO}/dists/{INSTALL_SUITE}/InRelease': (
+            raw_inrelease if inrelease_raw_override is None else inrelease_raw_override
+        ),
+        f'{INSTALL_REPO}/dists/{INSTALL_SUITE}/{zt_reading.PACKAGES_INDEX}': (
+            packages_bytes if served_packages_bytes is None else served_packages_bytes
+        ),
+        f'{INSTALL_REPO}/{deb_filename}': deb_bytes if served_deb_bytes is None else served_deb_bytes,
+    }
+    status_output = _validsig(INSTALL_FINGERPRINT, INSTALL_FINGERPRINT) if decrypt_status is None else decrypt_status
+    extracted_paths: list[Path] = []
+    extracted_bytes: list[bytes] = []
+
+    def answer(command: str) -> tuple[int, str]:
+        words = command.split()
+        if words[0] == 'gpg':
+            if '--show-keys' in words:
+                return 0, _colons(shown_primaries)
+            if '--decrypt' in words:
+                if decrypt_rc == 0:
+                    output_path = Path(words[words.index('--output') + 1])
+                    output_path.write_text(plain, encoding='utf-8')
+                return decrypt_rc, status_output
+            return SILENT
+        if words[:3] == ['sudo', 'dpkg-deb', '-x']:
+            deb_path = Path(words[3])
+            extracted_paths.append(deb_path)
+            if deb_path.is_file():
+                extracted_bytes.append(deb_path.read_bytes())
+            return dpkg_rc, ''
+        return SILENT
+
+    def fetch(url: str, bound: float) -> bytes:
+        if fetch_override is not None:
+            return fetch_override(url, bound, files)
+        if url not in files:
+            raise OSError(f'404 {url}')
+        return files[url]
+
+    return _InstallScenario(
+        host=Host(answer=answer, fetch=fetch),
+        extracted_paths=extracted_paths,
+        extracted_bytes=extracted_bytes,
+    )
+
+
+def _run_install(host: Host, *, until: float = AHEAD) -> None:
+    zt_reading.install(
+        host.runner(),
+        version=INSTALL_VERSION,
+        suite=INSTALL_SUITE,
+        fingerprint=INSTALL_FINGERPRINT,
+        repo=INSTALL_REPO,
+        until=until,
+    )
+
+
+@pytest.mark.parametrize(
+    'signing_fpr',
+    [INSTALL_FINGERPRINT, INSTALL_SUBKEY],
+    ids=['primary-key-sig', 'subkey-sig-bound-to-primary'],
+)
+def test_install_verifies_the_chain_extracts_the_deb_and_reloads_systemd(
+    signing_fpr: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Valid key, GPG-verified InRelease (primary or subkey), SHA-256 Packages and .deb extract and reload systemd."""
+    payload = b'!<arch>\nverified-zerotier-deb'
+    scenario = _install_scenario(
+        deb_bytes=payload,
+        decrypt_status=_validsig(signing_fpr, INSTALL_FINGERPRINT),
+    )
+
+    _run_install(scenario.host)
+
+    assert scenario.host.urls == [
+        INSTALL_KEY_URL,
+        f'{INSTALL_REPO}/dists/{INSTALL_SUITE}/InRelease',
+        f'{INSTALL_REPO}/dists/{INSTALL_SUITE}/{zt_reading.PACKAGES_INDEX}',
+        f'{INSTALL_REPO}/{INSTALL_DEB_FILENAME}',
+    ]
+    assert scenario.extracted_bytes == [payload]
+    assert len(scenario.extracted_paths) == 1
+    assert not scenario.extracted_paths[0].parent.exists(), 'scratch directory was not removed'
+    assert scenario.host.commands[-2:] == [
+        f'sudo dpkg-deb -x {scenario.extracted_paths[0]} /',
+        'sudo systemctl daemon-reload',
+    ]
+    output = capsys.readouterr().out
+    assert f'installing zerotier-one {INSTALL_VERSION}' in output
+    assert f'installed zerotier-one {INSTALL_VERSION}' in output
+
+
+@pytest.mark.parametrize(
+    'primaries',
+    [(), (INSTALL_OTHER_FINGERPRINT,), (INSTALL_FINGERPRINT, INSTALL_OTHER_FINGERPRINT)],
+    ids=['none', 'wrong-key', 'multiple-keys'],
+)
+def test_install_refuses_a_published_key_whose_primary_fingerprint_does_not_match(
+    primaries: tuple[str, ...],
+) -> None:
+    """Exporting anything other than the one pinned primary fingerprint aborts before fetching InRelease."""
+    scenario = _install_scenario(shown_primaries=primaries)
+
+    with pytest.raises(Refused) as unmet:
+        _run_install(scenario.host)
+
+    assert INSTALL_FINGERPRINT in _error(unmet), _error(unmet)
+    assert scenario.host.urls == [INSTALL_KEY_URL]
+    assert scenario.extracted_paths == []
+
+
+@pytest.mark.parametrize(
+    ('decrypt_rc', 'status'),
+    [
+        (1, '[GNUPG:] BADSIG 1657198823E52A61 ZeroTier\n[GNUPG:] FAILURE gpg-exit 33554433\n'),
+        (0, _validsig(INSTALL_OTHER_FINGERPRINT, INSTALL_OTHER_FINGERPRINT)),
+        (0, '[GNUPG:] PLAINTEXT 74 0 \n'),
+        (0, f'[GNUPG:] EXPSIG 1657198823E52A61 ZeroTier\n{_validsig(INSTALL_FINGERPRINT, INSTALL_FINGERPRINT)}'),
+    ],
+    ids=['badsig', 'wrong-primary', 'no-validsig', 'expired-sig'],
+)
+def test_install_refuses_an_invalid_or_wrong_key_inrelease_signature(decrypt_rc: int, status: str) -> None:
+    """An invalid, unsigned, expired, or wrong-key InRelease is refused before fetching Packages."""
+    scenario = _install_scenario(decrypt_rc=decrypt_rc, decrypt_status=status)
+
+    with pytest.raises(Refused):
+        _run_install(scenario.host)
+
+    assert scenario.host.urls == [INSTALL_KEY_URL, f'{INSTALL_REPO}/dists/{INSTALL_SUITE}/InRelease']
+    assert scenario.extracted_paths == []
+
+
+def test_install_parses_only_the_gpg_verified_inrelease_plaintext_ignoring_unsigned_text() -> None:
+    """Unsigned SHA256 text wrapped around a signed InRelease is ignored in favor of GPG's verified output."""
+    attacker_packages = b'Package: zerotier-one\nVersion: 1.16.2\nFilename: pool/evil.deb\n'
+    attacker_sha = hashlib.sha256(attacker_packages).hexdigest()
+    injected_raw = (
+        f'SHA256:\n {attacker_sha} {len(attacker_packages)} {zt_reading.PACKAGES_INDEX}\n'
+        '-----BEGIN PGP SIGNED MESSAGE-----\n'
+        'fake-signed-block\n'
+        '-----END PGP SIGNATURE-----\n'
+        f'SHA256:\n {attacker_sha} {len(attacker_packages)} {zt_reading.PACKAGES_INDEX}\n'
+    ).encode()
+    # Serving the attacker's Packages must fail because only GPG's verified plaintext is consulted.
+    refused = _install_scenario(inrelease_raw_override=injected_raw, served_packages_bytes=attacker_packages)
+    with pytest.raises(Refused) as unmet:
+        _run_install(refused.host)
+    assert 'SHA-256 mismatch' in _error(unmet), _error(unmet)
+    assert refused.extracted_paths == []
+
+    # Serving legitimate Packages succeeds despite the unsigned wrapper around InRelease.
+    accepted = _install_scenario(inrelease_raw_override=injected_raw)
+    _run_install(accepted.host)
+    assert len(accepted.extracted_paths) == 1
+
+
+def test_install_refuses_a_packages_index_whose_sha256_does_not_match_inrelease() -> None:
+    scenario = _install_scenario(served_packages_bytes=b'tampered packages index\n')
+
+    with pytest.raises(Refused) as unmet:
+        _run_install(scenario.host)
+
+    assert 'SHA-256 mismatch' in _error(unmet), _error(unmet)
+    assert f'{INSTALL_REPO}/dists/{INSTALL_SUITE}/{zt_reading.PACKAGES_INDEX}' in scenario.host.urls
+    assert not any(url.endswith('.deb') for url in scenario.host.urls)
+    assert scenario.extracted_paths == []
+
+
+def test_install_refuses_when_the_pinned_version_is_absent_from_packages() -> None:
+    scenario = _install_scenario(packages_version='1.15.0')
+
+    with pytest.raises(Refused) as unmet:
+        _run_install(scenario.host)
+
+    assert f'zerotier-one={INSTALL_VERSION}' in _error(unmet), _error(unmet)
+    assert f'{INSTALL_REPO}/dists/{INSTALL_SUITE}/{zt_reading.PACKAGES_INDEX}' in scenario.host.urls
+    assert not any(url.endswith('.deb') for url in scenario.host.urls)
+    assert scenario.extracted_paths == []
+
+
+def test_install_refuses_a_deb_whose_sha256_does_not_match_packages() -> None:
+    scenario = _install_scenario(served_deb_bytes=b'tampered-deb-bytes')
+
+    with pytest.raises(Refused) as unmet:
+        _run_install(scenario.host)
+
+    assert 'SHA-256 mismatch' in _error(unmet), _error(unmet)
+    assert scenario.extracted_paths == []
+
+
+@pytest.mark.parametrize(
+    'unsafe_filename',
+    [
+        '../evil.deb',
+        'pool/../../evil.deb',
+        '/etc/evil.deb',
+        'pool/%2e%2e/evil.deb',
+        'https://evil.invalid/a.deb',
+    ],
+)
+def test_install_refuses_unsafe_package_filenames(unsafe_filename: str) -> None:
+    """Path traversal or absolute/URL filenames in Packages are refused before fetching or extracting."""
+    scenario = _install_scenario(deb_filename=unsafe_filename)
+
+    with pytest.raises(Refused) as unmet:
+        _run_install(scenario.host)
+
+    assert 'unsafe package Filename' in _error(unmet), _error(unmet)
+    assert f'{INSTALL_REPO}/dists/{INSTALL_SUITE}/{zt_reading.PACKAGES_INDEX}' in scenario.host.urls
+    assert not any(url.endswith('.deb') for url in scenario.host.urls)
+    assert scenario.extracted_paths == []
+
+
+def test_install_respects_the_deadline_across_fetches_and_commands() -> None:
+    """A spent deadline, a timed-out fetch, or a hung `dpkg-deb` all abort naming the deadline."""
+    spent = _install_scenario()
+    with pytest.raises(Refused) as unmet:
+        _run_install(spent.host, until=START)
+    assert 'deadline' in _error(unmet), _error(unmet)
+    assert spent.host.urls == []
+    assert spent.host.commands == []
+
+    def timeout_on_deb(url: str, _bound: float, files: dict[str, bytes]) -> bytes:
+        if url.endswith('.deb'):
+            raise TimeoutError('timed out')
+        return files[url]
+
+    slow = _install_scenario(fetch_override=timeout_on_deb)
+    with pytest.raises(Refused) as unmet:
+        _run_install(slow.host)
+    assert 'deadline' in _error(unmet), _error(unmet)
+    assert slow.extracted_paths == []
+
+    hung = _install_scenario(dpkg_rc=zt_reading.ENDED[0])
+    with pytest.raises(Refused) as unmet:
+        _run_install(hung.host)
+    assert 'dpkg-deb' in _error(unmet), _error(unmet)
+    assert 'deadline' in _error(unmet), _error(unmet)
+    assert not any('daemon-reload' in cmd for cmd in hung.host.commands)
 
 
 ##
@@ -398,6 +772,28 @@ def test_a_target_that_drops_packets_costs_one_attempt_and_not_the_budget(capsys
     zt_reading.wait(host.runner(), FIRST, '', AHEAD)
 
     assert _reached(capsys.readouterr().out) == [f'{FIRST} reachable after 2 attempts, S s']
+
+
+def test_wait_widens_probe_timeout_after_opening_rounds(capsys: pytest.CaptureFixture[str]) -> None:
+    """Opening rounds use a shorter probe timeout while `zt0` acquires its IP, then widen for slower relayed links."""
+    host = Host(answers_from={FIRST: 5}, drops=frozenset({FIRST}))
+
+    zt_reading.wait(host.runner(), FIRST, '', AHEAD)
+
+    bounds = [bound for _target, bound in host.probe_bounds]
+    opening = bounds[: zt_reading.INITIAL_PROBE_ROUNDS]
+    later = bounds[zt_reading.INITIAL_PROBE_ROUNDS :]
+    assert len(opening) == zt_reading.INITIAL_PROBE_ROUNDS
+    assert all(bound == zt_reading.INITIAL_PROBE_SECONDS for bound in opening), bounds
+    assert later == [zt_reading.STEP_SECONDS, zt_reading.STEP_SECONDS], bounds
+    assert opening[0] < later[0]
+    assert host.now - START == pytest.approx(
+        zt_reading.INITIAL_PROBE_ROUNDS * zt_reading.INITIAL_PROBE_SECONDS
+        + zt_reading.STEP_SECONDS
+        + 4 * zt_reading.WAIT_POLL_SECONDS
+    )
+    assert _reached(capsys.readouterr().out) == [f'{FIRST} reachable after 5 attempts, S s']
+    assert host.commands == []
 
 
 @pytest.mark.parametrize('variable', ['every', 'any_of'])

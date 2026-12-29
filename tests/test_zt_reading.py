@@ -211,3 +211,31 @@ def test_a_reading_ended_by_the_steps_timeout_prints_what_it_had(tmp_path: Path,
 
     label = 'zt-reading' if command == 'reading' else r'zt-reading\(at-failure\)'
     assert re.fullmatch(rf'{label}: roots=DIRECT/84ms/ipv4 udm=absent cut=timeout\n', stdout), stdout
+
+
+def test_install_subcommand_runs_under_isolated_stdlib_python() -> None:
+    """`install` runs under `python3 -I -S` with no project venv, refusing an empty deadline before touching the host."""
+    done = process_sessions.run(
+        [
+            sys.executable,
+            '-I',
+            '-S',
+            str(READING),
+            'install',
+            '--version',
+            '1.16.2',
+            '--suite',
+            'resolute',
+            '--fingerprint',
+            '74A5E9C458E1A431F1DA57A71657198823E52A61',
+            '--repo',
+            'https://download.zerotier.com/debian/resolute',
+            '--deadline',
+            '',
+        ],
+        text=True,
+        timeout=30,
+    )
+
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert re.fullmatch(r'::error::.*\bclock\b.*\n', cast('str', done.stdout)), done.stdout

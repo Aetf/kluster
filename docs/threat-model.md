@@ -350,10 +350,12 @@ Each of these carries its reason, and these are accepted residuals:
     version's tag, so an asset replaced under a version already reviewed
     is refused, and one that workflow signs again under the same version
     passes;
--   the ZeroTier client, installed from ZeroTier's apt repository at the
-    version the action pins and renovate moves by pull request, with the
-    repository's signing key trusted only at its fingerprint: an upload
-    its publisher signs again under the same version passes
+-   the ZeroTier client, installed from ZeroTier's Debian package
+    repository at the version the action pins and renovate moves by
+    pull request, with `InRelease` verified by GPG against only the
+    signing key at the pinned fingerprint and `Packages` and the
+    `.deb` checked by SHA-256 before extraction: an upload its
+    publisher signs again under the same version passes
     (Aetf/kluster-ops#504).
 
 **A release no pin holds**, which arrives with no age and no merge, on

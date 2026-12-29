@@ -11,7 +11,7 @@ too, which is what makes that job exempt.
 
 The same section pins what the jobs run besides the runner: every action from
 outside this repository by commit, and ZeroTier, which the composite action
-installs from its apt repository, by release and by signing key. Only jobs
+installs from its Debian package repository, by release and by signing key. Only jobs
 running in `physical` or `physical-plan` deny the Actions cache, with
 `cache-mode: none` and `cache: false`; every other workflow and job allows it
 (threat-model.md §2.5). And every
@@ -555,27 +555,46 @@ def _zerotier_install() -> tuple[dict[str, str], str]:
     return {key: str(value) for key, value in env.items()}, str(install.get('run'))
 
 
+def _install_flags(run: str) -> tuple[list[str], dict[str, str]]:
+    """Leading command words and `--flag value` pairs of the ZeroTier install step's script."""
+    words = shlex.split(run)
+    flags: dict[str, str] = {}
+    position = words.index('install')
+    head = words[: position + 1]
+    index = position + 1
+    while index + 1 < len(words):
+        if words[index].startswith('--'):
+            flags[words[index]] = words[index + 1]
+            index += 2
+        else:
+            index += 1
+    return head, flags
+
+
 def test_zerotier_is_a_pinned_release_signed_by_a_pinned_key() -> None:
     """What the CI member runs moves only by a pull request, whatever happens on ZeroTier's host.
 
-    The release is the package apt installs, and the fingerprint is the key
-    apt is told to trust for the repository: the script exports only the key
-    with that fingerprint into the keyring the source names, and refuses when
-    what it exported is not that key.
+    The action pins both the package release and the repository signing key's
+    primary fingerprint, and hands both with the suite, repository URL and
+    deadline to `zt_reading.py install` under isolated stdlib `python3 -I -S`.
     """
     env, run = _zerotier_install()
 
     version = env['ZEROTIER_VERSION']
     assert re.fullmatch(r'\d+\.\d+\.\d+(?:-\d+)?', version), f'ZeroTier is not pinned to a release: {version!r}'
-    assert '"zerotier-one=${ZEROTIER_VERSION}"' in run
-
     assert re.fullmatch(r'[0-9A-F]{40}', env.get('ZEROTIER_KEY_FINGERPRINT', '')), (
         'no signing-key fingerprint is pinned'
     )
-    assert 'gpg --batch --export "$ZEROTIER_KEY_FINGERPRINT" >"$GNUPGHOME/zerotier.gpg"' in run
-    assert '[ "$found" != "$ZEROTIER_KEY_FINGERPRINT" ]' in run
-    assert '"$GNUPGHOME/zerotier.gpg" /usr/share/keyrings/zerotier.gpg' in run
-    assert 'deb [signed-by=/usr/share/keyrings/zerotier.gpg] ' in run
+    script = env.get('ZT_READING', '').replace('${{ github.action_path }}', str(ZEROTIER.parent))
+    assert Path(script).resolve() == (ROOT / 'src' / 'kluster' / 'scripts' / 'zt_reading.py').resolve()
+
+    head, flags = _install_flags(run)
+    assert head == ['python3', '-I', '-S', '$ZT_READING', 'install'], head
+    assert flags['--version'] == '$ZEROTIER_VERSION'
+    assert flags['--suite'] == '$ZEROTIER_SUITE'
+    assert flags['--fingerprint'] == '$ZEROTIER_KEY_FINGERPRINT'
+    assert flags['--deadline'] == '$DEADLINE'
+    assert flags.get('--repo', '').startswith('https://')
 
 
 #: The record of the vendored ZeroTier rule compiler `test_flow_rules_compile`
@@ -601,11 +620,11 @@ def test_the_rule_compiler_is_the_release_the_ci_member_runs() -> None:
 
 
 def test_renovate_reads_the_zerotier_release_for_the_suite_the_action_installs_from() -> None:
-    """Renovate reads the release off the package index of the suite apt installs it from.
+    """Renovate reads the release off the package index of the suite the action installs it from.
 
     Its registry URL is written in `renovate.json5` and the suite in the
     action, two spellings of one repository: apart, renovate would offer a
-    release the runner's source does not carry. Renovate reads its
+    release the runner's repository does not carry. Renovate reads its
     configuration from the default branch, so nothing on a pull request would
     go red for a pattern that stopped matching.
     """
@@ -618,10 +637,11 @@ def test_renovate_reads_the_zerotier_release_for_the_suite_the_action_installs_f
     url = urlsplit(pin.registry)
     suite = env['ZEROTIER_SUITE']
     assert parse_qs(url.query)['suite'] == [suite]
-    # The apt source the script writes: the repository, then its suite.
-    source = re.search(r'\] (\S+) \$\{ZEROTIER_SUITE\} main', run)
-    assert source is not None, 'the install writes no apt source for the suite the action names'
-    assert source[1].replace('${ZEROTIER_SUITE}', suite) == f'{url.scheme}://{url.netloc}{url.path}'
+    _, flags = _install_flags(run)
+    assert flags.get('--suite') == '$ZEROTIER_SUITE'
+    repo = flags.get('--repo')
+    assert repo is not None, 'the install names no repository URL for the suite the action pins'
+    assert repo.replace('${ZEROTIER_SUITE}', suite) == f'{url.scheme}://{url.netloc}{url.path}'
 
 
 #: How a step names the composite action that joins the overlay.

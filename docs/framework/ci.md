@@ -120,15 +120,16 @@ waits for the resolvers' APIs: the first to answer ends the wait,
 which proves the route, the flow rules' leg and the gateway's
 forwarding before the stack runs. One resolver down fails only its own
 rewrites; both down, or no path to them, fails the job at its join,
-naming the targets. Both the route and the wait run under the join's
-one deadline, as does the join's own wait for its service to answer
-before it joins. The deadline only ends a wait: what ends one early is
-the answer it waits for, and what the deadline ends it in is an error
-naming what never answered and how long it was waited for. Each wait is
-a subcommand of `kluster.scripts.zt_reading`, which the action runs by
-path from the checkout under the runner's own `python3` and its
-standard library, since the runner has no environment of this
-project's at those steps. The route grants nothing the flow rules do not: they
+naming the targets. The package install, the route wait and the target
+wait all run under the join's one deadline, as does the join's own wait
+for its service to answer before it joins. The deadline only bounds a
+step: what ends a wait early is the answer it waits for, and what the
+deadline ends it in is an error naming what never finished and how long
+it was waited for. Each of those steps is a subcommand of
+`kluster.scripts.zt_reading`, which the action runs by path from the
+checkout under the runner's own `python3` and its standard library,
+since the runner has no environment of this project's at those steps.
+The route grants nothing the flow rules do not: they
 admit `ci-dns` to exactly those two addresses on the API port, and
 whatever else the runner dials through the route is dropped at the
 first hop. `test_workflow_shape` holds every `dns` join's routes and
@@ -1121,10 +1122,14 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     only the step that is handed a key is the wrong shape: a job's
     secrets are exactly as safe as its least pinned step. What a
     composite action installs is held the same way. ZeroTier comes from
-    ZeroTier's apt repository at a release the action names, and apt
-    trusts that repository's signing key only when its fingerprint is
-    the one written beside the release, so neither moves by a change on
-    ZeroTier's host alone. Renovate is what moves them: its
+    ZeroTier's Debian package repository at a release the action names:
+    `kluster.scripts.zt_reading`'s `install` subcommand exports only the
+    signing key whose primary fingerprint matches the one written beside
+    the release, verifies `InRelease` with GPG against that key alone,
+    checks `Packages` and the `.deb` by SHA-256, and extracts the
+    package with `dpkg-deb -x` before reloading systemd units, so
+    neither the release nor the key moves by a change on ZeroTier's host
+    alone. Renovate is what moves them: its
     `helpers:pinGitHubActionDigestsToSemver` preset rewrites commit and
     comment together, reading only a full `vX.Y.Z` tag as a release so
     that the comment never names a major tag that moves, and a custom

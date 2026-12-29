@@ -1,13 +1,17 @@
-"""The ZeroTier join's waits, and its reading of how the run reaches each member it dials.
+"""The ZeroTier join's install and waits, and its reading of how the run reaches each member it dials.
 
-**The waits.** A join waits three times, and each wait ends at the one deadline
-the join's clock sets (`--deadline`, in seconds since the epoch). The deadline
-is a wall-clock instant because it is shared across steps, and it is only ever
-a cutoff: what ends a wait early is the event it waits for, and what the
-deadline ends is the wait, in an error naming what never came and how long it
-was waited for. A deadline the clock did not set, an empty one, is refused by
-name before anything is touched.
+**The install and waits.** The action's package install and each wait end at the
+one deadline the join's clock sets (`--deadline`, in seconds since the epoch).
+The deadline is a wall-clock instant because it is shared across steps, and it
+is only ever a cutoff: what ends a wait early is the event it waits for, and
+what the deadline ends is the step, in an error naming what never came and how
+long it was waited for. A deadline the clock did not set, an empty one, is
+refused by name before anything is touched.
 
+* `install` fetches `zerotier-one` from ZeroTier's Debian repository, verifies
+  the signing key against a pinned primary fingerprint, verifies `InRelease`
+  with GPG, checks `Packages` and the `.deb` by SHA-256, extracts the package
+  with `dpkg-deb -x`, and reloads systemd units.
 * `join` installs the member's identity, starts the service, waits for it to
   answer on its local control port, and joins the network.
 * `install-routes` installs each of the run's own routes once its next hop is
@@ -49,9 +53,10 @@ project's at those steps. Run that way it puts the checkout's `src/` on
 and `kluster.conventions`, so it reads the members' node ids and the
 identities' addresses from the roster rather than from literals of its own.
 
-Everything the waits and the reading do to the host -- a command, a connect,
-the clock -- goes through one `Runner`, so each is a function a caller can
-stand in for, and no command runs without a bound.
+Everything the install, waits, and reading do to the host -- a command, a
+connect, an HTTP fetch, the clock -- goes through one `Runner`, so each is a
+function a caller can stand in for, and no command or fetch runs without a
+bound.
 """
 
 from __future__ import annotations
@@ -59,6 +64,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import errno
+import hashlib
 import json
 import os
 import re
@@ -67,13 +73,16 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
+import urllib.request
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass
 from ipaddress import IPv4Address, IPv4Network, ip_interface
 from pathlib import Path
 from types import FrameType
 from typing import Protocol, cast
+from urllib.parse import unquote, urlsplit
 
 if not __package__:
     # Run by path, as the action runs it: the checkout's `src/` is not on the
@@ -95,10 +104,34 @@ ADDRESS = re.compile(
     r'|(?P<v4>(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?:[/:]\d+)?(?!\w)(?!\.\d))'
 )
 #: The longest any one command the reading runs waits, and any one attempt a
-#: wait makes.
+#: wait makes once its opening rounds have passed.
 STEP_SECONDS = 3.0
 #: The longest a listing a wait prints on its way to an error waits.
 LISTING_SECONDS = 5.0
+#: Poll interval while waiting for `zerotier-cli info` after the service starts.
+CONTROL_POLL_SECONDS = 0.2
+#: Poll interval while waiting for a route's next hop to appear on a connected link.
+ROUTE_POLL_SECONDS = 0.25
+#: Timeout for each connect attempt during the opening rounds of `wait`.
+INITIAL_PROBE_SECONDS = 1.0
+#: Opening rounds of `wait` bounded by `INITIAL_PROBE_SECONDS` before widening to `STEP_SECONDS`.
+INITIAL_PROBE_ROUNDS = 3
+#: Sleep interval between failed rounds of `wait`.
+WAIT_POLL_SECONDS = 0.5
+#: ZeroTier's published repository signing key URL.
+ZEROTIER_KEY_URL = 'https://download.zerotier.com/contact%40zerotier.com.gpg'
+#: The Debian package index path verified inside `InRelease` for the runner architecture.
+PACKAGES_INDEX = 'main/binary-amd64/Packages'
+#: The Debian package name installed from ZeroTier's repository.
+ZEROTIER_PACKAGE = 'zerotier-one'
+#: An OpenPGP v4 key fingerprint in uppercase hex.
+FINGERPRINT = re.compile(r'^[0-9A-F]{40}$')
+#: A SHA-256 hex digest in lowercase hex.
+SHA256 = re.compile(r'^[0-9a-f]{64}$')
+#: GnuPG `--status-fd` tags that fail signature verification on sight.
+BAD_GPG_STATUS = frozenset(
+    {'BADSIG', 'ERRSIG', 'EXPSIG', 'EXPKEYSIG', 'REVKEYSIG', 'NO_PUBKEY', 'FAILURE', 'ERROR', 'NODATA'}
+)
 
 
 ##
@@ -126,6 +159,8 @@ class Runner:
     #: The wall clock, in seconds since the epoch, which the deadline is written in.
     now: Callable[[], float]
     sleep: Callable[[float], None]
+    #: Fetch the bytes at an `https://` URL within the given seconds, raising `OSError` on failure.
+    fetch: Callable[[str, float], bytes]
 
 
 #: The exit of a command its bound ended. uutils' `timeout` reports 124, or 128
@@ -156,8 +191,16 @@ def _connects(target: str, bound: float) -> bool:
         return False
 
 
+def _fetch(url: str, bound: float) -> bytes:
+    if urlsplit(url).scheme != 'https':
+        raise ValueError(f'refusing non-https URL: {url!r}')
+    request = urllib.request.Request(url, headers={'User-Agent': 'kluster-agent'})
+    with urllib.request.urlopen(request, timeout=bound) as response:
+        return cast('bytes', response.read())
+
+
 #: The host this runs on.
-RUNNER = Runner(run=_run, connects=_connects, now=time.time, sleep=time.sleep)
+RUNNER = Runner(run=_run, connects=_connects, now=time.time, sleep=time.sleep, fetch=_fetch)
 
 
 ##
@@ -432,6 +475,278 @@ def _done(runner: Runner, argv: Sequence[str], until: float, *, stdin: str = '')
 ZEROTIER_HOME = Path('/var/lib/zerotier-one')
 
 
+def _check_deadline(runner: Runner, until: float, what: str) -> float:
+    """Return remaining seconds until `until`, refusing if the deadline has passed."""
+    remaining = until - runner.now()
+    if remaining <= 0:
+        raise Refused(f"{what} did not finish; the join's deadline has passed")
+    return remaining
+
+
+def _fetch_by_deadline(runner: Runner, url: str, until: float) -> bytes:
+    """Fetch `url` within the remaining deadline, refusing on timeout or transport error."""
+    bound = _check_deadline(runner, until, f'fetching {url}')
+    try:
+        data = runner.fetch(url, bound)
+    except TimeoutError:
+        raise Refused(f"fetching {url} had not ended after {bound:.0f} s; the join's deadline has passed") from None
+    except OSError as error:
+        if isinstance(getattr(error, 'reason', None), TimeoutError) or runner.now() >= until:
+            raise Refused(f"fetching {url} had not ended after {bound:.0f} s; the join's deadline has passed") from None
+        raise Refused(f'fetching {url} failed: {error}') from None
+    if runner.now() >= until:
+        raise Refused(f"fetching {url} exceeded the join's deadline")
+    return data
+
+
+def _primary_fingerprints(colons: str) -> list[str]:
+    """Primary key fingerprints from `gpg --show-keys --with-colons` output."""
+    fingerprints: list[str] = []
+    expect_primary = False
+    for line in colons.splitlines():
+        fields = line.split(':')
+        record = fields[0] if fields else ''
+        if record == 'pub':
+            expect_primary = True
+        elif record == 'sub':
+            expect_primary = False
+        elif record == 'fpr' and expect_primary and len(fields) > 9:
+            fingerprints.append(fields[9].upper())
+            expect_primary = False
+    return fingerprints
+
+
+def _verify_gpg_status(status: str, fingerprint: str) -> None:
+    """Refuse unless `status` proves a valid signature bound to primary `fingerprint` and carries no error."""
+    primaries: list[str] = []
+    for line in status.splitlines():
+        if not line.startswith('[GNUPG:] '):
+            continue
+        parts = line.removeprefix('[GNUPG:] ').split()
+        if not parts:
+            continue
+        tag, rest = parts[0], parts[1:]
+        if tag in BAD_GPG_STATUS:
+            raise Refused(f'InRelease signature verification reported {tag}: {" ".join(rest)}')
+        if tag == 'VALIDSIG' and rest:
+            # GnuPG DETAILS: field 10 (0-based index 9) is the primary key
+            # fingerprint; field 1 (index 0) is the signing subkey or primary.
+            primary = rest[9] if len(rest) >= 10 else rest[0]
+            primaries.append(primary.upper())
+    if not primaries or any(primary != fingerprint for primary in primaries):
+        found = ', '.join(primaries) or 'none'
+        raise Refused(f'InRelease was not signed by {fingerprint} (VALIDSIG primary: {found})')
+
+
+def _inrelease_sha256(plaintext: str, target: str) -> str:
+    """Expected lowercase SHA-256 hex digest of `target` from verified `InRelease` plaintext."""
+    sections = 0
+    in_sha256 = False
+    digests: list[str] = []
+    for line in plaintext.splitlines():
+        if not line or not line[0].isspace():
+            if line.startswith('SHA256:'):
+                sections += 1
+                in_sha256 = True
+                remainder = line.removeprefix('SHA256:').strip()
+                if remainder:
+                    raise Refused(f'unexpected inline content on InRelease SHA256 header: {remainder!r}')
+            else:
+                in_sha256 = False
+            continue
+        if not in_sha256:
+            continue
+        parts = line.split()
+        if len(parts) != 3 or not parts[1].isdigit():
+            raise Refused(f'malformed line in InRelease SHA256 block: {line!r}')
+        digest, _size, entry_path = parts
+        if entry_path == target:
+            lowered = digest.lower()
+            if not SHA256.fullmatch(lowered):
+                raise Refused(f'malformed SHA-256 digest for {target} in InRelease: {digest!r}')
+            digests.append(lowered)
+    if sections != 1:
+        raise Refused(f'InRelease must contain a single SHA256 block (found {sections})')
+    if len(digests) != 1:
+        raise Refused(f'InRelease must contain a single SHA256 entry for {target} (found {len(digests)})')
+    return digests[0]
+
+
+def _safe_repo_filename(filename: str) -> str:
+    """Return `filename` when it is a safe relative repository path, or refuse."""
+    for candidate in (filename, unquote(filename)):
+        parsed = urlsplit(candidate)
+        parts = candidate.split('/')
+        if (
+            not candidate
+            or parsed.scheme
+            or parsed.netloc
+            or parsed.query
+            or parsed.fragment
+            or candidate.startswith('/')
+            or '\\' in candidate
+            or any(char.isspace() for char in candidate)
+            or any(part in ('', '.', '..') for part in parts)
+        ):
+            raise Refused(f'unsafe package Filename in Packages index: {filename!r}')
+    return filename
+
+
+def _package_entry(packages: str, package: str, version: str) -> tuple[str, str]:
+    """Return `(filename, sha256)` for `package` at `version` from a Debian `Packages` index."""
+    matches: list[tuple[str, str]] = []
+    for stanza in re.split(r'\r?\n(?:[ \t]*\r?\n)+', packages.strip()):
+        if not stanza:
+            continue
+        fields: dict[str, str] = {}
+        duplicates: set[str] = set()
+        for line in stanza.splitlines():
+            if line[0].isspace():
+                continue
+            name, sep, value = line.partition(':')
+            if not sep:
+                continue
+            field_name = name.strip().lower()
+            if field_name in fields:
+                duplicates.add(field_name)
+            fields[field_name] = value.strip()
+        if fields.get('package') != package or fields.get('version') != version:
+            continue
+        if duplicates & {'package', 'version', 'filename', 'sha256'}:
+            raise Refused(f'Packages stanza for {package}={version} has duplicate fields')
+        filename = fields.get('filename', '')
+        digest = fields.get('sha256', '').lower()
+        if not filename or not SHA256.fullmatch(digest):
+            raise Refused(f'Packages stanza for {package}={version} lacks a valid Filename or SHA256')
+        matches.append((_safe_repo_filename(filename), digest))
+    if len(matches) != 1:
+        raise Refused(f'Packages index must contain a single {package}={version} stanza (found {len(matches)})')
+    return matches[0]
+
+
+def install(
+    runner: Runner,
+    *,
+    version: str,
+    suite: str,
+    fingerprint: str,
+    repo: str,
+    until: float,
+    key_url: str = ZEROTIER_KEY_URL,
+) -> None:
+    """Fetch, verify, and extract the pinned `zerotier-one` `.deb` under `until`.
+
+    Verifies the signing key against `fingerprint`, decrypts and verifies
+    `InRelease` with GPG against only that key, checks `Packages` and the `.deb`
+    against their SHA-256 digests, extracts directly with `dpkg-deb -x`, and
+    reloads systemd units without running package maintainer scripts.
+    """
+    normalized = fingerprint.strip().upper()
+    if not FINGERPRINT.fullmatch(normalized):
+        raise Refused(f'invalid ZeroTier signing-key fingerprint: {fingerprint!r}')
+    if not version.strip():
+        raise Refused('ZeroTier version is empty')
+    if not suite.strip() or '/' in suite or '..' in suite:
+        raise Refused(f'invalid ZeroTier suite: {suite!r}')
+    base = repo.rstrip('/')
+    if urlsplit(base).scheme != 'https' or urlsplit(key_url).scheme != 'https':
+        raise Refused(f'ZeroTier repository and key URLs must use https ({repo!r}, {key_url!r})')
+
+    started = runner.now()
+    print(f'installing {ZEROTIER_PACKAGE} {version} from {base} ({suite})', flush=True)
+    with tempfile.TemporaryDirectory(prefix='zerotier-install-') as tmp:
+        scratch = Path(tmp)
+        import_gnupg = scratch / 'gnupg-import'
+        verify_gnupg = scratch / 'gnupg-verify'
+        import_gnupg.mkdir(mode=0o700)
+        verify_gnupg.mkdir(mode=0o700)
+
+        published = scratch / 'published.gpg'
+        published.write_bytes(_fetch_by_deadline(runner, key_url, until))
+        _done(runner, ['gpg', '--batch', '--homedir', str(import_gnupg), '--quiet', '--import', str(published)], until)
+        keyring = scratch / 'zerotier.gpg'
+        exported = _by_deadline(
+            runner,
+            ['gpg', '--batch', '--homedir', str(import_gnupg), '--output', str(keyring), '--export', normalized],
+            until,
+        )
+        found: list[str] = []
+        if exported.returncode == 0:
+            shown = _by_deadline(
+                runner,
+                ['gpg', '--batch', '--homedir', str(verify_gnupg), '--show-keys', '--with-colons', str(keyring)],
+                until,
+            )
+            if shown.returncode == 0:
+                found = _primary_fingerprints(shown.stdout)
+        if found != [normalized]:
+            found_text = ', '.join(found) or 'none'
+            raise Refused(f"ZeroTier's published signing key is not {normalized} (found: {found_text})")
+
+        inrelease_url = f'{base}/dists/{suite}/InRelease'
+        inrelease = scratch / 'InRelease'
+        inrelease.write_bytes(_fetch_by_deadline(runner, inrelease_url, until))
+        plaintext_path = scratch / 'InRelease.plain'
+        verified = _by_deadline(
+            runner,
+            [
+                'gpg',
+                '--batch',
+                '--homedir',
+                str(verify_gnupg),
+                '--no-default-keyring',
+                '--keyring',
+                str(keyring),
+                '--trust-model',
+                'always',
+                '--status-fd',
+                '1',
+                '--output',
+                str(plaintext_path),
+                '--decrypt',
+                str(inrelease),
+            ],
+            until,
+        )
+        if verified.returncode != 0:
+            detail = verified.stderr.strip() or 'no error output'
+            raise Refused(f'InRelease GPG verification failed (exit {verified.returncode}): {detail}')
+        _verify_gpg_status(verified.stdout, normalized)
+        if not plaintext_path.is_file():
+            raise Refused('InRelease GPG verification produced no plaintext output')
+        try:
+            plaintext = plaintext_path.read_text(encoding='utf-8')
+        except UnicodeDecodeError as error:
+            raise Refused(f'verified InRelease plaintext is not valid UTF-8: {error}') from None
+        expected_packages_sha256 = _inrelease_sha256(plaintext, PACKAGES_INDEX)
+
+        packages_url = f'{base}/dists/{suite}/{PACKAGES_INDEX}'
+        packages_bytes = _fetch_by_deadline(runner, packages_url, until)
+        actual_packages_sha256 = hashlib.sha256(packages_bytes).hexdigest()
+        if actual_packages_sha256 != expected_packages_sha256:
+            raise Refused(
+                f'{PACKAGES_INDEX} SHA-256 mismatch: expected {expected_packages_sha256}, got {actual_packages_sha256}'
+            )
+        try:
+            packages_text = packages_bytes.decode('utf-8')
+        except UnicodeDecodeError as error:
+            raise Refused(f'{PACKAGES_INDEX} is not valid UTF-8: {error}') from None
+        filename, expected_deb_sha256 = _package_entry(packages_text, ZEROTIER_PACKAGE, version)
+
+        deb_url = f'{base}/{filename}'
+        deb_bytes = _fetch_by_deadline(runner, deb_url, until)
+        actual_deb_sha256 = hashlib.sha256(deb_bytes).hexdigest()
+        if actual_deb_sha256 != expected_deb_sha256:
+            raise Refused(f'{filename} SHA-256 mismatch: expected {expected_deb_sha256}, got {actual_deb_sha256}')
+
+        _check_deadline(runner, until, f'installing {ZEROTIER_PACKAGE} {version}')
+        deb_path = scratch / f'{ZEROTIER_PACKAGE}.deb'
+        deb_path.write_bytes(deb_bytes)
+        _done(runner, ['sudo', 'dpkg-deb', '-x', str(deb_path), '/'], until)
+        _done(runner, ['sudo', 'systemctl', 'daemon-reload'], until)
+    print(f'installed {ZEROTIER_PACKAGE} {version} in {_since(runner, started)} s', flush=True)
+
+
 def join(runner: Runner, network_id: str, identity: str, until: float) -> None:
     """Install `identity` as the member's, start the service, and join `network_id` once the service answers.
 
@@ -468,7 +783,7 @@ def join(runner: Runner, network_id: str, identity: str, until: float) -> None:
                 f"{attempts} attempts, {_since(runner, started)} s; the join's deadline has passed "
                 f'(zerotier-cli info last printed: {answer or "nothing"})'
             )
-        runner.sleep(1)
+        runner.sleep(min(until - runner.now(), CONTROL_POLL_SECONDS))
     print(
         'the ZeroTier service answered on its local control port after '
         f'{attempts} attempts, {_since(runner, started)} s: {answer}',
@@ -510,9 +825,15 @@ def install_routes(runner: Runner, routes: str, until: float) -> None:
                     f'{hop} is on no link of this host after {_since(runner, started)} s, so {target} '
                     "cannot be routed through it; the join's deadline has passed"
                 )
-            runner.sleep(1)
+            runner.sleep(min(until - runner.now(), ROUTE_POLL_SECONDS))
         _done(runner, ['sudo', 'ip', 'route', 'replace', target, 'via', hop], until)
         print(f'{target} via {hop} installed', flush=True)
+
+
+def _probe_bound(runner: Runner, until: float, attempt: int) -> float:
+    """The seconds one `wait` connect attempt may take: shorter on opening rounds, then `STEP_SECONDS`."""
+    cap = INITIAL_PROBE_SECONDS if attempt <= INITIAL_PROBE_ROUNDS else STEP_SECONDS
+    return min(cap, _left(runner, until))
 
 
 def wait(runner: Runner, every: str, any_of: str, until: float) -> None:
@@ -529,9 +850,12 @@ def wait(runner: Runner, every: str, any_of: str, until: float) -> None:
     The flow rules drop a run's first packets until the peer's certificate of
     ownership has arrived (physical/gateway.md §2.3), and a fresh runner needs a
     moment to find a path to each peer, so readiness is asserted against the
-    targets rather than assumed. Every tenth round prints the `peers` listing
-    through `redact`. A dependency still unmet at `until` fails the join naming
-    every target it holds, with the network listing beside it.
+    targets rather than assumed. Opening rounds use `INITIAL_PROBE_SECONDS` so
+    blackholed packets while the overlay interface comes up return quickly, then
+    widen to `STEP_SECONDS` for slower relayed links. Every tenth round prints
+    the `peers` listing through `redact`. A dependency still unmet at `until`
+    fails the join naming every target it holds, with the network listing beside
+    it.
     """
     each, first = every.split(), any_of.split()
     pending = [[target] for target in each] + ([first] if first else [])
@@ -546,7 +870,8 @@ def wait(runner: Runner, every: str, any_of: str, until: float) -> None:
         unmet: list[list[str]] = []
         for alternatives in pending:
             answered = next(
-                (target for target in alternatives if runner.connects(target, _attempt(runner, until))), None
+                (target for target in alternatives if runner.connects(target, _probe_bound(runner, until, attempts))),
+                None,
             )
             if answered is None:
                 unmet.append(alternatives)
@@ -566,7 +891,7 @@ def wait(runner: Runner, every: str, any_of: str, until: float) -> None:
         left = until - runner.now()
         if left <= 0:
             break
-        runner.sleep(min(left, STEP_SECONDS))
+        runner.sleep(min(left, WAIT_POLL_SECONDS))
     _shown(runner, ['sudo', 'zerotier-cli', 'listnetworks'])
     raise Refused(
         f'{" ".join(target for alternatives in pending for target in alternatives)} unreachable over ZeroTier '
@@ -575,7 +900,7 @@ def wait(runner: Runner, every: str, any_of: str, until: float) -> None:
 
 
 def _waited(text: str, waits: Callable[[float], None]) -> int:
-    """Run one of the waits under the deadline `text`, a failure printed as the step's error annotation."""
+    """Run a deadline-bounded step under `text`, a failure printed as the step's error annotation."""
     try:
         waits(deadline(text))
     except Refused as refused:
@@ -597,6 +922,14 @@ def _kept(path: Path) -> Inputs:
 def main(argv: list[str] | None = None, runner: Runner = RUNNER) -> int:
     parser = argparse.ArgumentParser(prog='zt-reading', description=__doc__.splitlines()[0] if __doc__ else None)
     commands = parser.add_subparsers(dest='command', required=True)
+    installing = commands.add_parser(
+        'install', help='fetch, verify, and extract the pinned zerotier-one .deb from ZeroTier Debian repo'
+    )
+    installing.add_argument('--version', required=True, help='pinned zerotier-one Debian package version')
+    installing.add_argument('--suite', required=True, help='Debian repository suite name')
+    installing.add_argument('--fingerprint', required=True, help='pinned signing-key primary fingerprint')
+    installing.add_argument('--repo', required=True, help='Debian repository base URL')
+    installing.add_argument('--key-url', default=ZEROTIER_KEY_URL, help='published signing-key URL')
     joining = commands.add_parser(
         'join', help="install the member's identity, read from IDENTITY, and join once the service answers"
     )
@@ -606,8 +939,8 @@ def main(argv: list[str] | None = None, runner: Runner = RUNNER) -> int:
     waiting = commands.add_parser('wait', help='wait for the targets the run dials to answer')
     waiting.add_argument('--every', default='', help='targets every one of which has to answer')
     waiting.add_argument('--any', default='', help='targets the first of which to answer meets them all')
-    for waits in (joining, routing, waiting):
-        waits.add_argument('--deadline', required=True, help="the join's deadline, in seconds since the epoch")
+    for bounded in (installing, joining, routing, waiting):
+        bounded.add_argument('--deadline', required=True, help="the join's deadline, in seconds since the epoch")
     taking = commands.add_parser('reading', help="take the join's reading")
     taking.add_argument('network_id')
     taking.add_argument('--every', default='', help='the targets every one of which the join waited for')
@@ -618,6 +951,24 @@ def main(argv: list[str] | None = None, runner: Runner = RUNNER) -> int:
     again.add_argument('kept', type=Path, help='the file the join kept its inputs in')
     arguments = parser.parse_args(sys.argv[1:] if argv is None else argv)
     match cast('str', arguments.command):
+        case 'install':
+            version = cast('str', arguments.version)
+            suite = cast('str', arguments.suite)
+            fingerprint = cast('str', arguments.fingerprint)
+            repo = cast('str', arguments.repo)
+            key_url = cast('str', arguments.key_url)
+            return _waited(
+                arguments.deadline,
+                lambda until: install(
+                    runner,
+                    version=version,
+                    suite=suite,
+                    fingerprint=fingerprint,
+                    repo=repo,
+                    until=until,
+                    key_url=key_url,
+                ),
+            )
         case 'join':
             network_id = cast('str', arguments.network_id)
             # From the environment rather than the command line, which every
