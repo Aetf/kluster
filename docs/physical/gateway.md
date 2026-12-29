@@ -1465,8 +1465,8 @@ What it reads:
 
     The trigger and the guard report the armed state, before any harm,
     and those are what the daily run is for. From outside the site, an
-    unreachable gateway fails `plan-physical` at every merge and at the
-    weekly drift run (§3).
+    unreachable gateway fails `plan-physical` on merges affecting
+    `physical` and at the weekly drift run (§3).
 8.  **Every machine on a bridge is attached to it**: the host end of the
     pair nspawn made for the machine, its port, has the bridge the
     machine's settings name as its master. The list is the

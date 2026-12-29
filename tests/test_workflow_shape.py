@@ -23,13 +23,16 @@ job-level group, which no other identity's join enters; every entry of such a
 group declares `queue: max`; and no job a pull request runs both runs
 `pulumi` and joins.
 
-And the merge chain applies in the order that section gives it: `up-dns` and
-`up-k8s-base` both run directly behind the physical gate independently of
-each other, and `up-apps` runs on `up-k8s-base`'s success alone. The
+And the merge chain applies in the order that section gives it: `detect`
+decides which stacks a push affects, `plan-physical` runs when `physical` is
+selected, `up-dns` and `up-k8s-base` both run directly behind `detect` and the
+physical gate independently of each other, and `up-apps` runs behind `detect`,
+the physical gate, and `up-k8s-base` without waiting on `up-dns`. The
 conditions are read by `workflow_files.Condition`, a model of how GitHub
 evaluates a job's `if:`, and evaluated over every result the jobs up the
-chain can end in, so a condition written another way is held to what it does
-rather than to how it is spelled. Downstream applies (`up-dns`, `up-k8s-base`,
+chain can end in and every output `detect` can write, so a condition written
+another way is held to what it does rather than to how it is spelled.
+Downstream applies (`up-dns`, `up-k8s-base`,
 `up-apps`) pass `--skip-preview`, while `up-physical` and `up-physical-state`
 do not.
 
@@ -1014,52 +1017,115 @@ def _deploy_job(name: str) -> tuple[list[str], list[str], Condition]:
     return needs, sorted(chain), Condition('' if condition is None else str(condition), where)
 
 
+#: Every value a `detect` stack output can hold when evaluated in a condition.
+DETECT_OUTPUTS: tuple[str, ...] = ('true', 'false', '')
+
+
 def _physical_gate_passed(results: Mapping[str, str]) -> bool:
-    """The physical gate (framework/ci.md §3): planned, and applied by whichever `up` the plan named, or by none."""
-    return results['plan-physical'] == 'success' and all(
-        results[up] in {'success', 'skipped'} for up in ('up-physical', 'up-physical-state')
+    """The physical gate (framework/ci.md §3): skipped when unaffected, or planned and applied without error."""
+    return all(results[job] in {'success', 'skipped'} for job in ('plan-physical', 'up-physical', 'up-physical-state'))
+
+
+def test_detect_job_grants_actions_read_for_effective_base_widening() -> None:
+    """`detect` carries `contents: read` and `actions: read` so it can query the last successful `deploy.yml` run."""
+    jobs = workflow_jobs(read_workflow(DEPLOY), github_name(DEPLOY))
+    detect = jobs['detect']
+    permissions = mapping(detect.get('permissions'), 'deploy.yml detect permissions:')
+    assert permissions == {'contents': 'read', 'actions': 'read'}
+
+
+def test_plan_physical_runs_only_when_detect_selects_physical() -> None:
+    """`plan-physical` needs `detect` and runs iff `detect` succeeded with `physical == 'true'`."""
+    needs, chain, _ = _deploy_job('plan-physical')
+
+    assert needs == ['detect'], needs
+    assert chain == ['detect'], chain
+    assert (
+        _runs_exactly_on(
+            'plan-physical',
+            'physical',
+            lambda results, selected: results['detect'] == 'success' and selected == 'true',
+        )
+        == []
     )
 
 
 def test_up_dns_and_up_k8s_base_run_in_parallel_behind_the_physical_gate() -> None:
-    """`up-dns` and `up-k8s-base` both run directly behind the physical gate, independent of each other.
+    """`up-dns` and `up-k8s-base` both run directly behind `detect` and the physical gate, independent of each other.
 
     `dns`'s legacy component holds no application names, so `up-k8s-base`
     runs in parallel with `up-dns` behind the physical gate rather than
     waiting on `up-dns` (framework/ci.md §3). Both jobs' conditions are
-    evaluated over every combination of results up their chains: a failed,
-    timed-out, refused, cancelled or abandoned `physical` job stops each,
-    while whichever `up` of `physical` the plan skipped stops neither.
+    evaluated over every combination of results up their chains and every
+    `detect` output: a failed, timed-out, refused, cancelled or abandoned
+    `detect` or `physical` job stops each, while a skipped `physical` job
+    stops neither when `detect` selected the stack.
     """
     dns_needs, dns_chain, _ = _deploy_job('up-dns')
     k8s_needs, k8s_chain, _ = _deploy_job('up-k8s-base')
 
     assert 'up-dns' not in k8s_needs and 'up-dns' not in k8s_chain, (k8s_needs, k8s_chain)
     assert 'up-k8s-base' not in dns_needs and 'up-k8s-base' not in dns_chain, (dns_needs, dns_chain)
-    assert _runs_exactly_on('up-dns', _physical_gate_passed) == []
-    assert _runs_exactly_on('up-k8s-base', _physical_gate_passed) == []
+    assert (
+        _runs_exactly_on(
+            'up-dns',
+            'dns',
+            lambda results, selected: (
+                results['detect'] == 'success' and selected == 'true' and _physical_gate_passed(results)
+            ),
+        )
+        == []
+    )
+    assert (
+        _runs_exactly_on(
+            'up-k8s-base',
+            'k8s-base',
+            lambda results, selected: (
+                results['detect'] == 'success' and selected == 'true' and _physical_gate_passed(results)
+            ),
+        )
+        == []
+    )
 
 
-def test_up_apps_runs_on_up_k8s_base_success_alone() -> None:
-    """`up-apps` depends on `up-k8s-base` alone and does not wait on `up-dns` (framework/ci.md §3)."""
+def test_up_apps_runs_behind_detect_physical_and_k8s_base_without_waiting_on_dns() -> None:
+    """`up-apps` gates on `detect`, `physical`, and `up-k8s-base`, skip-tolerating unaffected upstream stacks (framework/ci.md §3)."""
     apps_needs, apps_chain, _ = _deploy_job('up-apps')
 
-    assert apps_needs == ['up-k8s-base'], apps_needs
+    assert set(apps_needs) == {'detect', 'plan-physical', 'up-physical', 'up-physical-state', 'up-k8s-base'}, apps_needs
     assert 'up-dns' not in apps_chain, apps_chain
-    assert _runs_exactly_on('up-apps', lambda results: results['up-k8s-base'] == 'success') == []
+    assert (
+        _runs_exactly_on(
+            'up-apps',
+            'apps',
+            lambda results, selected: (
+                results['detect'] == 'success'
+                and selected == 'true'
+                and _physical_gate_passed(results)
+                and results['up-k8s-base'] in {'success', 'skipped'}
+            ),
+        )
+        == []
+    )
 
 
-def _runs_exactly_on(name: str, gate: Callable[[Mapping[str, str]], bool]) -> list[str]:
-    """Each combination of results up `name`'s chain under which its condition and `gate` disagree."""
+def _runs_exactly_on(name: str, stack: str, gate: Callable[[Mapping[str, str], str], bool]) -> list[str]:
+    """Each combination of results up `name`'s chain and `detect`'s output under which its condition and `gate` disagree."""
     needs, chain, condition = _deploy_job(name)
+    output_path = f'needs.detect.outputs.{stack}'
     findings: list[str] = []
     for combination in product(JOB_RESULTS, repeat=len(chain)):
         results = dict(zip(chain, combination, strict=True))
-        # A condition reads the result of a job it needs, and no other.
-        read = {f'needs.{job}.result': results[job] for job in needs}
-        runs = condition.runs(read, succeeded=all(result == 'success' for result in results.values()))
-        if runs != gate(results):
-            findings.append(f'{name} under {results}: runs={runs}, its gate={gate(results)}')
+        succeeded = all(result == 'success' for result in results.values())
+        # A condition reads the result of a job it needs, and `detect`'s stack output.
+        base_read = {f'needs.{job}.result': results[job] for job in needs}
+        for selected in DETECT_OUTPUTS:
+            read = base_read | {output_path: selected}
+            runs = condition.runs(read, succeeded=succeeded)
+            if runs != gate(results, selected):
+                findings.append(
+                    f'{name} under {results} ({stack}={selected!r}): runs={runs}, its gate={gate(results, selected)}'
+                )
     return findings
 
 
@@ -1174,7 +1240,7 @@ PROJECT_SCRIPTS: Mapping[str, str] = {
 #: `kubernetes-upgrade` reads `physical`'s outputs with `pulumi stack output`
 #: and runs no program (`kluster.scripts.kubernetes_upgrade`), and
 #: `interpreter`, `appliance-image`, `ltex-config`, `ci-bundle`, `images`,
-#: `alert`, `noop-automerge` and `zt-reading` run nothing of `pulumi`'s.
+#: `alert`, `noop-automerge`, `deploy-affected` and `zt-reading` run nothing of `pulumi`'s.
 SCRIPT_SUBCOMMANDS: Mapping[str, str | None] = {
     'stack-plan': 'preview',
     'stack-up': 'up',
@@ -1190,6 +1256,7 @@ SCRIPT_SUBCOMMANDS: Mapping[str, str | None] = {
     'images': None,
     'alert': None,
     'noop-automerge': None,
+    'deploy-affected': None,
     'zt-reading': None,
 }
 

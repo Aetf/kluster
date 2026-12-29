@@ -121,6 +121,7 @@ make-again = 'kluster.scripts.make_again.cli:main'
 images = 'kluster.scripts.images:main'
 alert = 'kluster.scripts.alert:main'
 noop-automerge = 'kluster.scripts.noop_automerge:main'
+deploy-affected = 'kluster.scripts.deploy_affected:main'
 ci-bundle = 'kluster.scripts.ci_bundle:main'
 kubernetes-upgrade = 'kluster.scripts.kubernetes_upgrade:main'
 

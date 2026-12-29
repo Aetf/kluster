@@ -1,15 +1,18 @@
 name: deploy
 
-# The merge chain (framework/ci.md §3). Downstream stacks (`dns`, `k8s-base`,
-# `apps`) apply directly with `--skip-preview` because PR previews already ran
-# before merge and an `up` with nothing to do is a fast no-op. `physical`
-# differs: its resource changes sit behind an approval gate, so it gets a plan
-# first: a plan on which an `up` would write nothing (the common case) skips
-# both of physical's `up` jobs and the chain proceeds with no clicks; one with
-# a resource step stalls the whole chain at the gated job until a human reads
-# it; one that rewrites state with no step is applied by an ungated `up` that
-# can make no resource step; and a plan that failed fails its job and stops
-# the chain.
+# The merge chain (framework/ci.md §3). `detect` classifies the commit range
+# statically and skips any stack the push cannot affect; `workflow_dispatch`
+# and any change whose impact cannot be statically proven run every deployed
+# stack.
+# Downstream stacks (`dns`, `k8s-base`, `apps`) apply directly with
+# `--skip-preview` because PR previews already ran before merge and an `up`
+# with nothing to do is a fast no-op. `physical` differs: its resource changes
+# sit behind an approval gate, so it gets a plan first: a plan on which an `up`
+# would write nothing (the common case) skips both of physical's `up` jobs and
+# the chain proceeds with no clicks; one with a resource step stalls the whole
+# chain at the gated job until a human reads it; one that rewrites state with
+# no step is applied by an ungated `up` that can make no resource step; and a
+# plan that failed fails its job and stops the chain.
 
 on:
   push:
@@ -39,7 +42,43 @@ env:
   CLUSTER_APPLY_PARALLEL: 4
 
 jobs:
+  detect:
+    runs-on: ubuntu-26.04
+    # `actions: read` lets `deploy_affected.py` query the last successful
+    # `deploy.yml` run on `main` so a push that supersedes a cancelled pending
+    # run or follows a failed deploy widens its diff range to cover every
+    # unapplied commit (framework/ci.md §3).
+    permissions:
+      contents: read
+      actions: read
+    # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
+    # for the runner's own phases: a backstop for what no step bound reaches
+    # (framework/ci.md §3).
+    timeout-minutes: 16
+    outputs:
+      physical: ${{ steps.detect.outputs.physical }}
+      dns: ${{ steps.detect.outputs.dns }}
+      k8s-base: ${{ steps.detect.outputs.k8s-base }}
+      apps: ${{ steps.detect.outputs.apps }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        timeout-minutes: 5
+        with:
+          fetch-depth: 0
+      - name: Detect affected stacks
+        id: detect
+        timeout-minutes: 1
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -I -S src/kluster/scripts/deploy_affected.py
+
   plan-physical:
+    needs: [detect]
+    if: needs.detect.outputs.physical == 'true'
     runs-on: ubuntu-26.04
     # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
     # for the runner's own phases: a backstop for what no step bound reaches
@@ -355,14 +394,16 @@ jobs:
         run: timeout 30 python3 -I -S "$GITHUB_WORKSPACE/src/kluster/scripts/zt_reading.py" again "$ZT_READING_KEPT" || true
 
   up-dns:
-    needs: [plan-physical, up-physical, up-physical-state]
-    # A skipped `up` of physical must not cascade-skip the chain, and the
-    # plan's verdict skips at least one of the two. Any other result of
-    # either -- failed, a timed-out apply or a refused state-only `up`
-    # included, or cancelled for whatever reason -- stands for a physical
-    # apply that did not finish, and stops the chain.
+    needs: [detect, plan-physical, up-physical, up-physical-state]
+    # A skipped `plan-physical` or `up` of physical must not cascade-skip the
+    # chain: `detect` skips `physical` when unaffected, and `plan-physical`'s
+    # verdict skips at least one of its two `up` jobs. Any other result of any
+    # of those -- failed, a timed-out apply or a refused state-only `up`
+    # included, or cancelled for whatever reason -- stops the chain.
     if: >-
-      always() && needs.plan-physical.result == 'success'
+      always() && needs.detect.result == 'success'
+      && needs.detect.outputs.dns == 'true'
+      && (needs.plan-physical.result == 'success' || needs.plan-physical.result == 'skipped')
       && (needs.up-physical.result == 'success' || needs.up-physical.result == 'skipped')
       && (needs.up-physical-state.result == 'success' || needs.up-physical-state.result == 'skipped')
     runs-on: ubuntu-26.04
@@ -423,12 +464,14 @@ jobs:
         run: timeout 30 python3 -I -S "$GITHUB_WORKSPACE/src/kluster/scripts/zt_reading.py" again "$ZT_READING_KEPT" || true
 
   up-k8s-base:
-    # Directly behind the physical gate, in parallel with `up-dns`: `dns`'s
-    # legacy component holds no application names, so `k8s-base` and `apps`
-    # do not wait on `up-dns` (framework/ci.md §3).
-    needs: [plan-physical, up-physical, up-physical-state]
+    # Directly behind `detect` and the physical gate, in parallel with `up-dns`:
+    # `dns`'s legacy component holds no application names, so `k8s-base` and
+    # `apps` do not wait on `up-dns` (framework/ci.md §3).
+    needs: [detect, plan-physical, up-physical, up-physical-state]
     if: >-
-      always() && needs.plan-physical.result == 'success'
+      always() && needs.detect.result == 'success'
+      && needs.detect.outputs.k8s-base == 'true'
+      && (needs.plan-physical.result == 'success' || needs.plan-physical.result == 'skipped')
       && (needs.up-physical.result == 'success' || needs.up-physical.result == 'skipped')
       && (needs.up-physical-state.result == 'success' || needs.up-physical-state.result == 'skipped')
     runs-on: ubuntu-26.04
@@ -459,8 +502,14 @@ jobs:
         run: mise x -- uv run stack-up --stack k8s-base --yes --skip-preview --diff --show-replacement-steps --parallel "$CLUSTER_APPLY_PARALLEL"
 
   up-apps:
-    needs: [up-k8s-base]
-    if: always() && needs.up-k8s-base.result == 'success'
+    needs: [detect, plan-physical, up-physical, up-physical-state, up-k8s-base]
+    if: >-
+      always() && needs.detect.result == 'success'
+      && needs.detect.outputs.apps == 'true'
+      && (needs.plan-physical.result == 'success' || needs.plan-physical.result == 'skipped')
+      && (needs.up-physical.result == 'success' || needs.up-physical.result == 'skipped')
+      && (needs.up-physical-state.result == 'success' || needs.up-physical-state.result == 'skipped')
+      && (needs.up-k8s-base.result == 'success' || needs.up-k8s-base.result == 'skipped')
     runs-on: ubuntu-26.04
     # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
     # for the runner's own phases: a backstop, since the `Up` step's bound
@@ -531,7 +580,7 @@ jobs:
     # that failed, or whose result reads `abandoned`, as that of a job no runner
     # took does, raises one `routine` alert, keyed by this workflow, whose
     # playbook is framework/ci.md §3.4.
-    needs: [plan-physical, up-physical, up-physical-state, up-dns, up-k8s-base, up-apps, kubernetes-issue, kubernetes-report]
+    needs: [detect, plan-physical, up-physical, up-physical-state, up-dns, up-k8s-base, up-apps, kubernetes-issue, kubernetes-report]
     if: >-
       always() && github.event_name != 'pull_request'
       && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'abandoned'))

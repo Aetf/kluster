@@ -358,12 +358,14 @@ PR      preview.yml:        changes ─→ preview (dns | k8s-base | apps)
                                them, start on their own — see the
                                bridged-SDK bullet)
 
-merge   deploy.yml:         plan-physical ──writes nothing──→ (both ups of physical skipped)
-                                   ├── resource step ───────→ up-physical [gate]
-                                   │   or Kubernetes behind its pin
-                                   └── state, no step ──────→ up-physical-state [guard]
-                            ├──→ up-dns
-                            └──→ up-k8s-base ──needs──→ up-apps
+merge   deploy.yml:         detect ─→ plan-physical ──writes nothing──→ (both ups of physical skipped)
+                              │              ├── resource step ───────→ up-physical [gate]
+                              │              │   or Kubernetes behind its pin
+                              │              └── state, no step ──────→ up-physical-state [guard]
+                              ├──→ up-dns
+                              └──→ up-k8s-base ──→ up-apps
+                            (each stack runs only when detect selects it;
+                             workflow_dispatch and unproven changes select every deployed stack)
                             Kubernetes behind its pin ──→ kubernetes-issue
                             up-physical's Kubernetes report ──→ kubernetes-report
                               (both write the `kubernetes` issue through
@@ -653,6 +655,44 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     holds every job whose steps run the program to an authenticated
     install before the first of them, and the token to no step that
     runs the program.
+-   **`detect` skips unaffected stacks at the front of `deploy.yml`.**
+    Its single step runs `src/kluster/scripts/deploy_affected.py`
+    (also registered as `deploy-affected`) under `python3 -I -S` with no
+    project environment, using only the standard library and
+    `kluster.conventions`. To avoid dropping changes from a pending run
+    that `concurrency: { group: deploy, cancel-in-progress: false }`
+    cancelled or from a prior failed run, `detect` holds `actions: read`
+    and queries GitHub's Actions API over the standard library for the
+    last successful `deploy.yml` run on `main`. When that run's head
+    commit is an ancestor of `github.event.before`, the classifier widens
+    the diff range from `github.event.before..github.sha` to
+    `<last_deployed_sha>..github.sha`; if the API call fails, finds no
+    prior successful run, or returns a commit that is not an ancestor of
+    `github.sha`, it falls back conservatively to every deployed stack.
+    Over the effective commit range, it classifies every changed path
+    (both sides of a rename or copy): inert paths such as `docs/`,
+    `tests/`, `docker/`, markdown files, operator stack files,
+    operator-only stack modules, and workstation scripts affect no
+    deployed stack; `Pulumi.<stack>.yaml` affects that stack alone;
+    Python modules under `src/` are attributed through each deployed
+    stack's static import closure (excluding parent fan-out through
+    `kluster.stacks` and `kluster.scripts`), with unimported Python files
+    (such as embedded template programs loaded via `templates.load`) and
+    data files attributed through their enclosing package, while scripts
+    invoked by `deploy.yml` and modules they import affect every deployed
+    stack; and `Pulumi.yaml` is diffed at `config.versions:*` key
+    granularity via `yq`, mapping each changed pin to the stacks whose
+    closures read it. Any event or edit whose scope cannot be statically
+    proven — `workflow_dispatch`, a missing or all-zero base revision, a
+    failed `git` or `yq` call, a `Pulumi.yaml` change outside
+    `config.versions:*` or on a key with no resolved consumer, or any
+    shared infrastructure file (`.github/`, `mise.toml`,
+    `pyproject.toml`, `uv.lock`, `sdks/`, `packages/`) — falls back
+    conservatively to every deployed stack. `detect` writes `physical`,
+    `dns`, `k8s-base`, and `apps` as boolean outputs, and `alert`
+    includes `detect` in `needs`, so a detector failure is never silent.
+    `tests/test_deploy_affected.py` holds the classifier and its
+    standalone `python3 -I -S` invocation.
 -   **Merge side runs `up` only — except `physical`, which gets a plan
     job** (2026-08-24, superseding the pure-up shape): for
     `dns`, `k8s-base` and `apps`, each `Up` step runs `stack-up` with
@@ -724,8 +764,8 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     the plan the command could not read, which leaves no plan to
     approve. That one fails `plan-physical` by name and sets no verdict,
     so neither `up` of `physical` runs on it; every later job's
-    condition reads `plan-physical`'s success, so the chain stops
-    there, and the `alert` job fires.
+    condition admits only `success` or `skipped` for `plan-physical`, so
+    the chain stops there, and the `alert` job fires.
     **`up-physical-state` can make no resource step, and refuses one
     before it runs.** The verdict is read in
     one job and acted on in another, and the program can plan
@@ -791,13 +831,16 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     gated one; and a changed input that appears after the verdict,
     before the job's preview or between it and the `up`, fails the job
     with every file of the backend as it was. Workflow mechanics on
-    record: downstream jobs need skip-tolerant conditions —
-    `always()`, and the result of each `up` of `physical` either
-    `success` or `skipped` — because the verdict skips at least one of
-    the two and a skipped job must not cascade-skip the chain, while any
-    other result — failed, a timed-out apply or a refused state-only
-    `up` included, or cancelled for whatever reason — stands for a
-    physical apply that did not finish and stops it.
+    record: downstream jobs need skip-tolerant conditions — `always()`,
+    `needs.detect.result == 'success'`, their own `detect` output set to
+    `'true'`, and the result of each upstream stack job (`plan-physical`,
+    `up-physical`, `up-physical-state`, and for `up-apps` also
+    `up-k8s-base`) either `success` or `skipped` — because `detect` skips
+    unaffected stacks and the verdict skips at least one `up` of
+    `physical`, and a skipped job must not cascade-skip the chain, while
+    any other result — failed, a timed-out apply or a refused state-only
+    `up` included, or cancelled for whatever reason — stands for an
+    upstream job that did not finish and stops it.
 -   **Every `up` of the chain that can make a resource step on
     `physical` is preceded, in its own job, by `refresh-before-update`
     of that stack.** Some providers build an update from a value they
@@ -918,22 +961,24 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     `talosctl` output, and `tests/test_workflow_shape.py` runs the plan's
     preview and its reading as written.
 -   **`up-dns` runs in parallel with `up-k8s-base` → `up-apps`, directly
-    behind the physical gate.** Both `up-dns` and `up-k8s-base` list
-    `plan-physical`, `up-physical` and `up-physical-state` in `needs`
-    under the physical-gate condition and neither waits on the other;
-    `up-apps` needs `up-k8s-base` alone and runs only when `up-k8s-base`
-    succeeds. `src/kluster/components/dns/legacy.py` holds only the
+    behind `detect` and the physical gate.** Both `up-dns` and
+    `up-k8s-base` list `detect`, `plan-physical`, `up-physical` and
+    `up-physical-state` in `needs` under the skip-tolerant gate
+    condition and neither waits on the other; `up-apps` lists those
+    same jobs plus `up-k8s-base` in `needs`, skip-tolerating unaffected
+    upstream stacks while stopping if any of them fails, cancels, or is
+    abandoned. `src/kluster/components/dns/legacy.py` holds only the
     legacy VPS anchor (`archvps.hosts`, Wave F) and no application
     names, so `k8s-base` and `apps` do not wait on `up-dns` to delete a
     name first, and a slow or failing `dns` job (the stack that reaches
     the LAN and queues on `zt-dns`, §2) neither delays nor stops the
     cluster applies (keeping the separation
     [declarative/dns.md](../declarative/dns.md) §3 puts there).
-    `tests/test_workflow_shape.py` holds `up-dns` and `up-k8s-base` to
-    running behind the physical gate independently of each other, and
-    `up-apps` to `up-k8s-base`'s success alone, evaluated over every
-    result the jobs up each chain can end in through a model of how
-    GitHub reads a job's `if:`.
+    `tests/test_workflow_shape.py` holds `plan-physical`, `up-dns`,
+    `up-k8s-base` and `up-apps` to their exact `detect` and upstream
+    gate conditions, evaluated over every result the jobs up each chain
+    can end in and every output `detect` can write, through a model of
+    how GitHub reads a job's `if:`.
 -   **`up-k8s-base` and `up-apps` apply at a bounded parallelism.**
     Each one's `Up` step passes `--parallel` from
     `CLUSTER_APPLY_PARALLEL`, a variable of the workflow's own `env`,
