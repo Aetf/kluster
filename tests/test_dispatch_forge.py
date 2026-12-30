@@ -463,21 +463,34 @@ def test_the_accounts_of_a_commit_are_read_and_an_address_of_none_is_no_account(
     assert gh.accounts(HEAD) == ('renovate[bot]', '')
 
 
+def _deploy_run(id_: int, status: str, conclusion: str | None) -> dict[str, Any]:
+    at = '2026-12-24T12:00:00Z'
+    return {'id': id_, 'head_sha': HEAD, 'status': status, 'conclusion': conclusion, 'run_started_at': at}
+
+
+def _pending_deployment(environment: str, *, reviewers: list[dict[str, Any]], wait_timer: int = 0) -> dict[str, Any]:
+    return {
+        'environment': {'name': environment},
+        'wait_timer': wait_timer,
+        'wait_timer_started_at': '2026-12-24T12:00:00Z' if wait_timer else None,
+        'current_user_can_approve': bool(reviewers),
+        'reviewers': reviewers,
+    }
+
+
 def test_a_run_of_the_deploy_chain_that_waits_for_an_approval_reads_as_one(github: _GitHub, gh: Gh) -> None:
     """One behind another run is `pending`, and waits for no approval."""
-
-    def run(id_: int, status: str, conclusion: str | None) -> dict[str, Any]:
-        at = '2026-12-24T12:00:00Z'
-        return {'id': id_, 'head_sha': HEAD, 'status': status, 'conclusion': conclusion, 'run_started_at': at}
-
     github.answers[f'repos/{CODE}/actions/workflows/deploy.yml/runs'] = {
         'workflow_runs': [
-            run(4, 'pending', None),
-            run(3, 'waiting', None),
-            run(2, 'completed', 'cancelled'),
-            run(1, 'completed', 'success'),
+            _deploy_run(4, 'pending', None),
+            _deploy_run(3, 'waiting', None),
+            _deploy_run(2, 'completed', 'cancelled'),
+            _deploy_run(1, 'completed', 'success'),
         ]
     }
+    github.answers[f'repos/{CODE}/actions/runs/3/pending_deployments'] = [
+        _pending_deployment('physical', reviewers=[{'type': 'User', 'reviewer': ACCOUNT}])
+    ]
 
     assert [(deploy.id, deploy.bucket, deploy.approval) for deploy in gh.chain_runs()] == [
         (4, Bucket.PENDING, False),
@@ -485,6 +498,54 @@ def test_a_run_of_the_deploy_chain_that_waits_for_an_approval_reads_as_one(githu
         (2, Bucket.CANCEL, False),
         (1, Bucket.PASS, False),
     ]
+    assert github.spent == [
+        f'repos/{CODE}/actions/workflows/deploy.yml/runs?branch=main&per_page={forge.PAGE}',
+        f'repos/{CODE}/actions/runs/3/pending_deployments',
+    ]
+
+
+@pytest.mark.parametrize(
+    'pending',
+    [
+        pytest.param([], id='empty'),
+        pytest.param([_pending_deployment('physical-plan', reviewers=[])], id='ungated-without-reviewers'),
+        pytest.param(
+            [_pending_deployment('physical-plan', reviewers=[{'type': 'User', 'reviewer': ACCOUNT}])],
+            id='ungated-with-reviewers',
+        ),
+        pytest.param([_pending_deployment('physical', reviewers=[], wait_timer=5)], id='gated-without-reviewers'),
+    ],
+)
+def test_a_waiting_deploy_run_without_a_gated_reviewer_does_not_read_as_approval(
+    github: _GitHub, gh: Gh, pending: list[dict[str, Any]]
+) -> None:
+    github.answers[f'repos/{CODE}/actions/workflows/deploy.yml/runs'] = {
+        'workflow_runs': [_deploy_run(3, 'waiting', None)]
+    }
+    github.answers[f'repos/{CODE}/actions/runs/3/pending_deployments'] = pending
+
+    assert [(deploy.id, deploy.bucket, deploy.approval) for deploy in gh.chain_runs()] == [(3, Bucket.PENDING, False)]
+
+
+def test_non_waiting_deploy_runs_do_not_query_pending_deployments(github: _GitHub, gh: Gh) -> None:
+    github.answers[f'repos/{CODE}/actions/workflows/deploy.yml/runs'] = {
+        'workflow_runs': [
+            _deploy_run(5, 'queued', None),
+            _deploy_run(4, 'in_progress', None),
+            _deploy_run(3, 'pending', None),
+            _deploy_run(2, 'completed', 'cancelled'),
+            _deploy_run(1, 'completed', 'success'),
+        ]
+    }
+
+    assert [(deploy.id, deploy.bucket, deploy.approval) for deploy in gh.chain_runs()] == [
+        (5, Bucket.PENDING, False),
+        (4, Bucket.PENDING, False),
+        (3, Bucket.PENDING, False),
+        (2, Bucket.CANCEL, False),
+        (1, Bucket.PASS, False),
+    ]
+    assert github.spent == [f'repos/{CODE}/actions/workflows/deploy.yml/runs?branch=main&per_page={forge.PAGE}']
 
 
 def test_two_writes_are_a_second_apart_and_the_first_waits_for_nothing(github: _GitHub, gh: Gh) -> None:

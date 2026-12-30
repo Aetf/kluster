@@ -69,6 +69,8 @@ GITHUB = 'web-flow'
 CHAIN = 'deploy'
 #: The line the body of the alert issue holds that a failed run of the chain opens.
 _CHAIN_ALERT = alert.marker(f'{conventions.forge.DEPLOYMENT.name}/{CHAIN}')
+#: The deployment repository's Environments that require a reviewer's approval (ci.md §3).
+_GATED_ENVIRONMENTS = frozenset(env.name for env in conventions.forge.DEPLOYMENT.environments if env.gated)
 
 #: How long any one `gh` invocation may take. Each is one request, so a slow
 #: one is a broken one rather than a big one.
@@ -918,6 +920,18 @@ class Gh:
             if raw['event'] == 'pull_request'
         ]
 
+    def _awaiting_approval(self, run: int) -> bool:
+        """Whether workflow run `run` has a pending deployment awaiting a reviewer of a gated Environment.
+
+        GitHub also reports `status == 'waiting'` while a job enters an ungated
+        Environment or waits on a job-level concurrency group, where
+        `pending_deployments` holds no gated reviewer entry (or is empty).
+        """
+        pending = cast(list[dict[str, Any]], self._get(f'repos/{CODE}/actions/runs/{run}/pending_deployments'))
+        return any(
+            str(entry['environment']['name']) in _GATED_ENVIRONMENTS and bool(entry['reviewers']) for entry in pending
+        )
+
     def chain_runs(self) -> list[Deploy]:
         listed = self._get(f'repos/{CODE}/actions/workflows/{CHAIN}.yml/runs?branch={MAIN}&per_page={PAGE}')
         return [
@@ -926,7 +940,7 @@ class Gh:
                 head=str(raw['head_sha']),
                 bucket=_bucket(raw),
                 started=datetime.fromisoformat(raw['run_started_at']),
-                approval=raw['status'] == 'waiting',
+                approval=raw['status'] == 'waiting' and self._awaiting_approval(int(raw['id'])),
             )
             for raw in cast(list[dict[str, Any]], listed['workflow_runs'])
         ]
