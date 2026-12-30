@@ -1427,9 +1427,11 @@ def _short(window: dt.timedelta) -> str:
 
 
 #: The errors Envoy counts of the gate's ExternalAuth check: a check whose
-#: call to the portal failed, under the connection manager's scope,
-#: `http.<prefix>.ext_authz.error` (`source/extensions/filters/http/ext_authz/ext_authz.cc`
-#: at Envoy v1.35.0).
+#: call to the portal failed or was answered a `5xx`, under the connection
+#: manager's scope, `http.<prefix>.ext_authz.error`
+#: (`source/extensions/filters/http/ext_authz/ext_authz.cc` L1100, and
+#: `source/extensions/filters/common/ext_authz/ext_authz_http_impl.cc` L404
+#: and L425, at Envoy v1.39.5).
 _GATE_ERRORS = 'envoy_http_ext_authz_error'
 
 
@@ -1508,12 +1510,15 @@ def _held_open() -> tuple[str, ...]:
 _HELD = _held_open()
 HELD_OPEN = f'{_CLUSTER}!~".+/({"|".join(_HELD)})_.+"' if _HELD else ''
 
-#: Envoy's count of a cluster's requests by the response's code, one of its
-#: dynamic statistics, a series for each code from the first response that
-#: carries it; its count of them all; and its histogram of their time to the
-#: upstream's answer, in milliseconds (`upstream_rq_<*>`, `upstream_rq_total`
-#: and `upstream_rq_time`, `configuration/upstream/cluster_manager/cluster_stats`
-#: in Envoy's documentation at v1.35.0).
+#: Envoy's count of a cluster's requests by the code of the response the client
+#: got, one of its dynamic statistics, a series for each code from the first
+#: response that carries it; under `_total`, its count of those it sent to an
+#: endpoint, which leaves out one it answered for want of an endpoint; and its
+#: histogram of their time to the end of the upstream's answer, in milliseconds
+#: (`upstream_rq_<*>`, `upstream_rq_total` and `upstream_rq_time`,
+#: `configuration/upstream/cluster_manager/cluster_stats` in Envoy's
+#: documentation, and `Filter::onUpstreamComplete` in
+#: `source/common/router/router.cc`, at v1.39.5).
 _REQUESTS = 'envoy_cluster_upstream_rq'
 _REQUEST_TIME = 'envoy_cluster_upstream_rq_time'
 
@@ -1529,7 +1534,7 @@ def _route_errors(window: dt.timedelta) -> str:
     The window is held as `_gate_errors` holds a slow counter, since a count
     read again after a gap in Envoy's scrape would read whole as errors within
     the window, as a gap across a loss of the home uplink would. It is held to
-    the cluster's count of every request rather than to the code's own series,
+    the cluster's count of the requests sent rather than to the code's own series,
     which starts at the first response that carries the code: the one exists
     from the cluster's creation, so a code's first error on an Envoy is read.
     What the hold gives up is a new cluster's errors in its first window, and
@@ -1758,8 +1763,8 @@ def _workloads() -> tuple[Reading, ...]:
 
 #: The checks of the gate Envoy counts by their outcome: allowed, and refused,
 #: under the connection manager's scope, `http.<prefix>.ext_authz.ok` and
-#: `.denied` (`source/extensions/filters/http/ext_authz/ext_authz.cc` at Envoy
-#: v1.35.0). A check that failed is `_GATE_ERRORS`.
+#: `.denied` (`source/extensions/filters/http/ext_authz/ext_authz.cc` L1007 and
+#: L1015 at Envoy v1.39.5). A check that failed is `_GATE_ERRORS`.
 _GATE_OUTCOMES = (('ok', 'envoy_http_ext_authz_ok'), ('denied', 'envoy_http_ext_authz_denied'))
 
 
