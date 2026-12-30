@@ -133,7 +133,7 @@ LISTEN = 'listen'
 
 #: This package's version, bumped by hand when an operation's behavior changes
 #: (`configured`).
-VERSION = '2'
+VERSION = '3'
 
 #: The inputs the resource records and never writes: a read carries them over
 #: from the stored bag.

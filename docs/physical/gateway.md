@@ -4037,8 +4037,8 @@ down, or the gateway, fail the job at the join.
 
         which prints about 120, and reset nothing until it is served
         (§1.7). A resolver refuses to add a list that it cannot have, and
-        the run of step 3 then stops there: the resolver answers the
-        home's names, but lacks filter lists. Once the list is served, run
+        the run of step 3 then fails: the resolver answers the home's
+        names, and lacks that list alone. Once the list is served, run
         step 3 again without its `--refresh`: where the login rotates, the
         failed run has recorded the new login, and a refresh would send it
         to the other resolver, which refuses it (framework/pulumi.md
@@ -4636,10 +4636,9 @@ unless the entry says otherwise.
     fails with `Couldn't fetch filter from URL`, and is run again once the
     list is served, without `--refresh` where the login rotates (step 2 of
     "A resolver's login rotated, or its account lost" above). Until that
-    run passes, such a resolver answers the home's names, and may lack
-    other lists than this one, since the lists are written last and the
-    run stops at the first that fails (declarative/dns.md §3). Where the
-    finding repeats, the status that `curl` quotes says where to look:
+    run passes, such a resolver answers the home's names, and lacks this
+    list alone (declarative/dns.md §3). Where the finding repeats, the
+    status that `curl` quotes says where to look:
 
     -   **`502`**: the source sent a file, and `playstation.net` is not in
         it. The list has another form than the proxy reads, which the

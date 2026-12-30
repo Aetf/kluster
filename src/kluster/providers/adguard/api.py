@@ -71,6 +71,7 @@ __all__ = (
     'Verdict',
     'classify',
     'described',
+    'raise_refused',
     'wire',
 )
 
@@ -146,20 +147,21 @@ class Api:
     def get(self, path: str) -> Any:
         """The instance's answer to a GET, decoded."""
         response = self.answer('GET', path)
-        _refused(response, 'GET', path)
+        raise_refused(response, 'GET', path)
         return response.json()
 
     def post(self, path: str, body: object, *, timeout: int = TIMEOUT) -> None:
-        _refused(self.answer('POST', path, body, timeout=timeout), 'POST', path)
+        raise_refused(self.answer('POST', path, body, timeout=timeout), 'POST', path)
 
     def put(self, path: str, body: object) -> None:
-        _refused(self.answer('PUT', path, body), 'PUT', path)
+        raise_refused(self.answer('PUT', path, body), 'PUT', path)
 
     def _url(self, path: str) -> str:
         return f'{self.base}/control/{path}'
 
 
-def _refused(response: requests.Response, method: str, path: str) -> None:
+def raise_refused(response: requests.Response, method: str, path: str) -> None:
+    """Raise unless the instance took the request."""
     if response.status_code >= 300:
         raise RuntimeError(f'{method} /control/{path} answered {described(response)}')
 

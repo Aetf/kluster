@@ -17,15 +17,24 @@ together** against what was read:
     added, then disabled.
 2.  `POST /control/filtering/set_url` for a present list whose name or switch
     differs: it sets name, URL and switch together, and downloads a list it
-    enables, so it too is given a download's timeout.
+    enables, so it too is given a download's timeout. The lists declared
+    enabled go first, so a list is turned off after its replacement is on.
 3.  A list that changes kind is removed from the old one and added to the
     new, the one place a remove comes first, since the URL may be in only one.
 4.  `POST /control/filtering/remove_url` for a URL nothing declares, last, so
     replacing one list with another leaves no moment with neither.
 
-**A download that fails ends the write**, with an error that names the list by
-its URL. The instance stores nothing of that list, what the write did before
-stands, and the next converge makes the requests that are left.
+**A list the instance refuses costs that list alone.** The instance answers
+`400` and keeps what it held. The write goes on to the other lists and then
+raises, naming every one refused. Once one has been, it takes no list out of
+force: none is turned off, moved to the other kind or removed, since the
+refused one may be the replacement. The next converge makes the requests that
+are left.
+
+**Any other failure ends the write at once**: a refused login, or a connection
+that gave no answer. The second is an instance that is gone, or a list whose
+server kept it waiting for its five minutes, and the last list the log asked
+for says which.
 
 An instance's first run leaves two lists of AdGuard's own registry, which a
 declaration that names them adopts through step 2.
@@ -36,7 +45,9 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, TypedDict, cast
 
-from kluster.providers.adguard.api import DOWNLOAD_TIMEOUT, UNANSWERED, Api, Get
+import pulumi
+
+from kluster.providers.adguard.api import DOWNLOAD_TIMEOUT, Api, Get, described, raise_refused
 
 __all__ = ('ALLOW', 'BLOCK', 'FilterList', 'lists', 'read', 'write')
 
@@ -75,36 +86,47 @@ def write(api: Api, declared: Mapping[str, Any], held: Mapping[str, Any]) -> Non
         }
 
     live, wanted = by_url(held), by_url(declared)
+    refusals: list[str] = []
     for url, (section, each) in wanted.items():
         if url not in live:
-            _add(api, section, each)
+            _add(api, section, each, refusals)
+    for url, (section, each) in sorted(wanted.items(), key=lambda one: not one[1][1]['enabled']):
+        if url in live and live[url][0] == section and live[url][1] != each and (each['enabled'] or not refusals):
+            body = {'url': url, 'whitelist': section == ALLOW, 'data': each}
+            _ = _download(api, 'set_url', url, body, refusals)
     for url, (section, each) in wanted.items():
-        if url in live and live[url][0] == section and live[url][1] != each:
-            _download(api, 'set_url', url, {'url': url, 'whitelist': section == ALLOW, 'data': each})
-    for url, (section, each) in wanted.items():
-        if url in live and live[url][0] != section:
+        if url in live and live[url][0] != section and not refusals:
             api.post('filtering/remove_url', {'url': url, 'whitelist': live[url][0] == ALLOW})
-            _add(api, section, each)
+            _add(api, section, each, refusals)
+    if refusals:
+        raise RuntimeError('\n'.join(['the instance refused filter lists:', *refusals]))
     for url, (section, _each) in live.items():
         if url not in wanted:
             api.post('filtering/remove_url', {'url': url, 'whitelist': section == ALLOW})
 
 
-def _add(api: Api, section: str, each: Mapping[str, Any]) -> None:
+def _add(api: Api, section: str, each: Mapping[str, Any], refusals: list[str]) -> None:
+    """Add a list the instance lacks, or append its refusal to `refusals`."""
     whitelist = section == ALLOW
-    _download(api, 'add_url', each['url'], {'name': each['name'], 'url': each['url'], 'whitelist': whitelist})
-    if not each['enabled']:
+    body = {'name': each['name'], 'url': each['url'], 'whitelist': whitelist}
+    if _download(api, 'add_url', each['url'], body, refusals) and not each['enabled']:
         api.post('filtering/set_url', {'url': each['url'], 'whitelist': whitelist, 'data': dict(each)})
 
 
-def _download(api: Api, endpoint: str, url: str, body: Mapping[str, Any]) -> None:
-    """A request on which the instance may download the list at `url`, given a download's timeout.
+def _download(api: Api, endpoint: str, url: str, body: Mapping[str, Any], refusals: list[str]) -> bool:
+    """Send a request on which the instance may download the list at `url`, given a download's timeout.
 
-    A failure names the list here, since `set_url` answers a failed download
-    with the reason alone, `got status code 502, want 200` (v0.107.79:
-    `filtering/http.go`, `handleFilteringSetURL`).
+    Returns whether the instance took the list, and appends its refusal to
+    `refusals` where it did not. Both endpoints answer `400` for a list they
+    cannot have, and `set_url` without saying which list that is (v0.107.79:
+    `filtering/http.go`).
     """
-    try:
-        api.post(f'filtering/{endpoint}', body, timeout=DOWNLOAD_TIMEOUT)
-    except (RuntimeError, *UNANSWERED) as failed:
-        raise RuntimeError(f'the filter list {url}: {failed}') from failed
+    path = f'filtering/{endpoint}'
+    pulumi.log.info(f'asking for the filter list {url}, which the instance may download before it answers')
+    response = api.answer('POST', path, body, timeout=DOWNLOAD_TIMEOUT)
+    if response.status_code == 400:
+        refusals.append(f'{url}: POST /control/{path} answered {described(response)}')
+        pulumi.log.warn(f'refused, and left out of this run: {refusals[-1]}')
+        return False
+    raise_refused(response, 'POST', path)
+    return True

@@ -1712,27 +1712,74 @@ def test_adds_come_before_removes(instance: Instance) -> None:
     ]
 
 
-@pytest.mark.parametrize('away', [LIST_ONE, ADAWAY], ids=['added', 'enabled'])
-def test_a_fresh_instance_lacks_only_lists_while_one_is_away_and_the_next_run_writes_only_lists(
-    away: str, first_run: Instance
+def test_a_fresh_instance_lacks_only_the_lists_that_are_away_and_the_next_run_writes_only_those(
+    first_run: Instance,
 ) -> None:
-    """The run fails and names the list, whether the instance lacks it or holds it disabled from its first run."""
-    sections = _lists([{'url': url, 'name': url, 'enabled': True} for url in (DNS_FILTER, ADAWAY, LIST_ONE)])
-    rules = first_run.fetchable.pop(away)
+    """The run fails naming both, the one the instance lacks and the one it holds disabled from its first run.
 
-    with pytest.raises(RuntimeError, match=re.escape(away)):
+    The one it lacks is declared disabled, which takes a second request once it is added.
+    """
+    away = {ADAWAY, LIST_ONE}
+    sections = _lists(
+        [{'url': url, 'name': url, 'enabled': url != LIST_ONE} for url in (DNS_FILTER, ADAWAY, LIST_ONE)],
+        [{'url': ALLOW, 'name': 'allow', 'enabled': True}],
+    )
+    served = {url: first_run.fetchable.pop(url) for url in away}
+
+    with pytest.raises(RuntimeError) as failed:
         _ = created(sections)
 
+    assert all(url in str(failed.value) for url in away)
     held, news = configuration.read_instance(api.Api(ENDPOINT, USERNAME, PASSWORD)), checked(sections)
     assert {prop for prop in configuration.PROPERTIES if held[prop] != news[prop]} == {'filters'}
-    first_run.fetchable[away] = rules
+    assert {each['url'] for each in news['filters'] if each not in held['filters']} == away
+    first_run.fetchable.update(served)
     first_run.requests.clear()
 
     stored = created(sections)
 
-    assert away in [body.get('url') for _method, _path, body in first_run.writes()]
-    assert set(written(first_run)) <= {'filtering/add_url', 'filtering/set_url'}
+    assert sorted((path, body['url']) for _method, path, body in first_run.writes()) == [
+        ('filtering/add_url', LIST_ONE),
+        ('filtering/set_url', ADAWAY),
+        ('filtering/set_url', LIST_ONE),
+    ]
     assert drifted(stored, sections) is False
+
+
+def test_a_refused_list_leaves_in_force_the_lists_it_may_replace(instance: Instance) -> None:
+    """None is turned off, removed, or moved to the other kind."""
+    off, _removed, moved = held = [{'url': url, 'name': url, 'enabled': True} for url in (DNS_FILTER, ADAWAY, ALLOW)]
+    stored = created(_lists(held))
+    del instance.fetchable[LIST_ONE]
+    replaced = _lists([{**off, 'enabled': False}, {'url': LIST_ONE, 'name': 'one', 'enabled': True}], [moved])
+
+    with pytest.raises(RuntimeError, match=re.escape(LIST_ONE)):
+        _ = configured_provider().update('an-id', stored, checked(replaced))
+
+    assert {each['url'] for each in instance.filters if each['enabled']} == {each['url'] for each in held}
+
+
+def test_a_list_is_not_turned_off_where_the_one_turned_on_for_it_is_refused(instance: Instance) -> None:
+    on, off = ({'url': url, 'name': url, 'enabled': url == DNS_FILTER} for url in (DNS_FILTER, ADAWAY))
+    stored = created(_lists([on, off]))
+    del instance.fetchable[ADAWAY]
+
+    with pytest.raises(RuntimeError, match=re.escape(ADAWAY)):
+        _ = configured_provider().update(
+            'an-id', stored, checked(_lists([{**on, 'enabled': False}, {**off, 'enabled': True}]))
+        )
+
+    assert {each['url'] for each in instance.filters if each['enabled']} == {DNS_FILTER}
+
+
+def test_a_login_refused_at_a_list_is_sent_with_no_other_list(instance: Instance) -> None:
+    """Each refused login counts towards the instance's block of the caller."""
+    instance.refusing.add('filtering/add_url')
+
+    with pytest.raises(RuntimeError):
+        _ = created(_lists([{'url': url, 'name': url, 'enabled': True} for url in (LIST_ONE, ALLOW)]))
+
+    assert written(instance).count('filtering/add_url') == 1
 
 
 def test_list_order_is_not_drift(instance: Instance) -> None:
