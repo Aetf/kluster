@@ -10,11 +10,14 @@ each instance is `test_dns_stack.py`; how the provider writes it is
 
 import importlib
 import re
+from collections.abc import Iterable
 from ipaddress import IPv4Address, IPv4Network, IPv6Address
 
+import invented_hosts
 import pytest
 
 from kluster import conventions
+from kluster.components.dns import base
 from kluster.components.dns.aliases import (
     HOST_ALIASES,
     RESERVED_LABELS,
@@ -23,6 +26,8 @@ from kluster.components.dns.aliases import (
     transitional_rewrites,
 )
 from kluster.components.dns.base import overlay_records
+from kluster.components.dns.legacy import LEGACY
+from kluster.components.dns.record import Block, cname, zone_records
 from kluster.components.dns.resolver_settings import UPSTREAMS, upstream_dns
 from kluster.components.dns.rewrites import (
     HEADER,
@@ -581,7 +586,7 @@ def test_a_roaming_host_answers_ordered_home_ipv4s_then_overlay_on_lan_and_overl
 
 
 def test_an_uplink_host_answers_its_site_ipv4_unscoped_with_no_aaaa() -> None:
-    """An `UplinkHost` emits unscoped IPv4-only rewrites bare and under `h.ucw.phd`."""
+    """An `UplinkHost` emits unscoped IPv4-only rewrites bare and under `h.ucw.phd`, leaving `<label>.wan.ucw.phd` unrewritten."""
     subnet = IPv4Network('10.144.0.0/16')
     device = conventions.SiteDevice(
         network=conventions.CLUSTER_VLAN,
@@ -596,6 +601,165 @@ def test_an_uplink_host_answers_its_site_ipv4_unscoped_with_no_aaaa() -> None:
         f'|node^$dnsrewrite=NOERROR;A;{device.v4}',
         f'|node.h.ucw.phd^$dnsrewrite=NOERROR;A;{device.v4}',
     )
+    assert uplink.public_name not in _rewritten_domains(rendered)
+
+
+#: An AdGuard `$dnsrewrite=` rule line, capturing the rewritten domain.
+_DNSREWRITE_DOMAIN = re.compile(r'^\|(?P<domain>[^|^]+)\^\$dnsrewrite=')
+#: A per-domain upstream line: the zone, and where its queries go.
+_FORWARDED_UPSTREAM = re.compile(r'\[/(?P<zone>[^/]+)/\](?P<upstream>\S+)')
+
+
+def _rewritten_domains(rules: Iterable[str]) -> set[str]:
+    """Every domain answered locally by a rendered AdGuard `user_rules` list."""
+    found: set[str] = set()
+    for line in rules:
+        matched = _DNSREWRITE_DOMAIN.match(line)
+        if matched is not None:
+            found.add(matched.group('domain'))
+    return found
+
+
+def _forwarded_local_zones(upstreams: Iterable[str]) -> set[str]:
+    """Every zone AdGuard forwards to the site gateway rather than public resolvers."""
+    gateway = str(conventions.CONTAINER_VLAN.require_gateway())
+    return {
+        matched['zone']
+        for line in upstreams
+        if (matched := _FORWARDED_UPSTREAM.fullmatch(line)) is not None and matched['upstream'] == gateway
+    }
+
+
+def _in_forwarded_zone(name: str, forwarded_zones: Iterable[str]) -> bool:
+    return any(name == zone or name.endswith(f'.{zone}') for zone in forwarded_zones)
+
+
+def _public_cname_collisions(
+    public_blocks: Iterable[Block],
+    zones: Iterable[str],
+    rewritten: set[str],
+    forwarded_zones: Iterable[str] = (),
+) -> list[tuple[str, str]]:
+    """Every `(source, target)` where a non-rewritten public `CNAME` chain visits a local AdGuard domain.
+
+    Walks multi-hop `CNAME` chains with a per-source cycle guard so loops
+    terminate. A `source` that AdGuard already rewrites directly is skipped
+    because LAN resolvers answer it without following its public `CNAME`.
+    Any intermediate or terminal target either listed in `rewritten` or equal
+    to or under a zone in `forwarded_zones` is reported as a collision.
+    """
+    forwarded = tuple(forwarded_zones)
+    cnames: dict[str, list[str]] = {}
+    for zone in zones:
+        for record in zone_records(zone, public_blocks):
+            if record.type == 'CNAME' and isinstance(record.content, str):
+                cnames.setdefault(record.fqdn(zone), []).append(record.content)
+
+    collisions: list[tuple[str, str]] = []
+    for source in sorted(cnames):
+        if source in rewritten:
+            continue
+        seen = {source}
+        frontier = list(cnames[source])
+        while frontier:
+            target = frontier.pop()
+            if target in seen:
+                continue
+            seen.add(target)
+            if target in rewritten or _in_forwarded_zone(target, forwarded):
+                collisions.append((source, target))
+            frontier.extend(cnames.get(target, ()))
+    return sorted(collisions)
+
+
+def _exposure_public_blocks(exposures: Iterable[Exposure]) -> tuple[Block, ...]:
+    """The public `CNAME` blocks implied by `exposures`."""
+    return tuple(
+        Block((name.zone,), (cname(name.host, name.front.name, unproxied=name.unproxied),))
+        for name in conventions.routes.public_names(exposures)
+    )
+
+
+def test_non_rewritten_public_cname_chains_target_no_adguard_rewritten_domain() -> None:
+    """No non-rewritten public `CNAME` chain may target a domain AdGuard Home rewrites or forwards locally.
+
+    Caching stub resolvers share one RRset cache across `CNAME` chains and
+    direct lookups, so a non-split public chain reaching either a split-horizon
+    AdGuard rewrite or a locally forwarded zone (such as `h.ucw.phd`)
+    contaminates answers between the two paths. Every `UplinkHost` therefore
+    publishes under `WAN_ZONE` (unrewritten and unforwarded) while retaining
+    its LAN rewrite under `<label>` and `<label>.h.ucw.phd`.
+    """
+    from kluster.stacks import dns
+
+    anchors = base.AnchorAddresses(cluster_v4='203.0.113.10', cluster_v6='2001:db8::10')
+    public_blocks = (
+        *base.blocks(anchors=anchors),
+        *LEGACY,
+        *_exposure_public_blocks(conventions.routes.EXPOSURES.values()),
+    )
+    configuration = dns.resolver_configuration()
+    rewritten = _rewritten_domains(configuration['rules'])
+    forwarded_zones = _forwarded_local_zones(configuration['dns']['upstream_dns'])
+
+    # Non-vacuity: the production census publishes at least one non-rewritten route through `home.front`,
+    # and AdGuard forwards `HOSTS_ZONE` to the site gateway.
+    assert conventions.HOSTS_ZONE in forwarded_zones
+    assert any(
+        name.front == conventions.FRONT_HOME and f'{name.host}.{name.zone}' not in rewritten
+        for name in conventions.routes.public_names(conventions.routes.EXPOSURES.values())
+    )
+    assert conventions.FRONT_HOME.name not in rewritten
+    assert conventions.hosts.WORKER.public_name not in rewritten
+    assert not _in_forwarded_zone(conventions.hosts.WORKER.public_name, forwarded_zones)
+    assert conventions.hosts.WORKER.label in rewritten
+    assert conventions.hosts.WORKER.name in rewritten
+    assert _public_cname_collisions(public_blocks, conventions.ALL_ZONES, rewritten, forwarded_zones) == []
+
+    # Under invented hosts, every `UplinkHost` stays out of AdGuard under `WAN_ZONE`
+    # while keeping its bare and `HOSTS_ZONE` LAN rewrites.
+    invented_rewritten = _rewritten_domains(
+        user_rules(
+            (RuleBlock('hosts', host_rewrites(invented_hosts.HOSTS, overlay_subnet=conventions.overlay.SUBNET)),)
+        )
+    )
+    uplinks = [host for host in invented_hosts.HOSTS if isinstance(host, conventions.hosts.UplinkHost)]
+    assert uplinks
+    for host in uplinks:
+        assert host.public_name not in invented_rewritten
+        assert not _in_forwarded_zone(host.public_name, forwarded_zones)
+        assert host.label in invented_rewritten
+        assert host.name in invented_rewritten
+
+    # Positive control: direct and multi-hop non-rewritten chains into rewritten hosts
+    # or unlisted names under locally forwarded zones are caught, rewritten sources are
+    # skipped, and cycles terminate cleanly.
+    primary = conventions.ZONE_PRIMARY
+    unlisted_local = f'unlisted.{conventions.HOSTS_ZONE}'
+    assert unlisted_local not in rewritten
+    synthetic_blocks = (
+        Block(
+            (primary,),
+            (
+                cname('direct-bad', conventions.hosts.HOMELAB.name, unproxied='synthetic test'),
+                cname('mid-bad', conventions.hosts.WORKER.name, unproxied='synthetic test'),
+                cname('app-bad', f'mid-bad.{primary}', unproxied='synthetic test'),
+                cname('unlisted-bad', unlisted_local, unproxied='synthetic test'),
+                cname('zone-apex-bad', conventions.HOSTS_ZONE, unproxied='synthetic test'),
+                cname('rewritten-ok', conventions.hosts.WORKER.name, unproxied='synthetic test'),
+                cname('loop-a', f'loop-b.{primary}', unproxied='synthetic test'),
+                cname('loop-b', f'loop-a.{primary}', unproxied='synthetic test'),
+            ),
+        ),
+    )
+    control_rewritten = rewritten | {f'rewritten-ok.{primary}'}
+    assert _public_cname_collisions(synthetic_blocks, (primary,), control_rewritten, forwarded_zones) == [
+        (f'app-bad.{primary}', conventions.hosts.WORKER.name),
+        (f'direct-bad.{primary}', conventions.hosts.HOMELAB.name),
+        (f'mid-bad.{primary}', conventions.hosts.WORKER.name),
+        (f'unlisted-bad.{primary}', unlisted_local),
+        (f'zone-apex-bad.{primary}', conventions.HOSTS_ZONE),
+    ]
 
 
 def test_reserved_labels_render_nxdomain_and_refuse_any_other_rule_for_their_name() -> None:

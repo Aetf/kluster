@@ -100,8 +100,8 @@ from the records:
 Both tags are written out: `issuewild` does not inherit from `issue`,
 and the LAN-only names are covered by per-zone wildcards (§4).
 
-**Every host `kluster-ddns` maintains under `h.ucw.phd` has a set of its own,
-and it lets no authority issue**: today `worker.h.ucw.phd` and
+**Every host `kluster-ddns` maintains in `ucw.phd` has a set of its own,
+and it lets no authority issue**: today `worker.wan.ucw.phd` and
 `homelab.h.ucw.phd` (`conventions.hosts.ddns_entries`, §2), each with
 `issue ";"` alone. An
 authority climbs from the name it is asked for toward the root and obeys
@@ -109,7 +109,7 @@ the first set it finds, and at a `CNAME` it reads the target's
 ([RFC 8659](https://www.rfc-editor.org/rfc/rfc8659) §3;
 [Let's Encrypt](https://letsencrypt.org/docs/caa/)). So the record covers
 each dynamic-address host name, every name under it,
-`home.front.unlimited-code.works` (a `CNAME` to `worker.h.ucw.phd`), and
+`home.front.unlimited-code.works` (a `CNAME` to `worker.wan.ucw.phd`), and
 every name published at the home site's front, whichever zone that is in:
 `library` in the primary is one. A set with no `issuewild` answers for
 wildcards by its `issue`.
@@ -335,7 +335,7 @@ gateway asks for the wildcard and never the apex (§4,
 census that serves its own TLS, the names it is dialed at, together in
 one certificate from the cluster's issuer (§4 item 2). The hosts
 `kluster-ddns` maintains (`conventions.hosts.ddns_entries`, today
-`worker.h.ucw.phd` and `homelab.h.ucw.phd`), the home site's front, and
+`worker.wan.ucw.phd` and `homelab.h.ucw.phd`), the home site's front, and
 every name published at that front, though record blocks and route rows
 declare them, are not among them: no authority may issue for any of them
 (§1.1), so a certificate for any of them alone is a finding. A lone `*.<zone>`
@@ -540,14 +540,14 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
 
     The home site's anchor: `home.front` in the primary
     (`home.front.unlimited-code.works`) → a direct `CNAME` to
-    `worker.h.ucw.phd` (`conventions.hosts.WORKER.name`), where the
+    `worker.wan.ucw.phd` (`conventions.hosts.WORKER.public_name`), where the
     Gateway `wan-gw` answers (cluster/architecture.md §3.3). It is direct
     at `conventions.ANCHOR_TTL` (300 s), with neither `A`, `AAAA`, nor
     `CAA` at `home.front.unlimited-code.works`: RFC 1034, section 3.6.2
     forbids `CAA` beside `CNAME`, and RFC 8659, section 3 follows the
-    `CNAME` chain to the `CAA` (`issue ";"`) of `worker.h.ucw.phd` (§1.1),
+    `CNAME` chain to the `CAA` (`issue ";"`) of `worker.wan.ucw.phd` (§1.1),
     while `kluster-ddns` on the site gateway maintains `A` and `AAAA` at
-    `worker.h.ucw.phd` (below).
+    `worker.wan.ucw.phd` (below).
 
     The state-backend micro deliberately gets
     **no anchor**: clients pin its IP (`verify-full`, SAN = IP literal)
@@ -557,7 +557,7 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     (`unlimited-code.works`), for both `kluster.front.unlimited-code.works`
     and `home.front.unlimited-code.works`, as well as the legacy VPS
     anchor `archvps.hosts`. Because `home.front.unlimited-code.works` is
-    a static `CNAME` to `worker.h.ucw.phd` rather than a dynamic address
+    a static `CNAME` to `worker.wan.ucw.phd` rather than a dynamic address
     record, `kluster-ddns` writes only to `ucw.phd` and its Cloudflare
     token reaches no record of the primary
     ([credentials.md](../credentials.md) §3). An app
@@ -597,8 +597,9 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     declaration, and a device that leaves loses both — so the legacy
     VPS's record goes when its roster entry does, in Wave F. The block
     is declared in `ucw.phd` (`conventions.ZONE_SHORT`) alone, beside
-    `*.h.ucw.phd`, so private machine addresses stay off the primary
-    zone and are published once. Nothing here crosses the StackReference:
+    `*.h.ucw.phd` and `*.wan.ucw.phd`, so private machine addresses stay off
+    the primary zone and are published once. Nothing here crosses the
+    StackReference:
     an entry carries
     the member's name and its overlay address together, so the whole
     block is code, and it is declared identically before and after
@@ -612,19 +613,40 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     client, whose resolver is alice or bob for every name, gets the
     rule's answer too, and every other device resolves the block
     through the public records.
--   **`<host>.h.ucw.phd`** is a home host's own name, for a person who
-    dials the machine and not a service on it. **Every device with a
-    hostname has a host name under `h.ucw.phd`, from its lease**, served
-    by the gateway's own resolver across the home networks in one
-    domain: the VLAN and the firewall separate the networks, and a
-    device that moves keeps its name (§4 item 1). **A row in
-    `conventions.hosts` is for what a lease cannot give**: a shorter
+-   **`<host>.h.ucw.phd`** (`conventions.HOSTS_ZONE`) is a home host's
+    split-horizon name, for a person who dials the machine and not a
+    service on it, and **never a target of a non-split public `CNAME`**.
+    **Every device with a hostname has a host name under `h.ucw.phd`, from
+    its lease**, served by the gateway's own resolver across the home
+    networks in one domain: the VLAN and the firewall separate the
+    networks, and a device that moves keeps its name (§4 item 1). **A row
+    in `conventions.hosts` is for what a lease cannot give**: a shorter
     canonical label, split answers on the overlay, an ordered address
-    list with overlay fallback, or a public record. Each declared host
-    `kluster-ddns` maintains (`conventions.hosts.ddns_entries`: today
-    `worker.h.ucw.phd`, an `UplinkHost`, and `homelab.h.ucw.phd`, a
-    `Host` with `internet_ssh`) answers in public DNS with the home's
-    global addresses:
+    list with overlay fallback, or a public record. A `Host` with
+    `internet_ssh` (today `homelab.h.ucw.phd`) answers in public DNS with
+    the home's global addresses (maintained by `kluster-ddns` below),
+    while every other declared host under `h.ucw.phd` that carries an
+    overlay membership (today `haos.h.ucw.phd`, `gw.h.ucw.phd`, and
+    `xps.h.ucw.phd`) publishes its overlay `A` record direct in `ucw.phd`
+    (`conventions.overlay.ROSTER`), so away from home without the full
+    tunnel its name resolves to its overlay address from public DNS.
+    Every declared host with an overlay membership keeps its
+    `*.zt.ucw.phd` record beside it as an overlay roster member.
+-   **`<host>.wan.ucw.phd`** (`conventions.WAN_ZONE`) holds non-split
+    public site uplinks (`conventions.hosts.UplinkHost`, today
+    `worker.wan.ucw.phd`), **never rewritten by AdGuard Home**, so public
+    DNS, LAN clients, and overlay clients all receive the same dual-stack
+    answer. `home.front.unlimited-code.works` is a direct `CNAME` to
+    `worker.wan.ucw.phd`, and no public record is declared at
+    `worker.h.ucw.phd`. Keeping non-split public `CNAME` targets out of
+    split-horizon `h.ucw.phd` avoids cache contamination on caching stub
+    resolvers, which share one resource-record-set cache across `CNAME`
+    chains and direct lookups: if a non-split public `CNAME` pointed into
+    `h.ucw.phd`, the LAN rewrite and the public uplink answer would share
+    one cache key. Each declared host `kluster-ddns` maintains
+    (`conventions.hosts.ddns_entries`: today `worker.wan.ucw.phd`, an
+    `UplinkHost`, and `homelab.h.ucw.phd`, a `Host` with `internet_ssh`)
+    follows the same dynamic-DNS rules:
 
     -   **`kluster-ddns` on the site gateway is the sole writer of both `A`
         and `AAAA`** (physical/gateway.md §4.2 rules 9 and 10). It watches
@@ -645,20 +667,13 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
         record of a name once one of them is
         ([Proxy status](https://developers.cloudflare.com/dns/proxy-status/#mix-proxied-and-unproxied)),
         so neither `A` nor `AAAA` is proxied.
-
-    Every other declared host (today `haos.h.ucw.phd`, `gw.h.ucw.phd`,
-    and `xps.h.ucw.phd`) publishes its overlay `A` record direct in
-    `ucw.phd` (`conventions.overlay.ROSTER`), so away from home without
-    the full tunnel its name resolves to its overlay address from public
-    DNS. Every declared host with an overlay membership keeps its
-    `*.zt.ucw.phd` record beside it as an overlay roster member.
 -   **Apps are CNAMEs to a front**: `<app>.<zone>` → `kluster.front.…`,
     or `home.front.unlimited-code.works` for a row at the home's front
     (§5), declared inside the app
     component. An address of the cluster's that moves touches the
     records of `kluster.front` and of the served apexes, previewed in
     `dns`, and one of the home's is updated by `kluster-ddns` at each
-    host it maintains (`worker.h.ucw.phd` and `homelab.h.ucw.phd`);
+    host it maintains (`worker.wan.ucw.phd` and `homelab.h.ucw.phd`);
     neither touches an application's record.
 -   **A public record needs a listener and a certificate.** A public
     record is published in a zone only where a listener and a
@@ -713,8 +728,9 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     link that used to land on the primary's front page stops resolving
     rather than arriving somewhere else. peifeng.phd is
     held because a domain in hand is cheaper than a domain reacquired.
-    ucw.phd is in use besides: it holds the declared hosts under
-    `*.h.ucw.phd` and the overlay host block under `*.zt.ucw.phd`
+    ucw.phd is in use besides: it holds the split-horizon declared hosts
+    under `*.h.ucw.phd`, the non-split public site uplinks under
+    `*.wan.ucw.phd`, and the overlay host block under `*.zt.ucw.phd`
     (above), and the gateway's proxy
     holds `*.lan.ucw.phd` under it (§4), so its CAA is load-bearing for the
     gateway's renewals whatever its apex carries.
@@ -766,10 +782,13 @@ therefore split a declared host's answer on `conventions.overlay.SUBNET`:
     EUI-64; clients inside the overlay subnet (`client=10.144.0.0/16`)
     receive the overlay IPv4 alone.
 -   **Uplink hosts (`worker`, `conventions.hosts.UplinkHost`)**:
-    clients on every network receive the host's fixed site IPv4
-    (`192.168.70.10`) without a client scope and empty `NOERROR` for
-    `AAAA` (the cluster VLAN carries no ULA, and the worker holds no
-    overlay identity).
+    rewritten only at `<label>` and `<label>.h.ucw.phd` (`worker` and
+    `worker.h.ucw.phd`), where clients on every network receive the
+    host's fixed site IPv4 (`192.168.70.10`) without a client scope and
+    empty `NOERROR` for `AAAA` (the cluster VLAN carries no ULA, and the
+    worker holds no overlay identity). Its public name under
+    `wan.ucw.phd` (`worker.wan.ucw.phd`) carries no rewrite, so alice
+    and bob forward it to their upstream resolvers over DNS-over-TLS.
 -   **The gateway (`gw`, `conventions.hosts.FixedHost`)**: clients on
     every network receive the proxy's address (`10.0.5.180`) first and
     the gateway's own container-VLAN leg (`10.0.5.1`) second, so HTTP
@@ -987,7 +1006,11 @@ plane names:
     declared host, host alias, reserved label, bare route, and bare
     legacy vhost is emitted under both `<label>` and `<label>.h.ucw.phd`,
     so a client asking bare and a client appending the search domain
-    receive the same answer. Transitional rows keep retiring `home.arpa`
+    receive the same answer. An `UplinkHost` (`worker`) follows the same
+    rule on the LAN — rewriting `worker` and `worker.h.ucw.phd` to its
+    site IPv4 — while leaving its public uplink name (`worker.wan.ucw.phd`)
+    outside AdGuard rewrites so alice and bob forward it to their upstream
+    resolvers over DNS-over-TLS. Transitional rows keep retiring `home.arpa`
     and `iot.home.arpa` names resolving while clients move to
     `h.ucw.phd`: declared hosts' old names (`aetf-arch-homelab.home.arpa`,
     `homeassistant.iot.home.arpa`, `dmse.home.arpa`,
@@ -1034,7 +1057,7 @@ plane names:
     **Such a port takes no name published at the home site's front**: an
     authority asked for the name follows its `CNAME` chain through
     `home.front.unlimited-code.works` to the `CAA` set of
-    `worker.h.ucw.phd`, which admits none, so the certificate is never
+    `worker.wan.ucw.phd`, which admits none, so the certificate is never
     issued (§1.1).
     The census does not refuse the pair, a `Port` whose `Vip` names the
     host of a `Route` at `SiteForward`.

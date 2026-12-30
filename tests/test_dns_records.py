@@ -47,7 +47,7 @@ ANCHORS = base.AnchorAddresses(
 
 #: The machine-plane names `ZONE_SHORT` holds beside its web origin: declared hosts and the overlay host block.
 SHORT_ZONE_NAMES = {
-    *(host.name for host in invented_hosts.HOSTS),
+    *(host.public_name for host in invented_hosts.HOSTS),
     *(record.fqdn(conventions.ZONE_SHORT) for record in overlay_records()),
 }
 
@@ -471,7 +471,9 @@ def test_a_direct_row_resolves_through_no_proxied_record() -> None:
         Block((front.zone,), (a(front.label, '203.0.113.10'),))
         for front in (conventions.FRONT_CLUSTER, conventions.FRONT_HOME)
     )
-    proxied_worker = (Block((conventions.ZONE_SHORT,), (a(conventions.hosts.WORKER.zone_label, '203.0.113.10'),)),)
+    proxied_worker = (
+        Block((conventions.ZONE_SHORT,), (a(conventions.hosts.WORKER.public_zone_label, '203.0.113.10'),)),
+    )
 
     assert _through_a_proxied_record((*_blocks(), *_row_records(routes.EXPOSURES.values())), zones) == []
     assert _through_a_proxied_record((*_blocks(), *_row_records(census)), zones) == []
@@ -516,7 +518,7 @@ def test_a_record_whose_address_the_edge_cannot_reach_is_published_direct() -> N
 
 
 def test_the_homes_front_publishes_a_direct_cname_to_the_worker_host() -> None:
-    """`home.front` in `ZONE_PRIMARY` publishes a direct `CNAME` to `worker.h.ucw.phd` and no `A`, `AAAA`, or `CAA`."""
+    """`home.front` in `ZONE_PRIMARY` publishes a direct `CNAME` to `worker.wan.ucw.phd` and no `A`, `AAAA`, or `CAA`."""
     assert conventions.FRONT_HOME.zone == conventions.ZONE_PRIMARY
     declared = [
         (zone, record)
@@ -529,7 +531,7 @@ def test_the_homes_front_publishes_a_direct_cname_to_the_worker_host() -> None:
         (
             conventions.ZONE_PRIMARY,
             'CNAME',
-            conventions.hosts.WORKER.name,
+            conventions.hosts.WORKER.public_name,
             False,
             conventions.ANCHOR_TTL,
         ),
@@ -540,10 +542,9 @@ def test_declared_hosts_publish_caa_when_ddns_backed_and_overlay_a_otherwise() -
     """DDNS-backed hosts publish only `CAA` `issue ";"` in `ZONE_SHORT` (`kluster-ddns` owns `A`/`AAAA`); all other declared hosts publish their overlay `A` direct."""
     assert invented_hosts.DDNS_HOSTS
     assert invented_hosts.OVERLAY_ONLY_HOSTS
-    host_names = {host.name for host in invented_hosts.HOSTS}
-    published = [
-        record for record in _records(conventions.ZONE_SHORT) if record.fqdn(conventions.ZONE_SHORT) in host_names
-    ]
+    host_names = {host.public_name for host in invented_hosts.HOSTS}
+    zone_short_records = _records(conventions.ZONE_SHORT)
+    published = [record for record in zone_short_records if record.fqdn(conventions.ZONE_SHORT) in host_names]
 
     ddns_records = {
         (record.fqdn(conventions.ZONE_SHORT), record.type, tuple(sorted((record.data or {}).items())))
@@ -557,12 +558,17 @@ def test_declared_hosts_publish_caa_when_ddns_backed_and_overlay_a_otherwise() -
     }
 
     assert ddns_records == {
-        (host.name, 'CAA', (('flags', 0), ('tag', 'issue'), ('value', ';'))) for host in invented_hosts.DDNS_HOSTS
+        (host.public_name, 'CAA', (('flags', 0), ('tag', 'issue'), ('value', ';')))
+        for host in invented_hosts.DDNS_HOSTS
     }
     assert overlay_a_records == {
-        (host.name, 'A', str(host.overlay.address), False, conventions.ANCHOR_TTL)
+        (host.public_name, 'A', str(host.overlay.address), False, conventions.ANCHOR_TTL)
         for host in invented_hosts.OVERLAY_ONLY_HOSTS
     }
+    # No `UplinkHost` publishes any public record under `HOSTS_ZONE`.
+    uplink_home_names = {host.name for host in invented_hosts.HOSTS if isinstance(host, conventions.hosts.UplinkHost)}
+    assert uplink_home_names
+    assert uplink_home_names.isdisjoint(record.fqdn(conventions.ZONE_SHORT) for record in zone_short_records)
 
 
 def test_a_record_is_proxied_unless_it_says_why_not_and_only_where_the_proxy_can_front_it() -> None:

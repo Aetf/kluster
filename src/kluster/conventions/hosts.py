@@ -22,9 +22,10 @@ be written:
     its overlay address. It carries no `internet_ssh`.
 -   `UplinkHost` is a machine on a site network with a fixed IPv4 and MAC, no
     derived ULA, and no overlay membership: home and tunnel clients receive
-    its reserved IPv4 unscoped, public DNS carries `CAA 0 issue ";"` while
-    `kluster-ddns` maintains its `A` and `AAAA`, and it carries no
-    `internet_ssh`.
+    its reserved IPv4 unscoped under `HOSTS_ZONE`, while its public name lives
+    under `WAN_ZONE` (`<label>.wan.ucw.phd`, never rewritten by AdGuard Home),
+    where public DNS carries `CAA 0 issue ";"` and `kluster-ddns` maintains its
+    `A` and `AAAA`; it carries no `internet_ssh`.
 """
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ from dataclasses import dataclass
 from ipaddress import IPv4Address
 from typing import ClassVar
 
-from kluster.conventions.dns import HOST_LABEL, HOSTS_ZONE
+from kluster.conventions.dns import HOST_LABEL, HOSTS_ZONE, WAN_LABEL, WAN_ZONE
 from kluster.conventions.gateway import CADDY
 from kluster.conventions.homelab import HOMELAB_HOST, HOMELAB_NODE_IPV4, HOMELAB_NODE_MAC
 from kluster.conventions.overlay import MEMBER_HOMELAB, MEMBER_UDM, RosterEntry, member
@@ -102,13 +103,19 @@ class Host:
             )
 
     @property
-    def zone_label(self) -> str:
-        """The label relative to `ZONE_SHORT`: `<label>.h`."""
+    def public_zone_label(self) -> str:
+        """The public DNS label relative to `ZONE_SHORT`: `<label>.h`."""
         return f'{self.label}.{HOST_LABEL}'
 
     @property
     def name(self) -> str:
+        """The split-horizon home FQDN under `HOSTS_ZONE`: `<label>.h.ucw.phd`."""
         return f'{self.label}.{HOSTS_ZONE}'
+
+    @property
+    def public_name(self) -> str:
+        """The public FQDN under `ZONE_SHORT`: `<label>.h.ucw.phd`."""
+        return self.name
 
 
 @dataclass(frozen=True)
@@ -130,13 +137,19 @@ class FixedHost:
             raise ValueError(f'host {self.label!r} repeats an address: {self.addresses}')
 
     @property
-    def zone_label(self) -> str:
-        """The label relative to `ZONE_SHORT`: `<label>.h`."""
+    def public_zone_label(self) -> str:
+        """The public DNS label relative to `ZONE_SHORT`: `<label>.h`."""
         return f'{self.label}.{HOST_LABEL}'
 
     @property
     def name(self) -> str:
+        """The split-horizon home FQDN under `HOSTS_ZONE`: `<label>.h.ucw.phd`."""
         return f'{self.label}.{HOSTS_ZONE}'
+
+    @property
+    def public_name(self) -> str:
+        """The public FQDN under `ZONE_SHORT`: `<label>.h.ucw.phd`."""
+        return self.name
 
 
 @dataclass(frozen=True)
@@ -171,23 +184,30 @@ class RoamingHost:
             raise ValueError(f'host {self.label!r} repeats its overlay address {self.overlay.address} in home')
 
     @property
-    def zone_label(self) -> str:
-        """The label relative to `ZONE_SHORT`: `<label>.h`."""
+    def public_zone_label(self) -> str:
+        """The public DNS label relative to `ZONE_SHORT`: `<label>.h`."""
         return f'{self.label}.{HOST_LABEL}'
 
     @property
     def name(self) -> str:
+        """The split-horizon home FQDN under `HOSTS_ZONE`: `<label>.h.ucw.phd`."""
         return f'{self.label}.{HOSTS_ZONE}'
+
+    @property
+    def public_name(self) -> str:
+        """The public FQDN under `ZONE_SHORT`: `<label>.h.ucw.phd`."""
+        return self.name
 
 
 @dataclass(frozen=True)
 class UplinkHost:
-    """A machine on a site network whose public addresses `kluster-ddns` maintains, with no overlay membership or ULA.
+    """A machine on a site network whose non-split public addresses `kluster-ddns` maintains under `WAN_ZONE`.
 
     Home and tunnel clients receive its reserved IPv4 unscoped (and empty
-    `NOERROR` for `AAAA`), public DNS carries `CAA 0 issue ";"` while
-    `kluster-ddns` maintains both `A` and `AAAA`, and `internet_ssh` is never
-    set.
+    `NOERROR` for `AAAA`) at `<label>` and `<label>.h.ucw.phd`. Its public name
+    lives under `WAN_ZONE` (`<label>.wan.ucw.phd`), never rewritten by AdGuard
+    Home, where public DNS carries `CAA 0 issue ";"` while `kluster-ddns`
+    maintains both `A` and `AAAA`; `internet_ssh` is never set.
     """
 
     label: str
@@ -200,13 +220,19 @@ class UplinkHost:
         _refuse_label(self.label)
 
     @property
-    def zone_label(self) -> str:
-        """The label relative to `ZONE_SHORT`: `<label>.h`."""
-        return f'{self.label}.{HOST_LABEL}'
+    def public_zone_label(self) -> str:
+        """The public DNS label relative to `ZONE_SHORT`: `<label>.wan`."""
+        return f'{self.label}.{WAN_LABEL}'
 
     @property
     def name(self) -> str:
+        """The split-horizon home FQDN under `HOSTS_ZONE`: `<label>.h.ucw.phd`."""
         return f'{self.label}.{HOSTS_ZONE}'
+
+    @property
+    def public_name(self) -> str:
+        """The non-split public FQDN under `WAN_ZONE`: `<label>.wan.ucw.phd`."""
+        return f'{self.label}.{WAN_ZONE}'
 
 
 HostEntry = Host | FixedHost | RoamingHost | UplinkHost
@@ -234,7 +260,8 @@ XPS = RoamingHost(
     overlay=member('Aetf-Arch-XPS'),
 )
 # The home cluster worker VM: on the cluster VLAN, which carries no ULA,
-# answered IPv4-only on the LAN and kept in public DNS by `kluster-ddns`
+# answered IPv4-only on the LAN at `worker`/`worker.h.ucw.phd` and kept in
+# public DNS at `worker.wan.ucw.phd` by `kluster-ddns`
 # (declarative/dns.md §2, §3).
 WORKER = UplinkHost(
     'worker',

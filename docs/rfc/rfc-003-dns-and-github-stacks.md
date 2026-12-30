@@ -757,13 +757,14 @@ else. That is what `PARKED_ZONES` names: held, and not served, which dns.md
 states because the records alone do not carry it.
 
 > **Updated:** 2026-12-29. `ucw.phd` is no longer dark outside its CAA set: it
-> holds the declared hosts under `*.h.ucw.phd` (with `CAA 0 issue ";"` on
-> hosts `kluster-ddns` maintains) and the overlay host block under `*.zt.ucw.phd`
-> ([declarative/dns.md](../declarative/dns.md) §1.1, §2). The public fronts
-> (`kluster.front.unlimited-code.works` and `home.front.unlimited-code.works`,
-> the latter a direct `CNAME` to `worker.h.ucw.phd`) live in
-> `unlimited-code.works`. The apex and `www` of `ucw.phd` remain unserved and
-> still retire with the legacy VPS.
+> holds the split-horizon declared hosts under `*.h.ucw.phd`, the non-split
+> public site uplinks under `*.wan.ucw.phd` (with `CAA 0 issue ";"` on every
+> host `kluster-ddns` maintains), and the overlay host block under
+> `*.zt.ucw.phd` ([declarative/dns.md](../declarative/dns.md) §1.1, §2). The
+> public fronts (`kluster.front.unlimited-code.works` and
+> `home.front.unlimited-code.works`, the latter a direct `CNAME` to
+> `worker.wan.ucw.phd`) live in `unlimited-code.works`. The apex and `www` of
+> `ucw.phd` remain unserved and still retire with the legacy VPS.
 
 --------------------------------------------------------------------------------
 

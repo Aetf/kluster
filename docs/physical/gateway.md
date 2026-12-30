@@ -1659,7 +1659,7 @@ What it reads:
 14. **Each public name maintained by `kluster-ddns` has `A` and `AAAA`
     records matching live kernel addresses** (`uplink_targets()`: every
     host in `conventions.hosts.ddns_entries()`, today
-    `homelab.h.ucw.phd` and `worker.h.ucw.phd`):
+    `homelab.h.ucw.phd` and `worker.wan.ucw.phd`):
 
         dig +noall +comments +answer +time=3 +tries=2 @1.1.1.1 <name> A
         dig +noall +comments +answer +time=3 +tries=2 @1.1.1.1 <name> AAAA
@@ -4447,7 +4447,7 @@ unless the entry says otherwise.
     the networks that opt in are rule 8's.
 -   **A public name of the home off the WAN address** — trigger:
     `gateway-health` reports a host name `kluster-ddns` keeps, such as
-    `worker.h.ucw.phd` (the target of `home.front.unlimited-code.works`)
+    `worker.wan.ucw.phd` (the target of `home.front.unlimited-code.works`)
     or `homelab.h.ucw.phd`, whose
     published `A` or `AAAA` disagrees with live kernel addresses, has more
     than one record, is missing when expected, or could not be read from
@@ -5614,8 +5614,8 @@ leg itself, and the controller stores the shape with the flag off (read
 
     **`kluster-ddns` keeps both `A` and `AAAA`** for every host in
     `conventions.hosts.ddns_entries()` (`uplink_targets()`, today
-    `homelab.h.ucw.phd` and `worker.h.ucw.phd`;
-    `home.front.unlimited-code.works` aliases `worker.h.ucw.phd` in
+    `homelab.h.ucw.phd` and `worker.wan.ucw.phd`;
+    `home.front.unlimited-code.works` aliases `worker.wan.ucw.phd` in
     `dns`, declarative/dns.md §2), delivered onto the
     device through `DevicePersistence` (`components/gateway/ddns.py`)
     rather than the network controller: `/data/custom/bin/kluster-ddns`

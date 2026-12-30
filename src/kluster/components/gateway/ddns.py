@@ -88,10 +88,10 @@ class UplinkTarget:
 def uplink_targets(bridges: Mapping[conventions.SiteNetwork, str]) -> tuple[UplinkTarget, ...]:
     """Every public home host name the gateway keeps, with the bridge and MAC its `AAAA` derives from.
 
-    Single source of truth for `kluster-ddns` and `gateway-health` reading 14:
-    each DDNS-backed host in `conventions.hosts.ddns_entries()`. Every target
-    must lie in `conventions.ZONE_SHORT` (the zone `gatewayDyndnsToken` edits)
-    and on a network present in `bridges`.
+    Derived from `host.public_name` for each entry in
+    `conventions.hosts.ddns_entries()`. Every target must lie in
+    `conventions.ZONE_SHORT` (the zone `gatewayDyndnsToken` edits) and on a
+    network present in `bridges`.
     """
     targets: list[UplinkTarget] = []
     for host in conventions.hosts.ddns_entries():
@@ -99,7 +99,7 @@ def uplink_targets(bridges: Mapping[conventions.SiteNetwork, str]) -> tuple[Upli
             raise ValueError(
                 f'host {host.label!r} sits on {host.at.network.name}, which has no bridge in NETWORK_BRIDGES'
             )
-        targets.append(UplinkTarget(name=host.name, bridge=bridges[host.at.network], mac=host.at.mac))
+        targets.append(UplinkTarget(name=host.public_name, bridge=bridges[host.at.network], mac=host.at.mac))
     zone_suffix = f'.{conventions.ZONE_SHORT}'
     for target in targets:
         if not target.name.endswith(zone_suffix):

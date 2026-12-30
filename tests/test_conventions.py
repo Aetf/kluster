@@ -3803,13 +3803,16 @@ def test_declared_hosts_carry_unique_labels_and_ports_and_belong_to_the_overlay_
     entries = conventions.hosts.validated()
     assert entries
     for entry in entries:
+        assert entry.name == f'{entry.label}.{conventions.HOSTS_ZONE}'
+        assert f'{entry.public_zone_label}.{conventions.ZONE_SHORT}' == entry.public_name
         if isinstance(entry, conventions.hosts.UplinkHost):
             assert entry.overlay is None
             assert entry.internet_ssh is None
+            assert entry.public_name == f'{entry.label}.{conventions.WAN_ZONE}'
+            assert entry.public_name != entry.name
         else:
             assert entry.overlay in roster, entry.label
-        assert entry.zone_label == f'{entry.label}.{conventions.HOST_LABEL}'
-        assert entry.name == f'{entry.label}.{conventions.HOSTS_ZONE}'
+            assert entry.public_name == entry.name
 
     ddns = conventions.hosts.ddns_entries(invented_hosts.HOSTS)
     ssh = conventions.hosts.ssh_entries(invented_hosts.HOSTS)
@@ -3866,5 +3869,7 @@ def test_declared_hosts_carry_unique_labels_and_ports_and_belong_to_the_overlay_
     with pytest.raises(ValueError, match='hostname label'):
         _ = conventions.hosts.UplinkHost('bad.label', at=nic)
     uplink = conventions.hosts.UplinkHost('node', at=nic)
-    assert uplink.zone_label == f'node.{conventions.HOST_LABEL}'
     assert uplink.name == f'node.{conventions.HOSTS_ZONE}'
+    assert uplink.public_zone_label == f'node.{conventions.WAN_LABEL}'
+    assert uplink.public_name == f'node.{conventions.WAN_ZONE}'
+    assert uplink.public_name != uplink.name

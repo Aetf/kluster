@@ -593,7 +593,7 @@ def test_the_dyndns_token_edits_the_zone_of_the_ddns_hosts_and_no_other(
     # Read off the request: what the platform was asked for is the whole of
     # what a holder of this token can do.
     (policy,) = api.posted[-1]['policies']
-    host_zones = {_vhost_zone(host.name) for host in conventions.hosts.ddns_entries()}
+    host_zones = {_vhost_zone(host.public_name) for host in conventions.hosts.ddns_entries()}
     assert len(host_zones) == 1
     zone = api.zones[next(iter(host_zones))]
     assert policy['resources'] == {f'com.cloudflare.api.account.zone.{zone["id"]}': '*'}

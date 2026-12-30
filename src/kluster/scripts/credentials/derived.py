@@ -177,11 +177,12 @@ GATEWAY_ACME_ZONES = (conventions.ZONE_PRIMARY, conventions.ZONE_SHORT)
 GATEWAY_ACME_KEY = 'gatewayAcmeToken'
 
 #: The zone the gateway's dynamic DNS client may edit, and the whole of its
-#: token's scope: the one that holds the DDNS-backed host-plane names in
-#: `conventions.hosts.ddns_entries()` under `HOSTS_ZONE` (`h.ucw.phd`).
-#: Cloudflare scopes a token to a whole zone, so what else that zone holds is
-#: what the token can reach beyond its records, and that is why those host
-#: records live in `ZONE_SHORT` rather than in the primary.
+#: token's scope: the one that holds `host.public_name` for every entry in
+#: `conventions.hosts.ddns_entries()` — today `homelab.h.ucw.phd` under
+#: `HOSTS_ZONE` and `worker.wan.ucw.phd` under `WAN_ZONE`, both in
+#: `ZONE_SHORT`. Cloudflare scopes a token to a whole zone, so what else that
+#: zone holds is what the token can reach beyond its records, and that is why
+#: those host records live in `ZONE_SHORT` rather than in the primary.
 #:
 #: Stated here rather than read off the names, so that a name moved to another
 #: zone does not take the token's reach along: a test holds the two equal, and
@@ -502,10 +503,11 @@ def cloudflare_gateway_dyndns(
 ) -> str:
     """Mint the gateway's dynamic DNS token from the seed into a stack's config. Returns its id.
 
-    The credential `kluster-ddns` keeps the `A` and `AAAA` records of the
-    home's DDNS-backed hosts (`conventions.hosts.ddns_entries`) with, scoped to
-    the zone they are in (`GATEWAY_DYNDNS_ZONES`). Kept apart from the ACME
-    token so it reaches no record of the primary zone.
+    The credential `kluster-ddns` keeps the `A` and `AAAA` records of
+    `host.public_name` for each entry in `conventions.hosts.ddns_entries()`
+    (today `homelab.h.ucw.phd` under `HOSTS_ZONE` and `worker.wan.ucw.phd`
+    under `WAN_ZONE`), scoped to `GATEWAY_DYNDNS_ZONES` (`ZONE_SHORT`). Kept
+    apart from the ACME token so it reaches no record of the primary zone.
     """
     return _gateway_token(
         kit,

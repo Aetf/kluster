@@ -203,14 +203,14 @@ def test_the_overlay_block_is_the_whole_roster_and_waits_on_no_other_stack(unapp
         assert records[name]['content'] == str(entry.address), entry.name
     home_front = records[f'{conventions.ZONE_PRIMARY}-{conventions.FRONT_HOME.label}-cname']
     assert home_front['type'] == 'CNAME'
-    assert home_front['content'] == conventions.hosts.WORKER.name
+    assert home_front['content'] == conventions.hosts.WORKER.public_name
     assert home_front['proxied'] is False
     for host in invented_hosts.DDNS_HOSTS:
-        name = f'{conventions.ZONE_SHORT}-{host.zone_label}-caa'
+        name = f'{conventions.ZONE_SHORT}-{host.public_zone_label}-caa'
         assert records[name]['type'] == 'CAA', host.label
         assert records[name]['data'] == {'flags': 0, 'tag': 'issue', 'value': ';'}, host.label
     for host in invented_hosts.OVERLAY_ONLY_HOSTS:
-        name = f'{conventions.ZONE_SHORT}-{host.zone_label}-a'
+        name = f'{conventions.ZONE_SHORT}-{host.public_zone_label}-a'
         assert records[name]['content'] == str(host.overlay.address), host.label
 
 

@@ -36,7 +36,7 @@ LB_ADDRESS = '203.0.113.10'
 LB_ADDRESS_V6 = '2001:db8::10'
 #: The machine-plane names `ZONE_SHORT` holds beside its web origin: declared hosts and the overlay host block.
 SHORT_ZONE_NAMES = {
-    *(host.name for host in invented_hosts.HOSTS),
+    *(host.public_name for host in invented_hosts.HOSTS),
     *(f'{overlay_label(entry.name)}.{conventions.OVERLAY_ZONE}' for entry in conventions.overlay.ROSTER),
 }
 API_TOKEN = 'a-zones-token'
@@ -204,7 +204,7 @@ def test_both_fronts_live_only_in_the_primary_zone(stack: AppliedPhysical) -> No
 def test_the_homes_front_declares_a_direct_cname_to_the_worker_host(
     stack: AppliedPhysical,
 ) -> None:
-    """`home.front` in `ZONE_PRIMARY` declares a direct `CNAME` to `worker.h.ucw.phd` and no `A`, `AAAA`, or `CAA`."""
+    """`home.front` in `ZONE_PRIMARY` declares a direct `CNAME` to `worker.wan.ucw.phd` and no `A`, `AAAA`, or `CAA`."""
     declared = [
         (zone, record)
         for zone in conventions.ALL_ZONES
@@ -218,7 +218,7 @@ def test_the_homes_front_declares_a_direct_cname_to_the_worker_host(
         (
             conventions.ZONE_PRIMARY,
             'CNAME',
-            conventions.hosts.WORKER.name,
+            conventions.hosts.WORKER.public_name,
             False,
             conventions.ANCHOR_TTL,
         ),
@@ -231,13 +231,9 @@ def test_ddns_hosts_declare_only_caa_while_other_declared_hosts_publish_their_ov
     """Each DDNS-backed host publishes only `CAA` `issue ";"` (`kluster-ddns` owns `A`/`AAAA`); every other declared host publishes its overlay `A` direct."""
     assert invented_hosts.DDNS_HOSTS
     assert invented_hosts.OVERLAY_ONLY_HOSTS
-    names = {host.name for host in invented_hosts.HOSTS}
-    declared = [
-        record
-        for zone in conventions.ALL_ZONES
-        for record in records_of(stack, zone).values()
-        if record['name'] in names
-    ]
+    names = {host.public_name for host in invented_hosts.HOSTS}
+    all_records = [record for zone in conventions.ALL_ZONES for record in records_of(stack, zone).values()]
+    declared = [record for record in all_records if record['name'] in names]
 
     caa_declared = {
         (record['name'], record['type'], tuple(sorted(record['data'].items())))
@@ -251,12 +247,16 @@ def test_ddns_hosts_declare_only_caa_while_other_declared_hosts_publish_their_ov
     }
 
     assert caa_declared == {
-        (host.name, 'CAA', (('flags', 0), ('tag', 'issue'), ('value', ';'))) for host in invented_hosts.DDNS_HOSTS
+        (host.public_name, 'CAA', (('flags', 0), ('tag', 'issue'), ('value', ';')))
+        for host in invented_hosts.DDNS_HOSTS
     }
     assert other_declared == {
-        (host.name, 'A', str(host.overlay.address), False, conventions.ANCHOR_TTL)
+        (host.public_name, 'A', str(host.overlay.address), False, conventions.ANCHOR_TTL)
         for host in invented_hosts.OVERLAY_ONLY_HOSTS
     }
+    uplink_home_names = {host.name for host in invented_hosts.HOSTS if isinstance(host, conventions.hosts.UplinkHost)}
+    assert uplink_home_names
+    assert uplink_home_names.isdisjoint(record['name'] for record in all_records)
 
 
 def test_an_apex_is_addressed_at_the_balancer_exactly_where_an_apex_row_names_its_zone(routed: AppliedPhysical) -> None:
@@ -632,6 +632,7 @@ def test_the_rule_list_wires_declared_hosts_split_answers_wpad_and_transitional_
                 elif isinstance(host, conventions.hosts.UplinkHost):
                     matching = [rule for rule in rules if rule.startswith(f'|{name}^$dnsrewrite=')]
                     assert matching == [f'|{name}^$dnsrewrite=NOERROR;A;{host.at.v4}']
+                    assert not any(rule.startswith(f'|{host.public_name}^') for rule in rules)
                 else:
                     matching = [rule for rule in rules if rule.startswith(f'|{name}^$dnsrewrite=')]
                     assert matching == [f'|{name}^$dnsrewrite=NOERROR;A;{addr}' for addr in host.addresses]

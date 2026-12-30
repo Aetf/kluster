@@ -44,7 +44,7 @@ ZONE_ID = 'zone-id-short'
 WAN = 'eth8'
 BR_CLUSTER = 'br7'
 BR_LAN = 'br0'
-FRONT = conventions.hosts.WORKER.name
+FRONT = conventions.hosts.WORKER.public_name
 FRONT_MAC = conventions.HOMELAB_NODE_MAC
 HOST_NAME = 'alpha.ucw.phd'
 HOST_MAC = '02:00:5e:00:00:a1'
@@ -1036,7 +1036,7 @@ def test_uplink_targets_stay_inside_the_gateway_dyndns_zone_and_validate_bridges
 
     assert targets == tuple(
         ddns.UplinkTarget(
-            name=host.name,
+            name=host.public_name,
             bridge=gateway.NETWORK_BRIDGES[host.at.network],
             mac=host.at.mac,
         )

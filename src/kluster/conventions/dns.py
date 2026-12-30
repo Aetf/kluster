@@ -5,20 +5,32 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 ZONE_PRIMARY = 'unlimited-code.works'
-#: The shortest zone, which holds the hosts' zone (`HOSTS_ZONE`), the overlay
-#: host block (`OVERLAY_ZONE`), and the retiring LAN names
-#: (`conventions.gateway.ZONE_LEGACY`). It has a name of its own because the
-#: declarations under it, the wildcard the gateway's proxy holds under it, and
-#: the scopes of the tokens that write to it have to agree on it.
+#: The shortest zone, which holds the hosts' zone (`HOSTS_ZONE`), the public
+#: site-uplink zone (`WAN_ZONE`), the overlay host block (`OVERLAY_ZONE`), and
+#: the retiring LAN names (`conventions.gateway.ZONE_LEGACY`). It has a name of
+#: its own because the declarations under it, the wildcard the gateway's proxy
+#: holds under it, and the scopes of the tokens that write to it have to agree
+#: on it.
 ZONE_SHORT = 'ucw.phd'
 
 #: The label the hosts' names sit under, in `ZONE_SHORT`: `<host>.h.ucw.phd`.
 HOST_LABEL = 'h'
 
-#: The hosts' zone (`h.ucw.phd`), where every home device's hostname lives:
-#: from the site gateway's leases by default, and from `conventions.hosts` for
-#: the declared hosts (declarative/dns.md §2).
+#: The hosts' zone (`h.ucw.phd`), where every home device's split-horizon
+#: hostname lives: from the site gateway's leases by default, and from
+#: `conventions.hosts` for the declared hosts. Never targeted by a non-split
+#: public `CNAME` (declarative/dns.md §2).
 HOSTS_ZONE = f'{HOST_LABEL}.{ZONE_SHORT}'
+
+#: The label non-split public site uplinks sit under, in `ZONE_SHORT`:
+#: `<host>.wan.ucw.phd`.
+WAN_LABEL = 'wan'
+
+#: The public site-uplink zone (`wan.ucw.phd`), where `kluster-ddns` maintains
+#: non-split `A` and `AAAA` records for `UplinkHost` entries
+#: (`conventions.hosts`), never rewritten by AdGuard Home
+#: (declarative/dns.md §2, §3).
+WAN_ZONE = f'{WAN_LABEL}.{ZONE_SHORT}'
 
 #: The primary alone: every route's default, the cluster's and home site's
 #: fronts, and the legacy VPS's anchor. A public record is published in a zone
@@ -43,8 +55,9 @@ WEB_ZONES = (ZONE_PRIMARY, 'unlimitedcodeworks.xyz')
 #: retire with the machine; what each zone's apex then carries is the CAA set
 #: and nothing else (declarative/dns.md §2). No application is published in
 #: either. `ZONE_SHORT` also holds the hosts' zone (`HOSTS_ZONE`,
-#: `hosts.HOSTS`), the overlay host block (`OVERLAY_ZONE`), and the retiring
-#: `*.lan.ucw.phd` names the gateway's proxy serves.
+#: `hosts.HOSTS`), the public site-uplink zone (`WAN_ZONE`), the overlay host
+#: block (`OVERLAY_ZONE`), and the retiring `*.lan.ucw.phd` names the gateway's
+#: proxy serves.
 PARKED_ZONES = ('peifeng.phd', ZONE_SHORT)
 
 #: The zone whose names something outside this installation serves: its mail,
@@ -97,8 +110,8 @@ class FrontName:
 #: `kluster.front.unlimited-code.works`: the cluster's balancer.
 FRONT_CLUSTER = FrontName('kluster', ZONE_PRIMARY)
 #: `home.front.unlimited-code.works`: the home site's front on the internet,
-#: declared in `dns` as a direct `CNAME` to `conventions.hosts.WORKER.name`
-#: (`worker.h.ucw.phd`), whose `A` and `AAAA` records `kluster-ddns` maintains
+#: declared in `dns` as a direct `CNAME` to `conventions.hosts.WORKER.public_name`
+#: (`worker.wan.ucw.phd`), whose `A` and `AAAA` records `kluster-ddns` maintains
 #: (declarative/dns.md §2).
 FRONT_HOME = FrontName('home', ZONE_PRIMARY)
 

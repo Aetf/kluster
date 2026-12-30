@@ -4,7 +4,7 @@ A census by any reading — one row per record, read top to bottom, asserted on
 by tests — and one only the `dns` program decides and declares from, so it is
 data in this area rather than a convention (style/pulumi.md, dns.md §1). What is here is what has nothing to co-locate with: mail, site verifications,
 certificate authority authorization, the family zones, the fronts, the declared
-hosts under `HOSTS_ZONE`, and the web origin: the apex of each zone an
+hosts under `HOSTS_ZONE` and `WAN_ZONE`, and the web origin: the apex of each zone an
 `Apex` row of the exposure census names, for which `apps` publishes nothing,
 and the parked zones' apex and `www`, which the legacy VPS answers.
 
@@ -27,7 +27,7 @@ served apexes, which carry that front's addresses rather than alias it
 (`conventions.routes.apex_zones`). The blocks' labels, families, TTLs and
 comments are here with the rest of the records, and the addresses behind them
 come across the `dns` stack's one StackReference. The home site's front is a
-direct `CNAME` to `conventions.hosts.WORKER.name`, and no DDNS-backed host
+direct `CNAME` to `conventions.hosts.WORKER.public_name`, and no DDNS-backed host
 carries an address record here — `kluster-ddns` on the site gateway maintains
 both `A` and `AAAA` for them while this stack declares `CAA` `0 issue ";"` at
 each (dns.md §1.1, §2). The overlay block
@@ -209,7 +209,7 @@ def caa_blocks(zone_issuers: Mapping[str, tuple[str, ...]]) -> tuple[Block, ...]
 class AnchorAddresses:
     """The addresses the cluster's front and served apexes carry: one of each family.
 
-    The home site's front is a direct `CNAME` to `conventions.hosts.WORKER.name`,
+    The home site's front is a direct `CNAME` to `conventions.hosts.WORKER.public_name`,
     and every DDNS-backed host's `A` and `AAAA` records are maintained by
     `kluster-ddns` on the site gateway (dns.md §2).
 
@@ -256,16 +256,17 @@ def _cluster_front(anchors: AnchorAddresses) -> tuple[Record, ...]:
 
 
 def _home_front() -> tuple[Record, ...]:
-    """The home site's front, `home.front`: a direct `CNAME` to the home worker's DDNS-maintained host name.
+    """The home site's front, `home.front`: a direct `CNAME` to the home worker's non-split public uplink name.
 
-    `conventions.hosts.WORKER.name` carries `kluster-ddns`'s `A` and `AAAA`
-    records and this stack's `CAA` (`issue ";"`) record in `ZONE_SHORT`, which
-    CAA checks follow through this `CNAME` (RFC 8659 §3; dns.md §1.1, §2).
+    `conventions.hosts.WORKER.public_name` (`worker.wan.ucw.phd`) carries
+    `kluster-ddns`'s `A` and `AAAA` records and this stack's `CAA`
+    (`issue ";"`) record in `ZONE_SHORT`, which CAA checks follow through this
+    `CNAME` (RFC 8659 §3; dns.md §1.1, §2).
     """
     return (
         cname(
             conventions.FRONT_HOME.label,
-            conventions.hosts.WORKER.name,
+            conventions.hosts.WORKER.public_name,
             ttl=conventions.ANCHOR_TTL,
             comment=FRONT_HOME_COMMENT,
             unproxied=ANCHOR_UNPROXIED,
@@ -279,14 +280,17 @@ OVERLAY_UNPROXIED = 'a private overlay address, which the edge cannot reach'
 
 
 def _hosts(hosts: Iterable[conventions.hosts.HostEntry] | None = None) -> tuple[Record, ...]:
-    """The public records of declared hosts under `HOSTS_ZONE` in `ZONE_SHORT`.
+    """The public records of declared hosts in `ZONE_SHORT` (under `HOSTS_ZONE` and `WAN_ZONE`).
 
     Each DDNS-backed host (`conventions.hosts.ddns_entries`) carries only
-    `CAA` `0 issue ";"`: `kluster-ddns` on the site gateway maintains both `A`
-    and `AAAA` (dns.md §1.1, §2). The CAA holds for the host name and for any
-    name whose `CNAME` chain targets it, keyed by label since `caa` keys a
-    zone's authorizations by authority and this names none. Every other
-    declared host publishes a direct `A` record carrying its overlay address
+    `CAA` `0 issue ";"` at its `public_zone_label` (`<label>.wan` for an
+    `UplinkHost`, `<label>.h` for a `Host` with `internet_ssh`): `kluster-ddns`
+    on the site gateway maintains both `A` and `AAAA` there (dns.md §1.1, §2),
+    and no public record is declared at `<label>.h.ucw.phd` for an `UplinkHost`.
+    The CAA holds for the host's public name and for any name whose `CNAME`
+    chain targets it, keyed by label since `caa` keys a zone's authorizations
+    by authority and this names none. Every other declared host publishes a
+    direct `A` record at its `public_zone_label` carrying its overlay address
     from `conventions.overlay.ROSTER`.
     """
     records: list[Record] = []
@@ -296,7 +300,7 @@ def _hosts(hosts: Iterable[conventions.hosts.HostEntry] | None = None) -> tuple[
         ):
             records.append(
                 Record(
-                    label=host.zone_label,
+                    label=host.public_zone_label,
                     type='CAA',
                     data={'flags': 0, 'tag': 'issue', 'value': ';'},
                     comment='no authority issues for a name at an address that changes hands',
@@ -305,7 +309,7 @@ def _hosts(hosts: Iterable[conventions.hosts.HostEntry] | None = None) -> tuple[
         else:
             records.append(
                 a(
-                    host.zone_label,
+                    host.public_zone_label,
                     str(host.overlay.address),
                     ttl=conventions.ANCHOR_TTL,
                     comment=f"{host.label}'s overlay address",

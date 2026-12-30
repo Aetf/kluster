@@ -368,7 +368,12 @@ def host_rewrites(
     *,
     overlay_subnet: IPv4Network,
 ) -> tuple[Rewrite, ...]:
-    """The rewrites for every declared host, under both its bare label and `<label>.h.ucw.phd`."""
+    """The rewrites for every declared host, under both its bare label and `<label>.h.ucw.phd`.
+
+    Restricting domains through `host_names(entry.label)` keeps an
+    `UplinkHost`'s public name (`<label>.wan.ucw.phd`) unrewritten so public
+    CNAME chains targeting it stay consistent across all resolvers.
+    """
     emitted: list[Rewrite] = []
     for entry in conventions.hosts.validated(hosts):
         emitted.extend(host_answer_rewrites(host_names(entry.label), entry, overlay_subnet=overlay_subnet))
