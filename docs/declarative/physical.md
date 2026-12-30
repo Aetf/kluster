@@ -1368,8 +1368,13 @@ them for day-2 once v0.12 is stable *and* has reached the Pulumi bridge.
     **pool** pointing at the nodatacow subvolume is declared here too,
     and names no permissions, so the directory keeps the mode the host
     preparation gives it; the subvolume itself is host preparation
-    (homelab-host.md §4). The pool is protected: a `dir` pool's deletion
-    deletes its directory, which holds the worker's disk.
+    (homelab-host.md §4). The pool stays on the host whatever takes it out
+    of the stack (`retain_on_delete`), since a `dir` pool's deletion stops
+    the pool and removes its directory (`terraform-provider-libvirt`
+    v0.8.1, `libvirt/resource_libvirt_pool.go`), and this one holds Home
+    Assistant's image beside the worker's disk. A program that no longer
+    declares the pool plans `delete[retain]`, which calls nothing on the
+    host.
 -   **Seed**: an ISO 9660 image labelled `cidata` holding `user-data`,
     the worker's machine configuration, and `meta-data`, derived from
     the node and static, with no `network-config`. Its
@@ -1411,8 +1416,8 @@ them for day-2 once v0.12 is stable *and* has reached the Pulumi bridge.
     `kluster-worker-pool.raw`, in a second `dir` pool, `kluster-fast`,
     over the directory `conventions.HOMELAB_POOL_DISK_DIR` names in the
     ZFS dataset `fast/kluster`; the dataset and the directory are host
-    preparation (homelab-host.md §4), and the pool is protected for the
-    first pool's reason. The disk is created empty, raw, at the capacity
+    preparation (homelab-host.md §4), and the pool is protected, since its
+    deletion deletes its directory. The disk is created empty, raw, at the capacity
     `conventions.HOMELAB_POOL_DISK_GIB` declares, which `HomelabHost`
     takes as `pool_disk_gib`. It states no `size`: the capacity is
     stated in the disk's stylesheet, as the system disk's is, with an

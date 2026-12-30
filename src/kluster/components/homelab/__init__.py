@@ -340,9 +340,11 @@ class HomelabHost(Component, pulumi_type='kluster:homelab:HomelabHost'):
             name=name,
             type='dir',
             target=libvirt.PoolTargetArgs(path=storage_dir),
-            # A `dir` pool's deletion deletes its directory, which holds the
-            # worker's disk.
-            opts=self.child_opts(protect=True),
+            # A `dir` pool's deletion stops the pool and removes its directory,
+            # and this one holds Home Assistant's image beside the worker's
+            # disk. So whatever takes the pool out of the stack leaves it on
+            # the host as it is.
+            opts=self.child_opts(retain_on_delete=True),
         )
 
         disk_volume = f'{domain_name}.{DISK_FORMAT}'
@@ -406,7 +408,8 @@ class HomelabHost(Component, pulumi_type='kluster:homelab:HomelabHost'):
         )
 
         # The pool disk's own pool, over the directory in the dataset on
-        # `fast`, protected for the reason the first is.
+        # `fast`. Protected, since a `dir` pool's deletion deletes its
+        # directory.
         self.fast_pool = libvirt.Pool(
             f'{name}-fast-pool',
             name=f'{name}-fast',
