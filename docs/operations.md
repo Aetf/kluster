@@ -2639,7 +2639,8 @@ With the setup above:
         join. `tal -n "$CPS" etcd members` after the `up`, with the
         setup taken again from the new outputs, lists one member per
         control plane, and a member still listed for the
-        lost node is removed with `talosctl etcd remove-member`.
+        lost node is removed, by the ID that list gives it, with
+        `tal -n "$(ip_of <another node>)" etcd remove-member <ID>`.
     -   **A1 capacity at the create is the known risk.** The standing
         quorum holds the capacity of the other two while one create
         hunts, so a lost node is re-created promptly; a create that is

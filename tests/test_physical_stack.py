@@ -1207,9 +1207,8 @@ async def test_every_node_a_talos_call_names_is_an_address_that_node_holds(
     its own node by an address that node holds: a cloud node's private
     address, which the platform leases onto its VNIC, and the worker's own
     static address. The bootstrap and the kubeconfig read name the first
-    control plane, and the health check and the client configuration name
-    every node as the applies do, which is how the gate matches them to the
-    addresses Kubernetes reports.
+    control plane, and the health check names every node as the applies do,
+    which is how the gate matches them to the addresses Kubernetes reports.
     """
     computed = setup.computed
 
@@ -1244,7 +1243,6 @@ async def test_every_node_a_talos_call_names_is_an_address_that_node_holds(
     invoked = dict(setup.invoked)
     health = invoked['talos:cluster/getHealth:getHealth']
     names = [*health['controlPlaneNodes'], *health['workerNodes']]
-    names += invoked['talos:client/getConfiguration:getConfiguration']['nodes']
     every = {address for addresses in held.values() for address in addresses}
     assert [name for name in names if name not in every] == [], set(NODE_PUBLIC.values()) & set(names)
 

@@ -2127,9 +2127,10 @@ mkdir -p "$(dirname "$KC")"
 (umask 077; mise x uv -- uv run ci-stack physical stack output kubeconfig --show-secrets > "$KC")
 ```
 
-The talosconfig's one endpoint is the balancer, and its nodes are the
-control planes' private addresses and the worker's LAN address, the
-same names step 5's health gate uses (`components/talos/`, `TalosDay1`).
+The talosconfig's one endpoint is the balancer, and it names no node:
+each line names its own, by the names step 5's health gate uses
+(`components/talos/`, `TalosDay1`), the control planes' private
+addresses and the worker's LAN address.
 The kubeconfig is a cluster-admin credential, so it is written into the
 workstation's slot for it and not into a working directory
 (credentials.md §4.4). It is written out of `physical`'s output here

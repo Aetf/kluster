@@ -1166,13 +1166,16 @@ class TalosDay1(Component, pulumi_type='kluster:talos:TalosDay1'):
             opts=self.child_opts(depends_on=[*forward, self.bootstrap], replace_on_changes=['endpoint']),
         )
 
-        # Every node is nameable, by the names the applies use, through the
-        # one endpoint they are dialed at — the file a human then holds.
+        # The file a human then holds dials the one endpoint the applies are
+        # dialed at, and names no node: `nodes` is left out on purpose.
+        # `talosctl` takes an empty `-n` as none given and goes to the
+        # configuration's list, so with one here a command whose target came
+        # out empty would reach every node on it. With none it is refused
+        # (declarative/physical.md §2).
         self._client_configuration = client.get_configuration_output(
             cluster_name=cluster.cluster_name,
             client_configuration=_client_configuration_input(generated, client.GetConfigurationClientConfigurationArgs),
             endpoints=endpoint.apply(lambda address: [address]),
-            nodes=async_output(partial(self._addresses_of, tuple(cluster.nodes))),
             opts=pulumi.InvokeOutputOptions(parent=self),
         )
 
@@ -1222,7 +1225,7 @@ class TalosDay1(Component, pulumi_type='kluster:talos:TalosDay1'):
 
     @property
     def talosconfig(self) -> pulumi.Output[str]:
-        """The talosctl client configuration: the same PKI, for the machine API."""
+        """The talosctl client configuration: the same PKI, for the machine API, naming no node to act on."""
         return pulumi.Output.secret(self._client_configuration.apply(lambda config: config.talos_config))
 
 

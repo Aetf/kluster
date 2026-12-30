@@ -2741,11 +2741,14 @@ there physical/gateway-cutover.md §8.1's setup writes the file out of
 (`kluster.lib.workstation.talosconfig`), beside `talosctl`'s own
 `config`. `perf` and `drill` read it unless told otherwise, and a
 `talosctl` command names it by `--talosconfig`. It carries the `os:admin`
-role on every node, so it has the kubeconfig's modes. `credentials derived
-sync --only talos` writes it out of `physical`'s state as the kubeconfig is
-written, with no stack to copy into and so no file to commit. A lost one,
-or one whose certificate has expired, costs that command (§5.5). A `drill
-rebuild` writes both files itself (operations.md §3.5).
+role on every node, so it has the kubeconfig's modes. It names no node, so
+each command names its own by `-n` (declarative/physical.md §2). `credentials
+derived sync --only talos` writes it out of `physical`'s state as the
+kubeconfig is written, with no stack to copy into and so no file to commit.
+The file holds what the last such run read, so a change to the output is in
+it from the next. A lost one, or one whose certificate has expired, costs
+that command (§5.5). A `drill rebuild` writes both files itself
+(operations.md §3.5).
 
 **What `drill rebuild` opens with the kit is in no slot and no file.**
 The sealing key's generations wait for step 8 in the memory of the run's

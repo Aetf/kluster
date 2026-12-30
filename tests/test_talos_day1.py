@@ -574,14 +574,10 @@ async def test_the_credentials_are_secret(fake: Talos) -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_talosconfig_names_every_node_as_its_apply_does_and_dials_where_the_applies_do(fake: Talos) -> None:
-    # The names an operator's talosctl uses are the names the gate holds the
-    # nodes to, through the one way in every call takes.
+async def test_the_talosconfig_dials_where_the_applies_do(fake: Talos) -> None:
     day1 = build()
     assert await day1.talosconfig.future() == TALOSCONFIG
     configuration = fake.calls['talos:client/getConfiguration:getConfiguration']
-    names = await named(day1)
-    assert configuration['nodes'] == [names[node] for node in day1.cluster.nodes]
     endpoints = {str(await applied.endpoint.future()) for applied in day1.applies.values()}
     assert set(configuration['endpoints']) == endpoints
 

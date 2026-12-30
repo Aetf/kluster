@@ -1160,6 +1160,20 @@ machine_secrets
     the worker, which crosses KubeSpan to reach it. The backend the NLB
     picks does not matter, and nothing outside the site needs a route
     to the worker.
+-   **The exported talosconfig names no node**, so a `talosctl` command
+    names its own by `-n`, and one that names none is refused before it
+    dials. `talosctl` takes an empty `-n` as none given and goes to the
+    configuration's `nodes` (`getNodes` in
+    `cmd/talosctl/pkg/talos/global/client.go`, Talos v1.13.14), so with a
+    list there a `reset` or a `reboot` whose target came out empty would
+    reach every node on it. An empty `-e` changes the way in alone: the
+    call is dialed at the configuration's endpoint, the management
+    address, and is for the node that `-n` names. Two forms are dialed all
+    the same. `talosctl health --server=false`, which only reads, asks
+    whichever control plane the endpoint reaches. And a list joined out of
+    empty parts, `-n ","`, is refused by the control plane that answers,
+    before it asks any node (`NewAPID` in
+    `internal/app/apid/pkg/backend/apid.go`).
 -   **A node is named by an address it holds on an interface**: a
     cloud node by its private IPv4, the worker by its cluster-VLAN
     address. apid's certificate carries the addresses the node holds
