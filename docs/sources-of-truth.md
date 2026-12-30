@@ -100,10 +100,9 @@ declaration, listed by zone and label:
         `files`, `dav`, `mcmap`, `login`, `sync`, `syncapi`, `matrix`,
         `test`, `haos`, `tube` and `spool`, and the SRV
         `_matrix-identity._tcp`.
--   **A primary-zone name no application owns**: rfc-003 §4.5, held by
-    `test_a_name_no_application_owns_is_published_by_nobody` in
-    `tests/test_dns_records.py`. In `unlimited-code.works`: `login`,
-    `k8s`, `test`, `files`, `mcmap` and `archvps.stats`.
+-   **A primary-zone name no application owns**: rfc-003 §4.5. In
+    `unlimited-code.works`: `login`, `k8s`, `test`, `files`, `mcmap` and
+    `archvps.stats`.
 -   **A primary-zone `*.zt` name whose device has no
     `conventions.overlay.ROSTER` entry**: the overlay block publishes one
     name per roster member and nothing else (`kluster-ops#510`, ruled on

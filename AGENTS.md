@@ -270,6 +270,10 @@ Docs, comments and commit messages say what is, not what was done: no
 "verified on", no narrative of attempts, no history the reader has to
 subtract.
 
+A pull request's description says how `main` changes, so it may say what
+`main` held before. The story of the work stays out of it too: the
+attempts, the rounds, and who asked for what.
+
 Provenance is narration too. Where a thing came from — the review, the
 issue, the pull request or the conversation that asked for it or found
 it — is the story of how it got there, and the artifact leaves it out.

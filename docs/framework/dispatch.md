@@ -190,7 +190,8 @@ them:
     this repository is public. What changed and why, what a reviewer
     should check, what was deliberately left out. No internal
     shorthand, no credentials, no host names that are not already in
-    the repository.
+    the repository. A test that it names in a code span exists at the
+    head or, where the change removes it, at the base.
 
 **A brief opens with front matter**, a YAML block between two `---`
 lines, which `dispatch` reads (§2.1). The prose below it is the brief
@@ -1099,7 +1100,12 @@ that did is finished by any session:
     address the description names outside the sweep's patterns occurs in
     the tree at the head, in a file or a path (§1.1 item 6), so a key
     path or an attribute chain is written the way the tree spells it, or
-    in words; and the sweep's
+    in words; every whole `test_…` name in a code span outside the
+    sweep's patterns is a function or a module of Python at the head or
+    at the base (§1.1 item 6), so a group of tests is named by a
+    pattern, such as `tests/test_x*.py`, and a name that is no test
+    there is written outside a code span, where reading for it stays the
+    reviewer's; and the sweep's
     patterns run again
     over the tracked files at the head outside `sdks/`, whitespace
     collapsed and under `re.S | re.I`, where a pattern that finds

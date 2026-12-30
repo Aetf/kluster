@@ -4,8 +4,8 @@ The change is read by the `git` the gates run, from a repository whose base
 and head the case commits, so a hunk is placed where `git diff` places it.
 The dispatch it is held to is the record `dispatch claim` posts into
 `memory_forge`'s forge. The owned-paths pair from the gates design
-(Aetf/kluster-ops#917, D§5) is here, with the cases for the host names and
-the sweep that make each of them fail without its check.
+(Aetf/kluster-ops#917, D§5) is here, with the cases for the host names, the
+names of tests and the sweep that make each of them fail without its check.
 """
 
 from __future__ import annotations
@@ -51,6 +51,7 @@ BASE = {
     'docs/operations.md': OPERATIONS,
     'docs/physical/gateway.md': '# Gateway\n\nThe device.\n',
     'src/app.py': 'URL = "https://github.com/Aetf/kluster"\n',
+    'tests/test_app.py': 'def test_the_address_is_public() -> None: ...\n',
 }
 
 #: A description that holds the form apart from what a case puts in it.
@@ -453,6 +454,52 @@ def test_a_name_in_the_sweep_is_a_host_name_outside_its_pattern_only(
         f'{name} is named in the description and occurs nowhere in the tree at the head (dispatch.md §1.1 item 6)'
         for name in found
     ]
+
+
+@pytest.mark.parametrize(
+    ('named', 'found'),
+    [
+        ('`test_the_address_is_read`', ['test_the_address_is_read']),
+        ('`tests/test_address.py`', ['test_address']),
+        ('`test_the_step_runs[once]`', []),
+        ('`tests/test_runbook.py`', []),
+        ('`test_the_address_is_public`', []),
+        ('`tests/test_app.py`', []),
+    ],
+    ids=['no-case', 'no-module', 'a-case-added', 'a-module-added', 'a-case-removed', 'a-module-removed'],
+)
+def test_a_test_the_description_names_is_one_of_the_head_or_the_base(
+    tmp_path: Path, repository: Path, named: str, found: list[str]
+) -> None:
+    report = _gates(
+        tmp_path,
+        repository,
+        {'tests/test_app.py': None, 'tests/test_runbook.py': 'async def test_the_step_runs() -> None: ...\n'},
+        owned='[tests/]',
+        extra=f'See {named}.',
+    )
+
+    assert _findings(report, Check.TESTS) == [
+        f'{name} is named in the description as a test, and is no function or module of the tree, at the head or at '
+        'the base (dispatch.md §1.1 item 6)'
+        for name in found
+    ]
+
+
+@pytest.mark.parametrize(
+    'body',
+    [
+        'The modules `tests/test_x*.py`.',
+        'The modules `tests/test_x{a,b}.py`.',
+        'The cases `test_x…`, `test_y...`, `test_z<case>` and `test_w?`.',
+        'A stray ` in one paragraph.\n\nIt is a `case`, test_x of `the module`.',
+        '```\npytest -k `test_x`\n```\n',
+        '## Sweep\n\n- `test_x.{0,40}holds|test_x`: Control: "test_x holds".\n',
+    ],
+    ids=['wildcard', 'brace', 'placeholder', 'between-spans', 'fenced', 'sweep'],
+)
+def test_what_is_no_whole_name_in_a_code_span_is_no_test_the_description_names(body: str) -> None:
+    assert prcheck.tests(body, set()) == []
 
 
 @pytest.mark.parametrize(

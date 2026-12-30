@@ -17,6 +17,10 @@ about, so a run reports every one at once:
     whose last label is letters. A name of one label reads like any other
     word, and one inside a sweep's pattern like any other expression, and
     reading for either stays the reviewer's.
+-   **Test names** (`tests`): every `test_…` name the description
+    gives whole in a code span, outside the sweep's patterns, is a function
+    or a module of Python at the head, or at the base, which a change that
+    removes a test names (§1.1 item 6).
 -   **The sweep** (`sweep`): each pattern the description's `## Sweep`
     names is run again over the tree at the head, as §1.1 gives its form.
     A pattern that finds nothing there is evidence only beside a control
@@ -37,9 +41,9 @@ import logging
 import re
 import subprocess as sp
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from . import ledger, prbody, record
 from .brief import FrontMatter, Role
@@ -490,6 +494,49 @@ def hosts(body: str, paths: Sequence[str], contains: Callable[[str], bool]) -> l
     ]
 
 
+# -- test names ---------------------------------------------------------------
+
+#: A fenced block, to its closing line or the end of the text.
+_FENCED = re.compile(r'^[ \t]*(?P<fence>`{3,}|~{3,})[^`\n]*$.*?(?:^[ \t]*(?P=fence)|\Z)', re.M | re.S)
+#: A code span, which ends within its paragraph: a run of backticks, its content, the same run.
+_SPAN = re.compile(r'(?<!`)(?P<ticks>`+)(?!`)(?P<span>(?:(?!\n[ \t]*\n).)+?)(?<!`)(?P=ticks)(?!`)', re.S)
+#: A test's whole name. What a wildcard, a brace, a placeholder or an ellipsis touches is part of a pattern; an
+#: opening bracket ends a name, since a case's id follows it there.
+_TEST_NAME = re.compile(r'(?<![\w*?])test_\w*[^\W_](?![\w*?{<…]|\.\.)')
+#: The definition of a test, in the text of a Python file.
+_TEST_DEFINITION = re.compile(r'^[ \t]*(?:async[ \t]+)?def[ \t]+(test_\w+)', re.M)
+
+
+def test_names(texts: Iterable[tuple[str, str]]) -> set[str]:
+    """The name of every test function and test module among `texts`, a tree's files by path."""
+    found: set[str] = set()
+    for path, text in texts:
+        file = PurePosixPath(path)
+        if file.suffix != '.py':
+            continue
+        if file.stem.startswith('test_'):
+            found.add(file.stem)
+        found.update(_TEST_DEFINITION.findall(text))
+    return found
+
+
+def tests(body: str, held: Set[str]) -> list[str]:
+    """The findings on the tests `body` names in a code span that are not among `held`, each once.
+
+    What a sweep's pattern holds is taken off by count, as `host_names` does.
+    """
+    spans = [m['span'] for m in _SPAN.finditer(_FENCED.sub('', body))]
+    named = Counter(name for span in spans for name in _TEST_NAME.findall(span))
+    for pattern in patterns(body):
+        named -= Counter(_TEST_NAME.findall(pattern.text))
+    return [
+        f'{name} is named in the description as a test, and is no function or module of the tree, at the head or at '
+        'the base (dispatch.md §1.1 item 6)'
+        for name in named
+        if name not in held
+    ]
+
+
 # -- the sweep ----------------------------------------------------------------
 
 #: A list item at the top level of a section: its marker, then its text.
@@ -604,6 +651,7 @@ class Check(enum.StrEnum):
     DESCRIPTION = 'description'
     OWNED = 'owned-paths'
     HOSTS = 'host-names'
+    TESTS = 'test-names'
     SWEEP = 'sweep'
 
 
@@ -644,12 +692,14 @@ def gates(forge: PullForge, git: Git, number: int) -> Report:
     paths = [*git.paths(pull.head), *git.paths(base)]
     host_findings = hosts(pull.body, paths, lambda name: git.contains(pull.head, name))
     texts = {path: text for path, text in git.texts(pull.head) if not path.startswith(GENERATED)}
+    test_findings = tests(pull.body, test_names(texts.items()) | test_names(git.texts(base)))
     sweep_findings, sweep_notes = sweep(pull.body, texts)
     return Report(
         findings=tuple(
             [(Check.DESCRIPTION, f) for f in description_findings]
             + [(Check.OWNED, f) for f in owned_findings]
             + [(Check.HOSTS, f) for f in host_findings]
+            + [(Check.TESTS, f) for f in test_findings]
             + [(Check.SWEEP, f) for f in sweep_findings]
         ),
         notes=tuple([(Check.OWNED, n) for n in owned_notes] + [(Check.SWEEP, n) for n in sweep_notes]),

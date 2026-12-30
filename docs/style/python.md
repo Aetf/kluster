@@ -10,7 +10,8 @@ applies where it applies; where it conflicts with this repository's
 rules, **this repository wins**. The known deltas:
 
 -   Formatting and import order are `ruff`'s, not `pyink`/`isort`'s;
-    line length and quote style come from `pyproject.toml`.
+    line length and quote style come from `pyproject.toml`. The length
+    binds what `ruff format` wraps, and neither a docstring nor a comment.
 -   Type annotations are not "encouraged", they are required:
     `basedpyright` strict passes clean on `src/` and `tests/` (AGENTS.md
     has the enforced relaxations).
@@ -224,10 +225,10 @@ the assert. Rules that keep it that way:
     and in view. Readability licenses no assertion: which values a
     case may hold still as literals is [testing.md](testing.md)'s rule.
 
-**A claim belongs at import time when the collection itself depends on
-it** — a value that sizes a parametrization, or a property the
-collection itself relies on, without which the set of cases collected
-is wrong. Those have no case to live in: the collection they protect
+**In a test module, a claim belongs at import time when the collection
+itself depends on it** — a value that sizes a parametrization, or a
+property the collection itself relies on, without which the set of cases
+collected is wrong. Those have no case to live in: the collection they protect
 happens first, and a parametrization that collects short still reports
 green, so nothing that runs later catches it.
 
