@@ -500,6 +500,12 @@ def test_immichs_database_and_vchord_share_one_postgres_major() -> None:
     assert vchord_major == database_major
 
 
+#: The images that no pin names yet: an image lands ahead of its first pin,
+#: whose digest is there only once it is published. The change that pins one
+#: takes its name out.
+AWAITING_A_PIN = {'actions-runner'}
+
+
 @pytest.mark.parametrize('image', sorted(path.stem for path in (ROOT / 'docker').glob('*.Containerfile')))
 def test_a_rebuild_of_a_self_built_image_is_proposed_of_its_own_accord(image: str) -> None:
     """A digest that moves under a pin's tag is a pull request, whatever else is open and with nobody asking for it.
@@ -513,6 +519,9 @@ def test_a_rebuild_of_a_self_built_image_is_proposed_of_its_own_accord(image: st
     config = renovate_config()
     dep = f'ghcr.io/aetf/{image}'
     matches = [rel for _, rel, pin in _read_by_renovate() if pin.name == dep]
+    if image in AWAITING_A_PIN:
+        assert not matches, f'{dep} is pinned: take {image} out of AWAITING_A_PIN'
+        pytest.skip(f'{dep} awaits its first pin')
     assert matches, f'no versions/*.yaml pin references {dep}'
     rel = matches[0]
     rebuild = {**presented(config, rel, dep), 'matchUpdateTypes': ('digest',)}

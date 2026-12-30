@@ -2417,6 +2417,38 @@ inside its range, and each move would turn the test red until an image
 was rebuilt, so a job can run a release other than the one the tests
 ran, inside the range.
 
+**`actions-runner` is the image of the neighboring project's CI runners,
+and has a date to follow each release by.** This repository's own jobs run
+on GitHub's hosted runners. The image is GitHub's own of its self-hosted
+runner, with `podman` added, and the controller of a runner scale set
+registers every runner with the runner's own update turned off, so a
+release arrives with the image alone. GitHub's documents hold such a runner
+to an update within 63 days of a newer release being available, a patch
+included, and at once where that release is a critical security update.
+
+**What a missed release costs is every runner at once.** The service
+refuses a runner on a release it no longer serves, and the runner exits
+with a code by which the controller marks the whole scale set `Outdated`,
+in the `.status.phase` of its `AutoscalingRunnerSet`. It removes the
+runners and the listener, and brings none back until the set names a
+release that is served. No job fails to say so. Each waits in that
+project's queue, where it fails after 24 hours, so what shows it is a job's
+age.
+
+The day itself is read and not counted, since a release can become
+available later than it is published. With admin access to a repository,
+
+    gh api repos/<owner>/<repo>/actions/runners/deprecations/<version>
+
+answers with it as `runtime_deprecates_at`, or with `null` where none is
+set. So renovate offers each release as it appears, in a pull request of
+its own that names this, and a major once it is approved on the dependency
+dashboard. The day is met when the pods run the new image, which the merge
+of the conf's bump builds and does not deploy.
+
+The image is for the worker, which is amd64, and is built for both architectures
+all the same, because the workflow builds every image for both.
+
 The blog is deliberately **not** an image (workloads.md §4: built
 branch + git-sync).
 

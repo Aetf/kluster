@@ -793,15 +793,16 @@
     },
     {
       // The patches of emailproxy, golinks, seedwatch, the OCI SDK, GitHub
-      // SDK and MCP server runtimes, syncthing and TopoLVM, re-enabled: a
-      // release on emailproxy's calendar within a month, a golinks or
-      // seedwatch commit within a month, an `oci`, a PyGithub, a FastMCP, a
-      // syncthing or a TopoLVM patch release. Each is a new version, published
-      // once its conf's bump merges, and a pin that waited for the next minor
-      // would leave that image unrun. The `pg_cron` operand's versions have no
-      // patch. etcd's stay under the global `patch: enabled: false`, as the
-      // conf's etcd patches do, so what reaches the restore-verify's pin is
-      // the minor the conf's approved bump has built.
+      // SDK and MCP server runtimes, syncthing, TopoLVM and `actions-runner`,
+      // re-enabled: a release on emailproxy's calendar within a month, a
+      // golinks or seedwatch commit within a month, an `oci`, a PyGithub, a
+      // FastMCP, a syncthing or a TopoLVM patch release, and one of GitHub's
+      // runner, which GitHub obliges its runners to follow. Each is a new
+      // version, published once its conf's bump merges, and a pin that waited
+      // for the next minor would leave that image unrun. The `pg_cron`
+      // operand's versions have no patch. etcd's stay under the global `patch:
+      // enabled: false`, as the conf's etcd patches do, so what reaches the
+      // restore-verify's pin is the minor the conf's approved bump has built.
       matchDepNames: [
         'ghcr.io/aetf/emailproxy',
         'ghcr.io/aetf/golinks',
@@ -811,6 +812,7 @@
         'ghcr.io/aetf/mcp-sdk',
         'ghcr.io/aetf/syncthing',
         'ghcr.io/aetf/topolvm',
+        'ghcr.io/aetf/actions-runner',
       ],
       matchUpdateTypes: [
         'patch',
@@ -1461,6 +1463,30 @@
       ],
       groupName: 'topolvm',
       groupSlug: 'topolvm',
+    },
+    {
+      // GitHub's runner, the base of `docker/actions-runner.Containerfile`. The
+      // rules above offer each release at once and by itself; a major waits on
+      // the dashboard, as every major does. The runners do not update
+      // themselves, and once GitHub refuses the release they are on, the
+      // controller takes every one of them down (framework/ci.md §4). So the
+      // pull request says how long it can wait, and what else to read. The
+      // digest refreshes stay in the monthly group above.
+      matchFileNames: [
+        'docker/actions-runner.conf',
+      ],
+      matchDepNames: [
+        'ghcr.io/actions/actions-runner',
+      ],
+      matchUpdateTypes: [
+        'major',
+        'minor',
+        'patch',
+      ],
+      prBodyNotes: [
+        'This has a date to reach the runners by, with its merge and then with the move of the image\'s pin. GitHub refuses a runner that is not updated within 63 days of a newer release being available, a patch included, and right away where that release is a critical security update ([its documents](https://docs.github.com/en/actions/reference/runners/self-hosted-runners#runner-software-updates-on-self-hosted-runners)). A refusal takes every runner down at once, and no job fails to say it: each waits in the queue. docs/framework/ci.md §4 says how to read the day.',
+        'Upstream publishes an image for a pre-release too: read on [its releases](https://github.com/actions/runner/releases) that this is none. Read also whether the image is still on Ubuntu 24.04, by `FROM` in `images/Dockerfile` at the new tag. Another one brings another podman, and the settings in `docker/actions-runner.Containerfile` each say what lets them go.',
+      ],
     },
     {
       // The OCI SDK the runtime image installs, which releases about weekly:
