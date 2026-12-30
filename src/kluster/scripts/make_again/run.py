@@ -17,6 +17,18 @@ judge.
 **A base backup follows on the timeline the recovery opened**, so that the
 next recovery starts on it and reads nothing older.
 
+**An emptied backed claim is judged against the backup bucket**, its source's
+last run, and its `may_be_empty` declaration (`plan.claim_stage`). A bucket
+listing that fails leaves the claim unfinished. A running workload is never
+scaled down for an emptied claim; `--accept-empty` accepts starting empty for
+one making's PVC UID alone.
+
+**What a line tells a person to run loses nothing that is left.** The delete of
+an emptied claim is printed only where the next making restores the copy from
+before, and with the moment that names that copy. Every `make-again` that is
+printed is the run's own command, with the one flag added that the line is
+about, so a run that follows it sees no less.
+
 There is no deadline. A restore takes as long as its copy is large, and a run
 that is stopped loses nothing.
 """
@@ -25,11 +37,13 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
+from kluster import conventions
 from kluster.lib import Refused
 from kluster.scripts.backup_bucket.archive import Archive, WalName
+from kluster.scripts.backup_bucket.repository import Snapshot
 
 from .declared import Claim, Database, Declared
 from .live import Cluster, Live
@@ -58,12 +72,24 @@ class Apply(Protocol):
         ...
 
 
-class Archives(Protocol):
-    """The archives of the databases."""
+class Buckets(Protocol):
+    """The backup buckets: each database's archive and each backed claim's restic repository."""
 
     def read(self, database: Database) -> Archive: ...
 
     def names_at(self, database: Database, timeline: str, moment: datetime) -> tuple[WalName, ...]: ...
+
+    def snapshots(self, claim: Claim) -> tuple[Snapshot, ...]: ...
+
+
+def _check_accept_empty(declared: Declared, accept_empty: Mapping[Ref, str]) -> None:
+    """Refuse `--accept-empty` entries that do not name a backed claim `apps` declares."""
+    backed = {it.ref for it in declared.claims if it.restore is not None}
+    if unknown := accept_empty.keys() - backed:
+        raise Refused(
+            f'--accept-empty names {", ".join(map(str, sorted(unknown)))}, '
+            f'which is no backed claim `{conventions.STACK_NAMES.apps}` declares'
+        )
 
 
 @dataclass
@@ -88,11 +114,11 @@ def _backups(live: Live, database: Ref) -> dict[str, object]:
 
 @dataclass
 class Run:
-    """One run, over the cluster, the archives and the apply it is handed."""
+    """One run, over the cluster, the backup buckets and the apply it is handed."""
 
     declared: Declared
     cluster: Cluster
-    archives: Archives
+    buckets: Buckets
     apply: Apply
     keep: Mapping[Ref, str]
     """The databases whose application returns although a recovery stopped short, each with the newest timeline that began so."""
@@ -100,12 +126,18 @@ class Run:
     pause: Callable[[], None]
     """What a turn that waits does before the next."""
     now: Callable[[], datetime]
+    rebuilt: bool
+    """Whether the cluster was rebuilt, so that no claim is a first land that stands."""
+    accept_empty: Mapping[Ref, str]
+    """The backed claims accepted as starting empty for one making, each mapped to that making's PVC uid."""
 
     unfinished: list[str] = field(default_factory=list)
     _refused: dict[Ref, str] = field(default_factory=dict)
     """The databases not to make again."""
     _started: set[Ref] = field(default_factory=set)
     """What has been said to be gone, and where it starts from."""
+    _made: set[Ref] = field(default_factory=set)
+    """The claims that were gone themselves, and not only something made with them."""
     _applied: bool = False
     _read: set[str] = field(default_factory=set)
     """The namespaces whose databases have been read."""
@@ -116,6 +148,7 @@ class Run:
 
     def go(self) -> int:
         """Turn after turn until nothing is left to wait for: 0, or 1 with what is unfinished said."""
+        _check_accept_empty(self.declared, self.accept_empty)
         waited: tuple[str, ...] = ()
         while (waiting := self._turn()) != ():
             if waiting is None:
@@ -167,7 +200,7 @@ class Run:
                 continue
             self.say(f'reading the archive of {ref}')
             try:
-                archive = self.archives.read(database)
+                archive = self.buckets.read(database)
             except Refused as exc:
                 self._refused[ref] = f'its archive is not read: {exc}'
                 continue
@@ -184,6 +217,8 @@ class Run:
 
     def _announce(self, work: Work, live: Live) -> None:
         for claim in work.claims:
+            if not live.stands(claim.ref):
+                self._made.add(claim.ref)
             if claim.ref not in self._started:
                 self._started.add(claim.ref)
                 self.say(f'gone: {claim.ref}; {_origin(claim, live)}')
@@ -288,13 +323,13 @@ class Run:
             if not isinstance(pod, str):
                 raise Refused('the cluster names no primary of it')
             # Before the position, so that what the database archives in between is not taken for another's.
-            archive = self.archives.read(database)
+            archive = self.buckets.read(database)
             position = self.cluster.position(ref, pod)
             if (kept := self.keep.get(ref, position.timeline)) > position.timeline:
                 raise Refused(f'--keep names timeline {kept}, and the database is on {position.timeline}')
             verdict = judge(
                 archive,
-                at_making=self.archives.names_at(database, position.timeline, live.made(ref)),
+                at_making=self.buckets.names_at(database, position.timeline, live.made(ref)),
                 history=None
                 if position.timeline == FIRST_TIMELINE
                 else self.cluster.history(ref, pod, position.timeline),
@@ -310,7 +345,7 @@ class Run:
                 self.say(f'{ref} stopped short and is kept: {said}')
             case Short(said):
                 self._leave(f'{ref} stopped SHORT of its archive: {said}')
-                for line in _ways_on(database, verdict.newest, archive):
+                for line in self._ways_on(database, verdict.newest, archive):
                     self.say(line)
                 return False
             case Ahead(said):
@@ -345,25 +380,154 @@ class Run:
             # A claim beside a database that is still being read has its application held at zero.
             if claim.ref in self._filled or claim.ref.namespace in self._unread:
                 continue
-            match claim_stage(claim, live):
+
+            def _snapshots(target: Claim = claim) -> tuple[Snapshot, ...]:
+                self.say(f'reading the snapshots of {target.ref}')
+                return self.buckets.snapshots(target)
+
+            newly_made = self.rebuilt or claim.ref in self._made
+            try:
+                stage = claim_stage(claim, live, _snapshots, newly_made=newly_made)
+            except Refused as exc:
+                self._filled.add(claim.ref)
+                self._leave(f'no reading of {claim.ref}: {exc}')
+                continue
+
+            match stage:
                 case Restoring():
                     yield f'{claim.ref} to be filled'
                 case Filled(said):
                     self._filled.add(claim.ref)
                     if claim.restore is not None or claim.ref in self._started:
                         self.say(f'{_dated(claim.ref, live)}: {said}')
-                case Emptied(said):
+                case Emptied(said, left):
                     self._filled.add(claim.ref)
-                    self._leave(f'{_dated(claim.ref, live)}: {said}')
+                    uid, accepted = live.uid(claim.ref), self.accept_empty.get(claim.ref)
+                    if accepted == uid:
+                        self.say(f'{_dated(claim.ref, live)}: {said}; accepted empty for uid {uid}')
+                        continue
+                    mismatch = (
+                        f' (--accept-empty names uid {accepted}, and the standing claim has uid {uid})'
+                        if accepted is not None
+                        else ''
+                    )
+                    self._leave(f'{_dated(claim.ref, live)}: {said}{mismatch}')
+                    for line in self._empty_ways_on(claim, uid, left):
+                        self.say(line)
                 case Unread(said):
                     self._filled.add(claim.ref)
-                    if claim.ref in self._started:
+                    if newly_made:
                         self._leave(f'{_dated(claim.ref, live)}, and what it was filled from is not read: {said}')
                     else:
                         self.say(f'{_dated(claim.ref, live)}: {said}')
                 case Unclaimed():
                     self._filled.add(claim.ref)
                     self._leave(f'{claim.ref} is not filled: no pod that mounts it is asked for')
+
+    # What a person is told to run.
+
+    def _again(self, *, keep: Mapping[Ref, str] | None = None, accept_empty: Mapping[Ref, str] | None = None) -> str:
+        """This run's own command, with `keep` and `accept_empty` added to the flags it was given."""
+        words = [RUN, 'make-again', *(['--rebuilt'] if self.rebuilt else [])]
+        for flag, named in (
+            ('--keep', {**self.keep, **(keep or {})}),
+            ('--accept-empty', {**self.accept_empty, **(accept_empty or {})}),
+        ):
+            words += [f'{flag} {ref.namespace}/{ref.name}@{which}' for ref, which in named.items()]
+        return ' '.join(words)
+
+    def _ways_on(self, database: Database, timeline: str, archive: Archive) -> Iterator[str]:
+        """What a person is asked of a recovery that stopped short and began `timeline`, and the commands of either answer.
+
+        With no completed base backup from before `timeline` there is nothing to
+        recover again from, so the delete that begins the second answer is not
+        printed.
+        """
+        namespace, _, name = database.ref
+        yield (
+            f'Timeline {timeline} may be one kept before: a kept database reads as short until its archive no longer '
+            'holds the end that was left behind, and so does one recovered from it since.'
+        )
+        yield (
+            f'Is anything written to {database.ref} since timeline {timeline} began worth keeping ({RUNBOOK})? '
+            'Where it is, or where it was kept before:'
+        )
+        yield f'    {self._again(keep={database.ref: timeline})}'
+        starts = [it for it in archive.backups if it.completed and it.timeline is not None and it.timeline < timeline]
+        if not starts:
+            yield (
+                f'There is no other answer: the archive holds no completed base backup from before timeline {timeline}, '
+                'so what the recovery lacks is lost.'
+            )
+            return
+        left = max(it for it in archive.timelines if it < timeline)
+        yield (
+            f'What it lacks is then still read beside it, from the base backup {starts[-1].id} to the end of timeline '
+            f'{left}, which is {int(left, 16)} as a recovery target names it.'
+        )
+        yield (
+            'Where it is not, that timeline and every later one are hidden and the recovery made again, '
+            'each line once the one before has ended:'
+        )
+        yield f'    {KUB} -n {namespace} delete cluster {name} --cascade=foreground'
+        yield f'    {RUN} backup-bucket hide {namespace} --database {database.server_name} --timeline {timeline}'
+        yield f'    {self._again()}'
+
+    def _empty_ways_on(self, claim: Claim, uid: str, left: Snapshot | None) -> Iterator[str]:
+        """What a person can do with a claim that came back empty, `left` being its newest copy from before.
+
+        The delete is printed for a current `left` alone, behind the moment that
+        names it. The next making restores the newest current copy otherwise:
+        one taken since, or none, and then what the claim holds is lost for
+        nothing.
+        """
+        namespace, _, name = claim.ref
+        patch = '{"spec":{"paused":true}}'
+        hold = f"    {KUB} -n {namespace} patch replicationsource {name} --type merge -p '{patch}'"
+        match left:
+            case None:
+                yield (
+                    'The bucket lists no copy from before it was made, so there is nothing to restore, and the claim '
+                    'may hold the only copy there is. Ahead of an acceptance, read what it holds, and what its '
+                    'source says of its last run:'
+                )
+                yield (
+                    f'    {KUB} -n {namespace} get replicationsource {name} '
+                    "-o jsonpath='{.status.latestMoverStatus.logs}'"
+                )
+            case Snapshot(hidden=True):
+                days = conventions.BACKUP_VERSION_RETENTION_DAYS
+                purged = max(left.stored + timedelta(days=days), self.now())
+                yield (
+                    'Every copy from before it was made is hidden, and no procedure that brings one back is '
+                    'established: the claim made again would not restore it. Hold its source:'
+                )
+                yield hold
+                yield (
+                    f'Then put {claim.ref} on the issue, with the day the newest is purged. That is {days} days after '
+                    f'it was hidden, and {purged:%Y-%m-%d} at the earliest.'
+                )
+            case _:
+                moment = (left.stored.astimezone(UTC) + timedelta(seconds=1)).replace(microsecond=0)
+                if claim.point is None:
+                    yield (
+                        'Its restore passed over the copies from before unasked, so they may not open, and the '
+                        'claim made again can be empty too. Copy out what it holds ahead of the delete.'
+                    )
+                yield 'To have its newest copy from before back, hold its source:'
+                yield hold
+                yield (
+                    f'Then merge a `restore_as_of` of {moment:%Y-%m-%d %H:%M:%SZ} into its `backed`, which passes over '
+                    'every copy taken since. Once the chain of that merge has ended, and from a checkout at it, '
+                    'delete the claim, with what was written to it since it was made, and make it again:'
+                )
+                yield f'    {KUB} -n {namespace} delete pvc {name} --wait=false'
+                yield f'    {self._again()}'
+                yield f'Once it holds its data, resume its source ({RUNBOOK}, "A source is held").'
+        yield f'To accept that {claim.ref} starts empty, for this making alone (uid {uid}):'
+        yield f'    {self._again(accept_empty={claim.ref: uid})}'
+        if left is not None:
+            yield f'Its source, where it was held, is then resumed ({RUNBOOK}, "A source is held").'
 
 
 #: The timeline of a database that recovered from nothing, which no history file opens.
@@ -386,41 +550,3 @@ def _origin(claim: Claim, live: Live) -> str:
     if ran is None:
         return 'its source records no run over it'
     return f'starts from its newest copy; its source last ran at {ran:%Y-%m-%d %H:%M:%SZ}'
-
-
-def _ways_on(database: Database, timeline: str, archive: Archive) -> Iterator[str]:
-    """What a person is asked of a recovery that stopped short and began `timeline`, and the commands of either answer.
-
-    With no completed base backup from before `timeline` there is nothing to
-    recover again from, so the delete that begins the second answer is not
-    printed.
-    """
-    namespace, _, name = database.ref
-    yield (
-        f'Timeline {timeline} may be one kept before: a kept database reads as short until its archive no longer '
-        'holds the end that was left behind, and so does one recovered from it since.'
-    )
-    yield (
-        f'Is anything written to {database.ref} since timeline {timeline} began worth keeping ({RUNBOOK})? '
-        'Where it is, or where it was kept before:'
-    )
-    yield f'    {RUN} make-again --keep {namespace}/{name}@{timeline}'
-    starts = [it for it in archive.backups if it.completed and it.timeline is not None and it.timeline < timeline]
-    if not starts:
-        yield (
-            f'There is no other answer: the archive holds no completed base backup from before timeline {timeline}, '
-            'so what the recovery lacks is lost.'
-        )
-        return
-    left = max(it for it in archive.timelines if it < timeline)
-    yield (
-        f'What it lacks is then still read beside it, from the base backup {starts[-1].id} to the end of timeline '
-        f'{left}, which is {int(left, 16)} as a recovery target names it.'
-    )
-    yield (
-        'Where it is not, that timeline and every later one are hidden and the recovery made again, '
-        'each line once the one before has ended:'
-    )
-    yield f'    {KUB} -n {namespace} delete cluster {name} --cascade=foreground'
-    yield f'    {RUN} backup-bucket hide {namespace} --database {database.server_name} --timeline {timeline}'
-    yield f'    {RUN} make-again'

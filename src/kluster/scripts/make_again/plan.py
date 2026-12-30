@@ -15,8 +15,11 @@ on and would hold the next copy there.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, timedelta
+
+from kluster.scripts.backup_bucket.repository import Snapshot
 
 from .declared import Claim, Database, Declared, Resource
 from .live import Live, mounts
@@ -133,9 +136,11 @@ class Filled:
 
 @dataclass(frozen=True)
 class Emptied:
-    """The claim came back empty, its source records a run from before it was made, and no declaration that it may be empty accounts for it."""
+    """The claim came back empty, and neither its repository nor a `may_be_empty` declaration accounts for it."""
 
     said: str
+    left: Snapshot | None
+    """The newest copy from before it was made: a current one where one is left, else a hidden one, or None where the bucket lists neither."""
 
 
 @dataclass(frozen=True)
@@ -145,8 +150,77 @@ class Unread:
     said: str
 
 
-def claim_stage(claim: Claim, live: Live) -> Restoring | Unclaimed | Filled | Emptied | Unread:
-    """How far `claim` has come since it was last made."""
+def _empty_stage(claim: Claim, live: Live, found: Sequence[Snapshot], *, newly_made: bool) -> Filled | Emptied:
+    """Classify a bound backed claim whose restore logged `NO_COPY` from its bucket versions, source status, and declaration."""
+    # The cluster cuts the moment to the second, and no copy of a claim is stored, nor a run over it ended, within its first.
+    made = live.made(claim.ref) + timedelta(seconds=1)
+    before = [it for it in found if it.stored < made]
+    current = [it for it in found if not it.hidden]
+
+    if before:
+        if before_current := [it for it in before if not it.hidden]:
+            oldest = min(it.stored for it in before_current).astimezone(UTC)
+            newest = max(before_current, key=lambda it: it.stored)
+            point = f'; its restore asked for {claim.point}' if claim.point is not None else ''
+            return Emptied(
+                f'came back EMPTY, and its repository holds {len(before_current)} current snapshot(s) from before it '
+                f'was made (oldest at {oldest:%Y-%m-%d %H:%M:%SZ}, newest at {newest.stored.astimezone(UTC):%Y-%m-%d %H:%M:%SZ}){point}',
+                newest,
+            )
+        newest = max(before, key=lambda it: it.stored)
+        return Emptied(
+            f'came back EMPTY, and its repository holds {len(before)} hidden snapshot(s) from before it was made '
+            f'(newest at {newest.stored.astimezone(UTC):%Y-%m-%d %H:%M:%SZ})',
+            newest,
+        )
+
+    ran = live.last_run(claim.ref)
+    if ran is not None and ran < made:
+        said = (
+            f'came back EMPTY, and its source had run at {ran.astimezone(UTC):%Y-%m-%d %H:%M:%SZ}, before it was made'
+        )
+        if claim.may_be_empty is None:
+            return Emptied(said, None)
+        # The declaration accounts for a claim nobody has written to, and not for copies that are gone.
+        if HELD_NOTHING in (log := live.last_log(claim.ref)):
+            return Filled(f'{said}, and found it empty, as it may be: {claim.may_be_empty}')
+        held = '; '.join(log.splitlines()) or 'nothing'
+        return Emptied(f'{said}; it may be empty, and that run does not say it was, its log holding: {held}', None)
+
+    if claim.may_be_empty is not None:
+        return Filled(f'came back EMPTY, as it may be: {claim.may_be_empty}')
+
+    if not current:
+        return Emptied('came back EMPTY: its repository holds no snapshot, and it is not declared `may_be_empty`', None)
+
+    newest = max(it.stored for it in current).astimezone(UTC)
+    if newly_made:
+        return Emptied(
+            f'came back EMPTY: its repository holds no snapshot from before it was made '
+            f'(only {len(current)} taken since, newest at {newest:%Y-%m-%d %H:%M:%SZ}), '
+            'and it is not declared `may_be_empty`',
+            None,
+        )
+
+    return Filled(
+        f'came back EMPTY when made, and its repository holds {len(current)} snapshot(s) taken since '
+        f'(newest at {newest:%Y-%m-%d %H:%M:%SZ}), none from before it was made'
+    )
+
+
+def claim_stage(
+    claim: Claim,
+    live: Live,
+    snapshots: Callable[[], Sequence[Snapshot]],
+    *,
+    newly_made: bool,
+) -> Restoring | Unclaimed | Filled | Emptied | Unread:
+    """How far `claim` has come since it was last made.
+
+    `snapshots` is invoked only when `claim` is backed, `Bound`, and its
+    restore logged `NO_COPY`. `newly_made` is whether it was made to bring a
+    lost one back, and so is no first land that stands.
+    """
     if live.get(claim.ref, 'status', 'phase') != 'Bound':
         asked = any(
             live.count(it) and mounts(live.get(it, 'spec', 'template'), claim.ref)
@@ -159,18 +233,7 @@ def claim_stage(claim: Claim, live: Live) -> Restoring | Unclaimed | Filled | Em
     if line := RESTORING.search(logs):
         return Filled(line[0])
     if NO_COPY in logs:
-        # A run of the source over the claim made again says nothing of the one before.
-        ran = live.last_run(claim.ref)
-        if ran is None or ran >= live.made(claim.ref):
-            return Filled('came back EMPTY: its repository holds no copy to restore')
-        said = f'came back EMPTY, and its source had run at {ran:%Y-%m-%d %H:%M:%SZ}, before it was made'
-        if claim.may_be_empty is None:
-            return Emptied(said)
-        # The declaration accounts for a claim nobody has written to, and not for copies that are gone.
-        if HELD_NOTHING in (log := live.last_log(claim.ref)):
-            return Filled(f'{said}, and found it empty, as it may be: {claim.may_be_empty}')
-        held = '; '.join(log.splitlines()) or 'nothing'
-        return Emptied(f'{said}; it may be empty, and that run does not say it was, its log holding: {held}')
+        return _empty_stage(claim, live, snapshots(), newly_made=newly_made)
     return Unread(f'{claim.restore} says nothing of the copy it restored')
 
 

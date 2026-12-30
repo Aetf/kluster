@@ -4190,8 +4190,8 @@ With the setup above:
     each store to the copy the record names. Of the metrics it loses
     what was collected between the last backup and the loss. After an
     actual loss there is no such copy: each store starts from the newest
-    one its schedule took, and of the stores only the databases are
-    read, by `make-again`.
+    one its schedule took. `make-again` reads how far each database came,
+    and holds each claim that came back empty to the bucket.
 
     **A bootstrap has every certificate issued anew**, since etcd takes
     the Secrets that hold them: one order in production for each
@@ -6530,6 +6530,17 @@ With the setup above:
 
         mise x uv -- uv run make-again
 
+    **After a rebuild of the cluster (§3.5), each run by hand adds
+    `--rebuilt`, until one has ended 0.** It says that no claim stands empty
+    since its first land. So a claim with no copy from before is a finding,
+    even where one was taken since. Where every claim is reported so, the
+    bucket or its path is the first suspect. After the loss of a node, a
+    claim or a database no run has it, since it would report each claim that
+    landed empty and has been backed up since. A run that goes on from a
+    stopped one no longer knows which claims that one made. **Each command
+    the screen prints keeps the flags of its run**, so what is run next is
+    copied from there.
+
     It previews `apps` with a refresh first, which says what is declared
     and reads every resource of the stack. It names everything that is gone
     with the copy it will start from, and for a claim when its source last
@@ -6539,18 +6550,8 @@ With the setup above:
     its plan and asks.
     The plan creates what the screen named and changes nothing else, and
     one that does more is not confirmed. Then it prints the reading of each
-    database, and for each claim when it was made and the line of the copy
-    it came from, `restoring snapshot <id> of [<path>] at <time> by
-    <user>@<host> to .`, or that it `came back EMPTY`, its repository
-    holding no copy. Where the source had run before the claim was made,
-    an empty one is left as unfinished and goes on the issue: either each
-    run found the claim empty, or its copies are no longer in the
-    repository. One case is not left so: a claim declared with a
-    `may_be_empty` (declarative/workloads.md §3) whose source's last run
-    found it empty too, whose line ends in the declaration's reason. Where
-    that run's log says anything else, the claim is left as unfinished
-    whatever is declared, and its line gives the log: a run that saved a
-    snapshot is of a claim whose copies are gone.
+    database, and for each claim when it was made and what it was filled
+    from. The tables below say what each line asks for.
 
     It deletes nothing that holds data, waits with no deadline, and prints
     what it waits for. **It is stopped and run again at any time**, in the
@@ -6574,14 +6575,16 @@ With the setup above:
 
     It refuses as well where the preview is `read short`: `apps` declares
     copies of a claim or of a database that the command does not read, or of
-    a claim of `local` whose restore it does not read, or something made
+    a claim of `local` whose restore it does not read, or whose source and
+    restore lack or disagree on their restic repository, or something made
     with a claim is of a kind it does not read. What it misses it would
     count as standing. That is a defect of the command, and goes on the
     issue, which is then marked as blocking the acceptance (§4).
 
     It ends 0 when every claim of `local` and every database `apps`
-    declares stands, and each database is read as whole or kept. It ends 1
-    where anything is left, with a line `UNFINISHED` for each. The last
+    declares stands, no claim is left as unfinished, and each database is
+    read as whole or kept. It ends 1 where anything is left, with a line
+    `UNFINISHED` for each. The last
     line of a run that ends 0 counts both. It does not look at a claim of
     another class, such as one of the NAS or of a node volume. **A claim
     that stands is not checked for its volume**: one whose disk is lost
@@ -6594,9 +6597,6 @@ With the setup above:
     deliberate rebuild none is ahead, since its last copies are of stopped
     applications, and matrix's users have nothing to do.
 
-    A claim of `local` that nothing mounts, its workload being at zero for
-    another reason, is made and not filled, and is named as unfinished.
-
     **Done on 2026-12-20** (`kluster-ops#1203`) for golinks's claim and
     splitpro's database, lost together and made again, by the command with
     its filter of resource types corrected by hand in the checkout. The
@@ -6604,6 +6604,29 @@ With the setup above:
     to 08:12:17Z, golinks's claim was filled within the next 15 s, and the
     database was read as whole and its application given back by 08:13:26Z.
     Every link and every row was as before.
+
+    **What it says of a claim, and what to do.** No application is stopped
+    for it, and the commands named here are on the screen, filled in:
+
+    | What it says | What that means | What to do |
+    | --- | --- | --- |
+    | it is filled, by `restoring snapshot <id> … at <time>` | It holds that copy | Nothing, but for syncthing's and matrix's, below |
+    | `came back empty: no copy is kept of it`, or `came back EMPTY, … as it may be: <reason>` | It is declared without a backup, or with `may_be_empty` (declarative/workloads.md §3), and nothing says that it ever held a file | Nothing |
+    | `came back EMPTY when made`, with snapshots taken since | A first land that stands, or a claim whose older copies are all purged | Nothing after a first land. For any other claim, the row of no copy from before |
+    | `came back EMPTY`, and `current` snapshots from before it was made | Its copies are there, and it was not made from them: its `restore_as_of` is older than each, or it has none, and they may not open | Where they were tried and refused ("A claim whose application refuses its copy", below), none is left to try, and it goes on the issue. Else the source is held, and what the claim holds is copied out where it has no `restore_as_of`. A merge gives it the `restore_as_of` on the screen, in place of any it has, since without it a copy taken since is restored. Once the chain has ended, the claim is deleted and made again, which loses what was written to it since, and the source is resumed. Where the line comes back, it goes on the issue, and the new moment is not followed |
+    | `came back EMPTY`, and only `hidden` snapshots from before | Its copies were taken out of the repository, and the bucket still stores them | The source is held, and the claim goes on the issue with the day the newest is purged. No way to bring one back is established, and making the claim again does not. **Nothing is deleted** |
+    | `came back EMPTY`, and its source had run before it was made, or there is no snapshot at all, or only ones taken since | The bucket has nothing from before: the copies are purged, or none was ever taken, and then the claim is the only copy. Where every claim says so, the bucket or its path is the first suspect | **Nothing is deleted, and nothing accepted unread**: what the claim holds, and its source's log, say which it is. Then it goes on the issue, or is accepted |
+    | `accepted empty`, or `--accept-empty names uid …` | The acceptance is of this making, or of an earlier one | Nothing, or the question anew, with the command on the screen |
+    | `no reading of <claim>` | The bucket or the cluster did not answer, and the line says why | The command again, once it answers |
+    | `says nothing of the copy it restored` | VolSync could not read the restore's log, and calls it successful all the same. It is unfinished under `--rebuilt` and where this run made the claim, and is passed elsewhere | The application says whether its data is there. Where it is, and this is the last line left, a run without `--rebuilt` ends 0. Where it is not, the claim was emptied, and §12.1's step 3 has the steps: its source is held first, and it is made again under a `restore_as_of`, since its newest copy can be of the empty claim |
+    | `is not filled: no pod that mounts it is asked for` | Its workload is at zero, for a database beside it or another reason | The database first. Else the workload gets its count, and the command is run again |
+    | it waits for it to be filled, and goes on waiting | The restore is long, or stuck | §12.2 |
+
+    **An empty claim is accepted** with `--accept-empty
+    <namespace>/<claim>@<uid>`, for the making that has this `metadata.uid`
+    and no later one. A source that was held is then resumed. No acceptance
+    is kept: while the bucket lists a copy from before, each later run ends
+    1 without it.
 
     **What it says of a database, and what to do:**
 
@@ -7027,6 +7050,8 @@ With the setup above:
         above settles;
     -   the clone of a held source deleted, and the first copy after the
         resume;
+    -   a claim's snapshots listed in the bucket with their hidden versions,
+        under the namespace's writer key;
     -   a copy brought back from the bucket's hidden versions, past the
         deadline;
     -   `backup-bucket hide --timeline` against the bucket, with the

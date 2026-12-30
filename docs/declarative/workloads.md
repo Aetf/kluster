@@ -422,9 +422,12 @@ per-app number:
     its data and wrote a fresh, small state is not seen by this: a copy is
     not compared with the ones before it, and a claim of `local` restores
     itself when it is made (storage.md §3.1). `make-again` reads the same
-    declaration: a claim so declared that comes back empty is no finding
-    where its source's last run found it empty too, and is one where that
-    run says anything else (operations.md §3.8).
+    declaration beside the repository's `snapshots/` versions in the backup
+    bucket and the source's last run: a claim so declared that comes back
+    empty is a finding whenever the bucket lists any current or hidden
+    snapshot from before the claim was made, or whenever a source run from
+    before the claim was made logged anything other than an empty directory,
+    and passes otherwise (operations.md §3.8).
 
 ## 4. Shaped patterns (the non-trivial apps)
 

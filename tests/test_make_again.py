@@ -14,7 +14,10 @@ that kind by, read off a run of the program against the mocks (`types`).
 
 from __future__ import annotations
 
+import argparse
 import json
+import re
+import shlex
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -31,8 +34,9 @@ from moto.s3.models import s3_backends
 
 from kluster import conventions
 from kluster.lib import Refused
-from kluster.scripts.backup_bucket import rclone
+from kluster.scripts.backup_bucket import hide, rclone, repository
 from kluster.scripts.backup_bucket.archive import Archive, BaseBackup, WalName, wal_name
+from kluster.scripts.backup_bucket.repository import Snapshot
 from kluster.scripts.credentials import b2
 from kluster.scripts.make_again import cli, declared, live, verdict
 from kluster.scripts.make_again.objects import (
@@ -49,7 +53,7 @@ from kluster.scripts.make_again.objects import (
     items,
     owners,
 )
-from kluster.scripts.make_again.run import Run
+from kluster.scripts.make_again.run import RUN, Run
 from kluster.scripts.make_again.verdict import Ahead, Position, Short, Whole, judge
 
 STORED = datetime(2026, 12, 1, 3, tzinfo=UTC)
@@ -346,6 +350,10 @@ class _World:
     """Whether the log of a Job is still to be had."""
     copied: str = 'restoring snapshot 5f1e of [/data] at 2026-12-01 03:00 by root@volsync to .'
     """What a restore's log says of the copy."""
+    snapshots: list[Snapshot] = field(default_factory=list)
+    """What `volsync/ledger/data/snapshots/` lists under `--s3-versions`."""
+    snapshots_error: str | None = None
+    """Refusal raised by `read_snapshots`, when set."""
     recorded: set[Ref] = field(default_factory=lambda: {*MADE, *COUNTS})
     """What the state of the program holds."""
     stop_at: int | None = None
@@ -396,6 +404,13 @@ class _World:
         if database.server_name != self.server_name:
             raise Refused(f'no archive under {database.server_name}')
         return _wal(*self.at_making)
+
+    def read_snapshots(self, claim: declared.Claim) -> tuple[Snapshot, ...]:
+        if self.snapshots_error is not None:
+            raise Refused(self.snapshots_error)
+        if claim.repository != 'data':
+            raise Refused(f'no repository under {claim.repository}')
+        return tuple(self.snapshots)
 
     def state(self, ref: Ref, inputs: Mapping[str, object]) -> dict[str, object]:
         """The state of `ref`, declared with `inputs`."""
@@ -543,7 +558,9 @@ class _World:
         made = f'2026-12-19T00:00:00.{self.clock:06d}+00:00'
         more = it.get('metadata', {})
         assert isinstance(more, dict)
-        own: dict[str, object] = _metadata(ref, uid=f'{ref} {self.clock}', creationTimestamp=made)
+        own: dict[str, object] = _metadata(
+            ref, uid=f'00000000-0000-0000-0000-{self.clock:012x}', creationTimestamp=made
+        )
         self.objects[ref] = it | {'metadata': {**own, **more}}
 
     def _spec(self, ref: Ref) -> dict[str, object]:
@@ -560,8 +577,8 @@ class _World:
 
 
 @dataclass(frozen=True)
-class _Archives:
-    """The one archive of `world`."""
+class _Buckets:
+    """The archive and restic repository of `world`."""
 
     world: _World
 
@@ -570,6 +587,9 @@ class _Archives:
 
     def names_at(self, database: declared.Database, timeline: str, moment: datetime) -> tuple[WalName, ...]:
         return self.world.names_at(database, timeline, moment)
+
+    def snapshots(self, claim: declared.Claim) -> tuple[Snapshot, ...]:
+        return self.world.read_snapshots(claim)
 
 
 def _world(types: Mapping[str, str]) -> _World:
@@ -612,16 +632,27 @@ def _give_up_the_database(world: _World) -> None:
     world.metadata(DB)['deletionTimestamp'] = 'now'
 
 
-def _run(world: _World, *, keep: Mapping[Ref, str] | None = None, preview: Mapping[str, object] | None = None) -> int:
+def _run(
+    world: _World,
+    *,
+    keep: Mapping[Ref, str] | None = None,
+    preview: Mapping[str, object] | None = None,
+    rebuilt: bool = False,
+    accept_empty: Mapping[Ref, str] | None = None,
+) -> int:
+    """One run, whose screen is all that is left in what `world` said."""
+    world.said.clear()
     return Run(
         declared=declared.parse(json.dumps(preview or world.preview())),
         cluster=world,
-        archives=_Archives(world),
+        buckets=_Buckets(world),
         apply=world.apply,
         keep=keep or {},
         say=world.said.append,
         pause=world.pause,
         now=lambda: datetime(2026, 12, 19, 3, tzinfo=UTC) + timedelta(seconds=world.clock),
+        rebuilt=rebuilt,
+        accept_empty=accept_empty or {},
     ).go()
 
 
@@ -690,10 +721,21 @@ def test_an_application_stays_stopped_behind_a_recovery_that_is_not_read_as_whol
     assert len(world.backups) == 1
 
 
+def _printed(world: _World) -> list[argparse.Namespace]:
+    """The arguments of each `make-again` the last run printed, as the command reads them."""
+    command = f'{RUN} make-again'
+    lines = [it.strip() for it in world.said if it.strip().startswith(command)]
+    return [cli.build_parser().parse_args(shlex.split(it.removeprefix(command))) for it in lines]
+
+
+def _follow(world: _World, printed: argparse.Namespace) -> int:
+    """The run a printed `make-again` asks for."""
+    return _run(world, keep=dict(printed.keep), rebuilt=printed.rebuilt, accept_empty=dict(printed.accept_empty))
+
+
 def _kept(world: _World) -> dict[Ref, str]:
-    """The `--keep` the screen of the last run prints, as the command reads it."""
-    printed = next(it for it in reversed(world.said) if '--keep ' in it)
-    return dict([cli.kept(printed.rpartition(' ')[2])])
+    """The `--keep` the screen of the last run asks for first."""
+    return dict(next(it.keep for it in _printed(world) if it.keep))
 
 
 def test_a_database_is_kept_on_the_timeline_the_screen_named_and_a_later_short_recovery_is_asked_about(
@@ -747,7 +789,6 @@ def test_the_delete_of_a_short_database_is_offered_only_where_a_base_backup_from
     _short(world)
     assert _run(world) == 1
     world.backups = [_base(earlier)]
-    world.said.clear()
 
     assert _run(world) == 1
     assert any('delete cluster' in it for it in world.said) == (earlier == ONE)
@@ -787,23 +828,14 @@ def test_a_recovery_that_gave_up_ends_the_run_with_its_application_at_zero(world
     assert ('the store refused the key' in world.said) == keeps_logs
 
 
-@pytest.mark.parametrize(
-    ('ran', 'ends'),
-    [
-        pytest.param('2026-12-01T03:00:00Z', 1, id='the source ran before the claim was made'),
-        pytest.param(
-            '2027-01-01T03:00:00Z', 0, id='the claim landed over an empty repository and its source runs since'
-        ),
-    ],
-)
-def test_a_claim_that_comes_back_empty_is_finished_only_where_no_copy_was_expected(
-    world: _World, ran: str, ends: int
-) -> None:
-    _lose_everything(world)
-    world.objects[SOURCED]['status'] = {'lastSyncTime': ran}
-    world.copied = 'No eligible snapshots found'
+BEFORE_MAKING = datetime(2026, 12, 10, 3, 0, tzinfo=UTC)
+AFTER_MAKING = datetime(2026, 12, 20, 3, 0, tzinfo=UTC)
 
-    assert _run(world) == ends
+
+def _standing_empty(world: _World, *, ran: str | None) -> None:
+    """Leave `DATA` standing with `NO_COPY` in its restore's log and `SOURCED` recording `ran` (or none)."""
+    world.objects[RESTORE]['status'] = {'latestMoverStatus': {'logs': 'No eligible snapshots found'}}
+    world.objects[SOURCED]['status'] = {} if ran is None else {'lastSyncTime': ran}
 
 
 def _annotated(world: _World, **annotations: str) -> Mapping[str, object]:
@@ -816,6 +848,184 @@ def _annotated(world: _World, **annotations: str) -> Mapping[str, object]:
 
 MAY_BE = {conventions.MAY_BE_EMPTY: 'nobody has written yet'}
 FOUND_EMPTY = '== Directory is empty skipping backup ==='
+
+
+@pytest.mark.parametrize('ran', [None, '2027-01-01T03:00:00Z'], ids=['empty etcd', 'immediate sync after making'])
+@pytest.mark.parametrize('annotations', [{}, MAY_BE], ids=['ordinary', 'may_be_empty'])
+@pytest.mark.parametrize('fresh', [False, True], ids=['no post-making snapshot', 'with fresh post-making snapshot'])
+def test_an_emptied_claim_with_a_snapshot_before_making_is_unfinished_even_after_cluster_loss_or_sync(
+    world: _World, ran: str | None, annotations: dict[str, str], *, fresh: bool
+) -> None:
+    """A hidden snapshot stored before the claim was made flags it unfinished regardless of etcd, `may_be_empty`, or a newer sync."""
+    _standing_empty(world, ran=ran)
+    world.snapshots = [Snapshot('snap-old', hidden=True, stored=BEFORE_MAKING)]
+    if fresh:
+        world.snapshots.append(Snapshot('snap-new', hidden=False, stored=AFTER_MAKING))
+
+    assert _run(world, preview=_annotated(world, **annotations)) == 1
+    assert live.Live(world.objects).count(APP) == COUNTS[APP]
+
+
+@pytest.mark.parametrize(
+    ('annotations', 'ends'),
+    [
+        pytest.param(MAY_BE, 0, id='may_be_empty declared'),
+        pytest.param({}, 1, id='not declared may_be_empty'),
+    ],
+)
+def test_an_emptied_claim_with_no_snapshot_after_cluster_loss_passes_only_when_declared_may_be_empty(
+    world: _World, annotations: dict[str, str], ends: int
+) -> None:
+    """With empty etcd and no snapshot in the bucket, only a `may_be_empty` claim passes."""
+    _standing_empty(world, ran=None)
+
+    assert _run(world, preview=_annotated(world, **annotations), rebuilt=True) == ends
+
+
+@pytest.mark.parametrize(
+    ('rebuilt', 'made_here', 'ends'),
+    [
+        pytest.param(True, False, 1, id='standing under --rebuilt'),
+        pytest.param(False, True, 1, id='made in this run'),
+        pytest.param(False, False, 0, id='standing first land outside --rebuilt'),
+    ],
+)
+def test_a_claim_with_only_post_making_snapshots_is_unfinished_when_rebuilt_or_made_and_passes_when_standing(
+    world: _World, *, rebuilt: bool, made_here: bool, ends: int
+) -> None:
+    """Purged copies plus a fresh post-making snapshot stay unfinished on rebuild or making, while standing day-1 claims still pass."""
+    world.snapshots = [Snapshot('snap-new', hidden=False, stored=AFTER_MAKING)]
+    if made_here:
+        _lose_everything(world)
+        world.objects[SOURCED]['status'] = {'lastSyncTime': '2027-01-01T03:00:00Z'}
+        world.copied = 'No eligible snapshots found'
+    else:
+        _standing_empty(world, ran='2027-01-01T03:00:00Z')
+
+    assert _run(world, rebuilt=rebuilt) == ends
+
+
+FRESH = Snapshot('fresh', hidden=False, stored=AFTER_MAKING)
+
+
+@pytest.mark.parametrize(
+    'before',
+    [
+        pytest.param([Snapshot('hidden', hidden=True, stored=BEFORE_MAKING)], id='hidden copies alone from before'),
+        pytest.param([], id='no copy from before'),
+    ],
+)
+def test_the_delete_of_an_emptied_claim_is_not_offered_where_nothing_would_be_restored(
+    world: _World, before: list[Snapshot]
+) -> None:
+    """The next making restores the fresh copy or none, and what the claim holds would be lost for it."""
+    _standing_empty(world, ran=None)
+    world.snapshots = [*before, FRESH]
+
+    assert _run(world, rebuilt=True) == 1
+    assert not any('delete pvc' in it for it in world.said)
+
+
+def test_the_delete_of_an_emptied_claim_is_offered_with_the_moment_that_restores_its_newest_copy_from_before(
+    world: _World,
+) -> None:
+    _standing_empty(world, ran=None)
+    newest = Snapshot('newest', hidden=False, stored=BEFORE_MAKING + timedelta(milliseconds=250))
+    older = Snapshot('older', hidden=False, stored=BEFORE_MAKING - timedelta(days=1))
+    world.snapshots = [older, newest, FRESH]
+
+    assert _run(world) == 1
+    screen = '\n'.join(world.said)
+    named = re.search(r'`restore_as_of` of (\S+ \S+Z)', screen)
+    assert named is not None and named.start() < screen.index(f'delete pvc {DATA.name}')
+    moment = datetime.fromisoformat(named[1])
+    assert max((it for it in world.snapshots if it.stored <= moment), key=lambda it: it.stored) == newest
+
+
+@pytest.mark.parametrize('apart', [timedelta(0), timedelta(seconds=1)])
+def test_a_copy_stored_in_the_second_a_claim_was_made_in_is_from_before_it(world: _World, apart: timedelta) -> None:
+    """The cluster cuts the making to its second, and no copy of a claim is done within its first."""
+    _standing_empty(world, ran='2027-01-01T03:00:00Z')
+    made = live.Live(world.objects).made(DATA).replace(microsecond=0)
+    world.metadata(DATA)['creationTimestamp'] = made.isoformat()
+    world.snapshots = [Snapshot('beside', hidden=False, stored=made + timedelta(milliseconds=500) + apart)]
+
+    assert _run(world) == (0 if apart else 1)
+
+
+def test_a_claim_that_stands_is_not_made_again_with_the_job_beside_it(world: _World) -> None:
+    """One that landed empty and is backed up since stays a first land when only its release Job was gone."""
+    _standing_empty(world, ran='2027-01-01T03:00:00Z')
+    world.snapshots = [FRESH]
+    del world.objects[RELEASE]
+
+    assert _run(world) == 0
+    assert live.Live(world.objects).stands(RELEASE)
+
+
+@pytest.mark.parametrize('rebuilt', [True, False])
+def test_a_claim_whose_restore_s_log_is_empty_is_unfinished_after_a_rebuild_and_named_elsewhere(
+    world: _World, *, rebuilt: bool
+) -> None:
+    """VolSync reports a restore as successful with no log where it cannot read the mover's pod."""
+    world.objects[RESTORE]['status'] = {'latestMoverStatus': {'logs': ''}}
+
+    assert _run(world, rebuilt=rebuilt) == rebuilt
+    assert any(f'{RESTORE} says nothing' in it for it in world.said)
+
+
+@pytest.mark.parametrize('first', ['keep', 'accept_empty'])
+def test_a_printed_command_keeps_every_flag_of_the_run_that_prints_it(world: _World, first: str) -> None:
+    """After a rebuild with a short database and an emptied claim, either answer leaves the other question, and both end it."""
+    world.wal.append('00000002.history')
+    del world.objects[INSTANCE]
+    world.answers(TWO)
+    _short(world)
+    _standing_empty(world, ran='2027-01-01T03:00:00Z')
+    world.snapshots = [FRESH]
+
+    assert _run(world, rebuilt=True) == 1
+    assert _follow(world, next(it for it in _printed(world) if getattr(it, first))) == 1
+    assert _follow(world, next(it for it in _printed(world) if it.keep and it.accept_empty)) == 0
+
+
+def test_a_claim_restored_from_a_copy_is_finished_with_the_bucket_out_of_reach(world: _World) -> None:
+    _lose_everything(world)
+    world.snapshots_error = 'B2 does not answer'
+
+    assert _run(world) == 0
+
+
+@pytest.mark.parametrize('annotations', [{}, MAY_BE], ids=['ordinary', 'may_be_empty'])
+def test_an_unread_claim_repository_fails_closed(world: _World, annotations: dict[str, str]) -> None:
+    """A bucket refusal on `snapshots()` leaves the claim unfinished even when `may_be_empty` is declared."""
+    _standing_empty(world, ran=None)
+    world.snapshots_error = 'B2 refused the key'
+
+    assert _run(world, preview=_annotated(world, **annotations)) == 1
+    assert any(line.startswith('UNFINISHED: no reading of ') for line in world.said)
+
+
+@pytest.mark.parametrize('claim', [Ref(LEDGER, CLAIM, 'missing'), FILES], ids=['not declared', 'not backed'])
+def test_an_acceptance_of_no_backed_claim_is_refused_ahead_of_any_work(world: _World, claim: Ref) -> None:
+    _lose_everything(world)
+    with pytest.raises(Refused, match=str(claim)):
+        _ = _run(world, accept_empty={claim: 'a-uid'})
+    assert world.acts == 0
+
+
+def test_an_acceptance_holds_for_one_making_of_its_claim(world: _World) -> None:
+    _standing_empty(world, ran=None)
+    world.snapshots = [Snapshot('snap-old', hidden=True, stored=BEFORE_MAKING)]
+    assert _run(world) == 1
+    (first,) = _printed(world)
+    assert _follow(world, first) == 0
+
+    del world.objects[DATA]
+    world.copied = 'No eligible snapshots found'
+    assert _follow(world, first) == 1
+    (second,) = _printed(world)
+    assert _follow(world, second) == 0
 
 
 @pytest.mark.parametrize(
@@ -892,7 +1102,7 @@ def test_what_is_made_with_a_claim_is_its_own_and_no_other_claim_s(world: _World
         {'urn': _urn(ref), 'op': 'create', 'newState': world.state(ref, inputs)}
         for ref, inputs in {
             other: {'spec': {'storageClassName': conventions.SC_LOCAL}},
-            restore: {'metadata': owner},
+            restore: {'spec': {'restic': {'repository': 'media'}}, 'metadata': owner},
         }.items()
     ]
 
@@ -1060,6 +1270,134 @@ def test_buckets_reads_a_databases_archive_under_its_server_name_rather_than_its
     assert read.timelines == (ONE,)
     assert read.backups == (BaseBackup('20261201T030000', ONE, completed=True),)
     assert [it.segment for it in listed] == ['0000000000000001']
+
+
+def test_buckets_reads_a_claims_current_and_hidden_snapshots_and_handles_absent_prefix(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`Buckets.snapshots` lists current and hidden versions under `snapshots/` with exact timestamps and returns `()` on an absent prefix."""
+    pinned_tools.require(rclone.RCLONE)
+    monkeypatch.setenv('no_proxy', s3_server.HOST)
+    monkeypatch.setenv('NO_PROXY', s3_server.HOST)
+    volsync = conventions.BackupFamily.VOLSYNC
+    original_environment = rclone.environment
+    earlier = datetime(2026, 12, 1, 3, 0, tzinfo=UTC)
+    later = datetime(2026, 12, 10, 4, 30, tzinfo=UTC)
+
+    with s3_server.serving() as server:
+        server.bucket(volsync.bucket)
+        backend = s3_backends[DEFAULT_ACCOUNT_ID]['aws']
+
+        def put_dated(path: str, body: bytes, at_time: datetime) -> None:
+            server.put(volsync.bucket, path, body)
+            backend.get_bucket(volsync.bucket).keys.getlist(path)[-1].last_modified = at_time.replace(tzinfo=None)
+
+        def local_environment(key: b2.AppKey) -> dict[str, str]:
+            return {
+                name: server.endpoint if value == conventions.B2_ACCOUNT.s3_endpoint else value
+                for name, value in original_environment(key).items()
+            }
+
+        monkeypatch.setattr(rclone, 'environment', local_environment)
+        scope = conventions.writer_scope(LEDGER, volsync)
+        outputs: Mapping[str, object] = {
+            rclone.BACKUP_KEYS: {scope: {'id': server.key.id, 'secret': server.key.secret}}
+        }
+        buckets = cli.Buckets(outputs, 'physical')
+
+        repo = conventions.repo_path(volsync, LEDGER, 'data')
+        put_dated(f'{repo}/config', b'restic-config', earlier)
+        put_dated(f'{repo}/data/ab/pack1', b'pack-data', earlier)
+        put_dated(f'{repo}/snapshots/snapold01', b'old', earlier)
+
+        # Hide the earlier snapshot via rclone delete, leaving a delete marker and a hidden version.
+        (prefix,) = hide.prefixes(LEDGER, claims=('data',), databases=())
+        env = local_environment(b2.AppKey(key_id=server.key.id, key=server.key.secret))
+        _ = rclone.run(['delete', f'{prefix.source}snapshots/snapold01'], env, scope=prefix.scope, what='hide test')
+
+        put_dated(f'{repo}/snapshots/snapnew02', b'new', later)
+
+        claim = declared.Claim(
+            declared.Resource(DATA, _urn(DATA), recorded=True),
+            (declared.Resource(RESTORE, _urn(RESTORE), recorded=True),),
+            point=None,
+            repository='data',
+        )
+        absent = declared.Claim(
+            declared.Resource(Ref(LEDGER, CLAIM, 'missing-g1'), 'urn:missing', recorded=True),
+            (declared.Resource(Ref(LEDGER, DESTINATION, 'missing-g1'), 'urn:missing-dst', recorded=True),),
+            point=None,
+            repository='missing',
+        )
+
+        found = buckets.snapshots(claim)
+        empty = buckets.snapshots(absent)
+
+    assert set(found) == {
+        Snapshot(name='snapold01', hidden=True, stored=earlier),
+        Snapshot(name='snapnew02', hidden=False, stored=later),
+    }
+    assert empty == ()
+
+
+@pytest.mark.parametrize(
+    'printed',
+    [
+        pytest.param('not json', id='non-json'),
+        pytest.param('{}', id='non-list'),
+        pytest.param('["bare"]', id='non-object entry'),
+        pytest.param('[{"Path": "abc"}]', id='missing ModTime'),
+        pytest.param('[{"Path": "abc", "ModTime": "not-a-time"}]', id='bad ModTime'),
+        pytest.param('[{"Path": "abc", "ModTime": "2026-12-01T03:00:00"}]', id='naive ModTime'),
+    ],
+)
+def test_repository_snapshots_refuses_malformed_lsjson_output(monkeypatch: pytest.MonkeyPatch, printed: str) -> None:
+    """Malformed `rclone lsjson` output fails closed at the boundary with `Refused`."""
+    (prefix,) = hide.prefixes(LEDGER, claims=('data',), databases=())
+
+    def fake_run(*args: object, **kwargs: object) -> str:
+        del args, kwargs
+        return printed
+
+    monkeypatch.setattr(rclone, 'run', fake_run)
+
+    with pytest.raises(Refused):
+        _ = repository.snapshots(prefix, {})
+
+
+def test_every_backed_claim_the_program_declares_is_read_with_its_repository(program: Recorder) -> None:
+    """Every backed claim in `apps` carries the repository name its `ReplicationSource` declares."""
+    expected = {
+        source._replace(kind=CLAIM, name=str(at(it, 'spec', 'sourcePVC'))): str(at(it, 'spec', 'restic', 'repository'))
+        for source, it in _handed(program, SOURCE).items()
+        if at(it, 'spec', 'restic') is not None
+    }
+    assert expected and all(expected.values())
+
+    found = declared.parse(_preview(program.declared, held=True))
+    assert {it.ref: it.repository for it in found.claims if it.restore is not None} == expected
+    assert {it.ref for it in found.claims if it.restore is None and it.repository is not None} == set()
+
+
+def test_a_preview_with_missing_or_mismatched_claim_repository_is_refused(world: _World) -> None:
+    """A backed claim whose restore or source lacks `spec.restic.repository`, or whose source and restore disagree, is refused."""
+    missing_dst = world.preview()
+    dst_step = next(it for it in items(missing_dst, 'steps') if at(it, 'urn') == _urn(RESTORE))
+    cast('dict[str, object]', at(dst_step, 'newState', 'inputs', 'spec', 'restic')).pop('repository')
+    with pytest.raises(Refused, match='repository'):
+        _ = declared.parse(json.dumps(missing_dst))
+
+    missing_src = _annotated(world)
+    src_step = next(it for it in items(missing_src, 'steps') if at(it, 'urn') == _urn(SOURCED))
+    cast('dict[str, object]', at(src_step, 'newState', 'inputs', 'spec', 'restic')).pop('repository')
+    with pytest.raises(Refused, match='repository'):
+        _ = declared.parse(json.dumps(missing_src))
+
+    mismatched = _annotated(world)
+    src_step = next(it for it in items(mismatched, 'steps') if at(it, 'urn') == _urn(SOURCED))
+    cast('dict[str, object]', at(src_step, 'newState', 'inputs', 'spec', 'restic'))['repository'] = 'other'
+    with pytest.raises(Refused, match='other'):
+        _ = declared.parse(json.dumps(mismatched))
 
 
 @pytest.mark.parametrize('held', [False, True])

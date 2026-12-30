@@ -17,19 +17,39 @@ run again.
     end of its archive. Only then does it give the application its declared
     count back, and have a base backup taken where none is on the database's
     timeline.
-5.  It waits for each claim, and prints the line of the copy it came from.
+5.  It waits for each claim, and prints the line of the copy it came from. A
+    backed claim that came back empty is checked against the versions under
+    its repository's `snapshots/` prefix in the backup bucket (failing closed
+    if unread), its source's last run, and its `may_be_empty` declaration.
 
 A recovery that stopped short leaves the application at zero, and the run
 prints the two ways on. `--keep` is one of them, and holds for the timeline it
 names: a recovery that stops short after it is asked about again.
 
-It ends 0 when every claim of `local` and every database stands and each
-database is read as whole or kept, and 1 otherwise, each thing left on a line
-of its own. It has no deadline.
+A backed claim left unfinished as emptied prints what to do next, and its
+running workload is not stopped. `--accept-empty <namespace>/<claim>@<uid>`
+accepts an empty start for the standing claim's UID alone: a later making gets
+a new UID and is flagged anew. No acceptance is kept beyond its run.
+
+`--rebuilt` says that the cluster was rebuilt, so that no claim stands empty
+since its first land. After a rebuild every run is given it until one has ended
+0. A claim without a copy from before is then unfinished although one was taken
+since, as every claim is where the bucket or its path is wrong. After the loss
+of a node, a claim or a database it is left out: it would report each claim
+that landed empty and has been backed up since.
+
+Each `make-again` the screen prints is the run's own command, with the one flag
+added that the line is about.
+
+It ends 0 when every claim of `local` and every database stands, no claim is
+left as unfinished, and each database is read as whole or kept; and 1
+otherwise, each thing left on a line of its own. A claim that this run did not
+make and whose restore's log says nothing is named and passed, without
+`--rebuilt`. It has no deadline.
 
 It runs from the checkout at the forge's main, under `mise x`: the apply is
-`ci-stack`'s. The kubeconfig and the writer keys of the archives come out of
-the `physical` stack's state, and none is printed.
+`ci-stack`'s. The kubeconfig and the writer keys of the archives and
+repositories come out of the `physical` stack's state, and none is printed.
 """
 
 from __future__ import annotations
@@ -53,12 +73,12 @@ from kluster.lib import Refused
 from kluster.lib.secret import Secret
 from kluster.lib.state_backend import table
 from kluster.scripts import ci_stack, manual_run
-from kluster.scripts.backup_bucket import archive, hide, rclone
+from kluster.scripts.backup_bucket import archive, hide, rclone, repository
 from kluster.scripts.credentials import oci_recovery, sealing, workstation
 
-from .declared import Database, Declared, parse
+from .declared import Claim, Database, Declared, parse
 from .live import Kubectl
-from .objects import DATABASE, Ref, at, items
+from .objects import CLAIM, DATABASE, Ref, at, items
 from .run import Run
 
 log = logging.getLogger(__name__)
@@ -80,6 +100,7 @@ PAUSE = 10
 TAKING_OVER = {'PULUMI_K8S_UPSERT_EXISTING_OBJECTS': 'true'}
 
 KEPT = re.compile(r'(?P<namespace>[^/@]+)/(?P<name>[^/@]+)@(?P<timeline>[0-9A-F]{8})')
+ACCEPTED_EMPTY = re.compile(r'(?P<namespace>[^/@\s]+)/(?P<name>[^/@\s]+)@(?P<uid>[^/@\s]+)')
 
 
 def kept(value: str) -> tuple[Ref, str]:
@@ -90,6 +111,14 @@ def kept(value: str) -> tuple[Ref, str]:
             f'{value!r} names no database and the timeline it is kept on, as <namespace>/<name>@<timeline>'
         )
     return Ref(read['namespace'], DATABASE, read['name']), read['timeline']
+
+
+def accepted_empty(value: str) -> tuple[Ref, str]:
+    """The claim `value` names and the making uid accepted empty, as `<namespace>/<claim>@<uid>`."""
+    read = ACCEPTED_EMPTY.fullmatch(value)
+    if read is None:
+        raise argparse.ArgumentTypeError(f'{value!r} names no claim and its making uid, as <namespace>/<claim>@<uid>')
+    return Ref(read['namespace'], CLAIM, read['name']), read['uid']
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -106,6 +135,22 @@ def build_parser() -> argparse.ArgumentParser:
         'this timeline, which keeps what was written since; may be given more than once',
     )
     _ = parser.add_argument(
+        '--rebuilt',
+        action='store_true',
+        help='say that the cluster was rebuilt, so that a claim with no copy from before is unfinished although one '
+        'was taken since; for every run after a rebuild until one has ended 0, and for none after the loss of a node, '
+        'a claim or a database, where it would report each claim that landed empty and has been backed up since',
+    )
+    _ = parser.add_argument(
+        '--accept-empty',
+        action='append',
+        type=accepted_empty,
+        default=[],
+        metavar='NAMESPACE/CLAIM@UID',
+        help='accept this backed claim starting empty for the making with this PVC uid; a later making gets a new '
+        'uid and is flagged anew; may be given more than once',
+    )
+    _ = parser.add_argument(
         '--bundle',
         type=Path,
         default=workstation.bundle_dir(),
@@ -116,20 +161,29 @@ def build_parser() -> argparse.ArgumentParser:
 
 @dataclass(frozen=True)
 class Buckets:
-    """The archives in their bucket, each read under its namespace's writer key out of `physical`'s outputs."""
+    """The database archives and claim repositories in their buckets, each read under its namespace's writer key out of `physical`'s outputs."""
 
     outputs: Annotated[Mapping[str, object], Secret] = field(repr=False, compare=False)
     stack: str
 
-    def _reach(self, database: Database) -> tuple[hide.Prefix, dict[str, str]]:
-        (prefix,) = hide.prefixes(database.ref.namespace, claims=(), databases=(database.server_name,))
+    def _reach(self, prefix: hide.Prefix) -> tuple[hide.Prefix, dict[str, str]]:
         return prefix, rclone.environment(rclone.scope_key(self.outputs, prefix.scope, stack=self.stack))
 
+    def _archive(self, database: Database) -> tuple[hide.Prefix, dict[str, str]]:
+        (prefix,) = hide.prefixes(database.ref.namespace, claims=(), databases=(database.server_name,))
+        return self._reach(prefix)
+
     def read(self, database: Database) -> archive.Archive:
-        return archive.read(*self._reach(database))
+        return archive.read(*self._archive(database))
 
     def names_at(self, database: Database, timeline: str, moment: datetime) -> tuple[archive.WalName, ...]:
-        return archive.names_at(*self._reach(database), timeline=timeline, moment=moment)
+        return archive.names_at(*self._archive(database), timeline=timeline, moment=moment)
+
+    def snapshots(self, claim: Claim) -> tuple[repository.Snapshot, ...]:
+        if claim.repository is None:
+            raise Refused(f'{claim.ref} declares no restic repository')
+        (prefix,) = hide.prefixes(claim.ref.namespace, claims=(claim.repository,), databases=())
+        return repository.snapshots(*self._reach(prefix))
 
 
 def declared(checkout: Path, base: Mapping[str, str]) -> Declared:
@@ -182,12 +236,14 @@ def make_again(args: argparse.Namespace) -> int:
         return Run(
             declared=held,
             cluster=Kubectl(kubeconfig),
-            archives=Buckets(physical.outputs(), physical.name),
+            buckets=Buckets(physical.outputs(), physical.name),
             apply=apply,
             keep=keep,
             say=lambda line: print(line, flush=True),
             pause=lambda: time.sleep(PAUSE),
             now=lambda: datetime.now(UTC),
+            rebuilt=args.rebuilt,
+            accept_empty=dict[Ref, str](args.accept_empty),
         ).go()
 
 
@@ -197,7 +253,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return make_again(args)
     except manual_run.NoBackend as exc:
-        log.error('%s, as `mise x uv -- uv run make-again`', exc)
+        log.error('%s, with `mise x uv -- uv run` in front of the command as it was given', exc)
     except (Refused, table.StateError) as exc:
         log.error('%s', exc)
     except KeyboardInterrupt:

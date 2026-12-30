@@ -143,6 +143,13 @@ class Live:
             raise Refused(f'the cluster does not say when {ref} was made')
         return datetime.fromisoformat(moment)
 
+    def uid(self, ref: Ref) -> str:
+        """The uid of `ref`; refused where the cluster does not say."""
+        found = self.get(ref, 'metadata', 'uid')
+        if not isinstance(found, str) or not found:
+            raise Refused(f'the cluster names no uid of {ref}')
+        return found
+
     def last_run(self, claim: Ref) -> datetime | None:
         """When the source of `claim` last ran, a run that found nothing to copy included, or None where it records none."""
         moment = self.get(Ref(claim.namespace, SOURCE, claim.name), 'status', 'lastSyncTime')

@@ -1339,13 +1339,15 @@ What etcd holds, by where else it is held:
 | What a chart, an operator or Talos draws for itself: each webhook's certificates and the authority behind them, those of each database with its application password, the etcd snapshot job's Talos certificate | Nowhere | Drawn again |
 | Which volume of a node's pool holds a claim's data | Nowhere | Gone with the pool, which the rebuild replaces. The claim starts from its copy, and one under `off` starts empty, which is what `off` declares (storage.md §3.3, §3.4). |
 | The records of runs and restores: a CronJob's last success, a database's `Backup` objects | The bucket, which holds the copies themselves | Written again by the next run |
-| That a claim ever had a copy: the last run its source records, with its log | The record of a deliberate rebuild (operations.md §3.5, step 3). After an actual loss, nowhere. | Gone. **Its cost**: `make-again` then takes a claim whose copies are gone for one that never had any, and passes it as `came back EMPTY`. A person holds each such line to the claim's declaration, `may_be_empty` or not. |
+| That a claim ever had a copy: the last run its source records, with its log | The bucket's `snapshots/` versions (for `BACKUP_VERSION_RETENTION_DAYS`), and `may_be_empty` in the program; in addition, the record of a deliberate rebuild (operations.md §3.5, step 3). | Gone from etcd, and read from the bucket instead: `make-again` flags any backed claim that comes back empty unless its repository holds no snapshot from before it was made and either `may_be_empty` accounts for it or, outside `--rebuilt`, it is a standing claim with snapshots taken since (operations.md §3.8). **Its remaining cost** falls on a claim whose copies are all purged, `BACKUP_VERSION_RETENTION_DAYS` after they were hidden: a `may_be_empty` one passes as one that never held a file, and any other, once it has been copied since, passes as a first land in a run without `--rebuilt`. |
 | Leases, service-account tokens, events, and the identities of Cilium's endpoints | Nowhere | Drawn again |
 | A hold that a runbook sets by hand until its cause is settled: a taint, a cordon, a suspended job, a paused backup, an application at zero | Nowhere | Gone: each object comes back as it is declared, so an application that was stopped on purpose runs again, and is stopped again where its cause stands. |
 
 So the loss of etcd itself costs the legacy keys' carry, until the
-decommission, a wait where the certificate budget is spent, and a person's
-reading of each claim that came back empty. What else a rebuild costs is
+decommission, a wait where the certificate budget is spent, and, for a claim
+whose copies are all purged, the word that it ever had one: under
+`may_be_empty`, or where `make-again` runs without `--rebuilt`. What else a
+rebuild costs is
 operations.md §3.5's. A new value that is durable and has no home
 but etcd is given one before anything relies on it: a declaration, a state
 or the escrow.

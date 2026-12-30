@@ -59,6 +59,8 @@ class Claim:
     """The copy the declaration names for the restore to start from, where it names one."""
     may_be_empty: str | None = None
     """Why the claim may hold no file, where its source is declared to say so (`conventions.MAY_BE_EMPTY`)."""
+    repository: str | None = None
+    """The restic repository name its restore and source address, or None for a claim made empty."""
 
     @property
     def ref(self) -> Ref:
@@ -145,15 +147,14 @@ def parse(printed: str) -> Declared:
 
 
 def _refuse_short(found: list[tuple[Resource, object]], claims: list[Claim], databases: list[Database]) -> None:
-    """Refuse a preview that declares copies of what was not read, or of a claim of `local` whose restore was not.
+    """Refuse a preview that declares copies of what was not read, or of a claim of `local` whose restore was not, or whose source and restore disagree on `spec.restic.repository`.
 
     What declares the copies is found by the `kind` it is declared with and
     not by its type, so a type that is read wrong cannot hide what names it.
     """
     handed = [(it.ref, at(state, 'inputs')) for it, state in found]
-    backed = {
-        _copied(ref, it) for ref, it in handed if at(it, 'kind') == SOURCE and at(it, 'spec', 'restic') is not None
-    }
+    sources = [(ref, it) for ref, it in handed if at(it, 'kind') == SOURCE and at(it, 'spec', 'restic') is not None]
+    backed = {_copied(ref, it) for ref, it in sources}
     archived = {
         ref._replace(kind=DATABASE, name=str(at(it, 'spec', 'cluster', 'name')))
         for ref, it in handed
@@ -166,6 +167,19 @@ def _refuse_short(found: list[tuple[Resource, object]], claims: list[Claim], dat
         raise Refused(
             f'the preview of `apps` is read short: it declares copies of {bare[0]}, and no {DESTINATION} of it is read'
         )
+    by_claim = {it.ref: it for it in claims}
+    for ref, it in sources:
+        claim = by_claim[_copied(ref, it)]
+        source_repo = at(it, 'spec', 'restic', 'repository')
+        if not isinstance(source_repo, str) or not source_repo:
+            raise Refused(
+                f'the preview of `apps` is read short: {ref} declares no `spec.restic.repository` for {claim.ref}'
+            )
+        if source_repo != claim.repository:
+            raise Refused(
+                f'{ref} declares repository {source_repo!r} for {claim.ref}, '
+                f'and {claim.restore} declares {claim.repository!r}'
+            )
 
 
 def _ref(resource: object) -> Ref | None:
@@ -185,12 +199,28 @@ def _claim(resource: Resource, found: list[tuple[Resource, object]]) -> Claim:
             f'the preview of `apps` is read short: {resource.ref} owns {unread[0]}, of a kind that is not read '
             '(objects.KINDS)'
         )
-    restic: object = next((at(it, 'spec', 'restic') for found, it in owned if found.ref.kind == DESTINATION), None)
+    destination = next(((found_ref, it) for found_ref, it in owned if found_ref.ref.kind == DESTINATION), None)
+    restic = at(destination[1], 'spec', 'restic') if destination is not None else None
+    repository: str | None = None
+    if destination is not None:
+        repo = at(restic, 'repository')
+        if not isinstance(repo, str) or not repo:
+            raise Refused(
+                f'the preview of `apps` is read short: {destination[0].ref} declares no `spec.restic.repository` '
+                f'for {resource.ref}'
+            )
+        repository = repo
     moment, previous = at(restic, 'restoreAsOf'), at(restic, 'previous')
     named = [f'the newest copy at or before {moment}'] if moment is not None else []
     if previous:
         named.insert(0, f'the copy {previous} before')
-    return Claim(resource, tuple(it for it, _ in owned), ' '.join(named) or None, _may_be_empty(resource.ref, found))
+    return Claim(
+        resource,
+        tuple(it for it, _ in owned),
+        ' '.join(named) or None,
+        _may_be_empty(resource.ref, found),
+        repository,
+    )
 
 
 def _may_be_empty(claim: Ref, found: list[tuple[Resource, object]]) -> str | None:
