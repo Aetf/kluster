@@ -574,6 +574,8 @@ def _run(args: argparse.Namespace) -> int:
         log.warning('overlap, recorded and settled at merge: %s', overlap)
     for blocker in verdict.blockers:
         log.warning('blocked by %s: the pull request of #%d lands once that is closed', blocker, args.issue)
+    for design in verdict.finished_designs:
+        log.warning('finished design left live on #%d: %s', args.issue, design)
     log.info('#%d is claimed', args.issue)
     return DONE
 

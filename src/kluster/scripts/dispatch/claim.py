@@ -182,6 +182,9 @@ class Verdict:
     #: The open issues that block the issue's own, for which its pull request
     #: waits in the queue: recorded and printed, never refused (§4).
     blockers: tuple[str, ...] = ()
+    #: The other designs live on the issue whose design comment stands there,
+    #: each with what ends it: printed, never recorded or refused (§2.1).
+    finished_designs: tuple[str, ...] = ()
     #: The model gates' run over the brief (`ask_about_brief`); None from `check`, or with no brief file.
     brief_evidence: Evidence | None = None
 
@@ -451,6 +454,7 @@ def check(
     refusals += _one_issue(dispatch, number, claims)
     unknown = [n for n, found in read.live.items() if not found] + list(read.unreadable)
     overlaps = _overlaps(front.owned, number, dispatch.session, claims, unknown, forge.pulls(), text_of)
+    others = [d for d in own if d.name != record.Name.of(front)]
     return Verdict(
         issue=issue,
         refusals=tuple(refusals),
@@ -459,6 +463,7 @@ def check(
         records=history.records,
         overlaps=tuple(overlaps),
         blockers=blockers,
+        finished_designs=tuple(ledger.designs_left_live(issue, others, comments)),
     )
 
 

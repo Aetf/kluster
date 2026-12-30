@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
+from datetime import UTC
 
 from . import record
-from .forge import LEDGER, Forge, Issue
+from .brief import Role
+from .forge import LEDGER, Forge, Issue, Posted
 
 #: The claim of a dispatch (dispatch.md §2 rule 1).
 CLAIMED = 'in-flight'
@@ -33,6 +35,10 @@ SESSION = '[A-Za-z0-9_-]+'
 CLOSES = re.compile(rf'\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+{re.escape(LEDGER)}#(?P<number>\d+)\b', re.I)
 #: The line that refers to a ledger issue the pull request does not close (dispatch.md §4).
 REFERS = re.compile(rf'\bRefs\s+{re.escape(LEDGER)}#(?P<number>\d+)\b', re.I)
+#: A design comment's first line (dispatch.md §4, roles.md §4): a heading whose text is `Design` and then `(`, `:` or
+#: a dash, or the end of the line, as `# Design: …`, `## Design`, `## Design (round 2)` or `## Design — …`;
+#: `## Design question` is none.
+DESIGN_HEADING = re.compile(r'\A#{1,6}[ \t]+Design[ \t]*(?:[(:\-–—]|$)', re.M)
 
 
 def missing(labels: Collection[str]) -> list[str]:
@@ -49,6 +55,52 @@ def references(body: str) -> frozenset[int]:
 
 def claimed(issue: Issue) -> bool:
     return CLAIMED in issue.labels
+
+
+def is_issue_design(dispatch: record.Dispatch) -> bool:
+    """Whether `dispatch` is a design written on its issue, naming neither a `branch` nor a `pr`."""
+    return dispatch.front.role is Role.DESIGN and dispatch.name.branch is None and dispatch.front.pr is None
+
+
+def _is_design(body: str, session: str) -> bool:
+    """Whether a comment opens with `DESIGN_HEADING`, or has it below a first line that names `session` (dispatch.md §4)."""
+    first, _, rest = body.lstrip().partition('\n')
+    opening = rest if first.strip() == f'**{session}**' else body
+    return DESIGN_HEADING.match(opening.lstrip()) is not None
+
+
+def design_posted(dispatch: record.Dispatch, thread: Sequence[Posted]) -> Posted | None:
+    """The latest design comment (`_is_design`) that the account itself wrote in `thread` after `dispatch` was last claimed.
+
+    None where none follows that claim, or where its record was read without its place.
+    """
+    claimed = dispatch.live.posted
+    if claimed is None:
+        return None
+    return max(
+        (
+            comment
+            for comment in thread
+            if comment.id > claimed.id and comment.mine and _is_design(comment.body, dispatch.live.session)
+        ),
+        key=lambda comment: comment.id,
+        default=None,
+    )
+
+
+def designs_left_live(issue: Issue, live: Sequence[record.Dispatch], thread: Sequence[Posted]) -> list[str]:
+    """Those of `live` that are designs written on `issue` whose design comment stands in `thread`, each with what ends it.
+
+    None on an issue that waits for the operator: a design may stay live until it is answered (dispatch.md §4).
+    """
+    if issue.labels & WAITS:
+        return []
+    return [
+        f'{one.name}, of session {one.live.session}, has a design posted at {posted.at.astimezone(UTC):%Y-%m-%d %H:%M} '
+        f'UTC: `dispatch abandon {issue.number} --dispatch {one.name.workspace}` ends it'
+        for one in live
+        if is_issue_design(one) and (posted := design_posted(one, thread)) is not None
+    ]
 
 
 @dataclass(frozen=True)
@@ -70,7 +122,7 @@ def claims(forge: Forge, *, closed: bool = False) -> Claims:
     unreadable: dict[int, record.RecordUnreadable] = {}
     for number in sorted(issues):
         try:
-            live[number] = record.dispatches(number, forge.comments(number))
+            live[number] = record.dispatches(number, forge.thread(number))
         except record.RecordUnreadable as exc:
             unreadable[number] = exc
     return Claims(issues=issues, live=live, unreadable=unreadable)

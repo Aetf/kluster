@@ -32,6 +32,7 @@ from kluster.lib import Refused
 from . import ledger, prcheck, ready, record
 from .forge import CODE, LEDGER, Comment, ForgeError, Gone, Issue, Posted, Relabeled, Wait
 from .gates.comment import head_of
+from .ledger import DESIGN_HEADING
 from .merge import REVIEW_HEADING
 from .signs import FIRST, SignsForge, address
 
@@ -72,10 +73,6 @@ LABELS = ('area/ops-repo', 'kind/ops', CHANNEL)
 UNKNOWN = 'whose holder is unknown, since dispatch records do not read'
 #: An issue or a pull request, as `say` is given one.
 _PLACE = re.compile(rf'(?P<repository>{re.escape(LEDGER)}|{re.escape(CODE)})#(?P<number>\d+)')
-#: A design comment's first line (dispatch.md §4, roles.md §4): a heading whose text is `Design` and then `(`, `:` or
-#: a dash, or the end of the line, as `# Design: …`, `## Design`, `## Design (round 2)` or `## Design — …`;
-#: `## Design question` is none.
-DESIGN_HEADING = re.compile(r'\A#{1,6}[ \t]+Design[ \t]*(?:[(:\-–—]|$)', re.M)
 
 
 class ChannelForge(SignsForge, Protocol):

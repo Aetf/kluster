@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import cast
 
 import pytest
 from memory_forge import MemoryForge
@@ -275,16 +276,19 @@ def test_a_comment_on_a_pull_request_of_the_ledgers_is_not_taken_for_one_on_the_
 
 
 def test_the_ledger_is_read_once_however_many_pull_requests_are_written_on_and_a_claim_made_since_counts(
-    forge: MemoryForge, place: Place, monkeypatch: pytest.MonkeyPatch
+    forge: MemoryForge, place: Place
 ) -> None:
     read: list[int] = []
-    thread = forge.thread
 
-    def counted(number: int) -> list[Posted]:
-        read.append(number)
-        return thread(number)
+    # What `listen` itself reads: the claims the case makes read the ledger too, by `forge`.
+    class _Counted:
+        def thread(self, number: int) -> list[Posted]:
+            read.append(number)
+            return forge.thread(number)
 
-    monkeypatch.setattr(forge, 'thread', counted)
+        def __getattr__(self, name: str) -> object:
+            return getattr(forge, name)
+
     _claimed(forge, 52, 72, C)
     forge.add(53, 'area/ops', 'kind/task')
 
@@ -302,7 +306,7 @@ def test_the_ledger_is_read_once_however_many_pull_requests_are_written_on_and_a
     ]
     forge.clock.in_pause = [*turns]
 
-    heard = listen(forge, A, place, timedelta(hours=1), forge.clock.wait())
+    heard = listen(cast(channel.ChannelForge, _Counted()), A, place, timedelta(hours=1), forge.clock.wait())
 
     assert [item.text for item in heard.items] == ['three']
     assert sorted(set(read)) == [HELD, OTHERS, 52, 53]

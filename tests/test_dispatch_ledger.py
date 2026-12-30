@@ -15,6 +15,7 @@ import logging
 import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -1254,8 +1255,8 @@ def test_a_blank_operators_word_is_refused_wherever_it_is_taken(forge: MemoryFor
 def test_a_record_a_cloud_sessions_proxy_ended_with_its_attribution_reads(forge: MemoryForge) -> None:
     forge.add(17, *LABELS)
     _ = _claimed(forge, _dispatch(17, 'tests/test_one.py'), 17)
-    (written,) = forge.issues_[17].comments
-    forge.issues_[17].comments[0] = Comment(f'{written.body}\n\n{record.ATTRIBUTION}', mine=True)
+    (written,) = forge.thread(17)
+    forge.amend(written.id, f'{written.body}\n\n{record.ATTRIBUTION}')
     (live,) = ledger.claims(forge).live[17]
     assert live.owned == (OwnedPath.parse('tests/test_one.py'),)
 
@@ -1263,7 +1264,122 @@ def test_a_record_a_cloud_sessions_proxy_ended_with_its_attribution_reads(forge:
 def test_a_record_saved_with_crlf_line_endings_reads(forge: MemoryForge) -> None:
     forge.add(17, *LABELS)
     _ = _claimed(forge, _dispatch(17, 'tests/test_one.py'), 17)
-    (written,) = forge.issues_[17].comments
-    forge.issues_[17].comments[0] = Comment(written.body.replace('\n', '\r\n'), mine=True)
+    (written,) = forge.thread(17)
+    forge.amend(written.id, written.body.replace('\n', '\r\n'))
     (live,) = ledger.claims(forge).live[17]
     assert live.owned == (OwnedPath.parse('tests/test_one.py'),)
+
+
+# -- issue-only designs left live ----------------------------------------------
+
+
+def test_the_audit_lists_a_posted_issue_design_left_live_even_beside_a_builder(forge: MemoryForge) -> None:
+    for number in (1, 2, 3):
+        forge.add(number, *LABELS)
+        _ = claim.claim(forge, _dispatch(number, role='design', workspace=f'd-{number}'), number)
+
+    forge.clock.now += timedelta(minutes=10)
+    forge.comment(1, '# Design: standalone\n\nProposal.')
+    posted_1 = f'{forge.clock.now:%Y-%m-%d %H:%M} UTC'
+
+    forge.clock.now += timedelta(minutes=5)
+    forge.comment(2, '## Design\n\nSlices.')
+    posted_2 = f'{forge.clock.now:%Y-%m-%d %H:%M} UTC'
+    _ = claim.claim(forge, _dispatch(2, 'tests/test_two.py', workspace='b-2', branch='b-2-work'), 2)
+
+    forge.clock.now += timedelta(minutes=5)
+    forge.comment(3, '# Design: first cut\n\nDraft.')
+    forge.clock.now += timedelta(minutes=5)
+    forge.comment(3, '## Design (revised)\n\nFinal.')
+    posted_3 = f'{forge.clock.now:%Y-%m-%d %H:%M} UTC'
+    _ = claim.claim(forge, _dispatch(3, 'tests/test_three.py', workspace='b-3', branch='b-3-work'), 3)
+    forge.pulls_.append(Pull(number=99, body=f'Closes {LEDGER}#3', files=frozenset(), by_bot=False))
+
+    findings = audit.audit(forge, [], NOWHERE)
+    designs = {f.about: f.detail for f in findings if f.anomaly is audit.Anomaly.DESIGN_LEFT_LIVE}
+
+    assert set(designs) == {'#1', '#2', '#3'}
+    for number, when in ((1, posted_1), (2, posted_2), (3, posted_3)):
+        detail = designs[f'#{number}']
+        assert f'workspace d-{number}' in detail
+        assert f'session {SESSION}' in detail
+        assert when in detail
+        assert f'`dispatch abandon {number} --dispatch d-{number}`' in detail
+    assert (audit.Anomaly.CLAIM_WITHOUT_PULL, '#2') in {(f.anomaly, f.about) for f in findings}
+
+
+def _in_progress_design(forge: MemoryForge) -> None:
+    _ = claim.claim(forge, _dispatch(1, role='design', workspace='d-1'), 1)
+    forge.comment(1, 'Still thinking through options.')
+
+
+def _amended_after_posting(forge: MemoryForge) -> None:
+    _ = claim.claim(forge, _dispatch(1, role='design', workspace='d-1'), 1)
+    forge.comment(1, '# Design: round 1')
+    _ = claim.claim(forge, _dispatch(1, role='design', workspace='d-1'), 1)
+
+
+def _posted_design(forge: MemoryForge) -> None:
+    _ = claim.claim(forge, _dispatch(1, role='design', workspace='d-1'), 1)
+    forge.comment(1, '# Design: proposal')
+
+
+def _waiting_design(label: str) -> Callable[[MemoryForge], None]:
+    def arrange(forge: MemoryForge) -> None:
+        _posted_design(forge)
+        forge.relabel(1, add=[label])
+
+    return arrange
+
+
+def _closed_design(forge: MemoryForge) -> None:
+    _posted_design(forge)
+    forge.issues_[1].open = False
+
+
+def _closing_design(forge: MemoryForge) -> None:
+    _posted_design(forge)
+    forge.requests[11] = PullRequest(11, 'work', f'Closes {LEDGER}#1', 'MERGED', 'b-1', 'a' * 40, '', ())
+    forge.label_pull(11, QUEUE)
+
+
+def _branch_design(forge: MemoryForge) -> None:
+    _ = claim.claim(forge, _dispatch(1, 'docs/rfc/rfc-099.md', role='design', closes='false', branch='d-1-rfc'), 1)
+    forge.comment(1, '# Design: note')
+
+
+def _pr_design(forge: MemoryForge) -> None:
+    _ = claim.claim(
+        forge,
+        _dispatch(1, 'docs/rfc/rfc-099.md', role='design', closes='false', workspace='d-1', pr=77),
+        1,
+    )
+    forge.comment(1, '# Design: note')
+
+
+def _branchless_builder(forge: MemoryForge) -> None:
+    _ = claim.claim(forge, _dispatch(1, 'tests/test_one.py', workspace='b-1'), 1)
+    forge.comment(1, '# Design: note')
+
+
+_NON_LEFT_LIVE_DESIGNS: dict[str, Callable[[MemoryForge], None]] = {
+    'in-progress': _in_progress_design,
+    'amended-after-posting': _amended_after_posting,
+    'decision-pending': _waiting_design('decision/pending'),
+    'operator-action': _waiting_design('operator/action'),
+    'closed-issue': _closed_design,
+    'closing-issue': _closing_design,
+    'branch-design': _branch_design,
+    'pr-design': _pr_design,
+    'builder-without-a-branch': _branchless_builder,
+}
+
+
+@pytest.mark.parametrize('arrange', _NON_LEFT_LIVE_DESIGNS.values(), ids=_NON_LEFT_LIVE_DESIGNS)
+def test_the_audit_passes_designs_that_are_active_waiting_closed_or_open_a_pull_request(
+    forge: MemoryForge, arrange: Callable[[MemoryForge], None]
+) -> None:
+    forge.add(1, *LABELS)
+    arrange(forge)
+
+    assert not [f for f in audit.audit(forge, [], NOWHERE) if f.anomaly is audit.Anomaly.DESIGN_LEFT_LIVE]

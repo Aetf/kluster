@@ -861,12 +861,20 @@ nothing, and keeps other sessions off for ten minutes alone; an `end`
 that did is finished by any session:
 
 -   **`dispatch status`** says what the session holds, a line for each
-    dispatch with where that stands and the next command. Then it says what
-    waits, perhaps with nobody at it: a failed deploy that no dispatch
-    repairs, one that waits at the approval, an issue that holds `main`, a
-    close-out that is owed, what a pull request in the queue waits for, a
-    queue that nobody lands, a claim that another session may take, and what
-    this machine has of no live dispatch, a workspace or a directory (§1.2).
+    dispatch with where that stands and the next command. A design written
+    on its issue, whose brief names neither a `branch` nor a `pr` (§1.1), is
+    shown as at work until a comment that opens with a `Design` heading (§4)
+    follows its latest claim record, and after that as posted, with its
+    dispatch left live. The heading may stand below the line that names the
+    session that holds the dispatch, where the session writes the comment
+    itself (§4). While the issue carries `decision/pending` or
+    `operator/action`, the line says instead that it waits for the operator.
+    Then the command says what waits, perhaps with nobody at it: a failed
+    deploy that no dispatch repairs, one that waits at the approval, an
+    issue that holds `main`, a close-out that is owed, what a pull request
+    in the queue waits for, a queue that nobody lands, a claim that another
+    session may take, and what this machine has of no live dispatch, a
+    workspace or a directory (§1.2).
     Where this checkout does not contain `main` on the forge, checked
     with no write and no snapshot, a line ahead of both says so and names
     how to bring it up to date (§1).
@@ -897,8 +905,11 @@ that did is finished by any session:
     design gate (§3.1) passes. It records rule 2's
     overlaps and prints them, as it does each
     open issue that blocks this one, for which the pull request waits in
-    the queue (§4). A brief claimed again under the workspace and branch
-    of a live dispatch amends that dispatch, as an edited brief is, and
+    the queue (§4). It prints as well, and does not record, each other
+    dispatch of the issue that `dispatch audit` would list as
+    `design-left-live` (below), with the command that ends it; the claim of
+    a review looks for none. A brief claimed again under the workspace and
+    branch of a live dispatch amends that dispatch, as an edited brief is, and
     one under another workspace or branch starts another dispatch on the
     issue. A review's brief is claimed on an issue where the same session
     holds a live dispatch, and its claim checks only the issue and that
@@ -1062,6 +1073,9 @@ that did is finished by any session:
     lacking a label family (an `alert` aside), a claim label with no record,
     a closed issue that carries the claim label, a claimed build with no open
     pull request naming its issue, with when its branch was pushed last, a
+    design written on its issue that is live still after its comment was
+    posted, where the issue is open and does not wait for the operator
+    (`design-left-live`), with the command that ends it, a
     `jj` workspace no live dispatch names, a dispatch's directory (§1.2) no
     live dispatch names, with the command that
     removes it, a merged pull request whose close-out is owed, with the

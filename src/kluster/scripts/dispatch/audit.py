@@ -41,6 +41,9 @@ class Anomaly(enum.StrEnum):
     #: issue: one still building, or one that died, which the last push of its
     #: branch tells apart (dispatch.md §1.2, §4.2).
     CLAIM_WITHOUT_PULL = 'claim-without-pull'
+    #: An issue-only design dispatch left live after a design comment was posted
+    #: on its open issue, which is not waiting on the operator (dispatch.md §2.1).
+    DESIGN_LEFT_LIVE = 'design-left-live'
     #: A merged pull request that carries `merge-ready` still, which comes off
     #: once its close-out is done (dispatch.md §2.1).
     CLOSE_OUT_OWED = 'close-out-owed'
@@ -178,7 +181,8 @@ def audit(forge: PullForge, workspaces: Sequence[str], built: products.Products)
     for issue in claimed:
         number = issue.number
         try:
-            live = record.dispatches(number, forge.comments(number))
+            thread = forge.thread(number)
+            live = record.dispatches(number, thread)
         except record.RecordUnreadable as exc:
             findings.append(Finding(Anomaly.RECORD_UNREADABLE, f'#{number}', str(exc)))
             unknown = True
@@ -215,6 +219,11 @@ def audit(forge: PullForge, workspaces: Sequence[str], built: products.Products)
                     f'is claimed for a build, with no pull request open: {", ".join(pushed) or "nothing of it is pushed"}',
                 )
             )
+        if number not in closing and issue.open:
+            findings += [
+                Finding(Anomaly.DESIGN_LEFT_LIVE, f'#{number}', left)
+                for left in ledger.designs_left_live(issue, live, thread)
+            ]
         findings += [
             Finding(Anomaly.OPERATOR_WORD, f'#{number}', f'past {"; ".join(r.waiver.passed)}: {r.waiver.quote!r}')
             for d in live

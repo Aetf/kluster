@@ -22,7 +22,7 @@ from memory_forge import MemoryForge, repositories
 from memory_forge import run as run_cmd
 
 from kluster.lib import workstation
-from kluster.scripts.dispatch import brief, claim, cli, forge, holds, ready, signs
+from kluster.scripts.dispatch import brief, channel, claim, cli, forge, holds, ledger, ready, signs
 from kluster.scripts.dispatch.forge import CODE, LEDGER, MAIN, QUEUE, Bucket, Deploy, Gh, PullRequest, Update
 from kluster.scripts.dispatch.products import Products
 from kluster.scripts.dispatch.status import UNTENDED, Status, contains, status
@@ -260,12 +260,135 @@ def test_a_review_of_another_repositorys_pull_request_is_told_nothing_of_ours(on
     assert f'`dispatch abandon {ISSUE} --dispatch r-900`' in said
 
 
-def test_a_design_on_its_issue_is_ended_by_hand() -> None:
+def _design_forge() -> MemoryForge:
+    made = MemoryForge()
+    made.add(ISSUE, *LABELS)
+    _claim(made, ISSUE, MINE, 'design', workspace='d-900')
+    return made
+
+
+@pytest.mark.parametrize('first', ['', f'**{MINE}**\n\n'], ids=['by-an-agent', 'by-the-session-under-its-name'])
+def test_an_issue_design_is_told_apart_once_its_design_comment_stands(first: str) -> None:
+    on = _design_forge()
+
+    working = _status(on).held[0]
+    assert '2026-12-24 12:00 UTC' in working
+    assert f'`dispatch abandon {ISSUE} --dispatch d-900`' in working
+
+    on.clock.now += timedelta(minutes=15)
+    on.comment(ISSUE, f'{first}# Design: split the queue\n\nProposal.')
+
+    posted = _status(on).held[0]
+    assert posted != working
+    assert '2026-12-24 12:15 UTC' in posted
+    assert '2026-12-24 12:00 UTC' not in posted
+    assert f'`dispatch abandon {ISSUE} --dispatch d-900`' in posted
+
+
+_NON_DESIGN_EVENTS: dict[str, Callable[[MemoryForge], object]] = {
+    'operator-comment': lambda f: f.comment(ISSUE, 'Have you considered the edge case?'),
+    'design-question': lambda f: f.comment(ISSUE, '## Design question\n\nWhy this order?'),
+    'dispatch-say': lambda f: channel.say(f, MINE, f'{LEDGER}#{ISSUE}', 'The design is still at work.'),
+    'another-sessions-design': lambda f: channel.say(f, THEIRS, f'{LEDGER}#{ISSUE}', '## Design: of our half'),
+    'sibling-claim': lambda f: _claim_build(f, ISSUE, MINE, BRANCH),
+    'strangers-design': lambda f: f.write(LEDGER, ISSUE, '# Design: forged\n\nDo X.', author='stranger'),
+}
+
+
+@pytest.mark.parametrize('happens', _NON_DESIGN_EVENTS.values(), ids=_NON_DESIGN_EVENTS)
+def test_a_non_design_comment_leaves_an_issue_design_at_work(happens: Callable[[MemoryForge], object]) -> None:
+    on = _design_forge()
+    before = _status(on).held[0]
+    on.clock.now += timedelta(minutes=15)
+    _ = happens(on)
+
+    [design_line] = [line for line in _status(on).held if 'workspace d-900' in line]
+    assert design_line == before
+
+
+def test_amending_an_issue_design_resets_it_to_at_work_until_a_later_design_comment() -> None:
+    on = _design_forge()
+    on.clock.now += timedelta(minutes=15)
+    on.comment(ISSUE, '## Design: round 1\n\nFirst cut.')
+    round1 = _status(on).held[0]
+    assert '2026-12-24 12:15 UTC' in round1
+
+    on.clock.now += timedelta(minutes=15)
+    _claim(on, ISSUE, MINE, 'design', workspace='d-900', done='Round 2.')
+    amended = _status(on).held[0]
+    assert amended != round1
+    assert '2026-12-24 12:30 UTC' in amended
+    assert '2026-12-24 12:15 UTC' not in amended
+
+    on.clock.now += timedelta(minutes=15)
+    on.comment(ISSUE, '## Design (round 2)\n\nRevised.')
+    round2 = _status(on).held[0]
+    assert round2 != amended
+    assert '2026-12-24 12:45 UTC' in round2
+    assert '2026-12-24 12:30 UTC' not in round2
+
+
+@pytest.mark.parametrize(
+    ('wait', 'reply'),
+    [
+        (f'{ledger.DECISION}pending', f'{ledger.DECISION}lgtm'),
+        (f'{ledger.DECISION}pending', f'{ledger.DECISION}responded'),
+        (ledger.OPERATOR, None),
+    ],
+    ids=['decision-lgtm', 'decision-responded', 'operator-action'],
+)
+def test_operator_wait_outranks_a_posted_design_until_the_label_comes_off(wait: str, reply: str | None) -> None:
+    on = _design_forge()
+    on.clock.now += timedelta(minutes=15)
+    on.comment(ISSUE, '# Design: proposal\n\nReady for a ruling.')
+    on.relabel(ISSUE, add=[wait])
+
+    waiting = _status(on).held[0]
+    assert 'operator' in waiting and f'`{wait}`' in waiting
+    assert f'`dispatch abandon {ISSUE} --dispatch d-900`' not in waiting
+
+    on.relabel(ISSUE, remove=[wait], add=(reply,) if reply is not None else ())
+    after = _status(on).held[0]
+    assert '2026-12-24 12:15 UTC' in after
+    assert f'`dispatch abandon {ISSUE} --dispatch d-900`' in after
+
+
+@pytest.mark.parametrize('here', [False, True], ids=['no-such-number-here', 'another-work-of-that-number-here'])
+def test_a_design_of_another_repositorys_pull_request_is_told_nothing_of_ours(here: bool) -> None:
     on = MemoryForge()
     on.add(ISSUE, *LABELS)
-    _claim(on, ISSUE, MINE, 'design', workspace='d-900')
+    if here:
+        on.add(OTHER, *LABELS)
+        _open(on, OTHER, PULL, OTHER_BRANCH)
+    _claim(on, ISSUE, MINE, 'design', owned=['docs/x.md'], closes=False, workspace='d-900', pr=PULL)
+    on.clock.now += timedelta(minutes=15)
+    on.comment(ISSUE, '# Design: note\n\nPoints at a PR elsewhere.')
 
-    assert f'`dispatch abandon {ISSUE} --dispatch d-900`' in _status(on).held[0]
+    said = _status(on).held[0]
+    assert f'#{PULL} is no pull request of {CODE} that names this issue' in said
+    assert f'`dispatch abandon {ISSUE} --dispatch d-900`' in said
+    assert '2026-12-24 12:15 UTC' not in said
+
+
+@pytest.mark.parametrize(
+    ('state', 'names'),
+    [('MERGED', f'`dispatch merge {PULL} {HEAD} --queue'), ('CLOSED', 'closed without a merge')],
+    ids=['merged', 'closed'],
+)
+def test_a_design_on_a_pull_request_that_an_ended_design_opened_is_told_where_that_stands(
+    state: str, names: str
+) -> None:
+    on = MemoryForge()
+    on.add(ISSUE, *LABELS)
+    _claim(on, ISSUE, MINE, 'design', owned=['docs/x.md'], closes=False, workspace='d-900', branch=BRANCH)
+    _open(on)
+    _ = claim.abandon(on, ISSUE, MINE, None)
+    _claim(on, ISSUE, MINE, 'design', owned=['docs/x.md'], closes=False, workspace='d-901', pr=PULL)
+    _becomes(on, state=state)
+
+    [said] = _status(on).held
+
+    assert names in said
 
 
 def test_a_session_is_told_of_no_other_sessions_dispatch(on: MemoryForge) -> None:
@@ -555,6 +678,16 @@ def test_every_command_a_line_names_is_one_that_dispatch_takes() -> None:
         on.clock.now += UNTENDED
         said = _status(on, THEIRS), _status(on, MINE)
         lines += [line for one in said for line in (*one.held, *one.nobodys)]
+    for posted in (False, True):
+        on = _design_forge()
+        if posted:
+            on.comment(ISSUE, '# Design: proposal')
+        said = _status(on, THEIRS), _status(on, MINE)
+        lines += [line for one in said for line in (*one.held, *one.nobodys)]
+    pr_design = MemoryForge()
+    pr_design.add(ISSUE, *LABELS)
+    _claim(pr_design, ISSUE, MINE, 'design', owned=['docs/x.md'], closes=False, workspace='d-900', pr=PULL)
+    lines += [*_status(pr_design, MINE).held]
     named = {command for line in lines for command in re.findall(r'`dispatch ([^`]+)`', line)}
 
     assert named

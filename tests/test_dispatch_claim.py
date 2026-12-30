@@ -644,3 +644,65 @@ def test_an_abandonment_that_stopped_before_the_label_came_off_is_finished_by_an
     _ = claim.abandon(forge, ISSUE, OTHER_SESSION, None, named, now=forge.clock.now)
 
     assert _claims(forge, OTHER_SESSION)
+
+
+# -- sibling finished issue-only designs --------------------------------------
+
+DESIGN_TEXT = """---
+issue: 917
+role: design
+done: The design stands on the issue.
+owned: []
+workspace: d-917
+---
+Write the design on the issue.
+"""
+
+
+def _claim_design(forge: MemoryForge) -> None:
+    _ = claim.claim(forge, claim.Dispatch(brief.read(DESIGN_TEXT.encode()), SESSION), ISSUE, now=forge.clock.now)
+
+
+def test_claiming_beside_a_finished_issue_design_warns_without_recording_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    forge = _forge()
+    _claim_design(forge)
+    forge.clock.now += timedelta(minutes=15)
+    forge.comment(ISSUE, '# Design: split\n\nReady.')
+    written = tmp_path / 'b-917-demo.md'
+    _ = written.write_text(TEXT)
+    monkeypatch.setattr(cli, 'Gh', lambda: forge)
+    monkeypatch.setattr(claim, 'workstation_asking', _asking)
+    monkeypatch.setattr(products, 'Products', lambda: Products(tmp_path / 'dispatch'))
+    monkeypatch.setenv(cli.SESSION, SESSION)
+
+    with caplog.at_level(logging.WARNING):
+        assert cli.main(['claim', str(ISSUE), str(written)]) == cli.DONE
+
+    assert 'workspace d-917' in caplog.text
+    assert '2026-12-24 12:15 UTC' in caplog.text
+    assert f'`dispatch abandon {ISSUE} --dispatch d-917`' in caplog.text
+    posted = forge.thread(ISSUE)[-1]
+    data = record.carried(ISSUE, posted, record.HEADING, record.VERSION)
+    assert data is not None and 'finished_designs' not in data
+    assert 'd-917' not in posted.body
+    assert {d.name.workspace for d in ledger.claims(forge).live[ISSUE]} == {'d-917', 'b-917-demo'}
+
+
+_REVIEW_TEXT = '---\nissue: 917\nrole: review\ndone: Review posted.\nowned: []\nworkspace: r-917\npr: 42\n---\n'
+
+
+@pytest.mark.parametrize(
+    'next_brief',
+    [DESIGN_TEXT.replace('The design stands', 'Round 2 stands'), _REVIEW_TEXT],
+    ids=['the-same-design', 'a-review'],
+)
+def test_claiming_the_finished_design_again_or_a_review_beside_it_does_not_warn(next_brief: str) -> None:
+    forge = _forge()
+    _claim_design(forge)
+    forge.comment(ISSUE, '# Design: round 1')
+
+    verdict = claim.claim(forge, claim.Dispatch(brief.read(next_brief.encode()), SESSION), ISSUE, now=forge.clock.now)
+
+    assert verdict.finished_designs == ()

@@ -20,7 +20,7 @@ import logging
 import subprocess as sp
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Protocol
 
@@ -147,15 +147,16 @@ def _opened(forge: StatusForge, held: Dispatch) -> PullRequest | None:
     """The pull request of `held`: the one its brief names, or the latest from its branch.
 
     A branch may have carried an earlier dispatch's, as `checkpoint-<stack>`
-    does at every landing. So one that is not open is passed over where it
-    names another issue, or where a dispatch of that branch has ended on this one.
+    does at every landing. So one found by its branch that is not open is
+    passed over where it names another issue, or where a dispatch of that
+    branch has ended on this one.
     """
-    pull = _named(forge, held) if held.front.pr is not None else None
-    if pull is None:
-        numbers = forge.opened_from(held.name.branch) if held.name.branch is not None else []
-        if not numbers:
-            return None
-        pull = forge.pull_request(numbers[0])
+    if held.front.pr is not None and (named := _named(forge, held)) is not None:
+        return named
+    numbers = forge.opened_from(held.name.branch) if held.name.branch is not None else []
+    if not numbers:
+        return None
+    pull = forge.pull_request(numbers[0])
     if pull.state == 'OPEN':
         return pull
     ended = record.read(held.issue, forge.comments(held.issue)).ended
@@ -182,6 +183,16 @@ def _review(forge: StatusForge, held: Dispatch, queue: Collection[int], end: str
     return f"{of} is its reviewer's, who reads the head {pull.head[:12]} and comments there"
 
 
+def _design(forge: StatusForge, held: Dispatch, end: str) -> str:
+    """Where `held`, an issue-only design, stands."""
+    posted = ledger.design_posted(held, forge.thread(held.issue))
+    if posted is not None:
+        return f'a design was posted at {_at(posted.at.astimezone(UTC))} with its dispatch left live: {end} ends it'
+    claimed = held.live.posted
+    since = f', claimed {_at(claimed.at.astimezone(UTC))}' if claimed is not None else ''
+    return f'at work on a design{since}: {end} ends it once it stands there'
+
+
 def _stands(forge: StatusForge, held: Dispatch, issue: Issue, queue: Mapping[int, _Queued]) -> str:
     """Where `held`, on `issue`, stands, and the next command or whom it waits for."""
     front, name = held.front, held.name
@@ -203,7 +214,12 @@ def _stands(forge: StatusForge, held: Dispatch, issue: Issue, queue: Mapping[int
         return _pull(forge, held, pull, end)
     if name.branch is None:
         if front.role is Role.DESIGN:
-            return f'a design written on the issue: {end} ends it once it stands there'
+            if front.pr is not None:
+                return (
+                    f"its brief's #{front.pr} is no pull request of {CODE} that names this issue: {end} ends it once "
+                    'it stands where that one is'
+                )
+            return _design(forge, held, end)
         return 'its brief names no `branch` to open a pull request from: add one, and claim the brief again'
     moves = forge.updates(name.branch)
     pushed = f'pushed last at {_at(moves[0].at)}' if moves else f'and {CODE} has no branch of that name'

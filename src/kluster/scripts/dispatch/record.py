@@ -47,11 +47,11 @@ import enum
 import json
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, cast
 
 from .brief import FrontMatter, Role, front_matter
-from .forge import Comment
+from .forge import Comment, Posted
 from .paths import OwnedPath
 
 #: The first line of every record comment.
@@ -180,6 +180,8 @@ class Record:
     #: On an `end`, the dispatches it ends; None on one that names none, which
     #: ends every dispatch live at it.
     ends: tuple[Name, ...] | None = None
+    #: The comment this record was parsed from, where read with its place; None otherwise.
+    posted: Posted | None = field(default=None, compare=False)
 
     def render(self) -> str:
         data: dict[str, object] = {'version': VERSION, 'event': self.event.value, 'session': self.session}
@@ -253,6 +255,7 @@ def parse(issue: int, comment: Comment) -> Record | None:
             overlaps=tuple(str(o) for o in cast(list[object], data.get('overlaps', []))),
             blockers=tuple(str(b) for b in cast(list[object], data.get('blockers', []))),
             ends=tuple(Name.read(name) for name in ends) if ends is not None else None,
+            posted=comment if isinstance(comment, Posted) else None,
         )
     except RecordUnreadable:
         raise
