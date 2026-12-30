@@ -92,6 +92,14 @@ that speaks the k8s API, consumed by `apps`.
     exporter, whose user, group and `fsGroup` are one number, stated
     once (`NODE_EXPORTER_USER`, `components/monitoring`), in place of
     its chart's default, `nobody`, which any pod is free to run as.
+-   **A container that does not hold its node adds no `SYS_ADMIN` and
+    keeps the runtime's seccomp profile**, unless its pod runs in a user
+    namespace of its own (`hostUsers: false`). The `privileged` level
+    refuses neither. The worker admits user namespaces, and what may make
+    one there is what a container's profile allows (physical.md §2). A
+    process that drops its capabilities still runs under that profile, so
+    it could make one and hold every capability inside. Envoy's container
+    is today's instance (§2).
 
 ## 1. Install order
 

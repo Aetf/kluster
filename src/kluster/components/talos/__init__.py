@@ -92,6 +92,17 @@ SYSTEM_RESERVED: Mapping[str, str] = {'memory': '512Mi', 'ephemeral-storage': '1
 #: Talos, the kubelet and containerd, since a worker runs no etcd.
 WORKER_RESERVED_CPU = '200m'
 
+#: How many user namespaces the worker's kernel lets exist at once
+#: (`user.max_user_namespaces`), which Talos holds at none on every node. A
+#: pod with `hostUsers: false` takes one, and starts nowhere the limit is 0.
+#: All of them count against one user, the node's root, since containerd makes
+#: each pod's and one made inside a pod counts against its maker's too. The
+#: number is the one Talos documents. It keeps a pod from filling the kernel's
+#: memory with them and closes nothing, since any number above 0 opens what
+#: the default closes: who can make one is declarative/physical.md §2, "The
+#: worker admits a pod in a user namespace of its own".
+WORKER_USER_NAMESPACES = 11255
+
 
 @dataclass(frozen=True, kw_only=True)
 class ControlPlaneReservation:
@@ -509,14 +520,19 @@ def control_plane_patch(*, cert_sans: Sequence[str], secretbox_secret: str | Non
 
 
 def worker_patch() -> dict[str, Any]:
-    """What only a worker has: the kubelet's `systemReserved` at a worker's CPU.
+    """What only a worker has: the kubelet's `systemReserved` at a worker's CPU, and user namespaces (`WORKER_USER_NAMESPACES`).
 
-    A control plane writes its own, whole, in `control_plane_patch`. Each
-    role writes the map in one piece rather than overriding a shared one, so
-    no node's configuration holds a reservation it does not apply.
+    A control plane writes its own reservation, whole, in
+    `control_plane_patch`. Each role writes the map in one piece rather than
+    overriding a shared one, so no node's configuration holds a reservation
+    it does not apply. Both fields apply to a running node without a reboot
+    (`CanApplyImmediate`), and a changed sysctl restarts nothing.
     """
     return {
-        'machine': {'kubelet': {'extraConfig': {'systemReserved': {**SYSTEM_RESERVED, 'cpu': WORKER_RESERVED_CPU}}}}
+        'machine': {
+            'kubelet': {'extraConfig': {'systemReserved': {**SYSTEM_RESERVED, 'cpu': WORKER_RESERVED_CPU}}},
+            'sysctls': {'user.max_user_namespaces': str(WORKER_USER_NAMESPACES)},
+        }
     }
 
 

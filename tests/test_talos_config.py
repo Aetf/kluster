@@ -541,6 +541,13 @@ def test_a_worker_carries_no_control_plane_configuration() -> None:
     assert 'maxParallelImagePulls' not in kubelet
 
 
+@pytest.mark.parametrize('shape', list(SHAPES))
+def test_a_node_admits_user_namespaces_unless_it_runs_etcd(shape: str) -> None:
+    """A pod with `hostUsers: false` starts where the kernel's limit is above 0; a control plane says nothing, which leaves Talos' 0."""
+    limit = merged('machine', **SHAPES[shape]).get('sysctls', {}).get('user.max_user_namespaces')
+    assert limit is None if runs_etcd(shape) else int(limit or 0) > 0
+
+
 def test_ingress_enumerates_host_ports_only() -> None:
     opened = {port for port, _, _ in openings()}
     assert opened == set(talos.HOST_PORTS)

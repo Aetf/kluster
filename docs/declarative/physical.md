@@ -365,7 +365,8 @@ machine_secrets
     `/podruntime`, the group etcd runs in beside the kubelet and
     containerd, ahead of the pods, the API server's requests, and
     eviction at 1 GiB of available memory (cluster/nodes.md §1.1, which
-    sizes them); every node's **site label**, `conventions.SITE_LABEL`,
+    sizes them); on the worker, **user namespaces**, which Talos switches
+    off (an item below); every node's **site label**, `conventions.SITE_LABEL`,
     from the site the stack declares for it: `cloud` on the nodes it
     creates as OCI instances and `home` on the homelab worker; on the
     control planes, **one image pull at a time**, because the images
@@ -726,6 +727,52 @@ machine_secrets
         the recent store, in its §2, the sentence on why Envoy's pod has no
         memory limit, and in operations.md §6.5, the threshold in its last
         paragraph.
+-   **The worker admits a pod in a user namespace of its own**, one with
+    `hostUsers: false`, whose root is no user of the node's. Talos sets
+    `user.max_user_namespaces` to 0 on every node, among the kernel
+    settings it hardens a node by (`GetKernelParams`,
+    `pkg/kernel/kspp/kspp.go`, v1.13.9), and there the sandbox of such a
+    pod fails with `no space left on device`. `worker_patch` sets it to
+    11255 (`WORKER_USER_NAMESPACES`), the number
+    [Talos documents](https://docs.siderolabs.com/kubernetes-guides/security/usernamespace),
+    and nothing else is needed: the kubelet's and the API server's gate,
+    `UserNamespacesSupport`, is on and locked in Kubernetes v1.36, and
+    Talos leaves `kernel.yama.ptrace_scope` at the level such a pod
+    starts under. A control plane keeps the 0.
+
+    The kernel asks no privilege of whoever makes a user namespace, and
+    whoever makes one holds every capability inside it, so what the 0
+    closes is the kernel's code behind those capabilities. With the limit
+    raised, a container's seccomp profile decides
+    (`contrib/seccomp/seccomp_default.go`, containerd v2.2.7):
+
+    -   **A container under the runtime's default profile makes none**: the
+        profile refuses `unshare`, and `clone` with a namespace flag. That
+        is every container that names no profile, since the kubelet runs
+        with `seccompDefault`, which Talos' generated configuration turns
+        on (`defaultRuntimeSeccompProfileEnabled`).
+    -   **The profile allows both to a container that adds
+        `CAP_SYS_ADMIN`**, and a container that is privileged or whose
+        profile is `Unconfined` runs under none. Pod Security admission
+        refuses all three at `baseline` and at `restricted`, with
+        `hostUsers: false` too, so only a namespace at `privileged`, or
+        `kube-system`, which Talos exempts, holds one. Today those on the
+        worker are in the pods of Cilium's agent and of `TopoLVM`'s node
+        service, which are the node's root without it, so the raised limit
+        gives them nothing. What any other container in such a namespace
+        may add is cluster-infra.md §0.
+    -   **Any pod may ask for `hostUsers: false`**, at every level, and is
+        given a namespace. Its containers then make no other but by the
+        same rule.
+    -   **Of Talos' own processes**, `apid` is a container under that
+        profile with no capability. The dashboard on the console has no
+        capability either and no profile, so it can make one, but it holds
+        machined's socket, which is the node. The rest are the node's root.
+
+    The limit is written the moment the configuration is applied, with no
+    reboot and no restart, and a pod that failed for it starts at the
+    kubelet's next try. A limit lowered again ends no namespace that
+    exists.
 -   **The Talos ingress firewall is the only filter on ports.** It is a
     `NetworkDefaultActionConfig` of `block` plus a `NetworkRuleConfig`
     per opening, and the subnet in front of it narrows no port (§1;
@@ -971,9 +1018,10 @@ machine_secrets
     `systemReserved`, eviction threshold, pull bound and throttle on a
     container's memory as
     `machine.kubelet.extraConfig`, and the API server's requests as
-    `cluster.apiServer.resources` among it, and the `blockio` class's
+    `cluster.apiServer.resources` among it, the worker's limit on user
+    namespaces as `machine.sysctls`, and the `blockio` class's
     files as `machine.files`.
-    A change to `machine.kubelet`, `machine.kernel`,
+    A change to `machine.kubelet`, `machine.kernel`, `machine.sysctls`,
     `machine.nodeLabels` or `cluster` applies to a running node without a
     reboot, since Talos applies those fields immediately
     (`CanApplyImmediate`), and so does any change to a document of its own
