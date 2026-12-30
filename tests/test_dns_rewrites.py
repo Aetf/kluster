@@ -31,12 +31,11 @@ from kluster.components.dns.record import Block, cname, zone_records
 from kluster.components.dns.resolver_settings import UPSTREAMS, upstream_dns
 from kluster.components.dns.rewrites import (
     HEADER,
-    Blocklist,
+    Blocked,
     ClientScope,
     Nxdomain,
     Rewrite,
     RuleBlock,
-    blocklist_clients,
     gateway_rewrites,
     host_rewrites,
     legacy_vhost_rewrites,
@@ -62,7 +61,6 @@ from kluster.conventions.routes import (
     Route,
     Vip,
 )
-from kluster.providers.adguard import Client
 
 #: The two VIPs, written out: what a home client is answered with is the
 #: thing under test, so it is stated rather than read back from the pool.
@@ -74,36 +72,6 @@ REASON = Direct('a reason')
 
 
 PROXY = conventions.gateway.BridgedService(name='proxy', address=IPv4Address('192.0.2.80'), artifact='caddy')
-
-#: A client as the AdGuard provider's `clients` section takes one, every field but its name beside the point here.
-CONSOLE: Client = {
-    'name': 'Console',
-    'ids': ['02:00:00:00:00:01'],
-    'tags': [],
-    'upstreams': [],
-    'use_global_settings': True,
-    'filtering_enabled': False,
-    'parental_enabled': False,
-    'safebrowsing_enabled': False,
-    'safe_search': {
-        'enabled': False,
-        'bing': True,
-        'duckduckgo': True,
-        'ecosia': True,
-        'google': True,
-        'pixabay': True,
-        'yandex': True,
-        'youtube': True,
-    },
-    'use_global_blocked_services': True,
-    'blocked_services': [],
-    'blocked_services_schedule': {'time_zone': 'Local'},
-    'ignore_querylog': False,
-    'ignore_statistics': False,
-    'upstreams_cache_enabled': False,
-    'upstreams_cache_size': 0,
-}
-
 
 # --------------------------------------------------------------------------
 # Rendering.
@@ -170,35 +138,11 @@ def test_the_list_is_the_header_then_each_block_under_its_source_in_order() -> N
     assert HEADER.startswith('! ')
 
 
-def test_a_blocklist_renders_one_subtree_rule_per_host_naming_its_own_client() -> None:
-    """The subtree form, since a blocked host's names under it are blocked too, and `$client=` its own row's client."""
-    other: Client = {**CONSOLE, 'name': 'Tablet'}
-    rendered = user_rules(
-        [
-            RuleBlock(
-                'blocked',
-                (
-                    Blocklist(client=CONSOLE, hosts=('update.example.test', 'cdn.example.test')),
-                    Blocklist(client=other, hosts=('games.example.test',)),
-                ),
-            )
-        ]
-    )
+def test_a_blocked_name_renders_with_its_subtree_and_every_address_it_holds_for() -> None:
+    clients = (IPv4Address('192.0.2.1'), IPv4Address('192.0.2.2'))
+    rendered = user_rules([RuleBlock('blocked', (Blocked('games.example.test', clients=clients),))])
 
-    assert rendered[2:] == (
-        '||update.example.test^$client=Console',
-        '||cdn.example.test^$client=Console',
-        '||games.example.test^$client=Tablet',
-    )
-
-
-def test_the_clients_are_the_ones_the_blocklist_rows_hold_each_once() -> None:
-    blocks = [
-        RuleBlock('one', (Blocklist(client=CONSOLE, hosts=('a.test',)),)),
-        RuleBlock('two', (Rewrite(domain='b.test', answer=IPv4Address('192.0.2.1')), Blocklist(CONSOLE, ('c.test',)))),
-    ]
-
-    assert blocklist_clients(blocks) == (CONSOLE,)
+    assert rendered[2:] == ('||games.example.test^$client=192.0.2.1|192.0.2.2',)
 
 
 @pytest.mark.parametrize(
@@ -226,11 +170,6 @@ def test_a_cname_target_under_the_hosts_zone_is_built() -> None:
 def test_a_name_that_would_end_the_rules_pattern_is_refused(domain: str) -> None:
     with pytest.raises(ValueError, match=re.escape(repr(domain))):
         _ = Rewrite(domain=domain, answer=IPv4Address('192.0.2.1'))
-
-
-def test_a_client_name_that_would_need_quoting_is_refused() -> None:
-    with pytest.raises(ValueError, match='Living room'):
-        _ = Blocklist(client={**CONSOLE, 'name': 'Living room'}, hosts=('a.test',))
 
 
 #: `go` given its bare name twice: by its route, and by a legacy row the cut did not delete.

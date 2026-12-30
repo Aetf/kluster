@@ -65,8 +65,8 @@ REWRITE_RULE = re.compile(
 )
 #: An NXDOMAIN rule as the rule list renders one.
 NXDOMAIN_RULE = re.compile(r'\|(?P<name>[^|^]+)\^\$dnsrewrite=NXDOMAIN')
-#: A blocking rule, and the client it names.
-CLIENT_RULE = re.compile(r'\|\|[^^]+\^\$client=(?P<client>\S+)')
+#: A blocking rule, which names the clients it holds for.
+BLOCKED_RULE = re.compile(r'\|\|[^|^]+\^\$client=\S+')
 #: A per-domain upstream line: the zone, and where its queries go.
 FORWARDED = re.compile(r'\[/(?P<zone>[^/]+)/\](?P<upstream>\S+)')
 
@@ -580,21 +580,6 @@ def test_each_instance_asks_the_gateway_about_every_site_networks_pointers(stack
         assert len(public) > 1, resolver.name
 
 
-def test_the_client_set_holds_every_client_a_blocklist_rule_names(stack: AppliedPhysical) -> None:
-    """A `$client=` rule naming a client the instance lacks matches nothing, silently.
-
-    Read off the two declarations rather than off the row they are both drawn
-    from, so a client set built from a separate list fails here.
-    """
-    for resolver in conventions.gateway.RESOLVERS:
-        named = {
-            match['client'] for rule in resource(stack, resolver)['rules'] if (match := CLIENT_RULE.fullmatch(rule))
-        }
-        held = {client['name'] for client in resource(stack, resolver)['clients']}
-        assert named, 'the list declares no blocking rule; the pattern is what broke'
-        assert named <= held, (named, held)
-
-
 def test_the_rule_list_renders_what_the_derivation_renders(stack: AppliedPhysical) -> None:
     """The list a resource carries is the rendering whole, header first, and no line typed beside it."""
     rules = resource(stack, conventions.gateway.ADGUARD_ALICE)['rules']
@@ -604,7 +589,7 @@ def test_the_rule_list_renders_what_the_derivation_renders(stack: AppliedPhysica
         rule.startswith('! ')
         or REWRITE_RULE.fullmatch(rule)
         or NXDOMAIN_RULE.fullmatch(rule)
-        or CLIENT_RULE.fullmatch(rule)
+        or BLOCKED_RULE.fullmatch(rule)
         for rule in rules
     )
 

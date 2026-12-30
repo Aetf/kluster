@@ -7,7 +7,7 @@ Cloudflare's API takes is derived from them by `zone_records`. The rule list
 both resolvers answer from is derived from the shared censuses by the
 functions in `rewrites` and rendered by `rewrites.user_rules`; the rest of
 what the resolvers are configured with is data beside it (`resolver_settings`,
-`aliases`, `blocklists`). The two things that turn data into resources are
+`aliases`). The two things that turn data into resources are
 `zone.ManagedZone` and `resolver.ResolverConfiguration`, the latter over the
 custom provider in `kluster.providers.adguard`.
 
@@ -24,14 +24,14 @@ from kluster.components.dns.base import BASE_RECORDS
 from kluster.components.dns.legacy import LEGACY
 from kluster.components.dns.record import Block, Record, zone_records
 from kluster.components.dns.resolver import ResolverConfiguration
-from kluster.components.dns.rewrites import Blocklist, ClientScope, Nxdomain, Rewrite, RuleBlock
+from kluster.components.dns.rewrites import Blocked, ClientScope, Nxdomain, Rewrite, RuleBlock
 from kluster.components.dns.zone import ManagedZone
 
 __all__ = (
     'BASE_RECORDS',
     'LEGACY',
     'Block',
-    'Blocklist',
+    'Blocked',
     'ClientScope',
     'ManagedZone',
     'Nxdomain',

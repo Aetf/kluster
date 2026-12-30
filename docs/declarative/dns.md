@@ -15,9 +15,9 @@ DNS controller (architecture.md §6.4); the standalone DNSControl repo
 > anchor (`legacy.py`, transitional — §6), the resolvers' rule list
 > with the derivations that produce its rows (`rewrites.py`), the rest
 > of what the resolvers are configured with (`resolver_settings.py`,
-> `aliases.py`, `blocklists.py`), and the two components that turn data
-> into resources (`zone.py`, and `resolver.py` over the custom provider
-> in `src/kluster/providers/adguard/`). The route rows themselves are a
+> `aliases.py`), and the two components that turn data into resources
+> (`zone.py`, and `resolver.py` over the custom provider in
+> `src/kluster/providers/adguard/`). The route rows themselves are a
 > convention, `src/kluster/conventions/routes.py`, because `apps` and
 > `dns` both read them (README.md §2). **A merge applies this stack**, the zones
 > and the resolvers' configuration alike, through the deploy chain
@@ -860,8 +860,8 @@ instance's whole configuration, the split-horizon rewrites among it.
     the reserved names (`wpad`), the overlay members (§2), the
     gateway's own names at its proxy, the legacy names until their
     application migrates (§4 item 3), the transitional `home.arpa`
-    rows retiring with `home.arpa` (§4 item 1), and the hosts one
-    client may not resolve. Each
+    rows retiring with `home.arpa` (§4 item 1), and the names blocked for
+    the PS4 by rules of our own (`resolver_settings.SONY_NAMES`). Each
     instance's `AdGuardConfiguration` owns the list and replaces it in
     one request, so a line added, edited or reordered in the UI is
     drift. **A name is answered by one block**: the blocks come from
@@ -884,6 +884,32 @@ instance's whole configuration, the split-horizon rewrites among it.
     list**, the instances' other mechanism, is not used: the declaration
     holds it empty and switched off, a row added by hand is drift, and
     the list is refused before it is written while such a row stands.
+-   **What is blocked is in lists that somebody else keeps**
+    (`resolver_settings.FILTERS`), and each instance downloads its own
+    copy of each that is turned on once a day. Beside them the rule list
+    blocks for the PS4 a few names of Sony's that are known to be missing
+    from them, each until they hold it. All but one are lists of AdGuard's
+    registry, which hold for every client. The other is the gateway's
+    proxy's, of Sony's names for the PS4 (physical/gateway.md §1.7). A
+    daily download that fails leaves the copy that the instance has. A
+    list that is added is downloaded before the instance answers, and
+    refused where that fails: the `up` stops there, before the clients
+    and the rule list, which stay as they were, and is run again once the
+    list can be had.
+-   **A list meant for one client reaches the instances through the
+    gateway's proxy**, which lets names alone through and puts the client
+    on each line. A list holds for every client that its lines do not
+    narrow, no setting of the instance narrows it, and a published one
+    names no client of ours.
+-   **The PS4 is the one persistent client**
+    (`resolver_settings.CLIENTS`), so its queries stand in the log under
+    its name. AdGuard Home's own `playstation` service is blocked for it,
+    which comes with the release and holds some names that the proxy's
+    list does not. The client, the list and our own rules all name its two
+    IPv4 addresses, `conventions.PS4`, since an instance sees no MAC
+    address of a client on another network. **So a query that it sends
+    over IPv6 is answered as anybody's**: none of them names the address
+    that it comes from.
 -   **What stays undeclared, and why.** The statistics and the query
     log are what the instance measures (their settings are declared);
     TLS is unused, since caddy terminates TLS for the instances' names

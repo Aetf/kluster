@@ -1798,9 +1798,16 @@ date, which the proxy fetches and serves, as rules for the PS4 alone, at
 
     ||playstation.net^$client=192.168.80.241|192.168.80.242
 
-No resolver fetches it today. The `dns` stack declares which lists each
-resolver holds, and blocks for the PS4 the hosts it lists itself
-(`kluster.components.dns.blocklists`).
+Both resolvers hold it as one of their filter lists, which the `dns`
+stack declares, and each fetches it once a day. They also block AdGuard
+Home's own `playstation` service for the PS4, which holds some names that
+this list does not, and by rules of our own some names of Sony's known to
+be in neither, `playstation.org` among them, under which some of the
+console's updates are served (declarative/dns.md §3).
+
+**Three ways around it are open.** A name of Sony's that is in none of
+these is answered. So is every name that the PS4 asks for over IPv6, where the resolvers see an address that no line names. And nothing keeps
+it from asking another resolver, should one be typed into it.
 
 **The proxy stands between because a published list names no client.** A
 list that AdGuard Home fetches by address applies to every client, and it
@@ -1810,7 +1817,12 @@ clients with `$client`, which is what the proxy adds.
 **The PS4 is named by its addresses**, `conventions.PS4`, one for each of
 its two network interfaces. A resolver stands on the container VLAN, and
 of a client on another network it sees the address and not the MAC. The
-controller holds each address for its interface (§4.2 rule 8).
+controller holds each address for its interface (§4.2 rule 8). A resolver
+keeps the addresses that its copy of the list was made with until it next
+downloads one. So once a change of `conventions.PS4` is applied, the lists
+are refreshed on each resolver's page, by "Check for updates" under
+Filters. Until then the new address is open, and whoever is given the old
+one is blocked.
 
 **The names** are the `sony` category of
 [v2fly/domain-list-community](https://github.com/v2fly/domain-list-community),
@@ -1830,7 +1842,8 @@ line for each name, and what the source sends is only searched for names:
 -   **A file without `playstation.net` is an error**, an empty one
     included, answered `502`. So is an answer that holds no file, or none
     at all, with `500`. A resolver that is answered an error keeps the
-    list it has.
+    list it has, and one that has none yet refuses to add it, which fails
+    the run of `dns` (declarative/dns.md §3).
 -   **Nothing the source sends runs as a template.** Caddy runs what a
     template includes as a template too, with the delimiters of the one
     that includes it (`funcHTTPInclude` and `NewTemplate`, Caddy 2.11.4),
@@ -1838,11 +1851,11 @@ line for each name, and what the source sends is only searched for names:
     template could read the environment and the files under the working
     directory, use memory without bound, or answer `200` with no line. So
     the proxy asks GitHub's API, which answers in JSON, and its
-    delimiters are `""{` and `}""`, which no JSON holds: there, two quotes
-    in a row are an empty string, and no brace stands beside one. That
-    holds for every text of the source's in the answer. Where the path is
-    no plain file, GitHub writes the names in a directory there, or the
-    target of a link. A file fetched as it is could hold any delimiter.
+    delimiters are `""{` and `}""`. The first stands in no JSON: there,
+    the second of two quotes in a row ends a string, and no opening brace
+    follows the end of one. That holds for every text of the source's in
+    the answer. Where the path is no plain file, GitHub writes the names
+    in a directory there, or the target of a link. A file fetched as it is could hold any delimiter.
     The API sends a file's content in base64, which the proxy decodes once
     the answer has been run.
 
@@ -4017,8 +4030,16 @@ down, or the gateway, fail the job at the join.
     1.  Where the login rotates, record it with
         `credentials derived adguard record`, and keep the changed
         `Pulumi.dns.yaml` off `main` until step 5.
-    2.  Reset the resolver `conventions.gateway.RESOLVERS` names first,
-        since the other's configuration waits for its
+    2.  Ask for the list of Sony's names first,
+
+            curl -sS --noproxy '*' http://10.0.5.180/sony.txt | grep -c 'client='
+
+        which prints about 120, and reset nothing until it is served
+        (§1.7). A resolver refuses to add a list that it cannot have, and
+        the run of step 3 then stops before the rule list: the resolver
+        answers, but the home's names as the internet does, until a run
+        passes. Then reset the resolver `conventions.gateway.RESOLVERS`
+        names first, since the other's configuration waits for its
         (declarative/dns.md §3): stop its machine with
         `systemctl stop systemd-nspawn@<name>.service`, which its
         restart policy does not act on; move
@@ -4033,7 +4054,8 @@ down, or the gateway, fail the job at the join.
         step that does not wait on that resolver finish past the
         refusal. The other resolver serves meanwhile on its
         configuration.
-    4.  Reset the other resolver as step 2 resets the first, and run
+    4.  Ask for the list again, reset the other resolver as step 2
+        resets the first, and run
         `mise x uv -- uv run ci-stack dns up --refresh`.
     5.  End with a plain `mise x uv -- uv run ci-stack dns up`, which records
         the current login in state, then land the stack file on `main`.
@@ -4604,8 +4626,12 @@ unless the entry says otherwise.
     keep the list they fetched last, so nothing is unblocked, and what is
     missing is only a name added since. One such finding is a source or an
     uplink that was away for a minute, and nothing is to be done once the
-    next run is silent. Where it repeats, the status that `curl` quotes
-    says where to look:
+    next run is silent. A resolver that has no list yet, as one set up
+    afresh, refuses to add it meanwhile: the run of `dns` that sets it up
+    fails with `Couldn't fetch filter from URL`, and is run again once the
+    list is served. Until that run passes, such a resolver answers without
+    the rule list, so the home's names as the internet does. Where the
+    finding repeats, the status that `curl` quotes says where to look:
 
     -   **`502`**: the source sent a file, and `playstation.net` is not in
         it. The list has another form than the proxy reads, which the
@@ -4613,16 +4639,17 @@ unless the entry says otherwise.
         name.
     -   **`500`**: anything else that went wrong on the way. The proxy's
         journal has it, `journalctl -u systemd-nspawn@caddy.service` on
-        the device, and a refusal of GitHub's stands there as `http` and
-        its status:
+        the device, and where the request for the list had a status, that
+        stands there as `http` and the status:
         -   **`http 403` or `http 429`**: the hour's requests of the
             home's address are spent (§1.7), and something at home spends
             them, since the list takes a few a day.
         -   **`http 404`**: the repository, its branch or the file is
             gone.
-        -   **No status of GitHub's**: the uplink or GitHub was away, or
-            what stands at the path is no file, as where the repository
-            moved and GitHub answers `301`.
+        -   **`http 502`**: the proxy could not reach GitHub, so the
+            uplink or GitHub was away.
+        -   **No status**: what stands at the path is no file, as where
+            the repository moved and GitHub answers `301`.
     -   **No status at all**: the proxy did not answer the device.
 
     This asks the source as the proxy asks it, from the homelab host:
@@ -5739,13 +5766,12 @@ return leg itself, and the controller stores the shape with the flag off
     `ps4-2` for the two of `conventions.PS4` in their order, to addresses
     on the server LAN, since the list of Sony's names blocked for it names
     it by these (§1.7). Which of the two is the wired one is not known,
-    and nothing depends on it. The MAC addresses are the two that the
-    `dns` stack's rules for it name (`kluster.components.dns.blocklists`).
-    Neither has been seen on the network (read 2026-12-30), so the
-    controller holds each client by its reservation alone, which made it
-    rather than took it over. Whether the two are right shows when the PS4 is next on: the console
-    then lists it at one of these addresses. Each is a `unifi.User` like
-    the others otherwise, with the same destroy that leaves it in force.
+    and nothing depends on it. Neither MAC address has been seen on the
+    network (read 2026-12-30), so the controller holds each client by its
+    reservation alone, which made it rather than took it over. Whether the
+    two are right shows when the PS4 is next on: the console then lists it
+    at one of these addresses. Each is a `unifi.User` like the others
+    otherwise, with the same destroy that leaves it in force.
 
     Home Assistant's reservation is the console's and no row (rule 1).
 9.  **The home site's front: TCP 443 from the internet to the worker, in

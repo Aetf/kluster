@@ -2,12 +2,12 @@
 
 Three things, in the order a reader meets them: the rows (`Rewrite`, a name, its
 answer and optional `ClientScope`; `Nxdomain`, a name answered `NXDOMAIN`;
-`Blocklist`, a client and the hosts it may not resolve), the derivations that
-turn a census into rows, and `user_rules`, which renders blocks of rows into
-the list each instance's `AdGuardConfiguration` owns whole
-(`kluster.providers.adguard`). The list is the instances' only source of rules,
-so it is generated and never typed: a line in it that this module did not
-render was typed by hand, and a refresh reports it as drift.
+`Blocked`, a name some clients may not resolve), the derivations that turn a
+census into rows, and `user_rules`, which renders blocks of rows into the list
+each instance's `AdGuardConfiguration` owns whole
+(`kluster.providers.adguard`). The list is generated and never typed: a line in
+it that this module did not render was typed by hand, and a refresh reports it
+as drift.
 
 The censuses the derivations read are conventions -- the exposures, the
 declared hosts, the overlay roster, the gateway's own names, the legacy vhosts
@@ -31,8 +31,8 @@ for it.
     and no record, so no query for a rewritten name leaves the instance: an
     HTTPS query never fetches the public record's address hints, and no
     upstream NXDOMAIN reaches a stub that would cache it for the whole name.
--   **A blocking rule keeps the subtree form, `||host^`**, and names the one
-    client it applies to.
+-   **A `Blocked` row takes the subtree form, `||name^`**, and names the
+    addresses of the clients it holds for: `$client=<address>|<address>`.
 -   **A name is answered by one block.** The blocks are derived from different
     censuses, so the rendering is the one place their names meet, and a name
     that rows of a second block answer too is refused there, whether or not the
@@ -58,16 +58,14 @@ from typing import Literal
 
 from kluster import conventions
 from kluster.components.dns.base import overlay_label
-from kluster.providers.adguard import Client
 
 __all__ = (
     'HEADER',
-    'Blocklist',
+    'Blocked',
     'ClientScope',
     'Nxdomain',
     'Rewrite',
     'RuleBlock',
-    'blocklist_clients',
     'gateway_rewrites',
     'host_answer_rewrites',
     'host_names',
@@ -87,9 +85,6 @@ HEADER = "! Declared by the dns stack: an edit made here is drift, and the stack
 #: least, lowercase. Nothing that would end the rule's pattern early -- `^`,
 #: `$`, `|`, whitespace -- can appear in one.
 _NAME = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*')
-
-#: A client name `$client=` takes unquoted.
-_CLIENT_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]*')
 
 
 def host_names(label: str) -> tuple[str, str]:
@@ -150,24 +145,15 @@ class Nxdomain:
 
 
 @dataclass(frozen=True)
-class Blocklist:
-    """Hosts one client may not resolve, and the client itself, which the instance must hold for the rules to match.
+class Blocked:
+    """One name that the clients at some addresses may not resolve, nor any name under it."""
 
-    One structure, so a rule can name no client the instance lacks: the client
-    set the instances hold is drawn from these rows (`blocklist_clients`).
-    """
-
-    client: Client
-    hosts: tuple[str, ...]
+    domain: str
+    clients: tuple[IPv4Address, ...]
 
     def __post_init__(self) -> None:
-        if not _CLIENT_NAME.fullmatch(self.client['name']):
-            raise ValueError(f'client name {self.client["name"]!r} is not a bare token `$client=` takes unquoted')
-        if not self.hosts:
-            raise ValueError(f'the blocklist for {self.client["name"]} holds no host')
-        for host in self.hosts:
-            if not _NAME.fullmatch(host):
-                raise ValueError(f'{host!r} is not a name a rule can match')
+        if not _NAME.fullmatch(self.domain):
+            raise ValueError(f'{self.domain!r} is not a name a rule can match')
 
 
 @dataclass(frozen=True)
@@ -175,7 +161,7 @@ class RuleBlock:
     """Rows that come from one source, rendered together under a comment naming it."""
 
     source: str
-    rows: tuple[Rewrite | Nxdomain | Blocklist, ...]
+    rows: tuple[Rewrite | Nxdomain | Blocked, ...]
 
     def __post_init__(self) -> None:
         if '\n' in self.source or '\r' in self.source:
@@ -199,33 +185,31 @@ def user_rules(blocks: Iterable[RuleBlock]) -> tuple[str, ...]:
     for position, block in enumerate(blocks):
         rendered.append(f'! {block.source}')
         for row in block.rows:
-            if isinstance(row, Rewrite | Nxdomain):
-                is_nxdomain = isinstance(row, Nxdomain)
-                existing = answered.get(row.domain)
-                if existing is not None:
-                    first, source, was_nxdomain = existing
-                    if first != position:
-                        raise ValueError(
-                            f'{row.domain} is answered by two blocks, {source!r} and {block.source!r}: '
-                            'a name has one source'
-                        )
-                    if is_nxdomain or was_nxdomain:
-                        raise ValueError(
-                            f'{row.domain} carries an NXDOMAIN rule beside another answer in {block.source!r}'
-                        )
-                else:
-                    answered[row.domain] = (position, block.source, is_nxdomain)
-                if isinstance(row, Nxdomain):
-                    rendered.append(f'|{row.domain}^$dnsrewrite=NXDOMAIN')
-                else:
-                    if isinstance(row.answer, str):
-                        cnames.append((row.domain, row.answer, block.source))
-                    rule = f'|{row.domain}^$dnsrewrite=NOERROR;{row.record_type};{row.answer}'
-                    if row.scope is not None:
-                        rule = f'{rule},{row.scope.render()}'
-                    rendered.append(rule)
+            if isinstance(row, Blocked):
+                rendered.append(f'||{row.domain}^$client={"|".join(map(str, row.clients))}')
+                continue
+            is_nxdomain = isinstance(row, Nxdomain)
+            existing = answered.get(row.domain)
+            if existing is not None:
+                first, source, was_nxdomain = existing
+                if first != position:
+                    raise ValueError(
+                        f'{row.domain} is answered by two blocks, {source!r} and {block.source!r}: '
+                        'a name has one source'
+                    )
+                if is_nxdomain or was_nxdomain:
+                    raise ValueError(f'{row.domain} carries an NXDOMAIN rule beside another answer in {block.source!r}')
             else:
-                rendered.extend(f'||{host}^$client={row.client["name"]}' for host in row.hosts)
+                answered[row.domain] = (position, block.source, is_nxdomain)
+            if isinstance(row, Nxdomain):
+                rendered.append(f'|{row.domain}^$dnsrewrite=NXDOMAIN')
+            else:
+                if isinstance(row.answer, str):
+                    cnames.append((row.domain, row.answer, block.source))
+                rule = f'|{row.domain}^$dnsrewrite=NOERROR;{row.record_type};{row.answer}'
+                if row.scope is not None:
+                    rule = f'{rule},{row.scope.render()}'
+                rendered.append(rule)
     for domain, target, source in cnames:
         if target in answered:
             _, target_source, _ = answered[target]
@@ -234,16 +218,6 @@ def user_rules(blocks: Iterable[RuleBlock]) -> tuple[str, ...]:
                 "an instance resolves a CNAME's target upstream without applying its own rules again"
             )
     return tuple(rendered)
-
-
-def blocklist_clients(blocks: Iterable[RuleBlock]) -> tuple[Client, ...]:
-    """The clients the blocklist rows name, each once, in the order the rows name them."""
-    clients: dict[str, Client] = {}
-    for block in blocks:
-        for row in block.rows:
-            if isinstance(row, Blocklist):
-                _ = clients.setdefault(row.client['name'], row.client)
-    return tuple(clients.values())
 
 
 def rewrites(exposures: Iterable[conventions.routes.Exposure]) -> tuple[Rewrite, ...]:

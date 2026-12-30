@@ -40,7 +40,6 @@ from kluster.components.dns.aliases import (
     host_alias_rewrites,
     transitional_rewrites,
 )
-from kluster.components.dns.blocklists import PS4_UPDATES, PS4_UPDATES_SOURCE
 from kluster.components.dns.legacy import LEGACY
 from kluster.components.dns.record import zone_records
 from kluster.components.dns.resolver import ResolverConfiguration
@@ -115,9 +114,8 @@ def resolver_configuration() -> Configuration:
     """The one configuration both resolvers are handed.
 
     The rule list is derived from the censuses it answers for, in the order it
-    renders, and the client set from its blocklist rows. A function of its own
-    so that a rehearsal against a throwaway instance declares exactly what
-    this program does.
+    renders. A function of its own so that a rehearsal against a throwaway
+    instance declares exactly what this program does.
     """
     overlay_subnet = conventions.overlay.SUBNET
     return resolver_settings.configuration(
@@ -152,7 +150,10 @@ def resolver_configuration() -> Configuration:
                     overlay_subnet=overlay_subnet,
                 ),
             ),
-            RuleBlock(PS4_UPDATES_SOURCE, (PS4_UPDATES,)),
+            RuleBlock(
+                "names of Sony's missing from the fetched list, for the PS4 alone (components.dns.resolver_settings)",
+                resolver_settings.SONY_NAMES,
+            ),
         ),
         # The hosts' zone and the site's reverse zones go to the gateway's own
         # resolver (`resolver_settings.FORWARDED_ZONES`).
