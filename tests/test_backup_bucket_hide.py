@@ -10,6 +10,7 @@ hide left is read off the server itself rather than through `rclone`.
 from __future__ import annotations
 
 import io
+import json
 import re
 import subprocess
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -102,14 +103,18 @@ def _kubectl(returncode: int, stdout: str = '', stderr: str = '') -> subprocess.
     return subprocess.CompletedProcess(['kubectl'], returncode, stdout, stderr)
 
 
+def _cluster_list(*entries: object) -> str:
+    return json.dumps({'apiVersion': 'v1', 'kind': 'List', 'items': list(entries)})
+
+
 def _guard(read: subprocess.CompletedProcess[str]) -> Callable[[], object]:
     """The guard's reading of `kubectl`'s run."""
-    return lambda: hide.refuse_while_present(hide.namespace_gone(NAMESPACE), read)
+    return lambda: hide.namespace_gone(NAMESPACE, read)
 
 
-def _cluster_guard(read: subprocess.CompletedProcess[str]) -> Callable[[], object]:
+def _cluster_guard(read: subprocess.CompletedProcess[str], *, server_name: str = 'db') -> Callable[[], object]:
     """The reading of `kubectl`'s run by the guard of a timeline."""
-    return lambda: hide.refuse_while_present(hide.cluster_gone(NAMESPACE, 'db'), read)
+    return lambda: hide.cluster_gone(NAMESPACE, server_name, read)
 
 
 def _command(*arguments: str) -> Callable[[], object]:
@@ -137,12 +142,30 @@ def _claim(name: str) -> Callable[[], object]:
         pytest.param(_claim('../data'), True, "'../data'", id='a name that is no Kubernetes name'),
         pytest.param(_claim('data-cache'), False, 'data-cache', id='a Kubernetes name'),
         pytest.param(
-            _cluster_guard(_kubectl(0, 'cluster.postgresql.cnpg.io/db\n')),
+            _cluster_guard(
+                _kubectl(
+                    0,
+                    _cluster_list(
+                        {
+                            'metadata': {'name': 'db'},
+                            'spec': {
+                                'plugins': [
+                                    {
+                                        'name': 'barman-cloud.cloudnative-pg.io',
+                                        'isWALArchiver': True,
+                                        'parameters': {'barmanObjectName': 'db-backup', 'serverName': 'db'},
+                                    }
+                                ]
+                            },
+                        }
+                    ),
+                )
+            ),
             True,
             'db',
             id="a timeline's database stands",
         ),
-        pytest.param(_cluster_guard(_kubectl(0)), False, 'db', id="a timeline's database is gone"),
+        pytest.param(_cluster_guard(_kubectl(0, _cluster_list())), False, 'db', id="a timeline's database is gone"),
         pytest.param(
             _command('--database', 'db', '--timeline', '10'), True, "'10'", id='a timeline that may be a decimal number'
         ),
@@ -170,6 +193,205 @@ def test_the_hide_proceeds_only_on_names_it_can_address_where_kubectl_read_nothi
         assert named in f'{caught.value} {capsys.readouterr().err}'
     else:
         _ = act()
+
+
+@pytest.mark.parametrize(
+    ('server_name', 'entries', 'standing'),
+    [
+        pytest.param(
+            'immich-db-pg19',
+            [
+                {
+                    'metadata': {'name': 'immich-db'},
+                    'spec': {
+                        'plugins': [
+                            {
+                                'name': 'barman-cloud.cloudnative-pg.io',
+                                'isWALArchiver': True,
+                                'parameters': {'barmanObjectName': 'immich-db-backup', 'serverName': 'immich-db-pg19'},
+                            }
+                        ]
+                    },
+                }
+            ],
+            ('immich-db', 'immich-db-pg19'),
+            id='standing Cluster with distinct serverName matches target',
+        ),
+        pytest.param(
+            'immich-db',
+            [
+                {
+                    'metadata': {'name': 'immich-db'},
+                    'spec': {
+                        'plugins': [
+                            {
+                                'name': 'barman-cloud.cloudnative-pg.io',
+                                'isWALArchiver': True,
+                                'parameters': {'barmanObjectName': 'immich-db-backup', 'serverName': 'immich-db-pg19'},
+                            }
+                        ]
+                    },
+                }
+            ],
+            (),
+            id='standing Cluster with matching metadata.name archives under a different serverName',
+        ),
+        pytest.param(
+            'db',
+            [
+                {
+                    'metadata': {'name': 'db'},
+                    'spec': {
+                        'plugins': [
+                            {
+                                'name': 'barman-cloud.cloudnative-pg.io',
+                                'isWALArchiver': True,
+                                'parameters': {'barmanObjectName': 'db-backup'},
+                            }
+                        ]
+                    },
+                }
+            ],
+            ('db',),
+            id='standing Cluster with omitted serverName defaults to metadata.name',
+        ),
+        pytest.param(
+            'db',
+            [
+                {
+                    'metadata': {'name': 'db'},
+                    'spec': {'plugins': [{'name': 'barman-cloud.cloudnative-pg.io', 'isWALArchiver': True}]},
+                }
+            ],
+            ('db',),
+            id='standing Cluster with omitted plugin parameters defaults to metadata.name',
+        ),
+        pytest.param(
+            'db',
+            [
+                {
+                    'metadata': {'name': 'db'},
+                    'spec': {
+                        'plugins': [
+                            {'name': 'other-plugin', 'isWALArchiver': False, 'parameters': {'serverName': 'db'}}
+                        ]
+                    },
+                },
+                {'metadata': {'name': 'db-drill'}, 'spec': {}},
+            ],
+            (),
+            id='Clusters without an active WAL archiver do not block',
+        ),
+        pytest.param(
+            'db-pg19',
+            [
+                {
+                    'metadata': {'name': 'other-db'},
+                    'spec': {'plugins': [{'isWALArchiver': True, 'parameters': {'serverName': 'other-db'}}]},
+                },
+                {
+                    'metadata': {'name': 'db'},
+                    'spec': {
+                        'plugins': [
+                            {'isWALArchiver': False, 'parameters': {'serverName': 'ignored'}},
+                            {'isWALArchiver': True, 'parameters': {'serverName': 'db-pg19'}},
+                        ]
+                    },
+                },
+            ],
+            ('db', 'db-pg19'),
+            id='multiple Clusters and plugins: WAL archiver matching target refuses',
+        ),
+    ],
+)
+def test_the_timeline_guard_matches_by_wal_archiver_server_name_rather_than_cluster_name(
+    server_name: str, entries: list[object], standing: tuple[str, ...]
+) -> None:
+    read = _kubectl(0, _cluster_list(*entries))
+    if standing:
+        with pytest.raises(Refused) as caught:
+            hide.cluster_gone(NAMESPACE, server_name, read)
+        for token in standing:
+            assert token in str(caught.value)
+    else:
+        hide.cluster_gone(NAMESPACE, server_name, read)
+
+
+@pytest.mark.parametrize(
+    'read',
+    [
+        pytest.param(_kubectl(1, stderr='The connection to the server was refused\n'), id='kubectl exited non-zero'),
+        pytest.param(_kubectl(0, '{not json'), id='unreadable JSON'),
+        pytest.param(_kubectl(0, ''), id='empty stdout'),
+        pytest.param(_kubectl(0, '[]'), id='top-level JSON is not an object'),
+        pytest.param(_kubectl(0, json.dumps({'kind': 'List'})), id='missing items list'),
+        pytest.param(_kubectl(0, _cluster_list('not-an-object')), id='Cluster entry is not an object'),
+        pytest.param(_kubectl(0, _cluster_list({'metadata': {}, 'spec': {}})), id='missing metadata.name'),
+        pytest.param(_kubectl(0, _cluster_list({'metadata': {'name': 'db'}})), id='missing spec'),
+        pytest.param(
+            _kubectl(0, _cluster_list({'metadata': {'name': 'db'}, 'spec': {'plugins': {}}})),
+            id='spec.plugins is not a list',
+        ),
+        pytest.param(
+            _kubectl(0, _cluster_list({'metadata': {'name': 'db'}, 'spec': {'plugins': [{'isWALArchiver': 'yes'}]}})),
+            id='non-boolean isWALArchiver',
+        ),
+        pytest.param(
+            _kubectl(
+                0,
+                _cluster_list(
+                    {
+                        'metadata': {'name': 'db'},
+                        'spec': {'plugins': [{'isWALArchiver': True, 'parameters': {'serverName': 123}}]},
+                    }
+                ),
+            ),
+            id='non-string serverName',
+        ),
+    ],
+)
+def test_the_timeline_guard_refuses_when_cluster_listing_fails_or_is_malformed(
+    read: subprocess.CompletedProcess[str],
+) -> None:
+    with pytest.raises(Refused):
+        hide.cluster_gone(NAMESPACE, 'db', read)
+
+
+@pytest.mark.parametrize(
+    'failure',
+    [
+        pytest.param(FileNotFoundError('kubectl'), id='kubectl missing from PATH'),
+        pytest.param(subprocess.TimeoutExpired(['kubectl'], hide.KUBECTL_TIMEOUT), id='kubectl timed out'),
+    ],
+)
+def test_reading_clusters_refuses_when_kubectl_is_missing_or_times_out(
+    monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> None:
+    def fail(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        raise failure
+
+    monkeypatch.setattr(subprocess, 'run', fail)
+
+    with pytest.raises(Refused):
+        _ = hide.read_clusters(NAMESPACE, 'apiVersion: v1\nkind: Config\n')
+
+
+def test_reading_clusters_writes_a_private_kubeconfig_for_the_call_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[tuple[Path, int]] = []
+
+    def capture(argv: Sequence[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        path = Path(argv[argv.index('--kubeconfig') + 1])
+        seen.append((path, path.stat().st_mode & 0o777))
+        return _kubectl(0, _cluster_list())
+
+    monkeypatch.setattr(subprocess, 'run', capture)
+
+    _ = hide.read_clusters(NAMESPACE, 'apiVersion: v1\nkind: Config\n')
+
+    assert len(seen) == 1
+    path, mode = seen[0]
+    assert mode == 0o600
+    assert not path.exists()
 
 
 ARCHIVE = conventions.repo_path(BARMAN, NAMESPACE, 'db')
@@ -351,17 +573,49 @@ def test_what_is_shown_ahead_of_the_question_tells_a_short_timeline_from_a_whole
 
 
 @pytest.mark.parametrize(
-    ('answer', 'standing', 'hides'),
+    ('answer', 'clusters', 'hides'),
     [
-        pytest.param('yes\n', '', True, id='yes'),
-        pytest.param('no\n', '', False, id='no'),
-        pytest.param('\n', '', False, id='an empty answer'),
-        pytest.param('', '', False, id='no answer'),
-        pytest.param('yes\n', 'cluster.postgresql.cnpg.io/db\n', False, id='yes, with the Cluster standing'),
+        pytest.param('yes\n', (), True, id='yes'),
+        pytest.param('no\n', (), False, id='no'),
+        pytest.param('\n', (), False, id='an empty answer'),
+        pytest.param('', (), False, id='no answer'),
+        pytest.param(
+            'yes\n',
+            (
+                {
+                    'metadata': {'name': 'db'},
+                    'spec': {'plugins': [{'isWALArchiver': True, 'parameters': {'serverName': 'db'}}]},
+                },
+            ),
+            False,
+            id='yes, with the Cluster standing',
+        ),
+        pytest.param(
+            'yes\n',
+            (
+                {
+                    'metadata': {'name': 'immich-db'},
+                    'spec': {'plugins': [{'isWALArchiver': True, 'parameters': {'serverName': 'db'}}]},
+                },
+            ),
+            False,
+            id='yes, with a differently named Cluster archiving under the target serverName',
+        ),
+        pytest.param(
+            'yes\n',
+            (
+                {
+                    'metadata': {'name': 'db'},
+                    'spec': {'plugins': [{'isWALArchiver': True, 'parameters': {'serverName': 'db-pg19'}}]},
+                },
+            ),
+            True,
+            id='yes, with a same-named Cluster archiving under another serverName',
+        ),
     ],
 )
 def test_the_command_hides_a_timeline_only_on_a_yes_and_with_the_cluster_gone(
-    server: s3_server.S3Server, monkeypatch: pytest.MonkeyPatch, answer: str, standing: str, hides: bool
+    server: s3_server.S3Server, monkeypatch: pytest.MonkeyPatch, answer: str, clusters: tuple[object, ...], hides: bool
 ) -> None:
     _recovered_short(server)
     held = _current(BARMAN)
@@ -382,14 +636,14 @@ def test_the_command_hides_a_timeline_only_on_a_yes_and_with_the_cluster_gone(
     def kubeconfig(_stack: object) -> str:
         return ''
 
-    def read_object(_gone: hide.Gone, _kubeconfig: str) -> subprocess.CompletedProcess[str]:
-        return _kubectl(0, standing)
+    def read_clusters(_namespace: str, _kubeconfig: str) -> subprocess.CompletedProcess[str]:
+        return _kubectl(0, _cluster_list(*clusters))
 
     monkeypatch.setattr(oci_recovery, 'physical_stack', physical_stack)
     monkeypatch.setattr(sealing, 'cluster_kubeconfig', kubeconfig)
     monkeypatch.setattr(rclone, 'scope_key', scope_key)
     monkeypatch.setattr(rclone, 'environment', of_the_server)
-    monkeypatch.setattr(hide, 'read_object', read_object)
+    monkeypatch.setattr(hide, 'read_clusters', read_clusters)
     monkeypatch.setattr('sys.stdin', io.StringIO(answer))
 
     ended = cli.main(['hide', NAMESPACE, '--database', 'db', '--timeline', '0000000B'])

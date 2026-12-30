@@ -12,15 +12,13 @@ hide. It prints, per prefix, how many names it hid. A `--claim` or
 is read: an empty one would address every repository or archive of the
 namespace.
 
-`hide <namespace> --database <name> --timeline <T>` hides one timeline of
+`hide <namespace> --database <server_name> --timeline <T>` hides one timeline of
 that database's archive and each later one, which takes back a recovery that
 stopped short (`timeline`). It shows what it would hide, and where the next
-recovery would start, and asks once. Its presence guard checks for a
-`Cluster` named `<name>`, refusing while that `Cluster` stands or when the
-cluster cannot be read, and `--live` does not go with it; where a database's
-Barman `serverName` differs from its `Cluster` name, the guard does not
-detect the standing `Cluster` under its own name, so ensure that `Cluster`
-is deleted first. It goes on where a run of it was cut off.
+recovery would start, and asks once. Its presence guard lists every `Cluster`
+in `<namespace>`, refusing while any standing `Cluster` archives under
+`<server_name>` or when the cluster cannot be read, and `--live` does not go
+with it. It goes on where a run of it was cut off.
 
 What either reads, and from where: the namespace's writer key of each family
 it hides, and the cluster's kubeconfig, both out of the `physical` stack's
@@ -107,7 +105,7 @@ def build_parser() -> argparse.ArgumentParser:
         action='append',
         type=object_name,
         default=[],
-        metavar='NAME',
+        metavar='SERVER_NAME',
         help='the Barman serverName of a database archive to hide '
         '(its Cluster name unless moved on a major upgrade); may be given more than once',
     )
@@ -116,9 +114,8 @@ def build_parser() -> argparse.ArgumentParser:
         type=timeline_name,
         metavar='T',
         help="hide of the one --database's archive this timeline and every later one, and nothing else of it; "
-        'eight hexadecimal digits, as its WAL files are named; its presence guard checks for a Cluster of the '
-        'same name as --database, so where serverName differs from the Cluster name ensure that Cluster is '
-        'deleted first',
+        'eight hexadecimal digits, as its WAL files are named; refused while any Cluster in the namespace '
+        'archives under that serverName',
     )
     _ = hiding.add_argument(
         '--live',
@@ -150,13 +147,17 @@ def arguments(argv: list[str] | None) -> argparse.Namespace:
 def run_hide_timeline(args: argparse.Namespace) -> int:
     namespace: str = args.namespace
     (prefix,) = hide.prefixes(namespace, claims=(), databases=args.database)
-    (name,) = args.database
+    (server_name,) = args.database
     stack = oci_recovery.physical_stack(args.bundle)
     log.info("reading the namespace's writer key out of the %s stack's state", stack.name)
     environment = rclone.environment(rclone.scope_key(stack.outputs(), prefix.scope, stack=stack.name))
-    gone = hide.cluster_gone(namespace, name)
-    log.info('reading whether %s still exists, with the kubeconfig in %s', gone.what, stack.name)
-    hide.refuse_while_present(gone, hide.read_object(gone, sealing.cluster_kubeconfig(stack)))
+    log.info(
+        'reading whether any Cluster in %s still archives under %s, with the kubeconfig in %s',
+        namespace,
+        server_name,
+        stack.name,
+    )
+    hide.cluster_gone(namespace, server_name, hide.read_clusters(namespace, sealing.cluster_kubeconfig(stack)))
     log.info('reading what %s holds', prefix.address)
     taken = timeline.later(archive.read(prefix, environment), args.timeline)
     print(f'to hide under {prefix.address}:', *taken.lines(), sep='\n')
@@ -181,9 +182,8 @@ def run_hide(args: argparse.Namespace) -> int:
     if args.live:
         log.info('--live: hiding without reading whether the namespace %s exists', namespace)
     else:
-        gone = hide.namespace_gone(namespace)
-        log.info('reading whether %s still exists, with the kubeconfig in %s', gone.what, stack.name)
-        hide.refuse_while_present(gone, hide.read_object(gone, sealing.cluster_kubeconfig(stack)))
+        log.info('reading whether the namespace %s still exists, with the kubeconfig in %s', namespace, stack.name)
+        hide.namespace_gone(namespace, hide.read_namespace(namespace, sealing.cluster_kubeconfig(stack)))
     for prefix in prefixes:
         hid = hide.hide(prefix, rclone.environment(keys[prefix.scope]))
         print(f'hid {hid} names under {prefix.address}' if hid else f'nothing listed under {prefix.address}')

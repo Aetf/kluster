@@ -6309,11 +6309,12 @@ With the setup above:
     -   **No**: the recovery is taken back. Everything the archive held is
         still in it, on the timeline that was left, but every later
         recovery follows the short one for as long as the archive lists
-        it. `<timeline>` is the one the screen prints, with these lines
-        filled in:
+        it. `<timeline>` is the one the screen prints, and `<server_name>`
+        the cluster's archiver `serverName` (`<name>` by default), with
+        these lines filled in:
 
             kub -n <namespace> delete cluster <name> --cascade=foreground
-            mise x uv -- uv run backup-bucket hide <namespace> --database <name> --timeline <timeline>
+            mise x uv -- uv run backup-bucket hide <namespace> --database <server_name> --timeline <timeline>
             mise x uv -- uv run make-again
 
         The screen leaves them out where the archive holds no completed
@@ -6491,12 +6492,14 @@ With the setup above:
     is hidden, since it can hold a second history by now, which the next
     recovery would follow (cluster/storage.md §5). The claim is made again
     over the volume, then the `Cluster`, which takes the claim over with no
-    recovery. `U` lists its one URN, and nothing runs where it does not:
+    recovery. `U` lists its one URN, and nothing runs where it does not;
+    `<server_name>` is the cluster's archiver `serverName` (`<name>` by
+    default):
 
         U=($(mise x uv -- uv run ci-stack apps stack export | mise x -- jq -r --arg n <namespace> --arg c <name> '.deployment.resources[] | select((.type | split(":") | last) == "Cluster" and .outputs.metadata.namespace == $n and .outputs.metadata.name == $c) | .urn'))
         [ ${#U[@]} -eq 1 ] && kub -n <namespace> delete cluster <name> --cascade=foreground
         kub -n <namespace> wait --for=delete pvc/<name>-1 pod/<name>-1 --timeout=5m
-        mise x uv -- uv run backup-bucket hide <namespace> --database <name> --live
+        mise x uv -- uv run backup-bucket hide <namespace> --database <server_name> --live
         kub patch pv "$V" --type json -p '[{"op":"remove","path":"/spec/claimRef"}]'
         kub apply -f .claude/<name>-1.json
         [ ${#U[@]} -eq 1 ] && mise x uv -- uv run ci-stack apps up --refresh --run-program "${U[@]/#/--target=}"

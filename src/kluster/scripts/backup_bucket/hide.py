@@ -35,7 +35,9 @@ cannot open what its prefix holds and so writes nothing there. For a database
 it hides the archive the running database writes to and starts from when it is
 made again, which is meant where the database returned to a volume from before
 a recovery (cluster/storage.md §5 item 3). One timeline of an archive is hidden
-by `timeline`, behind a guard of its own (`cluster_gone`).
+by `timeline`, behind a guard of its own (`cluster_gone`), which refuses while
+any standing `Cluster` in the namespace archives under that server name or when
+`kubectl` cannot read them.
 
 **After the hide the prefix is listed again**, and a name it still lists
 refuses the run: something writes there.
@@ -43,12 +45,14 @@ refuses the run: something writes there.
 
 from __future__ import annotations
 
+import json
 import logging
 import subprocess
 import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from kluster import conventions
 from kluster.lib import Refused, bucket
@@ -88,7 +92,7 @@ class Prefix:
 
 
 def prefixes(namespace: str, *, claims: Sequence[str], databases: Sequence[str]) -> tuple[Prefix, ...]:
-    """The repository of each claim, by its base name, and the archive of each database, by its name, in `namespace`."""
+    """The repository of each claim, by its base name, and the archive of each database, by its archive server name, in `namespace`."""
 
     def prefix(what: str, family: conventions.BackupFamily, name: str) -> Prefix:
         path = conventions.repo_path(family, namespace, name)
@@ -101,49 +105,8 @@ def prefixes(namespace: str, *, claims: Sequence[str], databases: Sequence[str])
     )
 
 
-@dataclass(frozen=True)
-class Gone:
-    """An object of the cluster that must be gone before a hide, and what a refusal says where it stands."""
-
-    what: str
-    arguments: tuple[str, ...]
-    """What `kubectl get` reads it with."""
-    printed: str
-    """What `kubectl -o name` prints for it."""
-    standing: str
-    """Why a hide is refused while it stands, and what to do."""
-
-
-def namespace_gone(namespace: str) -> Gone:
-    """The guard of a whole prefix: what runs in the namespace writes to it."""
-    return Gone(
-        f'the namespace {namespace}',
-        ('namespace', namespace),
-        f'namespace/{namespace}',
-        'what runs in it writes to the prefixes this would hide; '
-        'hide once the apply that removes the application has deleted it. --live hides all the same, for a '
-        'source that cannot open what its prefix holds; for a database it hides the archive the running '
-        'database writes to and starts from when it is made again',
-    )
-
-
-def cluster_gone(namespace: str, name: str) -> Gone:
-    """The guard of a timeline: the database that stands archives on the newest one.
-
-    Its pod archives a last segment as it stops, and a delete in the
-    foreground keeps the `Cluster` until the pod is gone.
-    """
-    return Gone(
-        f'the Cluster {name} of {namespace}',
-        ('clusters.postgresql.cnpg.io', name, '--namespace', namespace),
-        f'cluster.postgresql.cnpg.io/{name}',
-        'the database archives to the timeline this would hide; hide once it is gone, deleted with '
-        '--cascade=foreground, which waits for its pod',
-    )
-
-
-def read_object(gone: Gone, kubeconfig: str) -> subprocess.CompletedProcess[str]:
-    """`kubectl get` of `gone`'s object under `kubeconfig`, its not being found no error; refused where it does not run.
+def _kubectl(arguments: Sequence[str], kubeconfig: str, *, what: str) -> subprocess.CompletedProcess[str]:
+    """Run `kubectl` with `arguments` under `kubeconfig`; refused where it does not run or times out.
 
     The kubeconfig is a credential, so it is written to a file of its own in
     a directory only this user can enter, for the length of the one call.
@@ -152,34 +115,166 @@ def read_object(gone: Gone, kubeconfig: str) -> subprocess.CompletedProcess[str]
         path = Path(directory) / 'kubeconfig'
         _ = path.write_text(kubeconfig)
         path.chmod(0o600)
-        argv = [KUBECTL, '--kubeconfig', str(path), 'get', *gone.arguments, '--ignore-not-found', '-o', 'name']
+        argv = [KUBECTL, '--kubeconfig', str(path), *arguments]
         try:
             return subprocess.run(argv, capture_output=True, text=True, timeout=KUBECTL_TIMEOUT, check=False)
         except FileNotFoundError as exc:
             raise Refused(f'{KUBECTL} is not on PATH: mise.toml pins it, so run this under `mise x`') from exc
         except subprocess.TimeoutExpired as exc:
             raise Refused(
-                f'{KUBECTL} did not read {gone.what} within {KUBECTL_TIMEOUT} seconds, so nothing says it is gone'
+                f'{KUBECTL} did not read {what} within {KUBECTL_TIMEOUT} seconds, '
+                'so nothing says what writes there is gone'
             ) from exc
 
 
-def refuse_while_present(gone: Gone, read: subprocess.CompletedProcess[str]) -> None:
-    """Refused unless `read`, `read_object`'s run, found no object of `gone`.
+def _check_kubectl(read: subprocess.CompletedProcess[str], *, what: str) -> None:
+    """Refused where `read`, a `kubectl` run, exited non-zero."""
+    if read.returncode != 0:
+        said = [line for line in read.stderr.splitlines() if line.strip()]
+        raise Refused(
+            f'{KUBECTL} could not read {what}, so nothing says what writes there is gone: '
+            f'exit {read.returncode}: {said[-1] if said else "no output"}'
+        )
+
+
+def read_namespace(namespace: str, kubeconfig: str) -> subprocess.CompletedProcess[str]:
+    """`kubectl get` of `namespace` under `kubeconfig`, its not being found no error; refused where it does not run."""
+    return _kubectl(
+        ('get', 'namespace', namespace, '--ignore-not-found', '-o', 'name'),
+        kubeconfig,
+        what=f'the namespace {namespace}',
+    )
+
+
+def namespace_gone(namespace: str, read: subprocess.CompletedProcess[str]) -> None:
+    """Refused unless `read`, a `kubectl get namespace --ignore-not-found -o name` run, found no `namespace`.
 
     A run that failed is refused as well as one that found it: an unread
     cluster says nothing about what still writes to the bucket.
     """
-    if read.returncode != 0:
-        said = [line for line in read.stderr.splitlines() if line.strip()]
-        raise Refused(
-            f'{KUBECTL} could not read {gone.what}, so nothing says it is gone: '
-            f'exit {read.returncode}: {said[-1] if said else "no output"}'
-        )
+    what = f'the namespace {namespace}'
+    _check_kubectl(read, what=what)
     found = read.stdout.strip()
-    if found == gone.printed:
-        raise Refused(f'{gone.what} still exists, and {gone.standing}')
+    if found == f'namespace/{namespace}':
+        raise Refused(
+            f'{what} still exists, and what runs in it writes to the prefixes this would hide; '
+            'hide once the apply that removes the application has deleted it. --live hides all the same, for a '
+            'source that cannot open what its prefix holds; for a database it hides the archive the running '
+            'database writes to and starts from when it is made again'
+        )
     if found:
-        raise Refused(f'{KUBECTL} read {gone.what} as {found!r}, so nothing says it is gone')
+        raise Refused(f'{KUBECTL} read {what} as {found!r}, so nothing says it is gone')
+
+
+def read_clusters(namespace: str, kubeconfig: str) -> subprocess.CompletedProcess[str]:
+    """`kubectl get` of every CNPG `Cluster` in `namespace` as JSON under `kubeconfig`; refused where it does not run."""
+    return _kubectl(
+        ('get', 'clusters.postgresql.cnpg.io', '--namespace', namespace, '-o', 'json'),
+        kubeconfig,
+        what=f'the Clusters of {namespace}',
+    )
+
+
+def _cluster_archivers(entry: object, *, what: str) -> tuple[str, tuple[str, ...]]:
+    """The `metadata.name` of one CNPG `Cluster` entry and every Barman `serverName` its WAL archiver plugin writes under.
+
+    Refused on a malformed entry, because a `Cluster` whose name or archiver
+    configuration cannot be read cannot be ruled out as an active writer.
+    """
+    if not isinstance(entry, Mapping):
+        raise Refused(f'{KUBECTL} returned a malformed Cluster entry for {what}: expected an object')
+    cluster = cast('Mapping[str, object]', entry)
+    metadata = cluster.get('metadata')
+    if not isinstance(metadata, Mapping):
+        raise Refused(f'{KUBECTL} returned a malformed Cluster entry for {what}: missing metadata.name')
+    name = cast('Mapping[str, object]', metadata).get('name')
+    if not isinstance(name, str) or not name:
+        raise Refused(f'{KUBECTL} returned a malformed Cluster entry for {what}: missing metadata.name')
+    spec = cluster.get('spec')
+    if not isinstance(spec, Mapping):
+        raise Refused(f'{KUBECTL} returned a malformed Cluster {name} for {what}: missing spec')
+    plugins = cast('Mapping[str, object]', spec).get('plugins')
+    if plugins is None:
+        return name, ()
+    if not isinstance(plugins, list):
+        raise Refused(f'{KUBECTL} returned a malformed Cluster {name} for {what}: spec.plugins is not a list')
+    archived: list[str] = []
+    for plugin in cast('list[object]', plugins):
+        if not isinstance(plugin, Mapping):
+            raise Refused(
+                f'{KUBECTL} returned a malformed Cluster {name} for {what}: spec.plugins entry is not an object'
+            )
+        plugin_map = cast('Mapping[str, object]', plugin)
+        is_archiver = plugin_map.get('isWALArchiver')
+        if is_archiver is None or is_archiver is False:
+            continue
+        if is_archiver is not True:
+            raise Refused(f'{KUBECTL} returned a malformed Cluster {name} for {what}: isWALArchiver is not a boolean')
+        parameters = plugin_map.get('parameters')
+        if parameters is None:
+            archived.append(name)
+            continue
+        if not isinstance(parameters, Mapping):
+            raise Refused(
+                f'{KUBECTL} returned a malformed Cluster {name} for {what}: plugin parameters is not an object'
+            )
+        declared = cast('Mapping[str, object]', parameters).get('serverName')
+        if declared is None or declared == '':
+            archived.append(name)
+        elif isinstance(declared, str):
+            archived.append(declared)
+        else:
+            raise Refused(
+                f'{KUBECTL} returned a malformed Cluster {name} for {what}: plugin parameters.serverName is not a string'
+            )
+    return name, tuple(archived)
+
+
+def cluster_gone(namespace: str, server_name: str, read: subprocess.CompletedProcess[str]) -> None:
+    """Refused unless `read`, a `kubectl get clusters.postgresql.cnpg.io -o json` run, holds no `Cluster` archiving under `server_name`.
+
+    A standing `Cluster` archives on the newest timeline and its pod archives a
+    last segment as it stops; a delete in the foreground keeps the `Cluster`
+    until the pod is gone. A failed or unreadable read is refused as well: an
+    unread cluster says nothing about what still writes to the archive.
+    """
+    what = f'the Clusters of {namespace}'
+    _check_kubectl(read, what=what)
+    try:
+        body: object = json.loads(read.stdout)
+    except json.JSONDecodeError as exc:
+        raise Refused(
+            f'{KUBECTL} returned unreadable JSON for {what}, so nothing says what writes there is gone: {exc.msg}'
+        ) from exc
+    if not isinstance(body, Mapping):
+        raise Refused(
+            f'{KUBECTL} returned unexpected JSON for {what}, so nothing says what writes there is gone: '
+            'expected an object'
+        )
+    entries = cast('Mapping[str, object]', body).get('items')
+    if not isinstance(entries, list):
+        raise Refused(
+            f'{KUBECTL} returned unexpected JSON for {what}, so nothing says what writes there is gone: '
+            'missing items list'
+        )
+    standing: list[str] = []
+    for entry in cast('list[object]', entries):
+        cluster_name, archived = _cluster_archivers(entry, what=what)
+        if server_name in archived:
+            standing.append(cluster_name)
+    if len(standing) == 1:
+        cluster_name = standing[0]
+        archiving = '' if cluster_name == server_name else f' and archives under serverName {server_name}'
+        raise Refused(
+            f'the Cluster {cluster_name} of {namespace} still exists{archiving}, and the database archives to the '
+            'timeline this would hide; hide once it is gone, deleted with --cascade=foreground, which waits for its pod'
+        )
+    if standing:
+        named = ', '.join(standing)
+        raise Refused(
+            f'the Clusters {named} of {namespace} still exist and archive under serverName {server_name}; '
+            'hide once they are gone, deleted with --cascade=foreground, which waits for their pods'
+        )
 
 
 def _names(prefix: Prefix, environment: Mapping[str, str], *, what: str) -> tuple[str, ...]:

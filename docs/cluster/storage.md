@@ -1106,12 +1106,13 @@ WAL is listed. So once the apply of the revert has deleted the
 application's namespace, the rollback hides each of those prefixes, from
 the checkout root:
 
-    mise x uv -- uv run backup-bucket hide <namespace> --claim <base name> … --database <name> …
+    mise x uv -- uv run backup-bucket hide <namespace> --claim <base name> … --database <server_name> …
 
 `backup-bucket hide` reads the namespace's writer key of each family
 out of `physical`'s state, as `etcd-snapshot fetch` reads the snapshots'
 reader key. It hides every name under the `conventions.repo_path` of each
-claim and of each database, each in its family's bucket
+claim and of each database's archive server name (`<server_name>`, the
+database's name by default, item 3), each in its family's bucket
 (`BackupFamily.bucket`), with `rclone delete`: a deletion by name,
 which B2 makes a hide and which the key's `writeFiles` allows (§4). A
 hidden name is missing from the listings restic's `init` and barman's
