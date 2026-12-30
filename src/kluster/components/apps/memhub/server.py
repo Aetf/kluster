@@ -51,6 +51,7 @@ from fastmcp.server.auth import AccessToken, RemoteAuthProvider
 from fastmcp.server.auth.providers.jwt import JWTVerifier
 from fastmcp.server.dependencies import get_access_token
 from fastmcp.utilities.auth import decode_jwt_header
+from mcp_types import ToolAnnotations
 from pydantic import AnyHttpUrl, ConfigDict, Field, TypeAdapter
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
@@ -108,6 +109,15 @@ INSTRUCTIONS = (
     "The operator's memory: markdown notes shared by every agent surface. "
     'Call `bootstrap` before anything else in a conversation: it returns the rules the operator sets and the index of the notes.'
 )
+
+#: What a tool that only reads says of itself. MCP takes a `destructiveHint`
+#: left out for `true`, and gives it a meaning only beside a `readOnlyHint` of
+#: `false`; a client that goes by it alone would take a read that leaves it
+#: out for a destructive call.
+_READS = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False)
+
+#: What a tool that changes a note says of itself.
+_CHANGES = ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=False)
 
 #: An address as it is written, with no `/` added to one that has no path: an
 #: issuer is compared as a string.
@@ -245,7 +255,7 @@ def application(store: Store, *, issuer: str, audience: str) -> Starlette:
     )
 
     @mcp.tool(
-        annotations={'readOnlyHint': True, 'openWorldHint': False},
+        annotations=_READS,
         meta={'anthropic/maxResultSizeChars': MAX_ANSWER},
     )
     def bootstrap() -> Bootstrap:
@@ -253,7 +263,7 @@ def application(store: Store, *, issuer: str, audience: str) -> Starlette:
         with _told():
             return _bootstrap(store)
 
-    @mcp.tool(annotations={'readOnlyHint': True, 'openWorldHint': False})
+    @mcp.tool(annotations=_READS)
     def search(
         query: Annotated[
             str, Field(description='Words, separated by spaces. A note is found where it holds every one.')
@@ -263,7 +273,7 @@ def application(store: Store, *, issuer: str, audience: str) -> Starlette:
         with _told():
             return store.search(query)
 
-    @mcp.tool(annotations={'readOnlyHint': True, 'openWorldHint': False})
+    @mcp.tool(annotations=_READS)
     def read(
         path: Annotated[str, Field(description='The path of a note from the top, as `search` gives it.')],
     ) -> Document:
@@ -271,7 +281,7 @@ def application(store: Store, *, issuer: str, audience: str) -> Starlette:
         with _told():
             return store.read(path)
 
-    @mcp.tool(annotations={'readOnlyHint': False, 'destructiveHint': True, 'openWorldHint': False})
+    @mcp.tool(annotations=_CHANGES)
     def write(
         path: Annotated[
             str, Field(description='The path of the note: relative, ending in .md, in a directory that exists.')
@@ -304,7 +314,7 @@ def application(store: Store, *, issuer: str, audience: str) -> Starlette:
         log.info('%s wrote %s: %s', source, path, written.hash)
         return written
 
-    @mcp.tool(annotations={'readOnlyHint': False, 'destructiveHint': True, 'openWorldHint': False})
+    @mcp.tool(annotations=_CHANGES)
     def edit(
         path: Annotated[str, Field(description='The path of the note, which exists.')],
         old_text: Annotated[
@@ -325,7 +335,7 @@ def application(store: Store, *, issuer: str, audience: str) -> Starlette:
         log.info('%s edited %s: %s', source, path, written.hash)
         return Edited(written.path, written.source, written.todo)
 
-    @mcp.tool(annotations={'readOnlyHint': False, 'destructiveHint': True, 'openWorldHint': False})
+    @mcp.tool(annotations=_CHANGES)
     def delete(
         path: Annotated[str, Field(description='The path of the note, or of a conflict copy.')],
         expected_hash: Annotated[

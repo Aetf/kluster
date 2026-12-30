@@ -407,7 +407,7 @@ says which connector wrote what:
 | The same, and the log says `client registration does not allow this method` | The surface sends the secret the other way | Change `token_endpoint_auth` in the row. The secret stays |
 | It worked, and now asks to sign in again | It went unused for `CONNECTOR_REFRESH_TOKEN`, or its secret was drawn again | Sign in again, or paste the new secret |
 | It asks to sign in again each time `CONNECTOR_ACCESS_TOKEN` elapses | It did not ask for `offline_access`, so it holds no refresh token | Enter `SCOPES` (§1) where the surface has a field for them |
-| The surface lacks a tool `kluster.components.apps.memhub.server` exposes | It cached the tool list from before that tool existed | Have it read the list again, as below |
+| The surface lacks a tool `kluster.components.apps.memhub.server` exposes, or lists one that only reads among those that write | It cached the tool list from before the server's last change to it | Have it read the list again, as below |
 | `write` or `edit` rejects the front matter | Missing or oversized `name` / `description` (`MAX_NAME`, `MAX_DESCRIPTION` in `kluster.components.apps.memhub.store`) | The agent fixes the front matter and tries again |
 | `write` or `edit` rejects the note's size | Over `MAX_BYTES` in `kluster.components.apps.memhub.store` | Split the note |
 | `write` or `delete` answers `has changed since it was read` | Another agent or machine changed the note meanwhile, or the agent itself did, by an `edit` | The agent reads it again, merges and writes with the new hash, or deletes with it |
