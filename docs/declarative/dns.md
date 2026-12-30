@@ -888,10 +888,10 @@ instance's whole configuration, the split-horizon rewrites among it.
     (`resolver_settings.FILTERS`), and each instance downloads its own
     copy of each that is turned on once a day. Beside them the rule list
     blocks for the PS4 a few names of Sony's that are known to be missing
-    from them, each until they hold it. All but one are lists of AdGuard's
-    registry, which hold for every client. The other is the gateway's
-    proxy's, of Sony's names for the PS4 (physical/gateway.md §1.7). A
-    daily download that fails leaves the copy that the instance has. A
+    from them, each until they hold it. All the lists but one are of
+    AdGuard's registry, and hold for every client. The other is the
+    gateway's proxy's, of Sony's names for the PS4 (physical/gateway.md
+    §1.7). A daily download that fails leaves the copy that the instance has. A
     list that is added is downloaded before the instance answers, and
     refused where that fails. The `up` goes on to the other lists, then
     fails naming each refused one, and is run again once those can be had,
@@ -919,9 +919,10 @@ instance's whole configuration, the split-horizon rewrites among it.
     which comes with the release and holds some names that the proxy's
     list does not. The client, the list and our own rules all name its two
     IPv4 addresses, `conventions.PS4`, since an instance sees no MAC
-    address of a client on another network. **So a query that it sends
-    over IPv6 is answered as anybody's**: none of them names the address
-    that it comes from.
+    address of a client on another network. **So an instance answers what
+    the PS4 asks it over IPv6 as anybody's**, since none of them names the
+    address that it comes from, and the gateway is what keeps such a query
+    from it (physical/gateway.md §4.2 rule 12).
 -   **What stays undeclared, and why.** The statistics and the query
     log are what the instance measures (their settings are declared);
     TLS is unused, since caddy terminates TLS for the instances' names

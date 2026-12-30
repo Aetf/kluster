@@ -8,8 +8,9 @@
     pair with its policies, a port forward, the gateway's UPnP and NAT-PMP
     service, or a fixed-IP reservation, and `SiteFirewall` declares what the
     rows say and nothing else, the address groups a row names included.
--   **Every pair carries a `ZonePolicyOrder`**, the row's order, through
-    `kluster.providers.unifi_zone_policy_order` (`policy_order`).
+-   **Every pair of the census's own carries a `ZonePolicyOrder`**, the row's
+    order, through `kluster.providers.unifi_zone_policy_order`
+    (`policy_order`). A pair shared with the console carries none.
 -   **A row that adopts a controller object owns the fields it states**, and
     every other input of the resource stays the console's (`adopt`).
 -   **A site network a policy is about is named as the controller's network
@@ -18,6 +19,8 @@
     the overlay's subnet are the second kind, and are named on the internal →
     external pair, where their traffic is classified (physical/gateway.md
     §4.1).
+-   **A device held whatever address it sends from is named by the MACs of its
+    interfaces**, which match in both families (physical/gateway.md §4.2).
 
 The controller's API key belongs to a dedicated local administrator, is never
 the SSH credential, and never reaches the environment that deploys
@@ -54,6 +57,10 @@ ZONE_GATEWAY = 'Gateway'
 #: The port the media Gateway serves, the one thing the IoT VLAN may reach in
 #: the pool (physical/gateway.md §4.2 rule 1).
 MEDIA_PORT = 443
+
+#: The port a resolver answers on, over UDP and over TCP, the one thing the PS4
+#: is refused (physical/gateway.md §4.2 rule 12).
+DNS_PORT = 53
 
 #: The cluster network object's purpose, addressing and IPv6 range, each the
 #: controller's spelling (physical/gateway.md §4.2, "The cluster network
@@ -350,10 +357,13 @@ class Policy:
     protocol: Literal['all', 'tcp', 'udp', 'tcp_udp']
     #: Narrows the pair's source zone: one of its networks, matched by the
     #: addresses the controller holds for it; a group, for what the controller
-    #: holds of no network; or one literal address. `None` is the whole zone. A
-    #: network's own subnets are no group: it has addresses they do not say
-    #: (physical/gateway.md §4.2).
-    source: conventions.SiteNetwork | AddressGroup | IPv4Address | IPv6Address | None = None
+    #: holds of no network; one literal address; or the interfaces of one
+    #: device, matched by their MACs and so whatever address it sends from, in
+    #: either family. `None` is the whole zone. A network's own subnets are no
+    #: group: it has addresses they do not say (physical/gateway.md §4.2).
+    source: (
+        conventions.SiteNetwork | AddressGroup | IPv4Address | IPv6Address | tuple[conventions.SiteDevice, ...] | None
+    ) = None
     #: Narrows the pair's destination zone: one of its networks, whichever
     #: prefix it holds now; a group; or one literal address. `None` is the whole
     #: zone.
@@ -394,15 +404,27 @@ class Pair:
     without a place, and the pair holds no other custom policy
     (physical/gateway.md §4.2). `order` is that resource's name after the
     component's, part of its URN as a policy's key is.
+
+    **A pair whose `order` is `None` is shared with the console**: policies
+    made by hand stand on it, which the census neither owns nor sees, and the
+    row's one policy stands behind them. It holds one, since nothing would
+    rank a second against the first.
     """
 
-    order: str
+    order: str | None
     source: Zone
     destination: Zone
     policies: tuple[Policy, ...]
     #: Whether the row is declared only once the bulk-transfer application
     #: runs on the worker (physical/gateway.md §4.2 rule 6).
     needs_peer_on_worker: bool = False
+
+    def __post_init__(self) -> None:
+        if self.order is None and len(self.policies) != 1:
+            raise ValueError(
+                f'the pair {self.source.name} -> {self.destination.name} is shared with the console, '
+                f'where nothing ranks the {len(self.policies)} policies the row holds'
+            )
 
 
 @dataclass(frozen=True)
@@ -513,7 +535,7 @@ class Reservation:
 #: holds its reason. Within a pair, the order is the rule.
 _BASE_CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
     # The uplink pair, where traffic to an address in no zone is classified:
-    # the pool's (rule 1) and the overlay's (rule 11).
+    # the pool's (rule 1), the overlay's (rule 11) and the internet's (rule 12).
     #
     # Rule 1: IoT → the `lan` pool. The IoT VLAN may reach the media VIP on HTTPS,
     # Home Assistant the whole pool, and the rest of the VLAN nothing, what is
@@ -616,6 +638,55 @@ _BASE_CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
                 ip_version='IPV4',
                 protocol='all',
                 destination=OVERLAY_V4,
+            ),
+            # Rule 12: the PS4 → a resolver outside.
+            Policy(
+                key='ps4-dns-external',
+                title='PS4 DNS to the internet',
+                description="The PS4 asks no resolver but the home's: they block Sony's names for it.",
+                action='REJECT',
+                ip_version='BOTH',
+                protocol='tcp_udp',
+                source=conventions.PS4,
+                port=DNS_PORT,
+            ),
+        ),
+    ),
+    # Rule 12: the PS4 → the home's resolvers over IPv6, where they do not know
+    # it. IPv4 to them is the one way that stays open, so this names IPv6 alone.
+    # The pair is shared with the operator's own policies for Matter.
+    Pair(
+        order=None,
+        source=Zone.INTERNAL,
+        destination=Zone.INTERNAL,
+        policies=(
+            Policy(
+                key='ps4-dns-internal-v6',
+                title='PS4 DNS to home addresses (v6)',
+                description="The PS4 asks the home's resolvers over IPv4: they know it by its IPv4 addresses alone.",
+                action='REJECT',
+                ip_version='IPV6',
+                protocol='tcp_udp',
+                source=conventions.PS4,
+                port=DNS_PORT,
+            ),
+        ),
+    ),
+    # Rule 12: the PS4 → the gateway's own resolver, which blocks nothing.
+    Pair(
+        order='internal-gateway-order',
+        source=Zone.INTERNAL,
+        destination=Zone.GATEWAY,
+        policies=(
+            Policy(
+                key='ps4-dns-gateway',
+                title='PS4 DNS to the gateway',
+                description="The PS4 asks no resolver but the home's: the gateway's own blocks nothing for it.",
+                action='REJECT',
+                ip_version='BOTH',
+                protocol='tcp_udp',
+                source=conventions.PS4,
+                port=DNS_PORT,
             ),
         ),
     ),
@@ -881,8 +952,9 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
 
     A row with `needs_peer_on_worker` is declared only on `peer_on_worker`,
     and every other row unconditionally. A row's address groups are declared
-    because a policy present names them, once each, and each pair's policies
-    are followed by the one `ZonePolicyOrder` that ranks them.
+    because a policy present names them, once each, and the policies of each
+    pair that is not shared are followed by the one `ZonePolicyOrder` that
+    ranks them.
 
     `policies`, `orders`, `groups`, `forwards` and `reservations` hold what
     was declared, by the key the row gives it, and `settings` the site's
@@ -1016,6 +1088,10 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
                     return unifi.FirewallZonePolicySourceArgs(zone_id=zone, ip_group_id=self.groups[group.key].id)
                 case IPv4Address() | IPv6Address() as address:
                     return unifi.FirewallZonePolicySourceArgs(zone_id=zone, ips=[str(address)])
+                case tuple() as interfaces:
+                    return unifi.FirewallZonePolicySourceArgs(
+                        zone_id=zone, client_macs=[interface.mac for interface in interfaces]
+                    )
                 case None:
                     return unifi.FirewallZonePolicySourceArgs(zone_id=zone)
 
@@ -1058,15 +1134,16 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
                 )
                 declared.append(resource)
                 self.policies[policy.key] = resource
-            self.orders[pair.order] = policy_order(
-                f'{name}-{pair.order}',
-                api_url=api_url,
-                site=site,
-                source_zone_id=zones[pair.source],
-                destination_zone_id=zones[pair.destination],
-                policies=declared,
-                opts=child,
-            )
+            if pair.order is not None:
+                self.orders[pair.order] = policy_order(
+                    f'{name}-{pair.order}',
+                    api_url=api_url,
+                    site=site,
+                    source_zone_id=zones[pair.source],
+                    destination_zone_id=zones[pair.destination],
+                    policies=declared,
+                    opts=child,
+                )
 
         self.forwards: dict[str, unifi.PortForward] = {
             row.key: unifi.PortForward(

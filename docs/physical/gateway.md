@@ -1806,9 +1806,16 @@ this list does not, and by rules of our own some names of Sony's known to
 be in neither, `playstation.org` among them, under which some of the
 console's updates are served (declarative/dns.md §3).
 
-**Three ways around it are open.** A name of Sony's that is in none of
-these is answered. So is every name that the PS4 asks for over IPv6, where the resolvers see an address that no line names. And nothing keeps
-it from asking another resolver, should one be typed into it.
+**The PS4 is left to ask those two over IPv4.** Over IPv6 they see an
+address that no line names, and a resolver outside holds none of this. So
+the gateway refuses it both, and its own resolver as well (§4.2 rule 12).
+
+**What stays open.** A name of Sony's that is in none of these is
+answered. An address of Sony's that the PS4 already holds is reached,
+since a rule by address would take other sites on the same content
+networks with it. And a resolver asked over TLS or HTTPS is not refused:
+the PS4 has a setting for neither, and an application that brings one asks
+it for its own names.
 
 **The proxy stands between because a published list names no client.** A
 list that AdGuard Home fetches by address applies to every client, and it
@@ -3740,10 +3747,11 @@ down, or the gateway, fail the job at the join.
     members' direct paths still work throughout), and no device opens
     the tunnel during a replacement. Then run
     `mise x uv -- uv run ci-stack dns up --refresh` from the checkout that
-    holds `.credentials/`: its refresh finds each resolver holding no
-    configuration, and its update creates each resolver's resource
-    again, the first-run setup making the account with the stack's own
-    login before the rest of the configuration is written
+    holds `.credentials/`, once the proxy serves the list of §1.7, without
+    which it stops at the first resolver. Its refresh finds each resolver
+    holding no configuration, and its update creates each resolver's
+    resource again, the first-run setup making the account with the
+    stack's own login before the rest of the configuration is written
     (declarative/dns.md §3). Nothing is typed into a wizard and no
     account is written by hand. The run goes from the checkout because
     CI's deploy is a plain `up`, which reads no instance, and the
@@ -4871,14 +4879,15 @@ out.
     interface, then destination ipset**, not by interface pairs (read
     2026-12-24).
 -   All three pre-existing VLANs — br0 (server LAN `192.168.80.0/24`,
-    the homelab host), br2 (IoT `192.168.90.0/24`, HAOS lives here),
-    br5 (containers `10.0.5.0/24`) — sit in the **LAN zone**, and
-    LAN→LAN is an unconditional predefined ACCEPT: **zero inter-VLAN
-    isolation today** (read 2026-12-24). This is a recorded
-    dependency-in-force, not an endorsement (§4.3 is the plan to change
-    it). The cluster VLAN (§1) does not join them: it is created in a
-    zone of its own, which is the entire reason it is a separate network
-    (§4.2).
+    the homelab host), br2 (IoT `192.168.90.0/24`, HAOS lives here), br5
+    (containers `10.0.5.0/24`) — sit in the **LAN zone**, and LAN→LAN is
+    an unconditional predefined ACCEPT: **zero inter-VLAN isolation
+    today** (read 2026-12-24). What stands ahead of it is two allows of
+    the operator's own and the census's refusal of one device's DNS
+    (§4.2 rule 12). This is a recorded dependency-in-force, not an
+    endorsement (§4.3 is the plan to change it). The cluster VLAN (§1)
+    does not join them: it is created in a zone of its own, which is the
+    entire reason it is a separate network (§4.2).
 -   The `lan` pool `192.168.71.0/24` (+ ULA /64) is deliberately
     never a network object (it would fight the BGP /32s,
     architecture.md §3.4), so it sits in no zone ipset: pool-bound
@@ -5097,18 +5106,19 @@ through every rule below, and the two are policed by different
 machinery:
 
 -   **The node subnet — VLAN 7 / `192.168.70.0/24` (§1) — *is* the
-    cluster zone.** It is a network object, and it is placed in a
-    **zone of its own** instead of joining the three networks in the
-    LAN zone. That placement is what the VLAN is *for*: a node inside
-    the LAN zone is a machine no policy can be written about, because
-    LAN→LAN is a predefined unconditional ACCEPT (§4.1); a node in its
-    own zone has an editable policy on every direction it talks in,
-    and every later tightening is then a previewed diff rather than a
-    re-architecture. What lives on it: Talos apid, the kubelet, the
-    BGP session on 179, the worker's GUA. Routine paths deliberately
+    cluster zone.** It is a network object, and it is placed in a **zone
+    of its own** instead of joining the three networks in the LAN zone.
+    That placement is what the VLAN is *for*: inside the LAN zone,
+    whatever is to be kept from a node takes a row of its own ahead of
+    the unconditional ACCEPT that LAN→LAN ends on (§4.1), and what no
+    row names reaches it. A node in its own zone has an editable policy
+    on every direction it talks in, from the home on a pair that ends on
+    a block, and every later tightening is then a previewed diff rather
+    than a re-architecture. What lives on it: Talos apid, the kubelet,
+    the BGP session on 179, the worker's GUA. Routine paths deliberately
     do not cross the UDM into it — `talosctl` rides the NLB, home-side
-    management rides the overlay, host↔worker NFS rides the on-box `kvmbr1`
-    leg, the peer-port forward is WAN-side — so the zone matrix
+    management rides the overlay, host↔worker NFS rides the on-box
+    `kvmbr1` leg, the peer-port forward is WAN-side — so the zone matrix
     governs the exceptional traffic, not the working traffic.
 -   **The service VIP pool — `192.168.71.0/24` + ULA — is never a
     zone**, because it is deliberately never a network object (§4.1).
@@ -5162,7 +5172,7 @@ against the least-trusted population. Per-VIP enumeration for other
 source VLANs stays available later as an adoption-triggered diff, the
 same treatment as §4.3 phase 2.
 
-Then the rules. Every zone pair that carries a policy also carries a
+Then the rules. Every zone pair that carries a policy, but one, also carries a
 **`ZonePolicyOrder`**: a policy whose position is whatever creation
 happened to produce is a policy the design does not own, and on a pair
 holding both a drop and an allow the position *is* the rule. **A pair's
@@ -5174,26 +5184,51 @@ were made in, and a run that stops in between has made no drop or
 refusal without the allow in front of it. That is not read again after a
 release: the order that follows writes the rank, whatever it was.
 
-**A census pair holds no custom policy but the census's, and one found
-there is drift.** The pair belongs to the census whole, so a rule wanted
-on one is a row of the census in `physical`, whatever traffic it is
-about, a rule about the home's own internet access included, and a hand
-policy cannot narrow a census allow. A refresh reports a foreign policy,
-so a refreshed preview proposes an update of the pair's order, and the
-order refuses by name: the policy becomes a census row or is deleted in
-the console. The order never adopts, moves past or deletes it. What the
-census is in the middle of changing is no drift: a replacement is
-created before its original is deleted, and a dropped policy is deleted
-after the order that stopped naming it, so the order carries a policy
-its previous list named behind the new list. Nor is the `<name>
-(Return)` allow below, which the controller marks predefined and ranks
-where the pair's predefined policies start (read 2026-11-05). The
-census's policies are the pair's first custom policies, ahead of its
-predefined ones, and a refresh reports them when they are not.
+**One pair has a policy of the census's and no order: Internal →
+Internal**, which carries the operator's own policies as well. It stays
+the console's, as every pair does that the census does not order, and the
+census has one row on it (rule 12). An order would refuse what stands
+there, and the row needs no rank among it: it holds behind any policy
+that admits nothing the row refuses. It has only to stand ahead of the
+predefined policies, which is where the controller puts a new one, behind
+the pair's other custom ones, and where an update leaves it (read in the
+Network application's own code, 11.1.61). A shared pair holds one row,
+since nothing would rank a second against the first, and `Pair` refuses
+more. What an order would have shown is given up: a rank that somebody
+changes in the console, or a hand policy that somebody widens, goes
+unseen until the pair is read.
+
+A pair is shared only where each of these holds, and its rule says so:
+
+-   the operator has said that the policies made by hand stay in the
+    console;
+-   the census's one row there is a refusal or a drop;
+-   no policy that stands there admits what it refuses;
+-   the rule has the command that reads what stands ahead of it.
+
+Otherwise, the hand policy becomes a row of the census or goes.
+
+**A pair that the census orders holds no custom policy but the census's,
+and one found there is drift.** The pair belongs to the census whole, so
+a rule wanted on one is a row of the census in `physical`, whatever
+traffic it is about, a rule about the home's own internet access
+included, and a hand policy cannot narrow a census allow. A refresh
+reports a foreign policy, so a refreshed preview proposes an update of
+the pair's order, and the order refuses by name: the policy becomes a
+census row or is deleted in the console. The order never adopts, moves
+past or deletes it. What the census is in the middle of changing is no
+drift: a replacement is created before its original is deleted, and a
+dropped policy is deleted after the order that stopped naming it, so the
+order carries a policy its previous list named behind the new list. Nor
+is the `<name> (Return)` allow below, which the controller marks
+predefined and ranks where the pair's predefined policies start (read
+2026-11-05). The census's policies are the pair's first custom policies,
+ahead of its predefined ones, and a refresh reports them when they are
+not.
 
 **The order is `kluster.providers.unifi_zone_policy_order`**, a dynamic
 resource driving the controller's v2 API, rather than the bridged
-`FirewallZonePolicyOrder`, on every census pair. The controller takes a
+`FirewallZonePolicyOrder`, on every pair the census orders. The controller takes a
 pair's rank only as a batch naming every custom policy of the pair
 (`Should include firewall policy in batch update`, read 2026-11-05,
 Aetf/kluster-ops#709), and the bridged resource sends its declared list
@@ -5361,6 +5396,17 @@ Assistant's address, from `conventions.site.HOME_ASSISTANT`, as a
 source. `Policy` refuses a group or a literal whose family is not the
 policy's own.
 
+**A device to be held whatever address it takes is named by the MAC
+address of each of its interfaces**, a `SiteDevice` each. A device forms
+its IPv6 addresses by itself and may form new ones at any time, so none
+of them names it. Such a policy may be of both families. The controller
+gives the policy one set of its own, `policy_src_clients_<number>`, of
+the type `mac`, and one rule that matches the set, of the policy's
+family (read in the Network application's own code, 11.1.61). What the
+device makes of that is read on the device (rule 12). The gateway sees a
+device's own MAC only on a packet that comes to it from the device's own
+network, so a device behind another router is not one to name so.
+
 **An allow admits its return leg, and toward External and toward
 Gateway the controller's own policy is that leg.** An allow sets
 `auto_allow_return_traffic`, which has the controller add a
@@ -5380,15 +5426,14 @@ creates the policy. An allow to Gateway — rule 7's — sets nothing
 either. Its reply is the device's own traffic toward the WAN, the chain
 `UBIOS_LOCAL_WAN_USER`, which ends in an unconditional `ACCEPT` in both
 families (§4.1): that is the controller's predefined
-accept on Gateway → External, the reverse of the one pair the census
-declares toward Gateway. An allow to Gateway from another zone would
-need its own reverse pair read first. The controller took the
-unflagged allow on External → Gateway as declared, with no address on
-either side (read 2026-11-25, Aetf/kluster-ops#881), which is not read
-again either, since the attempt opens the gateway to the internet. The
-return leg of rule 2's allow and of rule 7's therefore rests on policies
-the census does not declare, and so do the replies to what the home
-itself opens toward the internet. Rule 1's does not: a reply from the
+accept on Gateway → External, the reverse of rule 7's pair. An allow to
+Gateway from another zone would need its own reverse pair read first. The
+controller took the unflagged allow on External → Gateway as declared,
+with no address on either side (read 2026-11-25, Aetf/kluster-ops#881),
+which is not read again either, since the attempt opens the gateway to
+the internet. The return leg of rule 2's allow and of rule 7's therefore
+rests on policies the census does not declare, and so do the replies to
+what the home itself opens toward the internet. Rule 1's does not: a reply from the
 pool enters on the cluster VLAN's bridge, and rule 3 admits it. Nothing
 in the program would notice one of those policies going away, since the
 program neither declares nor reads them and a refresh compares only
@@ -5901,6 +5946,114 @@ return leg itself, and the controller stores the shape with the flag off
     run again, which dials only those and writes the order. A person away
     closes the tunnel, whose resolver is dark with the rest, and pauses
     the refusal in the console at `https://10.144.1.1`.
+12. **The PS4's DNS: refused, but over IPv4 to the home's networks.** The
+    home's two resolvers block Sony's names for the PS4 by its IPv4
+    addresses (§1.7), so the block holds only for what it asks them, from
+    those. Port 53 is refused over UDP and TCP, from either of its
+    interfaces, by three policies:
+
+    -   **Internal → Internal, IPv6.** The home's networks hand out the
+        resolvers' IPv6 addresses beside the others, and over IPv6 a
+        resolver cannot tell the PS4 from another client.
+    -   **Internal → External, both families**, behind the rows of rules 1
+        and 11: a resolver outside, typed into the PS4.
+    -   **Internal → Gateway, both families**: the gateway's own resolver,
+        which blocks nothing, typed in as the router's address.
+
+    The source is the MAC address of each of its interfaces,
+    `conventions.PS4`, since it draws a new IPv6 address at every
+    reconnect ([observed on its release
+    3.50](https://toreanderson.github.io/2016/06/15/ipv6-support-in-the-playstation-4.html)).
+    Every other device's DNS passes, and so does all else that the PS4
+    sends. The rows name no resolver, so one that somebody ran on another
+    of the home's networks would answer the PS4 over IPv4. One on a
+    cluster node, or on the PS4's own network, would answer it in either
+    family: none of the three is on the pair toward the cluster, and what
+    stays on one network never passes the gateway. The design runs none there.
+
+    **It is a refusal and not a drop**, so that the PS4 goes on to its
+    next resolver at once.
+
+    **The way back is a pause in the console, and then a revert.** The
+    pause comes first, since a revert has to be merged, by somebody who
+    needs names for it. The console is opened at `https://192.168.80.1`,
+    by its address, since names may not resolve. A pause outlasts a merge,
+    whose run does not refresh, and a refreshed run ends it.
+
+    -   **Somebody else is refused too**: all three policies, `kluster PS4
+        DNS …`, are paused. The resolvers themselves send DNS on two of
+        these pairs, to the internet for the names of their upstreams and
+        to the gateway for the hosts' zone (`BOOTSTRAP` and
+        `FORWARDED_ZONES` in `components/dns/resolver_settings.py`). So a
+        row that matched more than the PS4 would in time leave the home
+        with no DNS.
+    -   **The PS4 resolves no name at all**: "kluster PS4 DNS to home
+        addresses (v6)" is paused. Whether the PS4 goes on from IPv6 to
+        IPv4 is not known, and this is what it looks like where it does
+        not. What would close the way over IPv6 in place of that row is
+        that the server LAN hands out no IPv6 resolver, to any device of
+        it: a setting of the network object, which is the console's
+        (rule 8).
+
+    **Internal → Internal is shared with the operator**, whose two
+    policies for Matter stand there ahead of the refusal. The operator has
+    said that they stay in the console. As read on 2026-12-30:
+
+    -   "Allow IPv6 UDP mDNS and Matter", ICMPv6 from anywhere to
+        anywhere.
+    -   "Allow IPv6 mDNS & Matter", UDP over IPv6 to anywhere, from an
+        address of `fe80::/10` or `fd00::/8` and from source port 5353 or
+        5540.
+
+    **Neither lets a query of the PS4's past the refusal.** The first
+    holds no DNS. The second names the port that a packet is sent from,
+    and a query is sent from a port that the system draws, from a range
+    that begins far above both: 10000 at the lowest in FreeBSD, which the
+    PS4's system is built on. A query over TCP matches neither. So the
+    pair has no order, and the refusal stands behind the two, ahead of the
+    predefined accept.
+
+    **Internal → Gateway carries no other row**, and is the census's whole
+    all the same. So a rule by hand from the home's networks toward the
+    gateway is drift, and becomes a row.
+
+    **The rows as the device holds them:**
+
+    ```sh
+    ssh gw 'rows=$(for t in iptables ip6tables; do for c in LAN_LAN LAN_WAN LAN_LOCAL; do $t -S UBIOS_${c}_USER | grep policy_src_clients_ | sed "s/^/$t /"; done; done); echo "$rows"; echo "$rows" | grep -oE "[A-Za-z0-9_]*policy_[a-z_]+_[0-9]+" | sort -u | while read -r set; do ipset save "$set"; done'
+    ```
+
+    `iptables` has a `REJECT` in `LAN_WAN` and in `LAN_LOCAL`, and
+    `ip6tables` in all three, each for UDP and for TCP, in one line or
+    two. One that is missing, for either transport, is a way that is open.
+    Each line names a set of clients, which holds both of the PS4's MAC
+    addresses, in capitals, and a set of ports, which holds 53.
+
+    **What stands ahead of the refusal between the home's networks**,
+    where no order would report it:
+
+    ```sh
+    ssh gw 'ip6tables -S UBIOS_LAN_LAN_USER | sed "/policy_src_clients_/q"'
+    ```
+
+    It ends on the refusal. Each `ACCEPT` ahead of it is one of the
+    operator's two: of ICMPv6, or of UDP from a set of source ports, with
+    no `!` ahead of the protocol or of the set. Any other that takes in
+    port 53 is a way that is open, and so is a chain that ends on anything
+    but the refusal.
+
+    **That nobody else is refused**, asked from the root of a checkout on
+    the homelab host, over each of the three pairs, before the rows are
+    made and after:
+
+    ```sh
+    for resolver in fd1a:665f:8bcb:5::a00:503 1.1.1.1 192.168.80.1; do echo "$resolver: $(mise x -- doggo --short cloudflare.com A @$resolver | tr '\n' ' ')"; done
+    ```
+
+    Each line has an address behind the resolver's. Where all have none
+    before the rows are made, it is the command that fails, and nothing is
+    applied until it is mended. Where one has none that had one before,
+    the way back is taken, for all three.
 
 Nothing else is declared. The WAN address also answers on whatever a
 device on the server LAN maps for itself through rule 8, and such a
@@ -5916,10 +6069,10 @@ census orders that is not a row of it is drift.
 above. The cluster zone is **open to Internal and External, and open
 from Internal with the IoT source carved out**; of those, a new zone's
 defaults open only the way to External, which the census declares all
-the same (§4.2 rule 2). LAN→LAN stays open;
-the zero-isolation fact remains a dependency-in-force, now with the
-cluster VLAN sitting outside it as a zone whose policy can be
-tightened on its own schedule.
+the same (§4.2 rule 2). LAN→LAN stays open, but for one device's DNS
+over IPv6 (§4.2 rule 12); the zero-isolation fact remains a
+dependency-in-force, now with the cluster VLAN sitting outside it as a
+zone whose policy can be tightened on its own schedule.
 
 The carve-out is the only reachability the cutover removes, and it
 has **zero known dependents**: every recorded IoT-originated flow — a

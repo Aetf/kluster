@@ -208,9 +208,10 @@ joining. Cluster nodes get a network of their own: **VLAN id 7,
 192.168.70.0/24, statically addressed, with no DHCP server on it**.
 
 The isolation is the point. Every network in the UDM's LAN zone reaches
-every other unconditionally (gateway.md §4.1), so a node on the server
-LAN is a machine no policy can be written about; a node on its own VLAN
-is a zone the gateway can police (gateway.md §4.2). Subnet numbering
+every other but where a row says otherwise (gateway.md §4.1), so whatever
+is to be kept from a node on the server LAN takes a row of its own; a
+node on its own VLAN is in a zone that the home reaches only as the
+gateway's rows allow (gateway.md §4.2). Subnet numbering
 follows the site addressing convention recorded in gateway.md §1.
 
 The host's wired link is its onboard NIC, which the host reports as

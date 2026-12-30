@@ -1701,6 +1701,10 @@ address as a literal in each family), on the same pair the **refusal of
 a home device at an overlay address**, IPv4 alone, toward a group that
 holds the overlay's subnet, with a return-only allow ahead of it for the
 replies to what a member opens (physical/gateway.md §4.2 rule 11), the
+**refusal of the PS4's DNS**, but over IPv4 to the home's networks, by
+the MAC addresses of `conventions.PS4`, in one policy on that pair, one
+on Internal → Internal and one on Internal → Gateway
+(physical/gateway.md §4.2 rule 12), the
 **zone-matrix policies of the new
 zone** — cluster→Internal and Internal→cluster, with the IoT VLAN
 dropped ahead of the latter as a single-family pair and a return-only
@@ -1708,7 +1712,9 @@ allow ahead of that drop, so a reply to what a node opens passes it,
 open directions a new zone is blocked in; cluster→External declares
 the egress a new zone is given by default, which the design relies on — a
 **`ZonePolicyOrder` on every zone pair
-that carries a policy** — position is not a property of a policy, and
+that carries a policy**, but on Internal → Internal, which the census
+shares with the operator's own policies (physical/gateway.md §4.2
+rule 12) — position is not a property of a policy, and
 on the inbound pair a drop declared after the allow matches nothing;
 the order sends the whole batch the controller requires and treats a
 custom policy of the pair that the census does not own as drift, since

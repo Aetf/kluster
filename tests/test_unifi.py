@@ -18,6 +18,8 @@ visible in a rendered resource. So the suite asserts them directly:
     in rank, as the pair evaluates them;
 -   the home opens nothing to an overlay address, and answers what a member
     opened into it;
+-   the PS4 is refused DNS everywhere but to the home's networks over IPv4,
+    and that is all that is refused, to it alone;
 -   a policy is made after the one ranked ahead of it, so no apply leaves a
     drop or a refusal in force without the allow in front of it;
 -   the pool is named through address groups and never as a literal;
@@ -60,9 +62,9 @@ was given.
 
 import inspect
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from ipaddress import IPv4Address, IPv4Interface, IPv6Address, ip_address, ip_network
-from itertools import pairwise
+from itertools import pairwise, product
 from pathlib import Path
 from typing import Any, Literal
 
@@ -159,11 +161,18 @@ async def test_the_census_is_exactly_the_designed_set(mocks: Controller) -> None
     # Every policy is placed by exactly one order resource, the one for its
     # own zone pair, and an order places nothing that is not declared: a
     # policy whose position is whatever creation produced is a policy the
-    # design does not actually own.
+    # design does not actually own. The exception is a pair shared with the
+    # console, which has no order: one there would refuse what stands on it.
     pairs = _policy_pairs(mocks)
     orders = mocks.by_name(ORDER)
     placed = [policy for inputs in orders.values() for policy in inputs['policy_ids']]
-    assert sorted(placed) == sorted(pairs)
+    shared = [
+        f'{NAME}-{policy.key}_id'
+        for row in declared_census
+        if isinstance(row, unifi.Pair) and row.order is None
+        for policy in row.policies
+    ]
+    assert sorted([*placed, *shared]) == sorted(pairs)
     for name, inputs in orders.items():
         assert {pairs[policy] for policy in inputs['policy_ids']} == {
             (inputs['source_zone_id'], inputs['destination_zone_id'])
@@ -279,7 +288,7 @@ async def test_the_cluster_vlan_is_a_network_object_the_gateway_terminates() -> 
     The pool is deliberately no object, because an object would fight the host
     routes the cluster advertises. The VLAN is one for the mirror-image reason:
     a subnet the controller has an object for is a subnet a policy can name,
-    and the population sharing the untagged LAN could never be named at all.
+    and the population sharing the untagged LAN has no object of its own.
     """
     firewall = build()
 
@@ -553,7 +562,7 @@ async def test_no_policy_hands_a_subnet_to_a_field_of_single_addresses(mocks: Co
 
 
 #: Each ordering resource, the zone pair it orders, and the policies it puts
-#: ahead of that pair's predefined rules: every pair the census orders, but
+#: ahead of that pair's predefined rules: every pair the census orders but
 #: the inward one, which ranks its drops ahead of its allow — the reverse of the
 #: pool pair — and has a case of its own below. For these the claim is one, and
 #: it is the same for every one of them.
@@ -563,6 +572,7 @@ ORDERINGS = [
     ('overlay-member-order', zone_id(unifi.ZONE_EXTERNAL), zone_id(unifi.ZONE_GATEWAY)),
     ('cluster-egress-order', f'{NAME}-zone_id', zone_id(unifi.ZONE_EXTERNAL)),
     ('cluster-internal-order', f'{NAME}-zone_id', zone_id(unifi.ZONE_INTERNAL)),
+    ('internal-gateway-order', zone_id(unifi.ZONE_INTERNAL), zone_id(unifi.ZONE_GATEWAY)),
 ]
 
 
@@ -619,8 +629,8 @@ class Packet:
     """A packet entering a pair, as far as the census's policies tell one from another."""
 
     family: str
-    #: The network object or the address group that holds its source; `None`
-    #: for a source no policy names.
+    #: The network object or the address group that holds its source, or the
+    #: MAC it was sent from; `None` for a source no policy names.
     source: str | None
     #: Whether connection tracking holds it as part of a connection the other
     #: side opened. Anything else is a new connection or an invalid packet.
@@ -628,12 +638,19 @@ class Packet:
     #: The address group that holds its destination, for a case about one part
     #: of the far zone; `None` for a case about the whole of it.
     destination: str | None = None
+    #: The transport and the port it goes to; `None` for a case about every one.
+    transport: str | None = None
+    port: int | None = None
 
 
 def _sources(inputs: Mapping[str, Any]) -> set[str]:
-    """The network objects and the address group a policy's source names."""
+    """The network objects, the address group and the MACs a policy's source names."""
     source = inputs['source']
-    return {*source.get('networkIds', ()), *filter(None, [source.get('ipGroupId')])}
+    return {
+        *source.get('networkIds', ()),
+        *source.get('clientMacs', ()),
+        *filter(None, [source.get('ipGroupId')]),
+    }
 
 
 def _matches(inputs: Mapping[str, Any], packet: Packet) -> bool:
@@ -643,7 +660,9 @@ def _matches(inputs: Mapping[str, Any], packet: Packet) -> bool:
     covering the zone and an allow narrowed there as covering nothing, so that
     a narrow row never reads as a safe one. For a packet to one address group,
     a policy narrowed to anything else does not apply. An allow narrowed by
-    protocol or port covers nothing, whichever packet it is asked about.
+    protocol or port covers nothing, whichever packet it is asked about. For a
+    packet of one transport to one port, a drop or a refusal of both is not
+    narrowed by them, and one of another transport or port does not apply.
     """
     if inputs['ipVersion'] not in ('BOTH', packet.family):
         return False
@@ -651,10 +670,17 @@ def _matches(inputs: Mapping[str, Any], packet: Packet) -> bool:
         return False
     if (named := _sources(inputs)) and packet.source not in named:
         return False
+    if packet.transport is not None and packet.transport not in TRANSPORTS[inputs['protocol']]:
+        return False
     far_side = inputs['destination']
     if inputs['action'] == 'ALLOW' and (inputs['protocol'] != 'all' or far_side.get('port')):
         return False
-    if not any(far_side.get(key) for key in ('ipGroupId', 'ips', 'port')):
+    narrowing = {key for key in ('ipGroupId', 'ips', 'port') if far_side.get(key)}
+    if packet.port is not None and 'port' in narrowing:
+        if far_side['port'] != packet.port:
+            return False
+        narrowing.remove('port')
+    if not narrowing:
         return True
     if packet.destination is not None:
         return far_side.get('ipGroupId') == packet.destination
@@ -667,9 +693,10 @@ def _verdict(ranked: Sequence[Mapping[str, Any]], packet: Packet) -> str | None:
 
 
 def _ranked(mocks: Controller) -> dict[tuple[str, str], list[dict[str, Any]]]:
-    """Each ordered pair's declared policies, in the rank its order gives them."""
+    """Each pair's declared policies, in the rank its order gives them, and the one policy of a pair that has none."""
     policies = mocks.by_name(POLICY)
-    return {
+    alone = {(inputs['source']['zoneId'], inputs['destination']['zoneId']): [inputs] for inputs in policies.values()}
+    return alone | {
         (inputs['source_zone_id'], inputs['destination_zone_id']): [
             policies[policy.removesuffix('_id')] for policy in inputs['policy_ids']
         ]
@@ -814,6 +841,48 @@ async def test_the_home_opens_nothing_to_an_overlay_address_and_answers_what_a_m
         for answers in (False, True):
             elsewhere = Packet(family='IPV4', source=source, answers=answers, destination='the internet')
             assert _verdict(ranked, elsewhere) is None, elsewhere
+
+
+@pytest.mark.asyncio
+async def test_the_ps4_asks_the_homes_resolvers_over_ipv4_and_no_other(mocks: Controller) -> None:
+    """Everywhere else its DNS is refused at once, from either interface, and nothing but its DNS is.
+
+    The resolvers block Sony's names for the PS4 by its IPv4 addresses, so
+    IPv4 to the home's networks is the one way left open, and with it shut too
+    the PS4 resolves no name at all. The pairs carry the whole home, so a row
+    that lost its source would take DNS from every device.
+    """
+    async with declaring():
+        build()
+
+    ranked = _ranked(mocks)
+    for far, family, transport in product(
+        (unifi.ZONE_INTERNAL, unifi.ZONE_EXTERNAL, unifi.ZONE_GATEWAY), ('IPV4', 'IPV6'), ('tcp', 'udp')
+    ):
+        policies = ranked[zone_id(unifi.ZONE_INTERNAL), zone_id(far)]
+        query = Packet(
+            family=family,
+            source=None,
+            answers=False,
+            destination='a resolver',
+            transport=transport,
+            port=unifi.DNS_PORT,
+        )
+        for other in (None, IOT):
+            assert _verdict(policies, replace(query, source=other)) is None, (far, query, other)
+        answered = (far, family) == (unifi.ZONE_INTERNAL, 'IPV4')
+        for interface in conventions.PS4:
+            asked = replace(query, source=interface.mac)
+            assert _verdict(policies, asked) == (None if answered else 'REJECT'), (far, asked)
+            assert _verdict(policies, replace(asked, port=443)) is None, (far, asked)
+
+
+def test_a_pair_shared_with_the_console_holds_one_policy() -> None:
+    """With no order nothing ranks one against another, and a policy that is replaced lands behind the rest."""
+    first, second = (unifi.Policy(key, key, key, 'BLOCK', 'BOTH', 'all') for key in ('first', 'second'))
+    _ = unifi.Pair(None, unifi.Zone.INTERNAL, unifi.Zone.INTERNAL, (first,))
+    with pytest.raises(ValueError, match='shared with the console'):
+        _ = unifi.Pair(None, unifi.Zone.INTERNAL, unifi.Zone.INTERNAL, (first, second))
 
 
 @pytest.mark.asyncio

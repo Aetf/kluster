@@ -2044,6 +2044,8 @@ branch on `main`, which drops every commit renovate did not write.
             # WAN_IN sends CUSTOM1_subnets, and in IPv6 the set of br7 too, to WAN_CUSTOM1, which is the same but for rules 5, 6 and 9 of 4.2 in the place of rule 10
             # WAN_WAN and WAN_LOCAL end on a DROP of what is new, and accept ahead of it only what 4.1 lists
             for f in filter4 filter6; do for chain in INPUT UBIOS_{INPUT_JUMP,INPUT_USER_HOOK} FORWARD UBIOS_{FORWARD_JUMP,FORWARD_USER_HOOK,FORWARD_IN_USER,WAN_IN_USER,WAN_LAN_USER,WAN_CUSTOM1_USER,LAN_WAN_USER,LOCAL_WAN_USER,CUSTOM1_LOCAL_USER,WAN_WAN_USER,WAN_LOCAL_USER}; do grep -E "^-[AP] $chain " "$U/after/$f" || echo "$f HAS NO $chain"; done; done | grep -v NFLOG | sed -E 's/ -m comment --comment [^ ]+//'
+            # a REJECT in LAN_WAN and in LAN_LOCAL of filter4, and in these two and LAN_LAN of filter6, each for UDP and for TCP, in one line or two, and each from a set of clients to a set of ports; then both MACs of the PS4 in each set of clients and 53 in each set of ports (rule 12 of 4.2)
+            rows=$(grep -E '^-A UBIOS_LAN_(LAN|WAN|LOCAL)_USER .*policy_src_clients_' "$U/after/filter4" "$U/after/filter6"); echo "$rows"; grep -oE '[A-Za-z0-9_]*policy_[a-z_]+_[0-9]+' <<<"$rows" | sort -u | while read -r name; do gw "ipset save $name" < /dev/null; done
             # one for eth8 and one for eth9, each matching no more than 4.1 has
             grep -E '^-A UBIOS_POSTROUTING_USER_HOOK .*MASQUERADE' "$U/after/nat4"
             # the subnets of br0, br2, br5 and br7, in IPv4 and in IPv6, and none that holds an address of the overlay, 10.144.0.0/16, or of the lan pool, 192.168.71.0/24 and fd1a:665f:8bcb:71::/64
@@ -2059,7 +2061,7 @@ branch on `main`, which drops every commit renovate did not write.
 
             # External to Internal holds a whole ALLOW of RESPOND_ONLY, no other ALLOW but the rows of the census and the controller's own for each forward, and ends on a whole BLOCK of ALL
             # External to kluster is the same
-            # kluster to External, kluster to Gateway, Gateway to External and Internal to Internal end on a whole ALLOW of ALL, with no BLOCK ahead of it but of INVALID
+            # kluster to External, kluster to Gateway, Gateway to External and Internal to Internal end on a whole ALLOW of ALL, with no BLOCK ahead of it but of INVALID, and with one REJECT, on Internal to Internal, which is rule 12 of 4.2 and narrowed by protocol, source and destination port; ahead of that REJECT stand the operator's two custom ALLOW that the rule names, one narrowed by protocol alone and one by protocol, source and source port, and no other; that neither match is inverted is read by the second command of that rule
             # Internal to kluster and kluster to Internal each hold a predefined Return of RESPOND_ONLY, behind every custom row, and end on a whole BLOCK of ALL
             zones=$(unifi "https://$ADDR/proxy/network/v2/api/site/default/firewall/zone") && policies=$(unifi "https://$ADDR/proxy/network/v2/api/site/default/firewall-policies") && mise x -- jq -r --argjson zones "$zones" '
               ["pair", "rank", "origin", "state", "action", "family", "connections", "narrowed by", "name"],
