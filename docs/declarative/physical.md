@@ -1369,10 +1369,14 @@ them for day-2 once v0.12 is stable *and* has reached the Pulumi bridge.
     and names no permissions, so the directory keeps the mode the host
     preparation gives it; the subvolume itself is host preparation
     (homelab-host.md §4). The pool stays on the host whatever takes it out
-    of the stack (`retain_on_delete`), since a `dir` pool's deletion stops
-    the pool and removes its directory (`terraform-provider-libvirt`
-    v0.8.1, `libvirt/resource_libvirt_pool.go`), and this one holds Home
-    Assistant's image beside the worker's disk. A program that no longer
+    of the stack (`retain_on_delete`). To delete a `dir` pool, the
+    provider stops it and then has libvirt remove its directory
+    (`terraform-provider-libvirt` v0.8.1,
+    `libvirt/resource_libvirt_pool.go`), by an `rmdir` that refuses one
+    with a file in it (libvirt v11.8.0, `virStorageBackendDeleteLocal` in
+    `src/storage/storage_util.c`). Home Assistant's image is in this one,
+    beside the worker's disk, so a delete would remove neither, fail the
+    run, and leave the pool stopped under both. A program that no longer
     declares the pool plans `delete[retain]`, which calls nothing on the
     host.
 -   **Seed**: an ISO 9660 image labelled `cidata` holding `user-data`,
@@ -1416,8 +1420,9 @@ them for day-2 once v0.12 is stable *and* has reached the Pulumi bridge.
     `kluster-worker-pool.raw`, in a second `dir` pool, `kluster-fast`,
     over the directory `conventions.HOMELAB_POOL_DISK_DIR` names in the
     ZFS dataset `fast/kluster`; the dataset and the directory are host
-    preparation (homelab-host.md §4), and the pool is protected, since its
-    deletion deletes its directory. The disk is created empty, raw, at the capacity
+    preparation (homelab-host.md §4), and the pool is protected, since a
+    delete stops it under the worker's claims. The disk is
+    created empty, raw, at the capacity
     `conventions.HOMELAB_POOL_DISK_GIB` declares, which `HomelabHost`
     takes as `pool_disk_gib`. It states no `size`: the capacity is
     stated in the disk's stylesheet, as the system disk's is, with an

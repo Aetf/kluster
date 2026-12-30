@@ -278,7 +278,8 @@ class HomelabHost(Component, pulumi_type='kluster:homelab:HomelabHost'):
     :param cluster: the day-0 chain, which names exactly one worker
         (`_sole_worker`); the worker's machine configuration, which the seed
         carries, comes out of it.
-    :param storage_dir: the nodatacow subvolume holding the disk and the seed.
+    :param storage_dir: the nodatacow subvolume holding the disk and the seed,
+        beside Home Assistant's image.
         The pool that points at it is declared here; the subvolume is host
         preparation (physical/homelab-host.md §4).
     :param pool_disk_dir: the directory in the dataset on `fast` holding the
@@ -340,10 +341,11 @@ class HomelabHost(Component, pulumi_type='kluster:homelab:HomelabHost'):
             name=name,
             type='dir',
             target=libvirt.PoolTargetArgs(path=storage_dir),
-            # A `dir` pool's deletion stops the pool and removes its directory,
-            # and this one holds Home Assistant's image beside the worker's
-            # disk. So whatever takes the pool out of the stack leaves it on
-            # the host as it is.
+            # The provider's delete of a `dir` pool stops it, and then fails
+            # while a file is in its directory. Home Assistant's image is in
+            # this one, beside the worker's disk, so a delete would leave the
+            # pool stopped under both. So whatever takes the pool out of the
+            # stack leaves it on the host as it is.
             opts=self.child_opts(retain_on_delete=True),
         )
 
@@ -408,8 +410,8 @@ class HomelabHost(Component, pulumi_type='kluster:homelab:HomelabHost'):
         )
 
         # The pool disk's own pool, over the directory in the dataset on
-        # `fast`. Protected, since a `dir` pool's deletion deletes its
-        # directory.
+        # `fast`. Protected, since the provider's delete stops the pool under
+        # the worker's claims.
         self.fast_pool = libvirt.Pool(
             f'{name}-fast-pool',
             name=f'{name}-fast',
