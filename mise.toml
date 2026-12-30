@@ -363,7 +363,7 @@ helm = "3.20.2"
 # `mise install --force github:VictoriaMetrics/VictoriaMetrics`. The key is
 # the repository, which is how mise's GitHub backend names a tool. Its
 # releases are static binaries.
-"github:VictoriaMetrics/VictoriaMetrics" = { version = "1.150.0", matching_regex = '^vmutils-[a-z0-9]+-[a-z0-9]+-v[0-9.]+\.(tar\.gz|zip)$', rename_exe = { "vmctl-prod" = "vmctl", "vmalert-tool-prod" = "vmalert-tool" }, filter_bins = "vmctl,vmalert-tool" }
+"github:VictoriaMetrics/VictoriaMetrics" = { version = "v1.159.0", matching_regex = '^vmutils-[a-z0-9]+-[a-z0-9]+-v[0-9.]+\.(tar\.gz|zip)$', rename_exe = { "vmctl-prod" = "vmctl", "vmalert-tool-prod" = "vmalert-tool" }, filter_bins = "vmctl,vmalert-tool" }
 # The prose checker AGENTS.md's gate runs over every markdown file but the
 # generated SDKs' under `sdks/`, and the one gate tool no registry carries: it
 # is pinned straight to its GitHub release, whose `linux-x64` archive bundles
