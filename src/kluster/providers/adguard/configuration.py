@@ -133,7 +133,7 @@ LISTEN = 'listen'
 
 #: This package's version, bumped by hand when an operation's behavior changes
 #: (`configured`).
-VERSION = '1'
+VERSION = '2'
 
 #: The inputs the resource records and never writes: a read carries them over
 #: from the stored bag.
@@ -191,8 +191,12 @@ class Section(NamedTuple):
     write: Callable[[Api, Mapping[str, Any], Mapping[str, Any]], None]
 
 
-#: Every section, in the order a converge writes them. The rule list comes last,
-#: so a rewrite row that refuses it leaves every other section converged.
+#: Every section, in the order a converge writes them. A refused write ends the
+#: converge, so the two that can be refused for something outside the declaration
+#: come last. The filter lists come after everything: the instance downloads a
+#: list as it is written, and one that cannot be had then leaves the clients and
+#: the rules in force, neither of which refers to a list. The rule list comes
+#: before them, so a rewrite row that refuses it holds back the filter lists too.
 SECTIONS: tuple[Section, ...] = (
     Section({dns_server.DNS: dns_server.dns}, dns_server.write_dns),
     Section({dns_server.ACCESS: dns_server.access}, dns_server.write_access),
@@ -206,12 +210,12 @@ SECTIONS: tuple[Section, ...] = (
     ),
     Section({filtering.SAFE_SEARCH: filtering.safe_search}, filtering.write_safe_search),
     Section({filtering.BLOCKED_SERVICES: filtering.blocked_services}, filtering.write_blocked_services),
-    Section({filter_lists.BLOCK: filter_lists.lists, filter_lists.ALLOW: filter_lists.lists}, filter_lists.write),
     Section({clients.CLIENTS: clients.clients}, clients.write),
     Section({log_settings.QUERYLOG: log_settings.querylog}, log_settings.write_querylog),
     Section({log_settings.STATS: log_settings.stats}, log_settings.write_stats),
     Section({user_rules.REWRITES_ENABLED: user_rules.switch}, user_rules.write_switch),
     Section({user_rules.RULES: user_rules.rules, user_rules.REWRITES: user_rules.rows}, user_rules.write_rules),
+    Section({filter_lists.BLOCK: filter_lists.lists, filter_lists.ALLOW: filter_lists.lists}, filter_lists.write),
 )
 
 #: Every property a section holds.

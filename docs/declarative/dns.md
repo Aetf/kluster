@@ -893,9 +893,18 @@ instance's whole configuration, the split-horizon rewrites among it.
     proxy's, of Sony's names for the PS4 (physical/gateway.md §1.7). A
     daily download that fails leaves the copy that the instance has. A
     list that is added is downloaded before the instance answers, and
-    refused where that fails: the `up` stops there, before the clients
-    and the rule list, which stay as they were, and is run again once the
-    list can be had.
+    refused where that fails: the `up` stops there, naming the list, and
+    is run again once the list can be had. What the run wrote before it
+    stopped stands on the instance and not in the record. So a change that
+    is taken back instead is undone by `ci-stack dns up --refresh`, and not
+    by the deploy of the revert, which finds the record as it was and plans
+    nothing.
+-   **The lists are written last**, after the clients and the rule list,
+    neither of which refers to one. So an instance set up afresh while a
+    list is away answers the home's names all the same, and lacks only that
+    list and what the run had still to do to the others. Where one change
+    takes a name out of our own rules and adds the list that holds it, the
+    name is answered until that list is there.
 -   **A list meant for one client reaches the instances through the
     gateway's proxy**, which lets names alone through and puts the client
     on each line. A list holds for every client that its lines do not

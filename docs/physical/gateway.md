@@ -4037,11 +4037,15 @@ down, or the gateway, fail the job at the join.
 
         which prints about 120, and reset nothing until it is served
         (§1.7). A resolver refuses to add a list that it cannot have, and
-        the run of step 3 then stops before the rule list: the resolver
-        answers, but the home's names as the internet does, until a run
-        passes. Then reset the resolver `conventions.gateway.RESOLVERS`
-        names first, since the other's configuration waits for its
-        (declarative/dns.md §3): stop its machine with
+        the run of step 3 then stops there: the resolver answers the
+        home's names, but lacks filter lists. Once the list is served, run
+        step 3 again without its `--refresh`: where the login rotates, the
+        failed run has recorded the new login, and a refresh would send it
+        to the other resolver, which refuses it (framework/pulumi.md
+        §5.3). With the list served, reset the resolver that
+        `conventions.gateway.RESOLVERS` names first, since the other's
+        configuration waits for its (declarative/dns.md §3): stop its
+        machine with
         `systemctl stop systemd-nspawn@<name>.service`, which its
         restart policy does not act on; move
         `/data/custom/machines/<name>/state/AdGuardHome.yaml` aside, and
@@ -4630,8 +4634,11 @@ unless the entry says otherwise.
     next run is silent. A resolver that has no list yet, as one set up
     afresh, refuses to add it meanwhile: the run of `dns` that sets it up
     fails with `Couldn't fetch filter from URL`, and is run again once the
-    list is served. Until that run passes, such a resolver answers without
-    the rule list, so the home's names as the internet does. Where the
+    list is served, without `--refresh` where the login rotates (step 2 of
+    "A resolver's login rotated, or its account lost" above). Until that
+    run passes, such a resolver answers the home's names, and may lack
+    other lists than this one, since the lists are written last and the
+    run stops at the first that fails (declarative/dns.md §3). Where the
     finding repeats, the status that `curl` quotes says where to look:
 
     -   **`502`**: the source sent a file, and `playstation.net` is not in

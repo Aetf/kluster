@@ -19,10 +19,12 @@ and a port nothing listens on refuses the connection:
     with 415.
 2.  `filtering/status`, `clients` and the access lists answer an empty list as
     `null`.
-3.  `add_url` downloads first and refuses an unreachable or empty list (400). It
-    refuses a URL present in either kind (400), and stores every list enabled.
+3.  `add_url` downloads first and refuses a list it cannot fetch, naming it, and
+    an empty one (400). It refuses a URL present in either kind (400), and
+    stores every list enabled.
 4.  `remove_url` answers success for an absent URL, and `set_url` refuses one
-    (400).
+    (400). `set_url` refuses to enable a list it cannot fetch (400), and does
+    not say which list that is.
 5.  `clients/update` rebuilds the client from the body: a `null` flag becomes
     false, and the stored UID is kept. `clients/add` refuses a clashing name or
     identifier, and `clients/delete` refuses an absent name. The instance
@@ -153,8 +155,6 @@ FRESH_DNS: dict[str, Any] = {
 DNS_FILTER = 'https://adguardteam.github.io/HostlistsRegistry/assets/filter_1.txt'
 ADAWAY = 'https://adguardteam.github.io/HostlistsRegistry/assets/filter_2.txt'
 LIST_ONE = 'https://lists.test/one.txt'
-#: A list no instance can download.
-LIST_TWO = 'https://lists.test/two.txt'
 ALLOW = 'https://lists.test/allow.txt'
 FRESH_FILTERS: list[dict[str, Any]] = [
     {'url': DNS_FILTER, 'name': 'AdGuard DNS filter', 'id': 1, 'rules_count': 179384, 'enabled': True},
@@ -225,6 +225,10 @@ SAFE_SEARCH_KEYS = tuple(FRESH_SAFE_SEARCH)
 CLIENT_FLAGS = ('ignore_querylog', 'ignore_statistics', 'upstreams_cache_enabled')
 
 DAY = 24 * 60 * 60 * 1000
+
+#: The instance's reason for a list whose server answers it `502`
+#: (`filtering/filter.go`, `readFromHTTP`).
+UNFETCHED = 'got status code 502, want 200'
 
 
 class Refusal(Exception):
@@ -349,7 +353,8 @@ class Instance:
     interval: int = 24
     filters: list[dict[str, Any]] = field(default_factory=lambda: copy.deepcopy(FRESH_FILTERS))
     whitelist_filters: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
-    #: The lists `add_url` can download, by URL, with how many rules each holds.
+    #: The lists the instance can download, by URL, with how many rules each
+    #: holds. Any other URL answers it `502`.
     fetchable: dict[str, int] = field(
         default_factory=lambda: {DNS_FILTER: 179384, ADAWAY: 6540, LIST_ONE: 10, ALLOW: 2}
     )
@@ -655,8 +660,10 @@ class Instance:
             raise Refusal(400, f'checking filter: {url!r} is not an HTTP(S) URL')
         if any(each['url'] == url for each in (*self.filters, *self.whitelist_filters)):
             raise Refusal(400, f'Filter with URL {url!r}: url already exists')
-        if not self.fetchable.get(str(url)):
-            raise Refusal(400, f'Filter with URL {url!r} is invalid (maybe it points to blank page?)')
+        if url not in self.fetchable:
+            raise Refusal(400, f'Couldn\'t fetch filter from URL "{url}": {UNFETCHED}')
+        if not self.fetchable[str(url)]:
+            raise Refusal(400, f'Filter with URL "{url}" is invalid (maybe it points to blank page?)')
         kind = self.whitelist_filters if body.get('whitelist') else self.filters
         self.next_id += 1
         kind.append(
@@ -684,7 +691,7 @@ class Instance:
             raise Refusal(400, 'url already exists')
         switched_on = bool(data.get('enabled')) and not held['enabled']
         if data.get('enabled') and (moved or switched_on) and not self.fetchable.get(data['url']):
-            raise Refusal(400, f'Filter with URL {data["url"]!r} is invalid')
+            raise Refusal(400, UNFETCHED)
         held.update(name=data.get('name'), url=data['url'], enabled=bool(data.get('enabled')))
 
     def _dns_config(self, body: dict[str, Any]) -> None:
@@ -1173,7 +1180,7 @@ def test_each_write_says_which_sections_it_brings_back(instance: Instance, monke
     _ = configured_provider().update('an-id', stored, checked())
 
     writing = [line for line in said if line.startswith('writing')]
-    assert writing == [f'writing filters on {INSTANCE}', f'writing querylog on {INSTANCE}'], said
+    assert writing == [f'writing querylog on {INSTANCE}', f'writing filters on {INSTANCE}'], said
 
 
 def test_a_plain_diff_with_no_declared_change_calls_the_instance_not_at_all(instance: Instance) -> None:
@@ -1492,7 +1499,7 @@ def test_a_reordered_edited_or_commented_live_list_is_drift(live: list[str], ins
     assert drifted(stored) is True
 
 
-def test_a_row_in_the_rewrite_list_refuses_the_rule_list_naming_the_row_and_every_other_section_converges(
+def test_a_row_in_the_rewrite_list_refuses_the_rule_list_naming_the_row_and_the_sections_ahead_of_it_converge(
     instance: Instance,
 ) -> None:
     """The rewrite list answers before any rule, so rules written beside a row would not decide its name."""
@@ -1506,7 +1513,12 @@ def test_a_row_in_the_rewrite_list_refuses_the_rule_list_naming_the_row_and_ever
     assert 'filtering/set_rules' not in written(instance)
     held = configuration.read_instance(api.Api(ENDPOINT, USERNAME, PASSWORD))
     news = checked()
-    assert [prop for prop in configuration.PROPERTIES if held[prop] != news[prop]] == ['rules', 'rewrites']
+    assert {prop for prop in configuration.PROPERTIES if held[prop] != news[prop]} <= {
+        'rules',
+        'rewrites',
+        'filters',
+        'whitelist_filters',
+    }
 
 
 def test_the_rewrite_switch_the_setup_leaves_on_is_turned_off(instance: Instance) -> None:
@@ -1700,9 +1712,27 @@ def test_adds_come_before_removes(instance: Instance) -> None:
     ]
 
 
-def test_a_list_that_cannot_be_fetched_fails_the_write(instance: Instance) -> None:
-    with pytest.raises(RuntimeError, match='add_url answered 400'):
-        _ = created(_lists([{'url': LIST_TWO, 'name': 'two', 'enabled': True}]))
+@pytest.mark.parametrize('away', [LIST_ONE, ADAWAY], ids=['added', 'enabled'])
+def test_a_fresh_instance_lacks_only_lists_while_one_is_away_and_the_next_run_writes_only_lists(
+    away: str, first_run: Instance
+) -> None:
+    """The run fails and names the list, whether the instance lacks it or holds it disabled from its first run."""
+    sections = _lists([{'url': url, 'name': url, 'enabled': True} for url in (DNS_FILTER, ADAWAY, LIST_ONE)])
+    rules = first_run.fetchable.pop(away)
+
+    with pytest.raises(RuntimeError, match=re.escape(away)):
+        _ = created(sections)
+
+    held, news = configuration.read_instance(api.Api(ENDPOINT, USERNAME, PASSWORD)), checked(sections)
+    assert {prop for prop in configuration.PROPERTIES if held[prop] != news[prop]} == {'filters'}
+    first_run.fetchable[away] = rules
+    first_run.requests.clear()
+
+    stored = created(sections)
+
+    assert away in [body.get('url') for _method, _path, body in first_run.writes()]
+    assert set(written(first_run)) <= {'filtering/add_url', 'filtering/set_url'}
+    assert drifted(stored, sections) is False
 
 
 def test_list_order_is_not_drift(instance: Instance) -> None:

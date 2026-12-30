@@ -23,6 +23,10 @@ together** against what was read:
 4.  `POST /control/filtering/remove_url` for a URL nothing declares, last, so
     replacing one list with another leaves no moment with neither.
 
+**A download that fails ends the write**, with an error that names the list by
+its URL. The instance stores nothing of that list, what the write did before
+stands, and the next converge makes the requests that are left.
+
 An instance's first run leaves two lists of AdGuard's own registry, which a
 declaration that names them adopts through step 2.
 """
@@ -32,7 +36,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, TypedDict, cast
 
-from kluster.providers.adguard.api import DOWNLOAD_TIMEOUT, Api, Get
+from kluster.providers.adguard.api import DOWNLOAD_TIMEOUT, UNANSWERED, Api, Get
 
 __all__ = ('ALLOW', 'BLOCK', 'FilterList', 'lists', 'read', 'write')
 
@@ -76,9 +80,7 @@ def write(api: Api, declared: Mapping[str, Any], held: Mapping[str, Any]) -> Non
             _add(api, section, each)
     for url, (section, each) in wanted.items():
         if url in live and live[url][0] == section and live[url][1] != each:
-            api.post(
-                'filtering/set_url', {'url': url, 'whitelist': section == ALLOW, 'data': each}, timeout=DOWNLOAD_TIMEOUT
-            )
+            _download(api, 'set_url', url, {'url': url, 'whitelist': section == ALLOW, 'data': each})
     for url, (section, each) in wanted.items():
         if url in live and live[url][0] != section:
             api.post('filtering/remove_url', {'url': url, 'whitelist': live[url][0] == ALLOW})
@@ -90,10 +92,19 @@ def write(api: Api, declared: Mapping[str, Any], held: Mapping[str, Any]) -> Non
 
 def _add(api: Api, section: str, each: Mapping[str, Any]) -> None:
     whitelist = section == ALLOW
-    api.post(
-        'filtering/add_url',
-        {'name': each['name'], 'url': each['url'], 'whitelist': whitelist},
-        timeout=DOWNLOAD_TIMEOUT,
-    )
+    _download(api, 'add_url', each['url'], {'name': each['name'], 'url': each['url'], 'whitelist': whitelist})
     if not each['enabled']:
         api.post('filtering/set_url', {'url': each['url'], 'whitelist': whitelist, 'data': dict(each)})
+
+
+def _download(api: Api, endpoint: str, url: str, body: Mapping[str, Any]) -> None:
+    """A request on which the instance may download the list at `url`, given a download's timeout.
+
+    A failure names the list here, since `set_url` answers a failed download
+    with the reason alone, `got status code 502, want 200` (v0.107.79:
+    `filtering/http.go`, `handleFilteringSetURL`).
+    """
+    try:
+        api.post(f'filtering/{endpoint}', body, timeout=DOWNLOAD_TIMEOUT)
+    except (RuntimeError, *UNANSWERED) as failed:
+        raise RuntimeError(f'the filter list {url}: {failed}') from failed
