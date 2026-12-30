@@ -487,10 +487,10 @@ class Reservation:
     Keyed on the device's MAC, on the controller's network object for the
     device's network (`CONTROLLER_NETWORKS`); a reservation on a network whose
     object's id is not recorded is refused here. It takes over the client the
-    controller already knows, and a destroy calls nothing on the controller,
-    so removing the row leaves the reservation in force until it is cleared
-    in the console (physical/gateway.md §4.2 rule 8). `key` is the resource's
-    name after the component's, part of its URN.
+    controller knows by the MAC, or makes one, and a destroy calls nothing on
+    the controller, so removing the row leaves the reservation in force until
+    it is cleared in the console (physical/gateway.md §4.2 rule 8). `key` is the
+    resource's name after the component's, part of its URN.
     """
 
     key: str
@@ -820,6 +820,17 @@ _BASE_CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
         note="kluster: the XPS workstation's Wi-Fi address, answered by xps.h.ucw.phd on the LAN.",
         host=conventions.XPS_WIFI,
     ),
+    # Rule 8: the PS4's addresses, held, since a resolver knows it by these
+    # alone. A key's number is the interface's place in `conventions.PS4`.
+    *(
+        Reservation(
+            key=f'ps4-{place}',
+            name=f'ps4-{place}',
+            note="kluster: the list of Sony's names blocked for the PS4 names this address.",
+            host=interface,
+        )
+        for place, interface in enumerate(conventions.PS4, start=1)
+    ),
 )
 
 
@@ -1074,8 +1085,8 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
             if isinstance(row, Forward)
         }
 
-        # `allow_existing` takes over the client the controller already knows by
-        # the MAC; `skip_forget_on_destroy` makes a destroy call nothing, rather
+        # `allow_existing` takes over the client the controller knows by the MAC,
+        # where it knows one; `skip_forget_on_destroy` makes a destroy call nothing, rather
         # than have the controller forget the client and its history
         # (physical/gateway.md §4.2 rule 8).
         self.reservations: dict[str, unifi.User] = {

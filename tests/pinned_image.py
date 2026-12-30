@@ -13,7 +13,9 @@ VictoriaMetrics operator's (`VICTORIA_METRICS_OPERATOR`), which
 image itself declares, it holds to the release `update_crds` records of the
 chart (`packages/crds/app-versions.json`). An image the state-backend box
 pulls is pinned in its settings, and the census reads it there: today rclone's
-(`APPLIANCE_RCLONE`), whose binary the box's suite runs. None is pinned in a
+(`APPLIANCE_RCLONE`), whose binary the box's suite runs. The emulator a case
+runs an image of the gateway's under is pinned here too (`EMULATOR`): the
+gateway is arm64, and the machines that run the suite are not. None is pinned in a
 test module, since the census reads every pin and no module imports a test
 module (framework/testing.md §2). The image is pulled from Google's mirror
 where its repository is Docker Hub's, by digest (`source`, `pulled`), and only
@@ -114,6 +116,19 @@ VICTORIA_METRICS_OPERATOR = ImagePin(
 #: pin it, apart from the cluster's rclone pins under `versions/`.
 APPLIANCE_RCLONE = ImagePin(settings.RCLONE_REPOSITORY, settings.RCLONE_TAG, settings.RCLONE_DIGEST)
 
+#: The emulator that runs a program of an arm64 image on an amd64 machine:
+#: `qemu-user`, linked statically, so it runs mounted into that image's own
+#: container, and the host needs no `binfmt_misc` handler, which CI's runner
+#: lacks. What moves it is a row of docs/operations.md §1.
+EMULATOR = ImagePin(
+    'docker.io/tonistiigi/binfmt',
+    'qemu-v10.2.3',
+    'sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0',
+)
+#: The emulator inside `EMULATOR`. It takes the program's path, then the
+#: program's own name, which is its `argv[0]`, and then its arguments.
+EMULATOR_ARM64 = 'usr/bin/qemu-aarch64'
+
 #: The pins under `versions/` a case pulls, by the name `pinned` takes.
 DEPLOYED = (
     'auth-canary',
@@ -124,6 +139,7 @@ DEPLOYED = (
     'etcd-verify',
     'etcd-verify-bucket',
     'exim',
+    'gateway-caddy',
     'hath',
     'hath-exporter',
     'immich-database',
@@ -217,7 +233,7 @@ def source(image: ImagePin) -> str:
 
 @functools.cache
 def census() -> frozenset[ImagePin]:
-    """Every image a case pulls: the `DEPLOYED` pins, the control plane's, `VICTORIA_METRICS_OPERATOR` and `APPLIANCE_RCLONE`.
+    """Every image a case pulls: the `DEPLOYED` pins, the control plane's, `VICTORIA_METRICS_OPERATOR`, `APPLIANCE_RCLONE` and `EMULATOR`.
 
     `control_plane` is imported here rather than at the top, since it
     imports this module.
@@ -230,6 +246,7 @@ def census() -> frozenset[ImagePin]:
             *control_plane.CONTROL_PLANE_PINS.values(),
             VICTORIA_METRICS_OPERATOR,
             APPLIANCE_RCLONE,
+            EMULATOR,
         }
     )
 

@@ -47,6 +47,36 @@
 http://{{ controller_bare_name }} {
 	redir https://{{ controller }}{uri} permanent
 }
+
+# Sony's names, as rules that block them for the PS4 alone: every line names
+# its addresses. What an include brings is itself run as a template, with the
+# same delimiters. GitHub's answer is JSON, which can hold neither of these: in
+# JSON two quotes in a row are an empty string, and no brace stands beside it.
+http://{{ sony_list_address }} {
+	handle /upstream {
+		rewrite * {{ sony_source_uri }}
+		reverse_proxy https://{{ sony_source_host }} {
+			header_up Accept application/vnd.github+json
+			header_up User-Agent kluster-gateway
+			header_up -X-Forwarded-*
+		}
+	}
+	handle {{ sony_list_path }} {
+		templates {
+			between `""{` `}""`
+		}
+		respond <<LIST
+			""{- $file := httpInclude "/upstream" | fromJson -}""
+			""{- $names := regexFindAll `(?m)^\+\.[a-z0-9.-]+$` (b64dec $file.content) -1 -}""
+			""{- if not (has "+.playstation.net" $names) }""""{ httpError 502 }""""{ end -}""
+			""{ range $names }""||""{ trimPrefix "+." . }""^$client={{ ps4 }}
+			""{ end }""
+			LIST 200
+	}
+	handle {
+		abort
+	}
+}
 {%- if legacy %}
 
 *.{{ legacy_zone }} {

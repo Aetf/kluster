@@ -12,7 +12,7 @@ leader's network namespace, the package script, whose `--check` the reading
 relays, `ip`, which lists the policy rules, the device's links and a bridge's
 global addresses,
 `vtysh`, which answers for the routing session's peer with what the BGP daemon
-was recorded answering, and `runuser`, which runs `psql` on the controller's
+was recorded answering, `curl`, which asks the proxy for the list of Sony's names, and `runuser`, which runs `psql` on the controller's
 database and answers the query for the networks that opt in to UPnP with the
 networks a case sets, are
 stand-ins that answer what a case sets and record what they were asked.
@@ -409,6 +409,8 @@ class _Device:
     #: per name, and, where present, the status it exits with after that.
     published: Path
     dig_status: Path
+    #: Present, what `curl` says of the list of Sony's names as it fails.
+    sony_list_fails: Path
     #: The PD lease, where the device keeps it under the stand-in's tree.
     leases: Path
     #: The kernel's log, where the device keeps it under the stand-in's tree;
@@ -548,6 +550,7 @@ def _device(tmp_path: Path, *, legacy: tuple[conventions.gateway.LegacyVhost, ..
         leased=root / 'leased',
         published=root / 'published',
         dig_status=root / 'dig-status',
+        sony_list_fails=root / 'sony-list-fails',
         leases=root / pd_lease.LEASES.lstrip('/'),
         kernel_log=root / gateway.KERNEL_LOG.lstrip('/'),
         firmware_record=root / gateway.FIRMWARE_RECORD.lstrip('/'),
@@ -678,6 +681,16 @@ def _device(tmp_path: Path, *, legacy: tuple[conventions.gateway.LegacyVhost, ..
     for bridge, subnet in DELEGATED.items():
         _ = (device.addresses / bridge).write_text(_holding(bridge, subnet))
     _ = device.leases.write_text(LEASE)
+    # `curl <option>… <url>` of the list of Sony's names, which succeeds, or
+    # fails as it does on an answer that is an error; no other URL is modeled.
+    _stub(
+        tools / 'curl',
+        'for url; do :; done\n'
+        f'if [ "$url" != {conventions.gateway.SONY_LIST_URL} ]; then\n'
+        '    echo "stand-in curl: modeled for the list of Sony names alone, not $url" >&2; exit 1\n'
+        'fi\n'
+        f'[ ! -e {device.sony_list_fails} ] || {{ cat {device.sony_list_fails} >&2; exit 22; }}\n',
+    )
     # `date +%s` gives the time a case set for now; every other question goes
     # to the host's `date`, which reads a log's times as the device's does.
     _stub(
@@ -1147,6 +1160,10 @@ def _lose_the_public_resolver(device: _Device) -> None:
     _ = device.dig_status.write_text('9\n')
 
 
+def _lose_the_sony_list(device: _Device) -> None:
+    _ = device.sony_list_fails.write_text('curl: (22) The requested URL returned error: 502\n')
+
+
 def _lose_carrier_within_the_window(device: _Device) -> None:
     _ = device.kernel_log.write_text(LOSSES)
 
@@ -1287,6 +1304,7 @@ def _fetching_the_record_at(at: datetime) -> Callable[[_Device], None]:
         (_publish_no_aaaa, FRONT, gateway.PLAYBOOKS.uplink),
         (_publish_a_second_aaaa, FRONT, gateway.PLAYBOOKS.uplink),
         (_fail_aaaa_at_the_public_resolver, FRONT, gateway.PLAYBOOKS.uplink),
+        (_lose_the_sony_list, 'sony-list', gateway.PLAYBOOKS.sony_list),
         (_lose_carrier_within_the_window, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
         (_remove_the_kernel_log, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
         (_start_the_kernel_log_after_the_run_before, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
@@ -1370,6 +1388,7 @@ def _fetching_the_record_at(at: datetime) -> Callable[[_Device], None]:
         'front-no-aaaa',
         'front-second-aaaa',
         'public-resolver-failing-aaaa',
+        'sony-list-not-served',
         'carrier-lost',
         'no-kernel-log',
         'kernel-log-starts-after-the-run-before',
@@ -2439,6 +2458,16 @@ def test_the_state_alone_leaves_a_loss_of_carrier_out(tmp_path: Path) -> None:
     """`--state` holds the device to its declaration, which a loss the kernel's log records is no departure from."""
     device = _device(tmp_path)
     _lose_carrier_within_the_window(device)
+
+    reading = _read(device, '--state')
+
+    assert (reading.status, reading.lines, reading.errors) == (0, [], '')
+
+
+def test_the_state_alone_leaves_the_sony_list_out(tmp_path: Path) -> None:
+    """`--state` holds the device to its declaration, which a source of the list that is away is no departure from."""
+    device = _device(tmp_path)
+    _lose_the_sony_list(device)
 
     reading = _read(device, '--state')
 

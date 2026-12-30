@@ -10,7 +10,8 @@
 # gateway address, the controller's UPnP answering the networks the
 # census names and no other, the WAN port holding its carrier since before the
 # last daily run, the home's public names at that port's address and each
-# target's live global IPv6 address, the overlay member online, an offline
+# target's live global IPv6 address, the proxy serving the list of Sony's
+# names, the overlay member online, an offline
 # package cache that would carry an offline boot, the base under the firmware
 # being the one the program is written for (including python3), systemd-networkd
 # kept from the firmware's policy routing, the console's offer of a UniFi OS
@@ -27,7 +28,8 @@
 # that opt in to UPnP with a `select` from the controller's database, in a
 # read-only session, the WAN port's carrier with `zstd -cdf` and `awk`
 # through the kernel's log, each public name of the home with `dig` queries for
-# its A and AAAA records to a public resolver, the dash package with
+# its A and AAAA records to a public resolver, the list of Sony's names with
+# `curl` from the proxy, the dash package with
 # `dpkg-query -W`, python3 with `python3 --version`, networkd's state with
 # `ip rule show`, `networkctl list` and `systemd-analyze cat-config`, and the
 # console's record of its last check for a release with `awk`, which takes the
@@ -39,7 +41,8 @@
 #
 # With --state it reads the device's state alone, and leaves out the readings
 # that are no departure from the declaration: of what the device recorded of
-# its past, today the WAN port's carrier, and of what the console is offered.
+# its past, today the WAN port's carrier, of what the console is offered, and
+# of the list of Sony's names, which its source can fail to answer for.
 #
 # With --certificates it reads nothing, and prints one line per certificate the
 # declared proxy obtains instead: the proxy's address and one name that
@@ -51,8 +54,8 @@ usage() {
     exit 2
 }
 
-# Whether the readings of the device's record of its past, and of what the
-# console is offered, are made.
+# Whether the readings of the device's record of its past, of what the console is
+# offered, and of the list of Sony's names are made.
 record=1
 
 [ $# -le 1 ] || usage
@@ -649,6 +652,21 @@ uplink() {
 {% for target in uplink_targets %}
 uplink {{ target }}
 {%- endfor %}
+
+# The list of Sony's names to block for the PS4, which the proxy fetches from its
+# source on each request: it answers with a list, or with an error where the
+# source did not answer or sent no list. A resolver that is answered an error
+# keeps the list it has and says nothing of it, so this is what tells of a list
+# that is no longer fetched. `curl` asks again after an error that may pass. A
+# proxy that is down is the machine's finding, and is not asked. --state leaves it
+# out: a source that is away is no departure of the device's.
+if [ -n "$record" ] && ask is-active {{ sony_list_unit }}; then
+    apart curl -sS --fail --noproxy '*' --max-time 30 --retry 2 --retry-delay 10 -o /dev/null {{ sony_list_url }}
+    if [ "$status" -ne 0 ]; then
+        said=$(printf '%s\n' "$err" | oneline)
+        finding sony-list "curl answered ${said:-nothing} (exit $status)" {{ playbooks.sony_list }}
+    fi
+fi
 
 # networkd and the firmware's policy routing, read three ways. networkd under
 # its defaults removes every policy rule it did not create from a link it

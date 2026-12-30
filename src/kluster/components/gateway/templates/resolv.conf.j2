@@ -1,11 +1,12 @@
 # Managed by the {{ cluster }} physical stack. Local edits are overwritten.
 #
-# The gateway's own resolver, for the names certificate issuance calls: the proxy
-# dials every upstream by address. It is not one of the pair the proxy fronts,
-# so the proxy does not depend on what it serves, and it runs on this same
-# device, so no other machine has to be up.
+# The gateway's own resolver, for the names certificate issuance calls and the
+# source of the list of Sony's names: the proxy dials every other upstream by
+# address. It is not one of the pair the proxy fronts, so the proxy does not
+# depend on what it serves, and it runs on this same device, so no other machine
+# has to be up.
 #
 # Exactly one entry. The proxy asks a second server only after the first has
-# failed it, and nothing it serves waits on an answer: an issuance that fails
-# is retried.
+# failed it, and what waits on an answer is asked again: an issuance is
+# retried, and the list is fetched anew on its next request.
 nameserver {{ resolver }}

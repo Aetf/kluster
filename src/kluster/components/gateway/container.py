@@ -63,6 +63,8 @@ __all__ = (
     'S6_CMD_RECEIVE_SIGNALS',
     'S6_KILL_GRACETIME',
     'SECRET_MODE',
+    'SONY_SOURCE_HOST',
+    'SONY_SOURCE_URI',
     'TUN_DEVICE',
     'BridgedDeclaration',
     'CaddyService',
@@ -113,6 +115,13 @@ CADDY_TOKEN_PATH = '/etc/caddy/cloudflare.token'
 #: Where the image's resolver library reads which resolver to ask, a site fact
 #: delivered as a mounted file (physical/gateway.md §1).
 CADDY_RESOLV_CONF = '/etc/resolv.conf'
+
+#: Where the proxy fetches Sony's names from: the `sony` category of
+#: v2fly/domain-list-community as MetaCubeX/meta-rules-dat rebuilds it daily, one
+#: `+.<name>` a line, asked of GitHub's API, which answers with the file in
+#: base64 inside JSON (physical/gateway.md §1.7).
+SONY_SOURCE_HOST = 'api.github.com'
+SONY_SOURCE_URI = '/repos/MetaCubeX/meta-rules-dat/contents/geo/geosite/sony.list?ref=meta'
 
 #: The device node the overlay daemon needs, and the state directory whose
 #: contents are its identity on the overlay and the networks it joins: the
@@ -527,6 +536,12 @@ def caddyfile(declaration: CaddyService) -> str:
         (`conventions.gateway.SelfSignedUpstream.pass_host_header`). The
         gateway's bare name, over plain HTTP alone, is redirected to the
         console's vhost.
+    -   **Sony's names** are served at the proxy's own address
+        (`conventions.gateway.SONY_LIST_URL`), as rules that hold for the
+        PS4 alone. Only a line that is a name passes, and each is
+        written with the PS4's addresses; a list that cannot be fetched,
+        or lacks `playstation.net`, is an error and no list
+        (physical/gateway.md §1.7).
     -   **No site block names a resolver** for the DNS-01 challenge, so the
         record is checked against the zone's authoritative servers
         (physical/gateway.md §1).
@@ -546,6 +561,12 @@ def caddyfile(declaration: CaddyService) -> str:
         controller_upstream=conventions.gateway.CONTROLLER_UPSTREAM,
         token_path=CADDY_TOKEN_PATH,
         api_port=conventions.gateway.ADGUARD_API_PORT,
+        sony_list_address=conventions.gateway.CADDY.address,
+        sony_list_path=conventions.gateway.SONY_LIST_PATH,
+        sony_source_host=SONY_SOURCE_HOST,
+        sony_source_uri=SONY_SOURCE_URI,
+        # The addresses AdGuard Home's `$client` modifier takes, joined as it takes several.
+        ps4='|'.join(str(interface.v4) for interface in conventions.PS4),
         # Both rolls as the declaration was handed them, so the file names each
         # service's own vhost and each legacy row's own upstream without a
         # second list to keep in step.

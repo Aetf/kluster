@@ -310,6 +310,7 @@ class Playbooks:
     offer_unread: str = "The console's offer unreadable"
     updates: str = "The console's update settings moved"
     uplink: str = 'A public name of the home off the WAN address'
+    sony_list: str = "Sony's names not served"
 
 
 PLAYBOOKS = Playbooks()
@@ -341,7 +342,8 @@ def health_program(
     the site's delegated prefix whose PD lease line, declared delegated prefix
     length (`conventions.DELEGATED_PREFIX_LEN`) and live gateway address
     reading 9 holds in agreement without embedding any prefix value; the
-    networks the census's port-mapping row names (`port_mapping`);
+    networks the census's port-mapping row names (`port_mapping`); the
+    address the proxy serves Sony's names at (`conventions.gateway.SONY_LIST_URL`);
     `WAN_INTERFACE`, the port whose losses of carrier it reads, and whose
     address it holds each of `uplinks` to; `DEFERRED`,
     the offered releases it passes over; and `UPDATE_SETTINGS`. The lease
@@ -359,7 +361,8 @@ def health_program(
 
     `--state` makes the readings that hold the device to the declaration
     alone: it leaves out those of the device's record of its past, the WAN
-    port's carrier among them, and the console's offer.
+    port's carrier among them, the console's offer, and the list of Sony's
+    names, for which its source answers.
 
     `--certificates` lists the proxy's address with one name per site block
     of its `Caddyfile`, each block being one wildcard certificate.
@@ -419,6 +422,9 @@ def health_program(
             for target in uplinks
         ),
         public_resolver=shlex.quote(PUBLIC_RESOLVER),
+        # The list the proxy makes on each request, by its own unit and its URL.
+        sony_list_unit=shlex.quote(caddy.unit_name),
+        sony_list_url=shlex.quote(conventions.gateway.SONY_LIST_URL),
         kernel_log=shlex.quote(f'{root}{KERNEL_LOG}'),
         carrier_hours=CARRIER_WINDOW // timedelta(hours=1),
         check_spacing=CHECK_SPACING // timedelta(seconds=1),

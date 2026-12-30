@@ -333,3 +333,16 @@ XPS_WIRED = SiteDevice(network=SERVER_LAN, v4=IPv4Address('192.168.80.169'), mac
 #: the wired dock so LAN lookups reach the laptop on either interface
 #: (physical/gateway.md §4.2 rule 8, declarative/dns.md §3).
 XPS_WIFI = SiteDevice(network=SERVER_LAN, v4=IPv4Address('192.168.80.6'), mac='3c:58:c2:6c:87:8e')
+
+#: The PlayStation 4's two network interfaces, on the server LAN. Which is the
+#: wired one is not known. An interface's place here is the name of its
+#: reservation, so another one goes at the end. A resolver on another network sees a client by its
+#: address alone, so the rules that block Sony's names for the PS4 name these
+#: two (`conventions.gateway.SONY_LIST_URL`), and the controller's fixed-IP
+#: reservation for each MAC holds them, a row each of the gateway's census
+#: (physical/gateway.md §4.2 rule 8). Nobody dials the PS4, so it has no row in
+#: `conventions.hosts`, where each row is a name.
+PS4 = (
+    SiteDevice(network=SERVER_LAN, v4=IPv4Address('192.168.80.241'), mac='f8:46:1c:59:a0:8f'),
+    SiteDevice(network=SERVER_LAN, v4=IPv4Address('192.168.80.242'), mac='f8:da:0c:97:94:ad'),
+)

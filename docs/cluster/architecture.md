@@ -1258,8 +1258,8 @@ The entire stack is deployed via Pulumi using multiple providers:
     of ZeroTier's UDP to the gateway's own overlay member, and UPnP and
     NAT-PMP for the server LAN alone, through which the homelab host's
     member maps its port, with the fixed-IP reservations that hold the
-    host's address, the UPS card's, and the workstation's wired and
-    Wi-Fi addresses (physical/gateway.md §4.2 rules 7 and 8). The peer-port
+    host's address, the UPS card's, the workstation's wired and
+    Wi-Fi addresses, and the PS4's two (physical/gateway.md §4.2 rules 7 and 8). The peer-port
     forward is declared only once qbittorrent runs on the worker
     (`qbittorrentOnWorker`, physical/gateway.md §4.2): until its
     migration wave the legacy qbittorrent binds the port on the homelab

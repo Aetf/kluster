@@ -251,6 +251,13 @@ ContainerService = BridgedService | HostNetworkService
 #: The reverse proxy: the one service that answers for the device's own names.
 CADDY = BridgedService(name='caddy', address=IPv4Address('10.0.5.180'), artifact='caddy')
 
+#: The list of Sony's names to block for the PS4 alone, which the proxy makes
+#: out of a list kept online, each line naming the PS4's addresses
+#: (`conventions.PS4`, physical/gateway.md §1.7). Plain HTTP at the proxy's own
+#: address, so that fetching it takes neither a name nor a certificate.
+SONY_LIST_PATH = '/sony.txt'
+SONY_LIST_URL = f'http://{CADDY.address}{SONY_LIST_PATH}'
+
 #: The LAN's name service. Two instances because every lease on the LAN names
 #: both, and a resolver each is what makes one of them replaceable. One build
 #: behind both, and a pin each: what the two keys buy is proving a new resolver

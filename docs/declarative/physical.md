@@ -1675,10 +1675,12 @@ declared off and the server LAN's held in the console, which
 `conventions.overlay.HOMELAB_PORT` to, no two of the forwards, that
 mapping and the allow to the Gateway zone opening one port and
 transport at the WAN address, the UPS card's address,
-`conventions.UPS_CARD`, which the relay of its route dials, and the XPS
+`conventions.UPS_CARD`, which the relay of its route dials, the XPS
 workstation's wired dock and built-in Wi-Fi addresses,
 `conventions.XPS_WIRED` and `conventions.XPS_WIFI` (`SiteDevice` entries
-with no derived ULA, holding the LAN answers of `xps.h.ucw.phd`) — and
+with no derived ULA, holding the LAN answers of `xps.h.ucw.phd`), and
+the PS4's two addresses, `conventions.PS4`, which the list of Sony's names
+blocked for it names (physical/gateway.md §1.7) — and
 any static LAN host entries (dns.md §4). The
 **`lan` pool is not in this census as an object at all**: it is
 deliberately no network object and therefore in no zone, so the rules

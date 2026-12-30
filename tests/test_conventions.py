@@ -379,11 +379,12 @@ def test_every_name_the_rendered_caddyfile_serves_is_answered_at_the_proxy() -> 
     legacy and declared-host derivations answer with: a derivation that dropped
     one of the proxy's names leaves a vhost no client can reach. For the
     gateway's bare name, the proxy's address is first so a browser hits the
-    redirect before SSH falls through to the device's leg.
+    redirect before SSH falls through to the device's leg. What the proxy
+    serves at its own address is no name, and takes no answer.
     """
     rendered = container.caddyfile(caddy())
-    hosts = {*served(rendered), *re.findall(r'^http://(\S+) \{$', rendered, re.MULTILINE)}
     proxy = conventions.gateway.CADDY
+    hosts = {*served(rendered), *re.findall(r'^http://(\S+) \{$', rendered, re.MULTILINE)} - {str(proxy.address)}
     answered: dict[str, list[object]] = {}
     for rewrite in (
         *gateway_rewrites(conventions.gateway.VHOST_CONTROLLER, conventions.gateway.RESOLVERS, proxy),

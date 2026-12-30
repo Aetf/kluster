@@ -379,15 +379,16 @@ declarative/physical.md §4.
     has one: this device's own resolver, which is not the AdGuard pair
     the proxy fronts. It runs on this same device, so no other machine
     has to be up. Exactly one entry: the proxy asks a second server only
-    after the first has failed it, and nothing it serves waits on an
-    answer, since an issuance that fails is retried.
+    after the first has failed it, and what waits on an answer here is
+    asked again: an issuance that fails is retried, and the list of §1.7
+    is fetched anew on its next request.
 
     That one resolver answers everything the proxy names. Every upstream
-    behind its vhosts is an address, so it is asked for issuance alone:
-    the registrar's API, the ACME directory, and — for a DNS-01
-    challenge — the zone the name being issued for belongs to and that
-    zone's name servers. **What it is not asked is the challenge
-    record.** No site block names a resolver of its own, and with none
+    behind its vhosts is an address, so it is asked for the source of
+    the list of §1.7, GitHub's API, and for issuance: the registrar's
+    API, the ACME directory, and — for a DNS-01 challenge — the zone the
+    name being issued for belongs to and that zone's name servers.
+    **What it is not asked is the challenge record.** No site block names a resolver of its own, and with none
     named the client takes the name servers it just discovered and
     queries each of them directly for the `_acme-challenge` record, so
     the check reads authoritative data and no forwarder's cache sits in
@@ -1329,7 +1330,7 @@ each sits where the fact it compares against is declared:
 
 | Piece | Lives in | Runs | Compares the device against |
 | --- | --- | --- | --- |
-| `gateway-health` | this repository, rendered onto the device as `/data/custom/bin/gateway-health` | on demand, over the homelab host's SSH | what `Gateway` declares: its machines and the bridge each attaches to, the units the persistence layer delivers, the BGP daemon's hold on the declared peer, the PD lease's shape, delegated prefix length and live bridge match for each network of reading 9, the networks the controller's UPnP answers, the public records the gateway keeps, the offline package cache, the base the program is written for, what `networkd` is told, and the settings the console updates UniFi OS by; the kernel's record of the WAN port's carrier since before the last daily run; and the release of UniFi OS the console is offered |
+| `gateway-health` | this repository, rendered onto the device as `/data/custom/bin/gateway-health` | on demand, over the homelab host's SSH | what `Gateway` declares: its machines and the bridge each attaches to, the units the persistence layer delivers, the BGP daemon's hold on the declared peer, the PD lease's shape, delegated prefix length and live bridge match for each network of reading 9, the networks the controller's UPnP answers, the public records the gateway keeps, the list of Sony's names the proxy serves, the offline package cache, the base the program is written for, what `networkd` is told, and the settings the console updates UniFi OS by; the kernel's record of the WAN port's carrier since before the last daily run; and the release of UniFi OS the console is offered |
 | `check-gateway` | homelab-ops, behind a yadm timer on the homelab host | daily | `gateway-health`'s verdict, the proxy's certificates as a LAN host sees them, and how fresh the copies of the backups are; it mails each finding with its playbook, and checks in to a Home Assistant timer of its own after every run that delivered its findings or had none |
 | `gateway-backup-pull` | homelab-ops, behind a yadm timer on the homelab host | weekly | nothing: it copies the controller's autobackups into `~/.config/gw-backups` |
 
@@ -1684,11 +1685,32 @@ What it reads:
     the daemon's debounce or the resolver's cache TTL has elapsed, and
     reports it.
 
+15. **The proxy serves the list of Sony's names** (§1.7): asked from
+    the device, at `conventions.gateway.SONY_LIST_URL`, it answers with a
+    list and not with an error:
+
+        curl -sS --fail --noproxy '*' --max-time 30 --retry 2 --retry-delay 10 -o /dev/null http://10.0.5.180/sony.txt
+
+    The proxy fetches the list from its source on each request, so this
+    reads the whole way to it: the uplink, the source, and that what the
+    source sent is a list. An error is one finding, "Sony's names not
+    served", quoting what `curl` said. A resolver that is answered an
+    error keeps the list it has, and AdGuard Home moves a list's "last
+    updated" time even when the download failed, so nothing else says
+    that the list is no longer fetched. The proxy is asked only while its
+    machine runs, so a machine that is down is reading 1's finding alone.
+
+    Two things it does not see. **The age of the list is read by
+    nothing**: a source that somebody archived answers as before, for
+    good. And **what a resolver holds is not read**, so one that cannot
+    reach the proxy keeps an old list unseen.
+
 `gateway-health --state` makes every reading but those of what the
-device recorded of its past, today reading 11, and of what the console
-is offered, reading 12. It holds the
-device to its declaration alone, which neither an event the device
-recorded nor an offer is a departure from. Its reading 13 still needs
+device recorded of its past, today reading 11, of what the console is
+offered, reading 12, and of the list of Sony's names, reading 15. It
+holds the device to its declaration alone, and none of the three departs
+from that: an event the device recorded, an offer, and a source that is
+away. Its reading 13 still needs
 the console's file, so a file that is missing, of another shape or with
 none of the keys is a finding there too. It is the form a reading of the device's state
 takes, such as the rebuild drill's ([operations.md](../operations.md)).
@@ -1766,6 +1788,72 @@ stops running is reported by its check-in's timer (step 5), which
 reaches Home Assistant directly. What that timer cannot report is the
 homelab host itself stopping: Home Assistant is a domain on the same
 host and stops with it.
+
+### 1.7 Sony's names, blocked for one client
+
+**The PS4 has the internet as any device has, and nothing of Sony's.**
+What holds that is a list of Sony's names that somebody else keeps up to
+date, which the proxy fetches and serves, as rules for the PS4 alone, at
+`http://10.0.5.180/sony.txt` (`conventions.gateway.SONY_LIST_URL`):
+
+    ||playstation.net^$client=192.168.80.241|192.168.80.242
+
+No resolver fetches it today. The `dns` stack declares which lists each
+resolver holds, and blocks for the PS4 the hosts it lists itself
+(`kluster.components.dns.blocklists`).
+
+**The proxy stands between because a published list names no client.** A
+list that AdGuard Home fetches by address applies to every client, and it
+has no setting that narrows one. A rule inside such a list may name its
+clients with `$client`, which is what the proxy adds.
+
+**The PS4 is named by its addresses**, `conventions.PS4`, one for each of
+its two network interfaces. A resolver stands on the container VLAN, and
+of a client on another network it sees the address and not the MAC. The
+controller holds each address for its interface (§4.2 rule 8).
+
+**The names** are the `sony` category of
+[v2fly/domain-list-community](https://github.com/v2fly/domain-list-community),
+which holds Sony's and PlayStation's domains and the two top-level domains
+that are Sony's own. Its file includes other files, so the proxy takes a
+flat copy, [rebuilt daily](https://github.com/MetaCubeX/meta-rules-dat)
+by another project (`container.SONY_SOURCE_URI`), one `+.<name>` a line.
+Nothing of the list is kept in this repository, and a name added there is in the next answer here.
+
+**No line leaves the proxy without its client**, since that line would
+block its name for the whole home. The answer is written by the proxy, one
+line for each name, and what the source sends is only searched for names:
+
+-   **A line that is not `+.` and a name is passed over**, whole, a rule in
+    another list's syntax included. So the most that the source can do is
+    to block a name for the PS4.
+-   **A file without `playstation.net` is an error**, an empty one
+    included, answered `502`. So is an answer that holds no file, or none
+    at all, with `500`. A resolver that is answered an error keeps the
+    list it has.
+-   **Nothing the source sends runs as a template.** Caddy runs what a
+    template includes as a template too, with the delimiters of the one
+    that includes it (`funcHTTPInclude` and `NewTemplate`, Caddy 2.11.4),
+    and it does so in the process that serves every name of §1. Such a
+    template could read the environment and the files under the working
+    directory, use memory without bound, or answer `200` with no line. So
+    the proxy asks GitHub's API, which answers in JSON, and its
+    delimiters are `""{` and `}""`, which no JSON holds: there, two quotes
+    in a row are an empty string, and no brace stands beside one. That
+    holds for every text of the source's in the answer. Where the path is
+    no plain file, GitHub writes the names in a directory there, or the
+    target of a link. A file fetched as it is could hold any delimiter.
+    The API sends a file's content in base64, which the proxy decodes once
+    the answer has been run.
+
+**GitHub answers 60 such requests an hour** from one address with no
+account, and the home's devices share that. A request beyond them is
+refused, which is an error like the others. The proxy keeps no copy, so
+each request for the list is one of them.
+
+`tests/test_sony_list.py` runs the rendered file in the image the gateway
+is pinned to. `gateway-health` reads daily that the list is served (§1.6,
+reading 15).
 
 ## 2. ZeroTier network design
 
@@ -4511,6 +4599,40 @@ unless the entry says otherwise.
     five-minute TTL that resolvers cache the record for. If it had reported
     no address, wait half an hour, which is how long the zone has a
     resolver cache the lack of one.
+-   **Sony's names not served** — trigger: `gateway-health` reports
+    `sony-list` with what `curl` said (§1.6, reading 15). The resolvers
+    keep the list they fetched last, so nothing is unblocked, and what is
+    missing is only a name added since. One such finding is a source or an
+    uplink that was away for a minute, and nothing is to be done once the
+    next run is silent. Where it repeats, the status that `curl` quotes
+    says where to look:
+
+    -   **`502`**: the source sent a file, and `playstation.net` is not in
+        it. The list has another form than the proxy reads, which the
+        template in `Caddyfile.j2` then follows, or the category lost the
+        name.
+    -   **`500`**: anything else that went wrong on the way. The proxy's
+        journal has it, `journalctl -u systemd-nspawn@caddy.service` on
+        the device, and a refusal of GitHub's stands there as `http` and
+        its status:
+        -   **`http 403` or `http 429`**: the hour's requests of the
+            home's address are spent (§1.7), and something at home spends
+            them, since the list takes a few a day.
+        -   **`http 404`**: the repository, its branch or the file is
+            gone.
+        -   **No status of GitHub's**: the uplink or GitHub was away, or
+            what stands at the path is no file, as where the repository
+            moved and GitHub answers `301`.
+    -   **No status at all**: the proxy did not answer the device.
+
+    This asks the source as the proxy asks it, from the homelab host:
+
+        curl -sS -A kluster-gateway -H 'Accept: application/vnd.github+json' -w '\n%{http_code}\n' \
+          'https://api.github.com/repos/MetaCubeX/meta-rules-dat/contents/geo/geosite/sony.list?ref=meta' | tail -c 300
+
+    A source that moved or is gone is followed in `SONY_SOURCE_HOST` and
+    `SONY_SOURCE_URI` of `kluster.components.gateway.container`, to a flat
+    copy of the same category that GitHub's API serves.
 -   **The WAN port lost carrier** — trigger: `gateway-health` reports
     a `link down` of the WAN port, `eth8`, in the window §1.6 reading 11
     covers, with each loss's time in UTC, or a kernel's log it could not
@@ -5447,8 +5569,8 @@ return leg itself, and the controller stores the shape with the flag off
     host's daemon taking the next port up, a working mapping on a port
     no reader names.
 8.  **UPnP and NAT-PMP for the server LAN alone, and the reservations
-    that hold the homelab host's address, the UPS card's, and the XPS
-    workstation's.** The service is on when the
+    that hold the homelab host's address, the UPS card's, the XPS
+    workstation's and the PS4's.** The service is on when the
     site's switch is on and answers each network whose own opt-in is on:
 
     -   the site's gateway settings, `unifi.SettingUsg`, adopted by
@@ -5612,6 +5734,19 @@ return leg itself, and the controller stores the shape with the flag off
     `unifi.User` like the others, with the same takeover of the known
     client and the same destroy that leaves it in force, shown in the
     console as `xps-wired` and `xps-wifi`.
+
+    **The PS4's reservations** key both of its interfaces, `ps4-1` and
+    `ps4-2` for the two of `conventions.PS4` in their order, to addresses
+    on the server LAN, since the list of Sony's names blocked for it names
+    it by these (§1.7). Which of the two is the wired one is not known,
+    and nothing depends on it. The MAC addresses are the two that the
+    `dns` stack's rules for it name (`kluster.components.dns.blocklists`).
+    Neither has been seen on the network (read 2026-12-30), so the
+    controller holds each client by its reservation alone, which made it
+    rather than took it over. Whether the two are right shows when the PS4 is next on: the console
+    then lists it at one of these addresses. Each is a `unifi.User` like
+    the others otherwise, with the same destroy that leaves it in force.
+
     Home Assistant's reservation is the console's and no row (rule 1).
 9.  **The home site's front: TCP 443 from the internet to the worker, in
     both families, and `kluster-ddns` keeping public `A` and `AAAA`

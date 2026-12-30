@@ -277,12 +277,11 @@ def test_caddy_is_told_where_to_read_its_configuration_and_where_to_keep_what_it
 
 
 def test_the_proxy_resolves_through_the_gateways_own_resolver_and_only_that_one() -> None:
-    """Issuance names what it calls, and the resolver it asks is not one the proxy fronts.
+    """The proxy names what it calls outside, and the resolver it asks is not one the proxy fronts.
 
     That resolver runs on the proxy's own device, so the proxy depends neither
     on what it serves nor on another machine. Exactly one entry: the proxy
-    asks a second server only after the first has failed it, and nothing it
-    serves waits on an answer.
+    asks a second server only after the first has failed it.
     """
     caddy = declared_for('caddy')
     resolver = next(mounted for mounted in caddy.mounted_files if mounted.name == 'resolv.conf')
@@ -477,8 +476,11 @@ def test_the_legacy_block_is_its_own_certificate_and_refuses_the_rest() -> None:
 
     zone = conventions.gateway.ZONE_LEGACY
     tls = f'\ttls {{\n\t\tdns cloudflare {{file.{container.CADDY_TOKEN_PATH}}}\n\t}}\n'
-    assert f'\n*.{zone} {{\n{tls}' in rendered
-    assert rendered.count('abort') == 2
+    _, opened, rest = rendered.partition(f'\n*.{zone} {{\n')
+    block = rest.partition('\n}\n')[0]
+    assert opened
+    assert block.startswith(tls)
+    assert block.endswith('\thandle {\n\t\tabort\n\t}')
 
 
 def test_an_empty_census_is_a_file_with_no_legacy_block_in_it() -> None:
@@ -492,7 +494,6 @@ def test_an_empty_census_is_a_file_with_no_legacy_block_in_it() -> None:
     rendered = container.caddyfile(caddy(legacy=()))
 
     assert conventions.gateway.ZONE_LEGACY not in rendered
-    assert rendered.count('abort') == 1
     # And what the device's own services are served under is untouched.
     assert re.search(rf'^\*\.{re.escape(conventions.ZONE_PRIMARY)} \{{$', rendered, re.MULTILINE)
     assert conventions.gateway.VHOST_CONTROLLER in rendered
