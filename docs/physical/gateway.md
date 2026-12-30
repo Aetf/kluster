@@ -5182,7 +5182,8 @@ ones (read on Internal → External on 2026-11-05, Aetf/kluster-ops#709),
 so until the order is written a pair's rank is the order its policies
 were made in, and a run that stops in between has made no drop or
 refusal without the allow in front of it. That is not read again after a
-release: the order that follows writes the rank, whatever it was.
+release: the order that follows reads the rank, and writes it where it
+is not the declared one.
 
 **One pair has a policy of the census's and no order: Internal →
 Internal**, which carries the operator's own policies as well. It stays
@@ -5232,9 +5233,12 @@ resource driving the controller's v2 API, rather than the bridged
 pair's rank only as a batch naming every custom policy of the pair
 (`Should include firewall policy in batch update`, read 2026-11-05,
 Aetf/kluster-ops#709), and the bridged resource sends its declared list
-alone, so it fails on the census's own edits. The package's docstring
-states what removes it, and declarative/physical.md §6 holds the
-tripwire.
+alone, so it fails on the census's own edits. The order writes nothing
+to a pair that stands in the declared rank, as one does whose new
+policy ranks last, since each write may start an apply, which takes the
+home's resolvers and the proxy off the network for some seconds. The
+package's docstring states what removes it, and declarative/physical.md
+§6 holds the tripwire.
 
 **The site's BGP configuration is a census object**, the one the
 session to the worker is (§1.3): `kluster.providers.unifi_bgp`'s

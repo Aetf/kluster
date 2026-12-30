@@ -32,8 +32,15 @@ the census whole:
     needs no place in a batch and the list ranks ahead of it. A controller that
     presented one as custom would have it refused by name.
 
-`create` and `update` read the pair again after the write, and fail unless the
-list is the pair's first custom policies, in order, ahead of the predefined
+**A rank that stands is not written.** Each write may start an apply on the
+device, which takes the resolvers and the proxy off the network for some
+seconds, and the controller ranks a new policy behind the pair's other custom
+ones, which is often the rank the list wants. So `create` and `update` send the
+batch only where the pair they read is ranked otherwise (`_misplaced`), and
+state records the same either way.
+
+`create` and `update` read the pair again before they return, and fail unless
+the list is the pair's first custom policies, in order, ahead of the predefined
 ones. A refused batch is retried once from a fresh read, a console edit between
 the read and the write being its one benign cause. `delete` sends nothing, the
 ranking being no object of its own.
@@ -46,9 +53,9 @@ this provider sends is secret. A transient answer fails the run rather than
 being retried, since a re-run is safe and only a console edit earns a second
 try (`_rank`).
 
-**The only write an update skips is a stamp's.** A moved stamp, or a moved
-address, changes nothing about the rank, so an update reached for one records
-the stamps and calls no endpoint.
+**An update reached for a stamp calls no endpoint.** A moved stamp, or a moved
+address, changes nothing about the rank, so the update records it and reads
+nothing.
 
 **This package is a layer that comes out whole**, with the one construction
 that builds its resource, `components/gateway/unifi.py`'s `policy_order`, when
@@ -115,7 +122,7 @@ DRIFT = 'drift'
 
 #: This module's version, bumped by hand when an operation's behavior changes
 #: (`configured`).
-VERSION = '1'
+VERSION = '2'
 
 
 class BatchRefused(RuntimeError):
@@ -280,10 +287,13 @@ class ZonePolicyOrderProvider(ControllerProvider):
         )
 
     def _send(self, session: requests.Session, props: Mapping[str, Any], previous: Sequence[str]) -> None:
-        """Read the pair, and send it the batch that ranks the list, unless no batch can."""
+        """Read the pair, and send it the batch that ranks the list, unless no batch can or the rank stands."""
         listed = _listed(props)
         pair = self._read_pair(session, props)
         _refuse(_unusable(pair, listed, previous))
+        if not _misplaced(pair, listed):
+            pulumi.log.info(f'{pair} ranks the {len(listed)} policies as declared, so nothing is sent')
+            return
         pulumi.log.info(f'ranking {len(listed)} policies on {pair}')
         url = f'{_policies_url(props)}/batch-reorder'
         response = session.put(url, json=_batch(pair, listed, previous), timeout=TIMEOUT, allow_redirects=False)
@@ -291,7 +301,7 @@ class ZonePolicyOrderProvider(ControllerProvider):
         _ = answered(response, f'PUT {url}', reason=relayed, refused=refused)
 
     def _rank(self, props: Mapping[str, Any], previous: Sequence[str]) -> None:
-        """Rank the list on its pair, and read back that it took."""
+        """Rank the list on its pair, and read back that it is ranked."""
         session = self._opened(props)
         try:
             self._send(session, props, previous)

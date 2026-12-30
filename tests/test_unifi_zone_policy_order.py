@@ -101,6 +101,13 @@ def controller(monkeypatch: pytest.MonkeyPatch) -> ZonePolicies:
     return served
 
 
+def misranked(controller: ZonePolicies) -> list[str]:
+    """Two census policies on the pair, listed against the order they were made in: a list that takes a write."""
+    first = controller.add('first', SOURCE, DESTINATION)
+    second = controller.add('second', SOURCE, DESTINATION)
+    return [second, first]
+
+
 def bridged_batch(policy_ids: list[str]) -> dict[str, Any]:
     """What the bridged order's `applyReorder` sends: the declared lists and nothing else."""
     return {
@@ -166,6 +173,25 @@ def test_the_census_is_ranked_first_in_the_rows_order(controller: ZonePolicies) 
     (batch,) = controller.batches
     assert batch['before_predefined_ids'] == [drop, allow]
     assert batch['after_predefined_ids'] == []
+
+
+def test_a_rank_the_creation_left_right_is_not_written(controller: ZonePolicies) -> None:
+    """A write may start an apply on the device, so a new pair of one row and a new last row take none.
+
+    State then holds what a write would have left there, so nothing is planned.
+    """
+    first = controller.add('first', SOURCE, DESTINATION)
+    life = Stored()
+    life.create(declared([first]))
+    assert life.refresh() == []
+    assert not life.plans_an_update(declared([first]))
+
+    last = controller.add('last', SOURCE, DESTINATION)
+    life.update(declared([first, last]))
+
+    assert controller.batches == []
+    assert life.refresh() == []
+    assert not life.plans_an_update(declared([first, last]))
 
 
 def test_a_foreign_policy_is_refused_by_name_and_left_where_it_is(controller: ZonePolicies) -> None:
@@ -272,15 +298,15 @@ def test_the_controllers_return_policy_is_no_drift(controller: ZonePolicies) -> 
     It is the controller's, and predefined, so it is left out of the batch and
     the census ranks ahead of it.
     """
-    census = controller.add('census', SOURCE, DESTINATION)
+    census = misranked(controller)
     derivative = controller.derive('kluster allow', SOURCE, DESTINATION)
     life = Stored()
 
-    life.create(declared([census]))
+    life.create(declared(census))
 
     assert derivative not in controller.batches[0]['before_predefined_ids']
     assert life.refresh() == []
-    assert not life.plans_an_update(declared([census]))
+    assert not life.plans_an_update(declared(census))
 
 
 @pytest.mark.parametrize(
@@ -318,18 +344,18 @@ def test_a_foreign_policy_ranked_ahead_of_the_census_is_reported_as_both(control
     assert len([finding for finding in drift if foreign in finding]) == 2, drift
 
 
-def test_an_address_or_a_stamp_that_moved_sends_nothing(controller: ZonePolicies) -> None:
-    """The rank is the same rank, so an update reached for either records it and writes nothing."""
+def test_an_address_or_a_stamp_that_moved_calls_nothing(controller: ZonePolicies) -> None:
+    """The rank is the same rank, so an update reached for either records it and dials nobody."""
     census = controller.add('census', SOURCE, DESTINATION)
     life = Stored()
     life.create(declared([census]))
-    written = len(controller.batches)
+    opened = len(controller.sessions)
 
     moved = declared([census], api_url='https://10.0.5.1')
     assert life.plans_an_update(moved)
     life.update(moved)
 
-    assert len(controller.batches) == written
+    assert len(controller.sessions) == opened
     assert life.outs[order.DRIFT] == []
     assert life.outs['api_url'] == 'https://10.0.5.1'
 
@@ -367,30 +393,33 @@ def test_a_value_nobody_knows_yet_plans_nothing_of_its_own(controller: ZonePolic
 def test_a_console_edit_between_the_read_and_the_write_is_read_again(controller: ZonePolicies) -> None:
     """The one benign refusal: the policy carried is deleted after the read took it."""
     original = controller.add('original', SOURCE, DESTINATION)
+    other = controller.add('other', SOURCE, DESTINATION)
     life = Stored()
-    life.create(declared([original]))
+    life.create(declared([original, other]))
     replacement = controller.add('replacement', SOURCE, DESTINATION)
     controller.before_next_write = lambda: controller.delete(original)
 
-    life.update(declared([replacement]))
+    life.update(declared([replacement, other]))
 
-    assert controller.ranked(SOURCE, DESTINATION) == ['replacement']
-    assert len(controller.batches) == 3
+    assert controller.ranked(SOURCE, DESTINATION) == ['replacement', 'other']
+    refused, taken = controller.batches
+    assert original in refused['before_predefined_ids']
+    assert taken['before_predefined_ids'] == [replacement, other]
 
 
 def test_a_policy_the_console_adds_after_the_read_is_refused_by_name(controller: ZonePolicies) -> None:
     """The batch that left it out is refused, and the second read names it."""
-    census = controller.add('census', SOURCE, DESTINATION)
+    census = misranked(controller)
     controller.before_next_write = lambda: (controller.add('Hand rule', SOURCE, DESTINATION), None)[1]
 
     with pytest.raises(RuntimeError, match='Hand rule'):
-        Stored().create(declared([census]))
+        Stored().create(declared(census))
 
 
 def test_a_refusal_that_outlives_the_retry_carries_the_controllers_reason(
     controller: ZonePolicies, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    census = controller.add('census', SOURCE, DESTINATION)
+    census = misranked(controller)
     answered: list[str] = []
 
     def refuses(_batch: dict[str, Any]) -> Any:
@@ -400,7 +429,7 @@ def test_a_refusal_that_outlives_the_retry_carries_the_controllers_reason(
     monkeypatch.setattr(controller, '_reorder', refuses)
 
     with pytest.raises(order.BatchRefused, match='Something the controller has to say'):
-        Stored().create(declared([census]))
+        Stored().create(declared(census))
     assert len(answered) == 2
 
 
@@ -408,7 +437,7 @@ def test_a_batch_that_fails_for_another_reason_is_sent_once(
     controller: ZonePolicies, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Only a refused batch earns a second try: a console edit is no cause of a transient answer."""
-    census = controller.add('census', SOURCE, DESTINATION)
+    census = misranked(controller)
     answered: list[str] = []
 
     def fails(_batch: dict[str, Any]) -> Answer:
@@ -418,14 +447,13 @@ def test_a_batch_that_fails_for_another_reason_is_sent_once(
     monkeypatch.setattr(controller, '_reorder', fails)
 
     with pytest.raises(RuntimeError, match='500'):
-        Stored().create(declared([census]))
+        Stored().create(declared(census))
     assert len(answered) == 1
 
 
 def test_a_batch_that_took_is_read_back(controller: ZonePolicies) -> None:
     """An answer of 200 is not the rank: a write that changes nothing fails here rather than reading as done."""
-    first = controller.add('first', SOURCE, DESTINATION)
-    second = controller.add('second', SOURCE, DESTINATION)
+    second, first = misranked(controller)
     controller.ignores_rank = True
 
     with pytest.raises(RuntimeError, match=rf'{first}.*{second}.*{second}.*{first}'):

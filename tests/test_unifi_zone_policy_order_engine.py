@@ -237,16 +237,30 @@ def test_a_replaced_policy_is_carried_through_the_order_it_stopped_being_named_b
     assert clean.returncode == 0, _ran(clean)
 
 
-def test_a_dropped_policy_is_carried_and_then_deleted(launched: Engine) -> None:
-    """The delete comes after the update that stopped naming it."""
-    first, dropped = launched.ids()
-    launched.env['PROBE_POLICIES'] = 'first'
+def test_a_policy_added_last_is_in_its_rank_with_no_write(launched: Engine) -> None:
+    """The order updates in the run that makes the policy, sends nothing, and leaves nothing to plan."""
+    written = len(launched.controller.batches)
+    launched.env['PROBE_POLICIES'] = 'first,second,third'
 
     result = launched.up()
 
     assert result.returncode == 0, _ran(result)
-    assert launched.ids() == [first]
-    assert launched.controller.batches[-1]['before_predefined_ids'] == [first, dropped]
+    assert launched.controller.ranked(SOURCE, DESTINATION) == ['first', 'second', 'third']
+    assert len(launched.controller.batches) == written
+    clean = launched.refreshed_preview()
+    assert clean.returncode == 0, _ran(clean)
+
+
+def test_a_dropped_policy_is_carried_and_then_deleted(launched: Engine) -> None:
+    """The delete comes after the update that stopped naming it."""
+    dropped, kept = launched.ids()
+    launched.env['PROBE_POLICIES'] = 'second'
+
+    result = launched.up()
+
+    assert result.returncode == 0, _ran(result)
+    assert launched.ids() == [kept]
+    assert launched.controller.batches[-1]['before_predefined_ids'] == [kept, dropped]
     clean = launched.refreshed_preview()
     assert clean.returncode == 0, _ran(clean)
 
