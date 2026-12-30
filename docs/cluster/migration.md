@@ -157,19 +157,19 @@ owns sequencing, data movement, and teardown.
     made before the flip: [sources-of-truth.md](../sources-of-truth.md).
     What the gateway's retirement covered, piece by piece:
     physical/gateway-cutover.md §7.
-4.  **The worker is at its end-state size before the waves, and no
-    wave changes it** (nodes.md §4.2). It runs at 16 vCPU and 32 GiB of
-    memory, `HOMELAB_VCPUS` and `HOMELAB_MEMORY_GIB` in
+4.  **The worker's size covers every wave, and no wave changes it**
+    (nodes.md §4.2). It runs at 16 vCPU and 64 GiB of memory,
+    `HOMELAB_VCPUS` and `HOMELAB_MEMORY_GIB` in
     `kluster.conventions.homelab`, beside the legacy cluster's share of
     the host's memory, so no wave's head waits on memory the legacy
     cluster frees, and a rollback restarts a legacy application without
-    touching the worker. Its two disks are sized the same way, for what
-    each holds at the end of the waves: the system disk for the images,
-    the logs, the agents' buffers and the `emptyDir`s (`HOMELAB_DISK_GIB`
-    in the same module, nodes.md §4.2), and the pool disk for the claims
-    (`HOMELAB_POOL_DISK_GIB`, physical/homelab-host.md §1). No window of a
-    wave grows either. Where a reading asks for more, the growth is that
-    section's, at any time.
+    touching the worker. Its two disks are sized the same way, for no less
+    than each holds at the end of the waves: the system disk for the
+    images, the logs, the agents' buffers and the `emptyDir`s
+    (`HOMELAB_DISK_GIB` in the same module, nodes.md §4.2), and the pool
+    disk for the claims (`HOMELAB_POOL_DISK_GIB`,
+    physical/homelab-host.md §1). No window of a wave grows either. Where
+    a reading asks for more, the growth is that section's, at any time.
 5.  **Sealing key first, then rotated last**: the legacy sealed-secrets
     key is carried into the new cluster before any legacy ciphertext
     is ported (§1 item 5); it is regenerated, and the legacy key

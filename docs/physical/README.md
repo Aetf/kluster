@@ -30,7 +30,7 @@ Documents:
     lifecycle, PKI, network exposure, backup with generational age keys,
     monitoring, playbook census.
 -   **[homelab-host.md](homelab-host.md)** — the homelab host & worker
-    VM: disk shape (nodatacow raw + virtio-blk), the second host
+    VM: disk shape (raw files on ZFS + virtio-blk), the second host
     bridge, GPU passthrough, the host-prep change-set.
 -   **[gateway-cutover.md](gateway-cutover.md)** — the maintenance
     window that hands the device from the retiring tracker to this

@@ -210,7 +210,7 @@ what no counter moves for (`components.monitoring.logs`).
 **The homelab host is watched by the host family** (`HOST_RULES`), read off the
 node exporter it runs (`components.monitoring.homelab_host`): its root
 filesystem, its disks, its ZFS pools, its memory and its units, each before or
-as it takes the worker or the volumes on the pools with it.
+as it takes a guest or the volumes on the pools with it.
 `HostRootDiskRunningOut` and `HostPoolUnavailable` are `urgent`, and every
 other rule of it is `routine`. None reads a host that is down: the scraper is
 held at the home site, whose node is a guest there, and is down with it.
@@ -1651,7 +1651,7 @@ HOST_FAULT_WINDOW = dt.timedelta(hours=1)
 #: What the loss of each of the host's pools means.
 _POOL_LOST = MappingProxyType(
     {
-        'fast': 'worker 的数据盘在这个池上：worker 的应用写不了数据，重启后 worker 起不来。',
+        'fast': 'worker 的两块盘都在这个池上：worker 停摆，重启后也起不来。',
         'nas': '挂 NAS 的应用现在都在出错。',
     }
 )
@@ -1736,24 +1736,23 @@ HOST_RULES: tuple[AlertRule, ...] = (
         tier=Tier.ROUTINE,
         subject=None,
         title='家里服务器系统盘空间不足',
-        meaning=f'系统盘未分配空间不到 {HOST_ROOT_MARGIN:.0%}；用完时 worker 虚拟机会被暂停。',
+        meaning=f'系统盘未分配空间不到 {HOST_ROOT_MARGIN:.0%}；用完时 Home Assistant 虚拟机会被暂停。',
         first_step='在家里服务器上看系统盘的未分配空间，找出是什么在占。',
         reading=_ROOT_READING,
         playbook=_host_playbook('7.1'),
         pending=dt.timedelta(minutes=30),
     ),
-    # A root filesystem with nothing left pauses the worker, and with it
-    # alertmanager, which is held at the home site (`ALERTMANAGER_CONSTRAINTS`),
-    # so the push goes out on the rate, before that. Above the margin
-    # no rate is read: a build that takes tens of gigabytes and stops there is
-    # no finding.
+    # A root filesystem with nothing left pauses Home Assistant's machine, once
+    # its image needs a new chunk, so the push goes out on the rate, before
+    # that. Above the margin no rate is read: a build that takes tens of
+    # gigabytes and stops there is no finding.
     AlertRule(
         alert='HostRootDiskRunningOut',
         expr=f'{_ROOT_SHARE} < {HOST_ROOT_MARGIN} and on () {_root_unused_ahead()} <= 0',
         tier=Tier.URGENT,
         subject=None,
         title='家里服务器系统盘几小时内会满',
-        meaning=f'照最近一小时的速度 {chinese(HOST_ROOT_AHEAD)}内用完；用完时 worker 虚拟机会被暂停，告警也跟着停。',
+        meaning=f'照最近一小时的速度 {chinese(HOST_ROOT_AHEAD)}内用完；用完时 Home Assistant 虚拟机会被暂停。',
         first_step='在家里服务器上看系统盘的未分配空间，几分钟后再看是否还在减少。',
         reading=_ROOT_READING,
         playbook=_host_playbook('7.1'),

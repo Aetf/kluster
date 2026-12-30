@@ -46,8 +46,7 @@ CLUSTER = 'kluster'
 WORKER = 'worker'
 DOMAIN = f'{CLUSTER}-{WORKER}'
 MACHINE_CONFIG = 'machine: {}\n'
-STORAGE_DIR = '/var/lib/libvirt/kluster'
-POOL_DISK_DIR = '/var/lib/libvirt/kluster-fast/volumes'
+VOLUMES_DIR = '/var/lib/libvirt/kluster-fast/volumes'
 BRIDGE = 'kvmbr1'
 #: A MAC in QEMU's locally administered range, and not the convention's: what
 #: is asserted is that the interface carries the one it is handed.
@@ -162,8 +161,7 @@ def build(**kwargs: Any) -> Any:
     if 'cluster' not in kwargs:
         kwargs['cluster'] = build_cluster()
     kwargs.setdefault('host', str(conventions.overlay.member(conventions.overlay.MEMBER_HOMELAB).address))
-    kwargs.setdefault('storage_dir', STORAGE_DIR)
-    kwargs.setdefault('pool_disk_dir', POOL_DISK_DIR)
+    kwargs.setdefault('volumes_dir', VOLUMES_DIR)
     kwargs.setdefault('bridge', BRIDGE)
     kwargs.setdefault('mac', MAC)
     kwargs.setdefault('vcpus', VCPUS)
@@ -178,16 +176,19 @@ def build(**kwargs: Any) -> Any:
 
 
 @pytest.mark.asyncio
-async def test_the_worker_disk_is_a_raw_image_in_its_own_pool() -> None:
-    host = build()
+async def test_every_volume_of_the_worker_is_in_the_one_pool_over_the_directory_it_is_handed(
+    monitor: Providers,
+) -> None:
+    """The dataset's reservation covers both disks' lengths, so a volume in any other pool is on storage nobody set aside."""
+    async with declaring():
+        host = build()
 
-    assert await host.volume.format.future() == homelab.DISK_FORMAT
-    # Not the host's existing image pool: this one points at the nodatacow
-    # subvolume, which is what makes a VM image on btrfs behave.
-    assert await host.volume.pool.future() == await host.pool.name.future()
+    assert monitor.names('libvirt:index/pool:Pool') == {f'{CLUSTER}-fast-pool'}
+    pool = await host.pool.name.future()
+    assert [await volume.pool.future() for volume in (host.volume, host.pool_disk, host.seed)] == [pool] * 3
     target = await host.pool.target.future()
     assert target is not None
-    assert target.path == STORAGE_DIR
+    assert target.path == VOLUMES_DIR
 
 
 @pytest.mark.asyncio
@@ -212,16 +213,11 @@ async def test_the_disks_capacity_is_stated_in_its_stylesheet_and_not_beside_its
 
 
 @pytest.mark.asyncio
-async def test_the_pool_disk_is_an_empty_raw_file_in_a_pool_of_its_own(monitor: Providers) -> None:
-    """The worker's claims are on `fast`, apart from the system disk, on a disk nothing is uploaded into."""
+async def test_the_pool_disk_is_an_empty_raw_file(monitor: Providers) -> None:
+    """The worker's claims are on a disk nothing is uploaded into."""
     host = build()
 
     assert await host.pool_disk.format.future() == homelab.DISK_FORMAT
-    assert await host.pool_disk.pool.future() == await host.fast_pool.name.future()
-    assert await host.fast_pool.name.future() != await host.pool.name.future()
-    target = await host.fast_pool.target.future()
-    assert target is not None
-    assert target.path == POOL_DISK_DIR
     # Empty: the thin pool is built on it in the cluster. The capacity is the
     # stylesheet's to state, as the system disk's is.
     request = dict((await registration(monitor, host.pool_disk)).object)

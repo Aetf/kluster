@@ -69,7 +69,7 @@ HOMELAB_HOST_LEG_IPV4 = IPv4Address('192.168.70.2')
 HOMELAB_HOST_EXPORTER_PORT = 9109
 
 #: The ZFS pools the host has imported while it is whole: `fast` holds the
-#: worker's pool disk (`HOMELAB_POOL_DISK_DIR`), and `nas` the export
+#: worker's disks (`HOMELAB_VOLUMES_DIR`), and `nas` the export
 #: (`NAS_EXPORT`). Host facts, which the alert on an unavailable pool is
 #: declared from, one for each (physical/homelab-host.md §7).
 HOMELAB_HOST_POOLS = ('fast', 'nas')
@@ -80,32 +80,33 @@ HOMELAB_HOST_POOLS = ('fast', 'nas')
 #: squashes every client to its anonymous user, which is who a pod writes as.
 NAS_EXPORT = '/mnt/nas'
 
-#: The worker's size, its end state on the host's 128 GiB (125 GiB usable):
-#: twice what the migration's workload set comes to with every peak at once,
-#: which leaves room for applications not yet sized, and about 90 GiB of the
-#: host for what runs beside the cluster (nodes.md §4.2). No wave of the migration changes it
-#: (migration.md §0 rule 4).
+#: The worker's size on the host's 128 GiB (125 GiB usable): what the
+#: applications and the CI runners of the neighboring project come to at once,
+#: with room for what is not yet sized, and 61 GiB for what runs beside the
+#: worker (nodes.md §4.2). No wave of the migration changes it (migration.md
+#: §0 rule 4).
 #: Changing *these two* is an edit here and a previewed apply: `vcpu` and
 #: `memory` replace the domain, which is a stop, an undefine, a define and a
-#: start with the disk — a separate resource — surviving, so the cost is a
+#: start with the disks, resources of their own, surviving, so the cost is a
 #: drained window rather than a rebuild.
 HOMELAB_VCPUS = 16
-HOMELAB_MEMORY_GIB = 32
+HOMELAB_MEMORY_GIB = 64
 
 #: The worker's system disk's capacity, in GiB: the size the disk has when the
 #: program creates it, and the size the growth of a running disk keeps it at.
 #: It is sized for what EPHEMERAL holds, the images, the logs, the agents'
 #: buffers and the pods' `emptyDir`s, by cluster/nodes.md §4.2's rule, which
 #: holds the figures; the claims are on the pool disk
-#: (`HOMELAB_POOL_DISK_GIB`). The file is sparse,
-#: so this is a ceiling the guest can fill rather than space the host sets
-#: aside.
+#: (`HOMELAB_POOL_DISK_GIB`). The file is sparse, and the dataset's
+#: reservation covers its whole length, as it does the pool disk's
+#: (physical/homelab-host.md §1).
 #:
 #: **Raising it is the second half of a growth, never the first.** A libvirt
-#: volume has no update path, so the running disk is grown on the host —
-#: `truncate`, `virsh blockresize` and a reboot of the worker — and this
-#: constant is raised after it, in the same sitting, so the declaration never
-#: states more than the file has (physical/homelab-host.md §1). An edit here
+#: volume has no update path, so the running disk is grown on the host — the
+#: reservation, `truncate`, `virsh blockresize` and a reboot of the worker —
+#: and this constant is raised after it, in the same sitting, so the
+#: declaration never states more than the file has (physical/homelab-host.md
+#: §1). An edit here
 #: plans nothing on the running disk: the disk ignores the stylesheet that
 #: carries the number, and the next replacement creates the disk at it. Where
 #: the two disagree, `HomelabHost` warns, naming both.
@@ -120,45 +121,37 @@ HOMELAB_DISK_GIB = 40
 #: where a cluster node does not (physical/homelab-host.md §2).
 HOMELAB_BRIDGE = 'kvmbr1'
 
-#: The directory the libvirt pool points at, holding the worker's disk image
-#: and its seed. A convention rather than a setting because both sides have to
-#: name the same path: this program declares the pool, and the host's own
-#: configuration management creates the nodatacow subvolume under it
-#: (physical/homelab-host.md §4). An operator who changed one alone would have
-#: a pool over a directory nobody prepared.
-HOMELAB_STORAGE_DIR = '/var/lib/libvirt/kluster'
+#: The directory the libvirt pool points at, holding every volume of the
+#: worker, both its disks and its seed: `volumes/` inside the ZFS dataset
+#: `fast/kluster` on the PM983, not the dataset's mountpoint. The directory
+#: exists only while the dataset is mounted, so once the pool is defined, an
+#: unmounted `fast` leaves the pool and the worker down rather than a new disk
+#: written onto the root filesystem. The run that defines the pool builds the
+#: directory wherever it is, so that run needs the dataset mounted first. A
+#: convention rather than a setting because both sides have to name the same
+#: path: this program declares the pool, and the host's change-set creates the
+#: dataset and the directory (physical/homelab-host.md §1, §4).
+HOMELAB_VOLUMES_DIR = '/var/lib/libvirt/kluster-fast/volumes'
 
-#: The directory the second libvirt pool points at, holding the worker's pool
-#: disk alone: `volumes/` inside the ZFS dataset `fast/kluster` on the PM983,
-#: not the dataset's mountpoint. The directory exists only while the dataset is
-#: mounted, so once the pool is defined, an unmounted `fast` leaves the pool
-#: and the worker down rather than a new disk written onto the root
-#: filesystem. The run that defines the pool builds the directory wherever it
-#: is, so that run needs the dataset mounted first. A convention for the
-#: reason `HOMELAB_STORAGE_DIR` is one: this program declares the pool, and the
-#: host's change-set creates the dataset and the directory
-#: (physical/homelab-host.md §1, §4).
-HOMELAB_POOL_DISK_DIR = '/var/lib/libvirt/kluster-fast/volumes'
-
-#: The pool disk's capacity, in GiB: every claim the worker holds through the
-#: migration at its declared size, each backed claim's size once more and its
-#: destination's cache, and the thin pool's metadata beside them, so that the
-#: disk is at its end-state size before the waves (physical/homelab-host.md
-#: §1; migration.md §0 rule 4). With every claim of `local` the migration
-#: declares on the worker, the cloud nodes holding none, that comes to 171 GiB:
+#: The pool disk's capacity, in GiB: every claim the worker holds at its
+#: declared size, each backed claim's size once more and its destination's
+#: cache, the runners' scratch, and the thin pool's metadata beside them
+#: (physical/homelab-host.md §1). With every claim of `local` declared on the
+#: worker, the cloud nodes holding none, that comes to 251 GiB:
 #:
 #: - 29 for the backed claims, and 12 for the caches of their copies;
 #: - 16 for immich's models, 24 for jellyfin's cache;
 #: - 34 for the metrics stores and the log store;
 #: - 7 for the databases, and 7 for the ones their drills restore;
 #: - 29 for the backed claims once more, and 12 for the caches of the restores;
+#: - 80 for the scratch of four CI runners at once, 20 each;
 #: - 1 for the thin pool's metadata.
 #:
 #: The file is sparse, and the dataset's reservation
 #: is what makes this length a promise the host keeps: it covers the whole
 #: length and 1 %, and is raised before this constant is
 #: (physical/homelab-host.md §1).
-HOMELAB_POOL_DISK_GIB = 210
+HOMELAB_POOL_DISK_GIB = 260
 
 #: The serial the pool disk presents to the guest, and the one fact by which
 #: Talos finds it: the domain's stylesheet writes it on the disk, and the

@@ -2313,14 +2313,17 @@ and `rollback` wipes nothing. One that §2.1 sends here goes on below.
     read there, and the worker comes back once it is dealt with, by the
     playbook named:
 
-    -   **`paused`**, and `domstate --reason` says `I/O error`: the
-        host's root filesystem is out of space
-        (physical/homelab-host.md §7.1).
+    -   **`paused`**, and `domstate --reason` says `I/O error`: `fast`
+        refused a write for want of space, which the reservation of the
+        worker's dataset is there to rule out. `zfs get
+        refreservation,available fast/kluster` is held against
+        physical/homelab-host.md §1, and `virsh -c qemu:///system resume
+        kluster-worker` retries the write once there is room.
     -   **`shut off`**, with an `Out of memory: Killed process` line
         naming QEMU in `journalctl -k -b`: the host ran out of memory
         (physical/homelab-host.md §7.4).
     -   **`shut off` since the host booted**, with `fast` missing from
-        `zpool list`: the pool that holds the worker's pool disk was not
+        `zpool list`: the pool that holds the worker's disks was not
         imported (physical/homelab-host.md §7.3).
     -   **`shut off` since the host booted**, with no `Kernel driver in
         use: vfio-pci` in `lspci -nnk -s 03:00.0`: the domain starts only
@@ -3513,9 +3516,10 @@ With the setup above:
     created, a plain `ci-stack physical up` makes them.
 
     **A worker on a new disk can be out of reach for up to half an
-    hour.** It draws a new KubeSpan identity, and the discovery service
-    keeps the old one until 30 minutes after the old worker last renewed
-    it
+    hour**, unless the old one was reset first ("A window whose run
+    replaces the system disk", below). It draws a new KubeSpan identity,
+    and the discovery service keeps the old one until 30 minutes after the
+    old worker last renewed it
     ([`discovery_service.go` L40](https://github.com/siderolabs/talos/blob/v1.13.9/internal/app/machined/pkg/controllers/cluster/discovery_service.go#L40)).
     Until then, a control plane holds two peers with the worker's
     address, and sends what is addressed there to one of them alone
@@ -3530,8 +3534,8 @@ With the setup above:
     control planes too, `ip_of` is the one §3.7's setup reads off the
     state. Nothing is reset or rebuilt for it: another new disk would
     draw another identity, and the wait would start again. Once
-    `tal -n "$WORKER" version --short` answers, a plain `ci-stack physical up`
-    goes on. One peer labeled `worker` and still no answer is another
+    `tal -n "${WORKER:?}" version --short` answers, a plain `ci-stack
+    physical up` goes on. One peer labeled `worker` and still no answer is another
     failure, which §3's steps 4 and 5 read.
 
     **Not established, and read by the first run that meets it:**
@@ -3539,6 +3543,10 @@ With the setup above:
     -   whether a worker on a rebuilt disk, where its old peer does not
         hold its address, is `Ready` inside the gate's ten minutes,
         counted from its domain's start;
+    -   whether the reset of the old worker takes its entry out of the
+        discovery service before the new one boots;
+    -   how long the home is without the worker where every image is
+        pulled again;
     -   what the provider and the disk's hook do in an `up` that
         continues a rebuild stopped at the worker's `ConfigurationApply`
         before the new disk was created;
@@ -3550,10 +3558,11 @@ With the setup above:
     **The window that replaces the worker's domain.** **Rule: a run that
     replaces the domain on purpose is made with the worker held empty by
     a taint, running and not cordoned.** Today that is a deliberate
-    rebuild, a resize (cluster/nodes.md §4.2), and a disk or a host
-    device added to the domain or taken from it (declarative/physical.md
-    §3). The window is the same whether the deploy chain makes the run or
-    the checkout does: the run reads `physical`'s health gate once the
+    rebuild, a resize (cluster/nodes.md §4.2), a move of the system disk
+    to another storage pool, and a disk or a host device added to the
+    domain or taken from it (declarative/physical.md §3). The window is the
+    same whether the deploy chain makes the run or the checkout does: the
+    run reads `physical`'s health gate once the
     new domain is created, and in the chain at the refresh ahead of the
     `up` as well, and the gate fails while any node is cordoned or down
     (§3.1).
@@ -3562,8 +3571,23 @@ With the setup above:
     destroys the etcd that would carry the taint, and has to replace the
     pool disk as well (cluster/storage.md §3.4).
 
+    **What the home is without, from the taint until its pods are back**:
+    every name that `lan-gw`, `media-gw` and `wan-gw` answer, the portal
+    with every sign-in that goes through it, and each application whose
+    claim is on the worker, from outside as well. Home Assistant's name,
+    `haos`, is one of them, its relay being a pod on the worker. No alert
+    is delivered either, since alertmanager is on the worker, and once its
+    fifteen minutes are out Home Assistant pushes `no check-in from the
+    cluster` (§4). What goes on is all that is not on the worker: Home
+    Assistant itself, its automations and its own address at home, the
+    home's DNS, which is the gateway's, the NAS's shares, and what serves
+    from the cloud nodes. A window that replaced the domain alone took
+    twelve minutes on 2026-12-25, from the taint to the last pod ready. One
+    that replaces the system disk adds the image's upload, a first boot,
+    and every image pulled again, one at a time.
+
     **The setup**, from the root of the checkout that holds
-    `.credentials/`, is `kub` §3.1's, `tal` and `WORKER` of
+    `.credentials/`, is `kub` §3.1's, `tal`, `ip_of` and `WORKER` of
     physical/gateway-cutover.md §8.1, and one function more, which lists
     each pod that is not ready, finished ones aside, after its owner:
 
@@ -3648,10 +3672,194 @@ With the setup above:
     nothing to that (declarative/physical.md §3). The taint is on the
     `Node`, which the run keeps, so the new domain's worker joins held.
 
+    **A window whose run replaces the system disk**, a deliberate rebuild
+    or a change of what replaces the disk, such as its storage pool, is
+    the window above with these steps in it. Such a run is the checkout's:
+    the disk is protected, so `plan-physical` refuses the change with
+    `unable to replace resource …`, nothing applied, from its merge until
+    the checkout's run has ended. **From the `unprotect` below until then,
+    no run of the chain is approved.** Its runner may hold no file of the
+    Talos image, and the disk's hook would then stop it with the domain
+    deleted.
+
+    It is typed on the homelab host: the image is uploaded from the machine
+    that runs the `up`, whole, and the reset needs a route to the cluster
+    VLAN. The setup has one function more, which takes a URN from the state
+    by the resource's whole name, and is entered for the two that the run
+    replaces:
+
+        urn() { mise x uv -- uv run ci-stack physical stack export | mise x -- jq -er --arg n "$1" '[.deployment.resources[].urn | select(endswith("::" + $n))] | unique | if length == 1 then .[0] else error("\(length) resources of that name") end'; }
+        IMAGE=$(urn kluster-worker-nocloud); DISK=$(urn kluster-worker-disk); echo "$IMAGE"; echo "$DISK"
+
+    The two lines printed end in those names. The claims' disk is
+    `kluster-worker-pool-disk`, and no command here names it.
+
+    **Every line of the window that acts on what a variable names is
+    written `${…:?}`**, which the shell refuses while the variable is unset
+    or empty, naming it. `talosctl` takes an empty node as none given, and
+    refuses the command where its configuration lists no node, as the one
+    that `physical` exports lists none (declarative/physical.md §2). A copy
+    written from an earlier state can still carry a list, and the command
+    then goes to every node on it, the control planes among them.
+
+    1.  **The control planes run the release the new disk boots**, or the
+        window does not start. That release is the pin, `versions:talos`
+        in `versions/physical.yaml`, and the worker is the last node to
+        take one (§2.1). Each of the three prints the pin as its `Tag`
+        under `Server`:
+
+            for n in cp1 cp2 cp3; do ip=$(ip_of $n); echo "$n"; tal -n "${ip:?}" version --short; done
+    2.  **The copies are fresh**, ahead of the taint: the last run of each
+        claim's backup, and the last base backup of each database:
+
+            kub get replicationsource -A -o custom-columns='NS:.metadata.namespace,CLAIM:.metadata.name,LAST:.status.lastSyncTime,RESULT:.status.latestMoverStatus.result'
+            kub get objectstore -A -o json | mise x -- jq -r '.items[] | "\(.metadata.namespace)/\(.metadata.name)" as $o | (.status.serverRecoveryWindow // {"no archive": {}}) | to_entries[] | "\($o) \(.key) \(.value.lastSuccessfulBackupTime // "never")"'
+
+        A copy older than its class's period (cluster/storage.md §5), a
+        result other than `Successful`, or a database at `never` is put
+        right before the window starts. Of a store with several names, the
+        newest time counts. On the host, `zpool status fast`
+        reads `ONLINE` with no error, since the run puts the system disk
+        beside everything else on that one device.
+    3.  **The image is on this machine**, ahead of the taint. This run
+        replaces the image, which is all that its plan holds, and says
+        whether it fetched the file or found it there:
+
+            mise x uv -- uv run ci-stack physical up --target-replace "${IMAGE:?}"
+    4.  **The plan, ahead of the taint**, read without writing the state:
+
+            mise x uv -- uv run ci-stack physical preview --ignore-protect --replace "${IMAGE:?}" --replace "${DISK:?}"
+
+        It replaces the image, the disk, the seed and the domain, updates
+        the worker's `ConfigurationApply` where its rendering has moved,
+        and holds nothing beyond that but the window's own change. **A
+        plan with a step for the pool disk,
+        `…:Volume::kluster-worker-pool-disk`, is not run**: every field of
+        a libvirt volume replaces it, and a replacement is an empty disk.
+        Where the window grows that disk, each plan and `up` of it warns
+        that the pool disk reads back its old length. That is expected
+        until the next refresh, after the file has grown too, and is no
+        step. `--ignore-protect` is the preview's alone. An `up` takes the
+        protection off the one disk instead (step 6).
+    5.  **The host's part**, once no pod on the worker mounts a claim, so
+        that a snapshot holds the claims at rest. The snapshot is the
+        window's copy of the pool disk, and where the window grows that
+        disk the reservation and the file go with it
+        (physical/homelab-host.md §1); without a growth, the third line is
+        left out. The block can be entered again as a whole:
+
+            F=/var/lib/libvirt/kluster-fast/volumes/kluster-worker-pool.raw
+            zfs list -H -t snapshot -o name fast/kluster@window 2>/dev/null || sudo zfs snapshot fast/kluster@window
+            sudo zfs set refreservation=<both>G fast/kluster && sudo truncate -c -s '><length>G' "${F:?}"
+            zfs list -H -t snapshot -o name,creation fast/kluster@window; zfs get -H -o property,value refreservation fast/kluster; stat -c %s "${F:?}"
+
+        The last line prints the snapshot with the time it was made, which
+        is this window's, the reservation, and the file's length in bytes.
+        **Where one of the three is missing or another, the window stops
+        there**: a snapshot that ZFS refused does not keep the third line
+        from running.
+        One made by an earlier window is destroyed first, as in step 9, and
+        the block entered again. The pool disk as it stood is then
+        `/var/lib/libvirt/kluster-fast/.zfs/snapshot/window/volumes/kluster-worker-pool.raw`.
+        It is put back only for a disk that was lost, with the domain down,
+        by `sudo cp --preserve=mode,ownership` onto `"${F:?}"`, and the third line
+        is then entered again.
+    6.  **The run, up to its prompt**, in one terminal. Its preview is read
+        once more, by step 4's rule, and the prompt is left open:
+
+            mise x uv -- uv run ci-stack physical state unprotect "${DISK:?}"
+            mise x uv -- uv run ci-stack physical up --replace "${IMAGE:?}" --replace "${DISK:?}"
+
+        **Until here the window can be called off**: the prompt is
+        answered `no`, and the disk is protected again,
+
+            mise x uv -- uv run ci-stack physical state protect "${DISK:?}"
+
+        so that a run of the chain is refused as before. Then the way back
+        above is taken, and the change is reverted, since every run fails
+        until it is. The reservation and the file's length may stay, and
+        the snapshot is destroyed as in step 9.
+    7.  **The old worker is reset**, in a second terminal, with the setup
+        of `tal` and `WORKER` entered in it before step 6, the `TC` that
+        `tal` reads among it. The first line has to print one `NODE`, the
+        worker's address, or the second is not entered:
+
+            tal -e "${WORKER:?}" -n "${WORKER:?}" version --short
+            tal -e "${WORKER:?}" -n "${WORKER:?}" reset --graceful=false --wipe-mode system-disk --timeout 10m
+
+        It asks the node to delete its entry in the discovery service,
+        which would otherwise hold the worker's address against the new one
+        ("A worker on a new disk", above), wipes the disk that the run
+        replaces, and shuts the machine down. That mode takes the disk that
+        carries STATE and EPHEMERAL alone
+        ([`GetSystemDiskPaths`, v1.13.14](https://github.com/siderolabs/talos/blob/v1.13.14/pkg/machinery/resources/block/block.go#L93)),
+        so the pool disk keeps its volumes. **From here the worker comes
+        back by the run alone.** The command ends within a minute with
+        `events check condition met`. Where it goes on printing
+        `unavailable, retrying...`, or fails, the host decides:
+
+            virsh -r -c qemu:///system domstate kluster-worker
+
+        `shut off` is a reset that ended. `running` after ten minutes is
+        one that did not, and it is not asked again: the run powers the
+        machine off, and what is lost is the wait that the reset spares.
+    8.  **The prompt is answered `yes`**, once `grep MemAvailable
+        /proc/meminfo` on the host shows the new domain's memory with 8 GiB
+        over it: 72 GiB for a worker of 64, which it prints as
+        `75497472 kB`. The domain locks all of it as it starts, and one that
+        finds less leaves the home with no worker. A build that holds it is
+        stopped first. Where the reset left the old worker running, its
+        memory is added to the reading.
+    9.  **After the taint is off**, where the pool disk has grown, the pool
+        on it grows: §12.3, "The pool on a grown disk", once §3.1's closing
+        reading 4 reads `built` for the worker. **Once the window has
+        closed**, the snapshot goes, which can be entered again too, and
+        prints nothing where none is left:
+
+            zfs list -H -t snapshot -o name fast/kluster@window 2>/dev/null && sudo zfs destroy fast/kluster@window; zfs list -H -t snapshot -o name -r fast/kluster
+
+        The `up` has also written the talosconfig that the program exports
+        into the state, so the workstation's copy is written from it again.
+        The second line prints `Nodes: not defined`. Anything else there is
+        a copy that still lists nodes:
+
+            mise x uv -- uv run credentials derived sync --only talos
+            tal config info
+
+    What EPHEMERAL held is gone with the old disk: the images, which are
+    pulled again, what the agents held in their buffers and had not sent,
+    the containers' logs, every `emptyDir`, and the identities the node
+    draws for itself, KubeSpan's and its certificates'. The `Node`, the
+    taint on it, the claims and their volumes stay.
+
+    **Where such a run stops**, its output names the step, and the state
+    holds what it had deleted as pending replacement, so the way on is a
+    run again. The pool disk and the `Node` are as they were in each case:
+
+    | It stopped | What is there | The way on |
+    | --- | --- | --- |
+    | at the image's fetch | everything; the old disk is wiped and the worker down where it was reset | the fetch mended, the two-flag `up` again |
+    | at the disk's delete, `before hook … failed: no file is at …` | the old disk, wiped where the worker was reset; no seed and no domain | the two-flag `up` again |
+    | at the new disk or the seed | neither the old disk nor a domain | the cause mended, a plain `ci-stack physical up` |
+    | nowhere: it stays at `kluster-worker-disk creating replacement` for longer than the upload can take, minutes on the homelab host, since the session with libvirt was lost | a system disk written in part, and no domain | `^C` twice, then a plain `ci-stack physical up`, which writes the disk again. It warns of one pending operation, and the `refresh` that it offers is not run |
+    | at a `ConfigurationApply`, with no new domain in the output | the new disk, and perhaps the seed | a plain `ci-stack physical up` |
+    | at the domain's start, `error creating libvirt domain: …` | both disks and the seed, and a domain that is defined on the host and in no state | "A run that deleted the old domain and left no worker", below |
+    | at a `ConfigurationApply` after the domain, or at the gate | the new worker, not yet reached | the closing readings, then a plain `ci-stack physical up` |
+
+    **Until the run ends well, the program before the change is a way back
+    too**, from a checkout that holds the revert, on an empty system disk.
+    Once the run's output shows the new disk created, that disk is
+    protected, and a domain whose start failed is still defined on the
+    host. So that definition is removed, as below, and the disk is
+    unprotected, ahead of the `up`:
+
+        mise x uv -- uv run ci-stack physical state unprotect "${DISK:?}"
+        mise x uv -- uv run ci-stack physical up
+
     **Closing readings**, which the taint's removal waits for, taken in
     this order once the run has ended:
 
-    1.  `tal -n "$WORKER" get volumestatus r-local` reads `ready`: the
+    1.  `tal -n "${WORKER:?}" get volumestatus r-local` reads `ready`: the
         new machine answers, and has found its pool.
     2.  §3.1's closing reading 3, with `<node>` `worker`, passes. It
         comes second because the `Node` can still read `Ready` from the
@@ -3693,8 +3901,9 @@ With the setup above:
 
     Then a plain `ci-stack physical up` makes the domain, and the closing
     readings are taken. A revert of the change is applied the same way,
-    from a checkout that holds it, and replaces a new domain that is in
-    the state. The deploy chain applies neither: the refresh ahead of its
+    from a checkout that holds it, the system disk unprotected first where
+    the change had replaced it, and replaces a new domain that is in the
+    state. The deploy chain applies neither: the refresh ahead of its
     `up` reads the gate while the worker is down, and fails
     (declarative/physical.md §2). A run of it that waits at
     `up-physical`'s approval is cancelled by the command framework/ci.md
@@ -5177,7 +5386,7 @@ With the setup above:
     `Ready` and none reporting `DiskPressure`, no `kube-proxy`
     DaemonSet, and the homelab host's available memory, read from its
     `/proc/meminfo`, over `ssh` where the drill runs elsewhere, since
-    the worker can hold all of its 32 GiB there: as its pods come to use
+    the worker can hold all of its 64 GiB there: as its pods come to use
     it, and from its start once its domain carries the A380. That figure
     is for the record: one that is not read is named, and stops nothing.
     Both stores leave `Init`, and `metrics` reads the baseline's
@@ -11214,8 +11423,9 @@ does not end so is no reading.
 the alert's issue rather than repeated: a partition `r-local` dropped alone
 and made again, and the physical volume of no group a cut-off making should
 leave; a driver whose readings stopped, and its return with its pod; a
-volume no object names read, and removed; a pool's metadata grown; a claim
-of `local` grown; and a volume whose filesystem shut down, mounted again.
+volume no object names read, and removed; a pool's metadata grown, alone
+or with its pool on a grown disk; a claim of `local` grown; and a volume
+whose filesystem shut down, mounted again.
 
 ### 12.1 A volume's empty copy
 
@@ -11849,6 +12059,38 @@ at once.
 4.  **Done when** the share in use is back under the bound and the alert
     resolves.
 
+**The pool on a grown disk.** Talos grows the partition into a disk that
+was made longer (physical/homelab-host.md §1), and what is on it is grown
+by hand: the volume group into the partition, then the pool into the group,
+in the shape its builder gives it. The volumes stay in use. No alert asks
+for it, and until it is done the new room is offered to no claim.
+
+1.  **Read what is offered, and that the partition has grown.** The first
+    figure is kept, in bytes, and the second is the disk's new length in
+    GiB, to the first decimal. A partition at its old size waits for the
+    node's next boot:
+
+        kub get node "$NODE" -o jsonpath='{.metadata.annotations.capacity\.topolvm\.io/local}{"\n"}'
+        tal -n "$ADDR" get volumestatus r-local -o json | mise x -- jq '.spec.size / 1073741824 * 10 | round / 10'
+2.  **Grow the group, then the pool's metadata, then its data**, each line
+    once the one before it has succeeded:
+
+        PV=$(node_lvm pvs --noheadings -o pv_name --select vg_name=local | tr -d ' '); echo "$PV"
+        node_lvm pvresize "$PV"
+        E=$(node_lvm vgs --noheadings -o vg_extent_count local | tr -d ' '); M=$(( (E + 514) / 515 )); echo "$E extents, $M of metadata"
+        node_lvm lvextend --poolmetadatasize $((M * 4))m local/pool
+        node_lvm lvextend --extents $((E - 3 * M)) local/pool
+
+    `$PV` is one device, and `$E` a number, or nothing below it is entered.
+    The two sizes are the builder's (`make_pool` in
+    `components/topolvm/shell/thin-pool.sh`), and LVM grows the metadata's
+    spare with the metadata. Entered again, the last line answers
+    `matches existing size` and exits 5, and changes nothing.
+3.  **Done when** `node_lvm lvs -a --units g -o lv_name,lv_size local`
+    lists the pool at its new size, and within ten minutes the first
+    reading of step 1 is higher by what the disk gained, less 0.6 % for
+    the metadata.
+
 **Volumes no object names.** Each volume in a pool belongs to a
 `LogicalVolume` object, which goes by the same identifier. A volume whose
 object is gone keeps its room in the pool for good, and nothing deletes it.
@@ -12091,12 +12333,11 @@ nothing.
     prints each node's count of such lines in the day, and the time of the
     first and of the last.
 
-    **On the worker, `vdc` is a file on the homelab host, so read first
-    whether the host refused the write**: physical/homelab-host.md §1, "The
-    dataset takes no direct write", names the property and what shows
+    **On the worker, `vda` and `vdc` are files on the homelab host, so read
+    first whether the host refused the write**: physical/homelab-host.md §1,
+    "The dataset takes no direct write", names the property and what shows
     such a write. Without it the host refuses further writes until it is set
-    again, and no alert of the host's says so. `vda` is a file there too, on
-    the host's root filesystem, which physical/homelab-host.md §7 reads.
+    again, and no alert of the host's says so.
 
     -   **A line once**, or a few of one moment, and a node that is healthy
         otherwise: go on with step 4.

@@ -189,7 +189,7 @@ initial state
     one (`components.gateway.container.InitialState`, `OverlayDaemon`;
     rfc-002 §3.1). "Seed" is not a synonym but a reserved word, the nocloud
     seed image and the credential seed kit, which this package names in that
-    sense alone (`homelab.HOMELAB_STORAGE_DIR`, `providers.OCI_SEED_USER_EMAIL`).
+    sense alone (`homelab.HOMELAB_VOLUMES_DIR`, `providers.OCI_SEED_USER_EMAIL`).
 
 dedicated VIP node
     The node holding the dedicated VIP, one capability of a machine
@@ -436,11 +436,10 @@ from kluster.conventions.homelab import (
     HOMELAB_NODE_IPV4,
     HOMELAB_NODE_LINK_LOCAL,
     HOMELAB_NODE_MAC,
-    HOMELAB_POOL_DISK_DIR,
     HOMELAB_POOL_DISK_GIB,
     HOMELAB_POOL_DISK_SERIAL,
-    HOMELAB_STORAGE_DIR,
     HOMELAB_VCPUS,
+    HOMELAB_VOLUMES_DIR,
     NAS_EXPORT,
 )
 from kluster.conventions.identity import (
@@ -567,11 +566,10 @@ __all__ = (
     'HOMELAB_NODE_IPV4',
     'HOMELAB_NODE_LINK_LOCAL',
     'HOMELAB_NODE_MAC',
-    'HOMELAB_POOL_DISK_DIR',
     'HOMELAB_POOL_DISK_GIB',
     'HOMELAB_POOL_DISK_SERIAL',
-    'HOMELAB_STORAGE_DIR',
     'HOMELAB_VCPUS',
+    'HOMELAB_VOLUMES_DIR',
     'HOME_ASSISTANT',
     'HOME_ASSISTANT_PORT',
     'HOME_ASSISTANT_WEBHOOK_PATH',

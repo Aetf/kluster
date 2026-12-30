@@ -54,7 +54,7 @@ PAUSE = 2.0
 
 #: How many claims are copied at once. A mover is limited to 1 GiB and half a
 #: CPU (`components.apps.storage`), so this many take at most 8 GiB and 4 CPUs
-#: of the worker's 32 GiB and 16, where every one of them runs whose claim is
+#: of the worker's 64 GiB and 16, where every one of them runs whose claim is
 #: on it.
 MOVERS = 8
 

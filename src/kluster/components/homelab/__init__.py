@@ -1,4 +1,4 @@
-"""The Talos worker VM under libvirt, the storage pools, the disks and the seed it boots from (declarative/physical.md §3).
+"""The Talos worker VM under libvirt, its storage pool, the disks and the seed it boots from (declarative/physical.md §3).
 
 Nothing else on the host is declared here. The home-automation domain beside
 the worker belongs to the host's own configuration management
@@ -14,10 +14,11 @@ replaced only by the deliberate rebuild of declarative/physical.md §3,
 new disk first boots with, and is replaced with the disk
 (declarative/physical.md §3, "Seed").
 
-**The pool disk is the worker's claims**, a disk of its own in a pool of its
-own on `fast`. It is created empty, ignores every later change as the system
-disk does, and is protected; nothing else replaces it, so a rebuild of the
-worker attaches the disk it had (declarative/physical.md §3, "Pool disk").
+**The pool disk is the worker's claims**, a disk of its own beside the system
+disk, in the same storage pool. It is created empty, ignores every later change
+as the system disk does, and is protected; nothing else replaces it, so a
+rebuild of the worker attaches the disk it had (declarative/physical.md §3,
+"Pool disk").
 
 **The libvirt session's URI is derived on every run**, and the files it names
 are written into the checkout before the provider dials (`connection_uri`;
@@ -267,7 +268,7 @@ def seed_source(*, user_data: pulumi.Input[str], meta_data: str, root: Path | No
 
 
 class HomelabHost(Component, pulumi_type='kluster:homelab:HomelabHost'):
-    """The worker VM on the homelab host, the storage pools, its system disk and pool disk, and the seed it boots from.
+    """The worker VM on the homelab host, its storage pool, its system disk and pool disk, and the seed it boots from.
 
     The component builds its own libvirt provider and reads that provider's
     credential, `libvirtPrivateKey`, at the line that builds it and nowhere
@@ -278,14 +279,10 @@ class HomelabHost(Component, pulumi_type='kluster:homelab:HomelabHost'):
     :param cluster: the day-0 chain, which names exactly one worker
         (`_sole_worker`); the worker's machine configuration, which the seed
         carries, comes out of it.
-    :param storage_dir: the nodatacow subvolume holding the disk and the seed,
-        beside Home Assistant's image.
-        The pool that points at it is declared here; the subvolume is host
+    :param volumes_dir: the directory in the dataset on `fast` holding every
+        volume of the worker, both disks and the seed. The storage pool that
+        points at it is declared here; the dataset and the directory are host
         preparation (physical/homelab-host.md §4).
-    :param pool_disk_dir: the directory in the dataset on `fast` holding the
-        pool disk alone. The pool that points at it is declared here; the
-        dataset and the directory are host preparation
-        (physical/homelab-host.md §4).
     :param image_path: the decompressed Talos `nocloud` image on the machine
         running the program, which the provider uploads into the pool.
     :param mac: the MAC of the worker's one interface, stated because the
@@ -303,8 +300,7 @@ class HomelabHost(Component, pulumi_type='kluster:homelab:HomelabHost'):
         *,
         cluster: TalosCluster,
         host: str,
-        storage_dir: pulumi.Input[str],
-        pool_disk_dir: pulumi.Input[str],
+        volumes_dir: pulumi.Input[str],
         bridge: pulumi.Input[str],
         mac: pulumi.Input[str],
         vcpus: int,
@@ -334,19 +330,15 @@ class HomelabHost(Component, pulumi_type='kluster:homelab:HomelabHost'):
         node = _sole_worker(cluster)
         domain_name = f'{name}-{node}'
 
-        # Every libvirt object here has a stated name (declarative/physical.md
-        # §3, "Volume").
+        # The one pool every volume of the worker is in. Every libvirt object
+        # here has a stated name (declarative/physical.md §3, "Volume").
         self.pool = libvirt.Pool(
-            f'{name}-pool',
-            name=name,
+            f'{name}-fast-pool',
+            name=f'{name}-fast',
             type='dir',
-            target=libvirt.PoolTargetArgs(path=storage_dir),
-            # The provider's delete of a `dir` pool stops it, and then fails
-            # while a file is in its directory. Home Assistant's image is in
-            # this one, beside the worker's disk, so a delete would leave the
-            # pool stopped under both. So whatever takes the pool out of the
-            # stack leaves it on the host as it is.
-            opts=self.child_opts(retain_on_delete=True),
+            target=libvirt.PoolTargetArgs(path=volumes_dir),
+            # The provider's delete stops the pool under the worker's disks.
+            opts=self.child_opts(protect=True),
         )
 
         disk_volume = f'{domain_name}.{DISK_FORMAT}'
@@ -409,17 +401,6 @@ class HomelabHost(Component, pulumi_type='kluster:homelab:HomelabHost'):
             ),
         )
 
-        # The pool disk's own pool, over the directory in the dataset on
-        # `fast`. Protected, since the provider's delete stops the pool under
-        # the worker's claims.
-        self.fast_pool = libvirt.Pool(
-            f'{name}-fast-pool',
-            name=f'{name}-fast',
-            type='dir',
-            target=libvirt.PoolTargetArgs(path=pool_disk_dir),
-            opts=self.child_opts(protect=True),
-        )
-
         # The worker's claims: created empty, a sparse file of its capacity
         # (declarative/physical.md §3, "Pool disk").
         pool_disk_volume = f'{domain_name}-pool.{DISK_FORMAT}'
@@ -427,7 +408,7 @@ class HomelabHost(Component, pulumi_type='kluster:homelab:HomelabHost'):
         self.pool_disk = libvirt.Volume(
             f'{domain_name}-pool-disk',
             name=pool_disk_volume,
-            pool=self.fast_pool.name,
+            pool=self.pool.name,
             format=DISK_FORMAT,
             # No `source` and no `size`: the stylesheet states the capacity,
             # as it does the system disk's.

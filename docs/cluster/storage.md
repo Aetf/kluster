@@ -629,23 +629,23 @@ the most room.
     file in the ZFS dataset `fast/kluster` on the host's PM983, which
     reserves the file's whole length, so a full `fast` never meets the
     guest's writes (physical/homelab-host.md §1). It keeps the pool off
-    the root's DRAM-less disk and off the path by which the system disk
-    grows, and attaching it replaces the domain, which is a drained
-    window. Talos makes it the raw volume `local`, which it finds by
-    the disk's serial; the device class that maps the class to the
-    volume group names no device. **It lives as long as the cluster's
-    record of the volumes on it**: a rebuild of the worker keeps it, and
-    the claims on it with their `Node` (operations.md §3.2), so the
-    worker's claims outlive its system disk and are lost only with the
-    pool disk. Where that is lost, the `Node` is deleted, so that the
-    record goes with the volumes. A rebuild of the whole cluster
-    replaces it, since the new cluster knows none of the volumes it
-    holds, which would keep the pool's room; the claims come back from
-    the last copies that `drill rebuild` takes ahead of it, or, after an
-    actual loss, from the newest that their schedules left
-    (operations.md §3.5). A dataset that has to outlive the cluster's
-    record of it is therefore no claim of `local`. It is a directory of a
-    node volume, which a static volume names (§6).
+    the disk that a rebuild of the worker replaces, and attaching it
+    replaces the domain, which is a drained window. Talos makes it the
+    raw volume `local`, which it finds by the disk's serial; the device
+    class that maps the class to the volume group names no device. **It
+    lives as long as the cluster's record of the volumes on it**: a
+    rebuild of the worker keeps it, and the claims on it with their
+    `Node` (operations.md §3.2), so the worker's claims outlive its
+    system disk and are lost only with the pool disk. Where that is
+    lost, the `Node` is deleted, so that the record goes with the
+    volumes. A rebuild of the whole cluster replaces it, since the new
+    cluster knows none of the volumes it holds, which would keep the
+    pool's room; the claims come back from the last copies that `drill
+    rebuild` takes ahead of it, or, after an actual loss, from the
+    newest that their schedules left (operations.md §3.5). A dataset
+    that has to outlive the cluster's record of it is therefore no claim
+    of `local`. It is a directory of a node volume, which a static
+    volume names (§6).
 -   **A control plane's pool** is the raw volume `local`, 30 GiB of its
     boot volume, beside an EPHEMERAL capped at 16 GiB, three times what
     each holds; both state their size, so each is made at its own on the

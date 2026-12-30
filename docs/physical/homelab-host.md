@@ -9,143 +9,81 @@ itself must provide. Sizing and the host inventory live in
 
 > **Status**: designed 2026-08-23 (as declarative/physical.md §3),
 > extracted to this topic 2026-08-24. The declaration side is written:
-> `src/kluster/components/homelab/` declares the storage pools and
-> the worker's volume, pool disk, seed and domain, and nothing else on
+> `src/kluster/components/homelab/` declares the storage pool and
+> the worker's system disk, pool disk, seed and domain, and nothing else on
 > this host — the
 > HAOS domain beside it belongs to the host's own configuration
 > management (declarative/physical.md §3). The host side is in place too:
 > §4's change-set is applied, so the cluster VLAN and its bridge, the
-> nodatacow subvolume, the libvirt service user, the NFS exports and the
+> ZFS dataset, the libvirt service user, the NFS exports and the
 > HAOS domain's XML are all live, and so is §4's overlay whitelist,
 > which the change-set carries as a drop-in of `zerotier-one.service`.
 
-## 1. VM disks: raw sparse files, virtio-blk; the system disk on the root btrfs, the pool disk on `fast`
+## 1. VM disks: raw sparse files on `fast`, virtio-blk
 
-The worker has two disks of its own, beside the read-only seed. Its
-**system disk** lives on the host's root filesystem: a btrfs on the
-main partition of the Samsung 980, beside the EFI partition and swap,
-with no LVM and no spare partition. Its **pool disk**, which holds every
-claim of `local` on the worker, lives on `fast`, the ZFS pool on the
-PM983, beside the legacy cluster's datasets until Wave F (below).
-`nas`, the HDDs in the JBOD, is the bulk tier the worker reaches over
-NFS (§5). nodes.md §4.1 is the inventory, with what each is for. On
-the root btrfs the system disk is a file — the shape makes that
-rational:
+The worker has two disks, beside the read-only seed. Its **system disk**
+carries Talos and EPHEMERAL, and its **pool disk** every claim of `local`
+on the worker. All three are files on `fast`, the ZFS pool on the PM983,
+beside the legacy cluster's datasets until Wave F (below), and the worker
+writes nothing to the host's root disk. The PM983's DRAM and power-loss
+protection carry the synchronous writes, which the root's DRAM-less Samsung
+980 would share with every other writer on the host. `nas`, the HDDs in the
+JBOD, is the bulk tier the worker reaches over NFS (§5). nodes.md §4.1 is
+the inventory, with what each is for.
 
--   **Dedicated subvolume with `chattr +C`** (nodatacow, set on the
-    directory before image creation), `/var/lib/libvirt/kluster`
-    (`HOMELAB_STORAGE_DIR` in `kluster.conventions.homelab`). VM images
-    are the canonical CoW-on-CoW pathology — the guest's random small writes fragment a
-    checksummed CoW file without bound. nodatacow trades btrfs
-    checksums/compression for sane write behavior; integrity of the
-    data that matters is owned by the *cluster's* backup regime, not
-    the host fs. The subvolume boundary also keeps the image out of
-    any host snapshot/send scope.
--   **Raw, not qcow2**: with CoW disabled, qcow2's allocation layer
-    buys nothing but indirection. The volume is created *from* the
-    Talos image (declarative/physical.md §3) at the capacity
-    `HOMELAB_DISK_GIB` declares in `kluster.conventions.homelab`, sized
-    by nodes.md §4.2's rule, with an allocation of zero: libvirt makes a
-    sparse file of that length, and the provider uploads the image into
-    its head. Talos creates STATE and EPHEMERAL past the image at first
-    boot, EPHEMERAL across the rest of the disk, so the `physical up`
-    that creates the worker passes day 1's health gate on the disk as
-    created, with no step on the host and no reboot. Every replacement
-    of the disk, a whole-cluster rebuild's included, is created the same
-    way.
--   **Growing a running disk** is `truncate` on the file +
-    `virsh blockresize`. **The file's length is a commitment the root
-    filesystem must cover in full**: the file is sparse, so a growth
-    allocates nothing, and the guest may then write every block of it.
-    Before a growth, the root filesystem is read with
-    `btrfs filesystem usage /`, and its free space covers the part of
-    the file at its new length that is not yet allocated — the new
-    length less the disk usage `du` reports for the file — and, while a
-    copy of the image made with `cp --reflink` is kept, the whole of the
-    new length, with a margin for the host's own writes. The reading is
-    recorded on the issue of the window that grows the disk. It is held
-    to no threshold figure: the filesystem's other writers change what
-    is free, and nothing would enforce one. No wave of the migration
-    plans a growth (migration.md §0 rule 4), and nothing but the reading
-    and the reboot it ends in gates one: a worker whose EPHEMERAL nears
-    the line nodes.md §4.2 sizes it under is grown then. The decommission
-    sizes no disk: what the legacy uninstall frees on the root filesystem
-    stays with the host.
-
-    A `truncate` lengthens the file and writes nothing. Talos grows its
-    EPHEMERAL partition into the new space on its own, but only at boot:
-    a volume grows on its way to being mounted, and Talos does not take
-    up a mounted one again. So every growth of the file is followed by a
-    reboot of the worker, `mise x -- talosctl -n <worker> reboot` from the
-    root of the checkout, and the
-    partition has its new size once the node is back. `HOMELAB_DISK_GIB`
-    is raised to the new size in the same sitting, **after** the host,
-    so the declaration never states more than the file has; between the
-    two, a replacement would create the disk at the earlier size. The
-    disk ignores the capacity it reads back and the stylesheet that
-    states the declared one, so raising the constant plans nothing on
-    the running disk, and the next replacement creates the disk at it.
-    Where the two disagree, the `physical` run warns, naming both, as
-    fresh as the last refresh.
--   **A running disk does not shrink.** Talos makes no partition smaller,
-    and a shorter file would cut away EPHEMERAL's tail and the partition
-    table's copy at the disk's end. So a lowered `HOMELAB_DISK_GIB` waits,
-    under the same warning, for the disk's next replacement, which a
-    rebuild of the worker makes (operations.md §3.2) and a rebuild of the
-    cluster as well (operations.md §3.5).
--   **virtio-blk with `discard=unmap`, `cache=none`**: in-guest TRIM
-    punches holes back out of the sparse file, so NVMe space actually
-    returns to the host when the guest deletes data. `cache=none`
-    avoids double-caching guest I/O through the host page cache.
--   **What btrfs still contributes**: an offline `cp --reflink` of
-    the image is a free instant copy before risky day-2 surgery
-    (Talos upgrades are already A/B; this is belt-and-suspenders).
-    Offline only — reflinking a running nodatacow image yields an
-    inconsistent copy.
-
-The pool disk is a file too, on `fast`, where the PM983's DRAM and
-power-loss protection carry the claims' synchronous writes and the
-root's DRAM-less 980 carries none of them:
-
--   **A sparse raw file in a dataset of its own**, `fast/kluster`,
-    mounted at `/var/lib/libvirt/kluster-fast`, with the libvirt pool
-    over `volumes/` inside it (`HOMELAB_POOL_DISK_DIR` in
+-   **Sparse raw files in a dataset of their own**, `fast/kluster`,
+    mounted at `/var/lib/libvirt/kluster-fast`, with the one libvirt pool
+    over `volumes/` inside it (`HOMELAB_VOLUMES_DIR` in
     `kluster.conventions.homelab`). Not a ZFS volume: the program's libvirt
     provider declares a pool of type `dir` or `logical` alone, so a file
-    keeps the disk's creation, protection and replacement in `physical`
-    (declarative/physical.md §3, "Pool disk"), and the host sees one
-    file rather than a block device whose partitions, the guest's
-    physical volume among them, the host's LVM could scan. The pool's
-    directory is one inside the dataset rather than its mount point, so
-    it exists only while `fast` is mounted. Once the pool is defined, an
-    unmounted `fast` leaves it inactive: the pool does not start, nor
-    does the worker, and a `physical up` fails at the pool rather than
-    writing a new disk onto the root filesystem. The run that defines
-    the pool is the exception: the provider builds a `dir` pool it
-    defines, and the build makes the directory wherever it is, so that
-    run is made with `fast/kluster` mounted and `volumes/` in place
-    (§4), which `zfs get mounted fast/kluster` and the directory show.
+    keeps a disk's creation, protection and replacement in `physical`
+    (declarative/physical.md §3), and the host sees a file rather than a
+    block device whose partitions, the guest's physical volume among them,
+    the host's LVM could scan. The pool's directory is one inside the
+    dataset rather than its mount point, so it exists only while `fast` is
+    mounted. Once the pool is defined, an unmounted `fast` leaves it
+    inactive: the pool does not start, nor does the worker, and a
+    `physical up` fails at the pool rather than writing a new disk onto the
+    root filesystem. The run that defines the pool is the exception: the
+    provider builds a `dir` pool it defines, and the build makes the
+    directory wherever it is, so that run is made with `fast/kluster`
+    mounted and `volumes/` in place (§4), which
+    `zfs get mounted fast/kluster` and the directory show.
+-   **Raw, not qcow2**: ZFS allocates a file's blocks as they are written,
+    so qcow2's allocation layer buys nothing but indirection. Each disk is
+    created at its declared length with an allocation of zero. The pool
+    disk is created empty. The system disk is created *from* the Talos
+    image, which the provider uploads into its head
+    (declarative/physical.md §3), and Talos creates STATE and EPHEMERAL
+    past the image at first boot, EPHEMERAL across the rest of the disk. So
+    the `physical up` that creates the worker passes day 1's health gate on
+    the disk as created, with no step on the host and no reboot, and every
+    replacement of the disk, a whole-cluster rebuild's included, is created
+    the same way.
 -   **The dataset inherits the pool's properties**, all but those
     that §4's command sets: 16 KiB records, which divide the thin pool's
     64 KiB chunk, `lz4`, under which a record of zeros is stored as a
     hole, so the zeroing of each new chunk takes no space, and
-    `sync=standard`. It takes no snapshot: nothing on the host snapshots
-    `fast`, and a snapshot would pin every block the guest frees.
--   **The dataset reserves the disk's whole length and 1 %, at every
-    length** (`refreservation`; 213 GiB for 210 GiB). ZFS allocates a
-    file's blocks only as they are written, and QEMU pauses the guest
+    `sync=standard`. It takes no snapshot but for a window's, which ends
+    with the window (operations.md §3.2): nothing on the host snapshots
+    `fast`, and a snapshot pins every block the guest frees. It takes what
+    the disks hold out of `fast` at once, and leaves the reservation whole
+    for the claims' writes.
+-   **The dataset reserves both disks' whole length and 1 %, at every
+    length** (`refreservation`; 303 GiB for 40 GiB and 260). ZFS allocates
+    a file's blocks only as they are written, and QEMU pauses the guest
     when the host refuses a write for space, so without the reservation
     the legacy cluster's unbounded `fast/storage` could stop the whole
     worker. The 1 % covers the block pointers of every record the guest
-    can address. The dataset takes no quota: the disk's length already
-    bounds what it references. The legacy etcd keeps its own
+    can address, and the seed. The dataset takes no quota: the disks'
+    lengths already bound what it references. The legacy etcd keeps its own
     `reservation=8G` against every other dataset, this one included.
 -   **The dataset takes no direct write** (`direct=disabled`), since one
-    can be lost. QEMU opens the disk's file with `O_DIRECT` (`cache=none`,
+    can be lost. QEMU opens each disk's file with `O_DIRECT` (`cache=none`,
     below). Under the default, `direct=standard`, a write of whole records
     goes to the disk past the ARC, straight from the guest's memory
     (`zfsprops(7)`), and QEMU pads every smaller write of the guest to
-    whole records (the disk's sectors, below). ZFS checks each such write
+    whole records (the disks' sectors, below). ZFS checks each such write
     against its checksum before it commits the block, and answers `EIO`
     where the buffer changed on the way (`zfs(4)`,
     `zfs_vdev_direct_write_verify`, on by default on Linux). A guest may
@@ -167,20 +105,60 @@ root's DRAM-less 980 carries none of them:
     `DIO` column, beside reads that failed the same check. An import of
     the pool and a `zpool clear` set the column to 0. One that reads 0,
     with neither since the error, means another cause.
--   **The disk's capacity is `HOMELAB_POOL_DISK_GIB`**, every claim the
-    worker holds through the migration at its declared size, each
-    backed claim's size once more and its destination's cache, and the
-    thin pool's metadata, so that the disk is at its end-state size
-    before the waves (migration.md §0 rule 4). It is created at
-    that length with an allocation of zero, empty. **A growth raises the
-    reservation first, then the file, then `HOMELAB_POOL_DISK_GIB`**, in
-    one sitting, with the reboot the system disk's growth ends in: Talos
-    grows the raw volume into a grown disk at boot. Where the constant
-    and the file disagree, the `physical` run warns, naming both. The
-    disk does not shrink.
--   **virtio-blk with `cache=none` and `discard=unmap`, 4 KiB sectors
-    and a serial.** `cache=none` opens the file with `O_DIRECT`, and
-    passes the guest's flush to the host as an `fdatasync` of the file.
+-   **The disks' capacities are declared.** The system disk's is
+    `HOMELAB_DISK_GIB`, sized by nodes.md §4.2's rule. The pool disk's is
+    `HOMELAB_POOL_DISK_GIB`: every claim the worker holds at its declared
+    size, each backed claim's size once more and its destination's cache,
+    the scratch of the neighboring project's CI runners, and the thin
+    pool's metadata.
+-   **A growth of either disk raises the reservation first, then the file,
+    then its constant**, in one sitting, so the declaration never states
+    more than the file has, and the file no more than the host keeps. On
+    the host, with `<both>` the two lengths, the new one among them, and
+    1 %:
+
+        sudo zfs set refreservation=<both>G fast/kluster && zfs get refreservation,available fast/kluster
+        sudo truncate -c -s '><length>G' /var/lib/libvirt/kluster-fast/volumes/<file> && stat -c %s /var/lib/libvirt/kluster-fast/volumes/<file>
+
+    ZFS refuses a reservation the pool cannot keep. The `truncate`
+    lengthens the file and writes nothing, the `>` keeps it from ever
+    shortening one, whatever the number, and `-c` from making one under a
+    wrong name. The running worker sees neither.
+    `sudo virsh -c qemu:///system blockresize kluster-worker <device>
+    <length>G` shows it the new length, `vda` being the system disk and
+    `vdc` the pool disk, and Talos grows EPHEMERAL or the raw volume into
+    it at the node's next boot: a volume grows on its way to being mounted,
+    and Talos does not take up a mounted one again. So a growth ends in
+    `mise x -- talosctl -n <worker> reboot`, from the root of the checkout.
+    **A run that replaces the domain stands for both**, the new domain
+    opening the file at its new length, so a growth that rides a window
+    (operations.md §3.2) is the two commands above, ahead of the run. In a
+    window whose run makes the change, the constant is merged ahead, and
+    the run warns until a refresh has read the grown file.
+
+    A disk ignores the capacity it reads back and the stylesheet that
+    states the declared one, so raising the constant plans nothing on the
+    running disk, and the next replacement creates the disk at it. Where
+    the two disagree, the `physical` run warns, naming both, as fresh as
+    the last refresh.
+-   **What grows on the pool disk by hand is what is built on its
+    partition**, the volume group and its thin pool: operations.md §12.3,
+    "The pool on a grown disk". Talos grows the partition and nothing on
+    it, `TopoLVM` makes and grows volumes in the pool it is given and never
+    the pool, and the container that builds the pool leaves one it finds as
+    it is (cluster/storage.md §3.4). Until then the new room is offered to
+    no claim.
+-   **A running disk does not shrink.** Talos makes no partition smaller,
+    and a shorter file would cut away the last partition's tail and the
+    partition table's copy at the disk's end. So a lowered
+    `HOMELAB_DISK_GIB` waits, under the same warning, for the disk's next
+    replacement, which a rebuild of the worker makes (operations.md §3.2)
+    and a rebuild of the cluster as well (operations.md §3.5). The pool
+    disk's next replacement is the cluster's rebuild alone.
+-   **virtio-blk with `cache=none` and `discard=unmap`, and for the pool
+    disk 4 KiB sectors and a serial.** `cache=none` opens the file with
+    `O_DIRECT`, and passes the guest's flush to the host as an `fdatasync`
+    of the file.
     With `direct=disabled`, ZFS takes each request through the ARC and
     drops the buffer after use, so the ARC keeps no second copy of what
     the guest caches. `zfsprops(7)` says that `disabled` ignores the
@@ -191,25 +169,28 @@ root's DRAM-less 980 carries none of them:
     A cache mode that opens the file without `O_DIRECT` would have the ARC
     keep that second copy.
 
-    The disk presents 4096-byte logical and physical sectors, the
+    The pool disk presents 4096-byte logical and physical sectors, the
     alignment QEMU takes for the disk's file under `direct=disabled`, so
-    QEMU pads no request of the guest. It pads a write smaller than the
-    alignment, reading the rest first, and under `standard` the alignment
-    is the 16 KiB record
+    QEMU pads no request of the guest. The system disk keeps the provider's
+    512-byte sectors, in which the Talos image's partition table is laid
+    out, so there QEMU pads a write of less than 4 KiB. It pads a write
+    smaller than the alignment, reading the rest first, and under
+    `standard` the alignment is the 16 KiB record
     ([`raw_probe_alignment`, QEMU 11.1.4](https://github.com/qemu/qemu/blob/v11.1.4/block/file-posix.c#L412-L514),
     [`zfs_get_direct_alignment`, ZFS 2.4.5](https://github.com/openzfs/zfs/blob/zfs-2.4.5/module/zfs/zfs_vnops.c#L1327-L1363)).
     QEMU reads the alignment as it opens the file, so a change of `direct`
     is complete once the worker's domain has been stopped and started; a
-    reboot of the guest does not open the file again. The serial,
-    `HOMELAB_POOL_DISK_SERIAL`, is what Talos finds the disk by
+    reboot of the guest does not open the file again. The pool disk's
+    serial, `HOMELAB_POOL_DISK_SERIAL`, is what Talos finds the disk by
     (declarative/physical.md §2), and gives it
     `/dev/disk/by-id/virtio-kluster-pool` in the guest. What a file
-    deleted inside a volume held is discarded down to the disk's file,
+    deleted in the guest held is discarded down to the disk's file,
     where QEMU punches a hole, ZFS frees its records, and the pool's
-    `autotrim` returns them to the PM983. A volume deleted whole is not
-    discarded: the thin pool has its space back and gives it out again,
-    and the disk's file stays at the size it had reached.
--   **It shares the PM983 with the legacy cluster until Wave F**, and
+    `autotrim` returns them to the PM983. A volume of the thin pool
+    deleted whole is not discarded: the thin pool has its space back and
+    gives it out again, and the pool disk's file stays at the size it had
+    reached.
+-   **They share the PM983 with the legacy cluster until Wave F**, and
     nothing on the host meters one against the other: ZFS issues the
     writes from its own threads, which no I/O weight reaches. The
     legacy etcd's WAL fsync latency is the reading that shows the
@@ -363,7 +344,7 @@ which no slot changes (§4). The address is read again, with
 
 **What a start of the domain needs of the host** is therefore the card on
 `vfio-pci`, which `lspci -nnk -s 03:00.0` shows as the kernel driver in
-use, and 32 GiB of memory, all of it at once: a domain that holds a PCI
+use, and 64 GiB of memory, all of it at once: a domain that holds a PCI
 hostdev has its whole memory locked when it starts (cluster/nodes.md
 §4.1). Two occasions start it anew:
 
@@ -441,44 +422,41 @@ contents, so nothing is discovered mid-bootstrap:
 -   the `kluster` VLAN interface, the `kvmbr1` bridge over it, and the
     host's own 192.168.70.2 leg on that bridge (§2) — the physical NIC
     and its untagged address are left alone;
--   the nodatacow subvolume (§1) and its `chattr +C`, and nothing
-    beyond the directory: the libvirt storage pool that points at it is
-    the program's, declared against that path
+-   the worker's dataset `fast/kluster` and its `volumes/` directory
+    (§1), and nothing beyond the directory: the libvirt storage pool that
+    points at it is the program's, declared against that path
     (declarative/physical.md §3), and a pool defined here as well is a
     pool the first apply finds already defined, which fails the run
-    rather than converging on it. The directory's mode is the
-    change-set's, `0755` on its `tmpfiles.d` line, which sets it again at
-    every boot, and the pool names none: the system instance runs QEMU
-    as `libvirt-qemu`, not as root, so the search bit for others is what
-    lets QEMU reach any image in the directory, the HAOS domain's
-    included. What keeps the worker's secrets to their owner is each of
-    its volume files, `0600` by declaration, owned by root and handed to
-    QEMU's account when libvirt starts the domain (declarative/physical.md
-    §3);
--   the pool disk's dataset `fast/kluster` and its `volumes/`
-    directory (§1), and nothing beyond the directory, for the reason
-    the subvolume above stops there. ZFS datasets are made by hand and
+    rather than converging on it. ZFS datasets are made by hand and
     recorded in the change-set as `# MANUAL:` lines, which
     `zfs-mount-generator` then mounts from the pool's list cache, and
     this one is a line the operator runs once, before the `physical up`
     that defines the pool (§1):
 
     ```
-    zfs create -o mountpoint=/var/lib/libvirt/kluster-fast -o refreservation=213G -o direct=disabled fast/kluster && install -d -m 0755 /var/lib/libvirt/kluster-fast/volumes
+    zfs create -o mountpoint=/var/lib/libvirt/kluster-fast -o refreservation=303G -o direct=disabled fast/kluster && install -d -m 0755 /var/lib/libvirt/kluster-fast/volumes
     ```
 
     Every other property is the pool's. The `refreservation` follows
-    the disk's length (§1), and a growth raises it on the host before
+    the disks' lengths (§1), and a growth raises it on the host before
     anything else. `direct=disabled` keeps a write of the guest from being
-    lost (§1). The directory's mode is the subvolume's, for QEMU's
-    search bit. The comment on the `fast` pool in the host's own file,
-    which says what writes to that disk, names the worker's pool disk
-    beside the legacy cluster's state;
+    lost (§1). The directory's mode is `0755`, and the pool names none:
+    the system instance runs QEMU as `libvirt-qemu`, not as root, so the
+    search bit for others is what lets QEMU reach an image in the
+    directory. What keeps the worker's secrets to their owner is each of
+    its volume files, `0600` by declaration, owned by root and handed to
+    QEMU's account when libvirt starts the domain (declarative/physical.md
+    §3). The comment on the `fast` pool in the host's own file, which says
+    what writes to that disk, names the worker's disks beside the legacy
+    cluster's state;
 -   the **HAOS domain's own definition** — its full XML, the file a
     host-side `virsh define` restores the machine from. This program
     declares nothing about that domain (declarative/physical.md §3), so
     the change-set is where it is versioned and where the disk path it
-    names is kept in step with the subvolume above. The MAC its
+    names is kept in step with the directory its image is in, the
+    nodatacow subvolume `/var/lib/libvirt/kluster` on the root btrfs,
+    which the change-set creates at the mode of the directory above.
+    The MAC its
     interface carries is the one `conventions.site.HOME_ASSISTANT`
     declares, and both of Home Assistant's addresses follow it — the
     controller's reservation and the EUI-64 ULA (gateway.md §4.2) — so
@@ -775,9 +753,9 @@ host and the node of the home site, which alertmanager, vmagent and vmalert
 are held at, so a failure that stops the worker also stops the readings. What reports it then is the
 cluster's check-in, and operations.md §3 step 5 names the causes on this
 host. A host that is down altogether is reported by nothing at home, the
-residual operations.md §4 states of the host's own check-in. One is left in
-the first case too: a root filesystem that fills faster than its push lands, which pauses
-the worker, and Home Assistant with it where its own image grows.
+residual operations.md §4 states of the host's own check-in. The loss of
+`fast` stops the worker as it happens, since both its disks are there, so
+its alert may never leave, and the check-in is what reports it.
 
 **A host that is up and does not answer** is `ScrapeTargetDown` for the job
 `homelab-host` (operations.md §6.4): every rule here is then silent. The
@@ -796,8 +774,9 @@ tenth of its device unallocated for half an hour.
 **`HostRootDiskRunningOut`**, `urgent`: it is under that tenth, and at the
 rate of the last hour nothing is left within four, and that has held for ten
 minutes. At zero no new chunk can be made, and a write fails with `ENOSPC`
-once the chunks of its kind are full. QEMU then pauses the worker at its
-next write to its system disk, and alertmanager stops with it.
+once the chunks of its kind are full. QEMU then pauses Home Assistant's
+machine at the next write its image needs new space for. The worker has no
+file on this filesystem.
 
 The urgent alert reads a rate, so it cannot tell a fill that goes on from a
 fast burst that has just ended. A burst that ends under the tenth, or one
@@ -825,10 +804,10 @@ out of it.
    unallocated space to work in, so it starts at the emptiest chunks, and
    one with no `-dusage` filter rewrites every chunk and fails with
    `ENOSPC` on a full filesystem.
-5. **A worker it paused** is resumed once there is space:
-   `virsh -c qemu:///system domstate --reason kluster-worker` reads
-   `paused (I/O error)`, and `virsh -c qemu:///system resume
-   kluster-worker` retries the write.
+5. **A machine it paused** is resumed once there is space:
+   `virsh -c qemu:///system domstate --reason haos` reads
+   `paused (I/O error)`, and `virsh -c qemu:///system resume haos` retries
+   the write.
 
 ### 7.2 A disk of the host stalls
 
@@ -836,8 +815,8 @@ out of it.
 waiting for a command it had sent to an NVMe drive. The summary names the
 drive by model and serial, and the reading says how many commands. What
 waits on the drive waits as long as the command did: the Samsung 980 holds
-the root filesystem and the worker's system disk, and the PM983 the pool
-`fast` (§1).
+the root filesystem with Home Assistant's image, and the PM983 the pool
+`fast` with the worker's disks (§1).
 
 1. **The kernel's lines**: `journalctl -k -b --grep 'nvme.*timeout'`. Each
    names the controller, and `grep . /sys/class/nvme/nvme*/serial` the
@@ -859,8 +838,8 @@ missing or failed.
 pool of `conventions.HOMELAB_HOST_POOLS`: for five minutes the host has
 answered with that pool neither online nor degraded, because it is not
 imported or has stopped serving. With `nas` gone, every workload that mounts
-the NAS is failing (§5). With `fast` gone, so is the worker's pool disk (§1),
-and after a boot the worker does not start at all.
+the NAS is failing (§5). With `fast` gone, so are both the worker's disks
+(§1): the worker stops, and after a boot it does not start at all.
 
 1. **Read it**: `zpool status <pool>`. `no such pool` is step 3.
 2. **Degraded.** Disks that arrived late at a cold boot, listed as

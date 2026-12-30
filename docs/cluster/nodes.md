@@ -939,32 +939,28 @@ cluster:
 
 -   **The root btrfs**, on the main partition of a Samsung 980
     (500 GB, DRAM-less), beside the EFI partition and swap; 216 GiB
-    free. It holds the host's own system, Home Assistant's disk image,
-    and the **worker's system disk**: a sparse raw file in the
-    `nodatacow` subvolume `/var/lib/libvirt/kluster`
-    (physical/homelab-host.md §1). Every system partition Talos makes is
-    in that file, EPHEMERAL carrying the worker's container images, its
-    logs, its agents' buffers and its pods' `emptyDir`s, which §4.2 sizes
-    the file by. Every other writer on the host shares the disk (builds,
-    image pulls, block-group relocation), and a DRAM-less drive's write
-    latency climbs under that load, so the legacy cluster's
-    latency-sensitive state sits on `fast` instead.
+    free. It holds the host's own system and Home Assistant's disk image,
+    and nothing of the worker's. Every other writer on the host shares the
+    disk (builds, image pulls, block-group relocation), and a DRAM-less
+    drive's write latency climbs under that load, so the worker's disks and
+    the legacy cluster's latency-sensitive state sit on `fast` instead.
 -   **`fast`**, a single-disk ZFS pool on an 860 GiB partition of a
     Samsung PM983 (960 GB, with DRAM and power-loss protection). The
     rest of that disk is a cache device (L2ARC) for `nas`. The pool's
     datasets `fast/etcd`, the legacy server's embedded etcd, and
     `fast/storage`, the legacy cluster's `local-path` volumes, serve the
-    legacy cluster until Wave F. **The new cluster has the worker's pool
-    disk on it**: a sparse raw file in the dataset `fast/kluster`, which
-    reserves the file's whole length (physical/homelab-host.md §1), and
-    holds every claim of `local` on the worker (storage.md §3.4). Until
-    Wave F it shares the disk with the legacy etcd and the legacy
+    legacy cluster until Wave F. **The new cluster has both the worker's
+    disks on it**: sparse raw files in the dataset `fast/kluster`, which
+    reserves their whole length (physical/homelab-host.md §1). The system
+    disk holds every system partition Talos makes, EPHEMERAL carrying the
+    worker's container images, its logs, its agents' buffers and its pods'
+    `emptyDir`s, which §4.2 sizes the file by. The pool disk holds every
+    claim of `local` on the worker (storage.md §3.4). Until
+    Wave F they share the PM983 with the legacy etcd and the legacy
     claims, and nothing on the host meters one against the other: ZFS
     issues the writes from its own threads, so no I/O weight reaches
     them. A legacy claim bound for the worker is copied from it onto
-    `nas` at its move (migration.md §3). Whether the worker's system
-    disk joins the pool disk on `fast` once Wave F has removed the
-    legacy's two datasets is not decided (Aetf/kluster-ops#803).
+    `nas` at its move (migration.md §3).
 -   **`nas`**, a ZFS pool of eight HDDs in the JBOD, in two raidz2
     groups of four disks, one of 16 TB disks and one of 14 TB. For the
     new cluster it is the bulk tier: media, photo originals and the
@@ -1004,54 +1000,54 @@ both devices, the reasons, and what the host owes the passthrough.
 
 **The worker's memory is pinned on the host.** A domain that holds a PCI
 hostdev has all its memory locked when it starts, so the worker takes its
-whole 32 GiB from the host for as long as it runs, whatever its guest
+whole 64 GiB from the host for as long as it runs, whatever its guest
 uses, and no memory the guest frees returns to the host.
 
 ### 4.2 VM sizing
 
 -   **Worker VM** (pure worker — the control plane lives cloud-side,
-    architecture.md §1.1): **16 vCPU and 32 GiB**, its end state, and
-    the size it has before the migration waves; disk on local NVMe.
-    The 32 GiB is twice what the workload set the waves bring home comes
-    to with every peak at once, about 16 GiB, against requests of about
-    5.4 GiB (rfc-008 §6.1's 4.9, with monitoring at the 1.2 GiB §4.4
-    plans rather than 0.7): requests are sized from what each
-    application runs at, and the peaks are the maxima the legacy cluster
-    read, a reference for each limit rather than the limit (migration.md
-    §0 rule 7). Two of them understate their application: a backlog of
-    immich's media jobs killed its legacy server at a limit of 4 GiB, so
-    the server's limit is 12 GiB, and no reading shows where the growth
-    of qbittorrent's memory ends. With both at their limits, every peak
-    at once comes to about 25 GiB. The margin beyond that is room for
-    applications the migration has not yet sized. The 16 vCPU are two
-    thirds of the host's 24 hardware threads, and unpinned: they are
-    host threads like any other, so what the worker leaves idle the
-    host's own work uses.
+    architecture.md §1.1): **16 vCPU and 64 GiB**, on local NVMe.
+    The memory is what the applications and the CI runners of the
+    neighboring project come to together, with room for what is not yet
+    sized. The applications come to about 16 GiB with every peak at
+    once, against requests of about 5.4 GiB (rfc-008 §6.1's 4.9, with
+    monitoring at the 1.2 GiB §4.4 plans rather than 0.7): requests are
+    sized from what each application runs at, and the peaks are the
+    maxima the legacy cluster read, a reference for each limit rather
+    than the limit (migration.md §0 rule 7). Two of them understate
+    their application: a backlog of immich's media jobs killed its
+    legacy server at a limit of 4 GiB, so the server's limit is 12 GiB,
+    and no reading shows where the growth of qbittorrent's memory ends.
+    With both at their limits, every peak at once comes to about 25 GiB.
+    Four runners at their limits come to 24 GiB more, which leaves about
+    15 GiB to spare. The 16 vCPU are two thirds of the host's 24
+    hardware threads, and unpinned: they are host threads like any
+    other, so what the worker leaves idle the host's own work uses. Four
+    runners at their limits would take all 16, and what holds the
+    applications then is the weight of their requests.
 
-    **The host keeps about 90 GiB beside it**, for Home Assistant's
-    machine, the legacy cluster until the decommission, the host's own
-    services, the builds and test runs of the operator's own work, and
-    the ZFS cache. Typically, Home Assistant's machine, the legacy
-    cluster and the host's services take about 22 GiB, which leaves
-    about 70 GiB: the ZFS cache takes up to its 32 GiB ceiling, and the
-    operator's builds and test runs take the rest, about 40 GiB. The
-    legacy cluster's peak is higher, up to 27 GiB with the CI runners a
-    neighboring project runs on it under load, and where that peak
-    meets the operator's heaviest work, the ZFS cache gives way below
-    its ceiling: it shrinks under memory pressure, which no other
-    tenant can.
+    **The host keeps 61 GiB beside it.** Home Assistant's machine and the
+    host's services take about 10, and the ZFS cache gives way to a floor
+    of 4, since it shrinks under memory pressure, which no other tenant
+    can. That leaves the operator's builds and test runs 47 GiB: two
+    commands of the gate at their bound of 11 GiB each
+    (`kluster.scripts.gate_run.HEAVY_GIB`), and 25 for other builds.
+    With the two commands alone, the cache holds 29 of its 32 GiB
+    ceiling. What is left of the legacy cluster until the decommission,
+    3.8 GiB with no job running on it (read 2026-12-25), comes out of the
+    same 47.
 
     **No wave changes the worker's size**, and none waits on memory
-    the legacy cluster frees (migration.md §0 rule 4). What the legacy
-    cluster releases at the decommission stays with the host. The board
+    the legacy cluster frees (migration.md §0 rule 4). The board
     is at its maximum, so where the worker's requests or peaks, as
     monitoring reads them, depart from the sizing above, the answer is
     tighter limits or a larger worker out of the host's share, and the
-    choice is the operator's.
+    choice is the operator's. Beyond 64 GiB each GiB comes out of the
+    operator's own work, for memory no workload has asked for.
     Changing the size is an edit to `HOMELAB_MEMORY_GIB` or
     `HOMELAB_VCPUS` in `kluster.conventions.homelab` and an apply of
     `physical`, which replaces the domain: the node restarts, and its
-    disk, a resource of its own, survives. The pods on the node stop
+    disks, resources of their own, survive. The pods on the node stop
     with it, so a resize is made in a window drained for it
     (operations.md §3.2).
 -   **Addressing**: the worker sits on the **dedicated cluster VLAN**
@@ -1059,8 +1055,8 @@ uses, and no memory the guest frees returns to the host.
     LAN, at the static address **`192.168.70.10`** — the network shape
     and the reasons for it are physical/homelab-host.md §2.
 -   **System disk**: **40 GiB** (`HOMELAB_DISK_GIB`), a sparse file on
-    the root btrfs (concrete shape — raw, on a nodatacow subvolume,
-    virtio-blk — physical/homelab-host.md §1). Its EPHEMERAL carries the
+    `fast` (concrete shape — raw, in a ZFS dataset, virtio-blk —
+    physical/homelab-host.md §1). Its EPHEMERAL carries the
     images, the logs, the agents' buffers and the pods' `emptyDir`s. The
     claims are on the pool disk (§4.1), and a cache that runs to
     gigabytes, such as jellyfin's, is a volume there too. No etcd runs on
@@ -1104,10 +1100,9 @@ uses, and no memory the guest frees returns to the host.
     55.93 GiB the kubelet read (2026-12-20). On 40 GiB it leaves 35.9 GiB,
     whose 85 % is 30.5, and the peak stands at 80 %.
 
-    The file's length is bounded by what the root filesystem can back in
-    full: §4.1 inventories that filesystem, and physical/homelab-host.md §1
-    states the reading a growth is checked against, and how a growth is
-    made.
+    The file's length is bounded by what the dataset can reserve of
+    `fast` for both disks in full, and physical/homelab-host.md §1 states
+    how a growth is made.
 -   **Optional second worker VM** (2–4 vCPU / 8 GB): **not in the
     initial build**, deferred with criteria in §4.3. It waits on a use
     case (§4.3). The design must not assume it exists.
@@ -1129,7 +1124,7 @@ reader arrives here with.
 
 -   **Trigger**: one of the two use cases below is real. Memory does
     not stand in the way: the 8 GB comes out of the share the host
-    keeps beside the end-state worker (§4.2), and where it squeezes,
+    keeps beside the worker (§4.2), and where it squeezes,
     the ZFS cache is what gives way.
 -   **What it buys** — the two use cases that survive the
     no-fault-isolation argument: **same-site storage replicas**, which

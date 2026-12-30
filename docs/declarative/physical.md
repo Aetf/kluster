@@ -1332,13 +1332,12 @@ them for day-2 once v0.12 is stable *and* has reached the Pulumi bridge.
 
 ## 3. Homelab (pulumi-libvirt)
 
--   **Worker VM**: 16 vCPU and 32 GiB, its end state, which no wave of
-    the migration changes (nodes.md §4.2, migration.md §0 rule 4),
+-   **Worker VM**: 16 vCPU and 64 GiB, which no wave of the migration
+    changes (nodes.md §4.2, migration.md §0 rule 4),
     bridged onto the cluster VLAN (id 7, `192.168.70.0/24`) at the
-    static `192.168.70.10`, its system disk on the root's NVMe and its
-    pool disk on `fast`; each disk's size and its growth are
-    physical/homelab-host.md §1. The VM's **system design** — disk shape (raw sparse files, the
-    system disk on a nodatacow subvolume and the pool disk in a ZFS
+    static `192.168.70.10`, its system disk and its pool disk on `fast`;
+    each disk's size and its growth are physical/homelab-host.md §1. The
+    VM's **system design** — disk shape (raw sparse files in one ZFS
     dataset, virtio-blk), the second host bridge over the
     tagged VLAN interface with the host's own leg beside it, the
     GPU passthrough, and the host-prep aconfmgr change-set
@@ -1347,8 +1346,8 @@ them for day-2 once v0.12 is stable *and* has reached the Pulumi bridge.
     section owns only how it is declared. Talos via the `nocloud`
     image variant, machine config on the seed below — the seed
     carries the machine secrets: like the disk, it is a volume declared
-    `0600`, and it lives outside every host snapshot/backup scope (the
-    same subvolume discipline as the disk image).
+    `0600`, and it lives outside every host snapshot/backup scope, in the
+    disks' dataset.
 -   **Volume**: created *from* the decompressed `nocloud` image, which
     the provider uploads into the pool over the same connection it
     defines the domains through — so the first boot follows from an
@@ -1363,36 +1362,33 @@ them for day-2 once v0.12 is stable *and* has reached the Pulumi bridge.
     provider uploads into its head only the source's own length, so the
     file keeps the declared one. The run that creates the worker passes
     day 1's health gate on the disk as created, and the growth of a
-    running disk is the host-side `truncate` + `virsh blockresize` of
-    homelab-host.md §1. `size`, `source` and `xml` are then ignored on
-    that resource, because a libvirt volume has no update path at all
-    and any field that diverged — a file the host has grown, an image a
-    Talos self-upgrade has replaced, a capacity or a mode the program
-    has restated — would otherwise propose destroying the worker's disk.
-    A replacement is still created from the run's own values of all
-    three, the declared capacity among them. Where the `size` read back
-    is not the declared capacity, `HomelabHost` warns, naming both and
-    the one a replacement would create. The names of the pool and the
-    volumes are stated rather than generated, since the name is what
-    `virsh` lists and what the files on the host are called. So the
-    volume is deleted before it is replaced: creating a volume, the
-    provider adopts an existing volume of the same name and uploads into
-    it, so a replacement made before the delete would write the new
-    image into the live disk and then delete it as the original. The
-    **pool** pointing at the nodatacow subvolume is declared here too,
-    and names no permissions, so the directory keeps the mode the host
-    preparation gives it; the subvolume itself is host preparation
-    (homelab-host.md §4). The pool stays on the host whatever takes it out
-    of the stack (`retain_on_delete`). To delete a `dir` pool, the
-    provider stops it and then has libvirt remove its directory
-    (`terraform-provider-libvirt` v0.8.1,
-    `libvirt/resource_libvirt_pool.go`), by an `rmdir` that refuses one
-    with a file in it (libvirt v11.8.0, `virStorageBackendDeleteLocal` in
-    `src/storage/storage_util.c`). Home Assistant's image is in this one,
-    beside the worker's disk, so a delete would remove neither, fail the
-    run, and leave the pool stopped under both. A program that no longer
-    declares the pool plans `delete[retain]`, which calls nothing on the
-    host.
+    running disk is the host-side procedure of homelab-host.md §1.
+    `size`, `source` and `xml` are then ignored on that resource,
+    because a libvirt volume has no update path at all and any field
+    that diverged — a file the host has grown, an image a Talos
+    self-upgrade has replaced, a capacity or a mode the program has
+    restated — would otherwise propose destroying the worker's disk. A
+    replacement is still created from the run's own values of all three,
+    the declared capacity among them. Where the `size` read back is not
+    the declared capacity, `HomelabHost` warns, naming both and the one
+    a replacement would create. The names of the pool and the volumes
+    are stated rather than generated, since the name is what `virsh`
+    lists and what the files on the host are called. So the volume is
+    deleted before it is replaced: creating a volume, the provider
+    adopts an existing volume of the same name and uploads into it, so a
+    replacement made before the delete would write the new image into
+    the live disk and then delete it as the original.
+-   **Pool**: every volume of the worker, both disks and the seed, is in
+    one `dir` pool, `kluster-fast`, over the directory
+    `conventions.HOMELAB_VOLUMES_DIR` names in the ZFS dataset
+    `fast/kluster`, whose reservation covers both disks' length. It names
+    no permissions, so the directory keeps the mode the host preparation
+    gives it; the dataset and the directory are host preparation
+    (homelab-host.md §4). The pool is protected: to delete a `dir` pool,
+    the provider stops it (`terraform-provider-libvirt` v0.8.1,
+    `libvirt/resource_libvirt_pool.go`), under the worker's disks. A
+    volume's `pool` is one of the fields that replace it, and is not
+    ignored, so a volume declared in another pool is made anew there.
 -   **Seed**: an ISO 9660 image labelled `cidata` holding `user-data`,
     the worker's machine configuration, and `meta-data`, derived from
     the node and static, with no `network-config`. Its
@@ -1431,12 +1427,7 @@ them for day-2 once v0.12 is stable *and* has reached the Pulumi bridge.
     run that created it, and it is deleted before it is replaced for
     the disk's reason.
 -   **Pool disk**: the worker's claims, a volume of its own,
-    `kluster-worker-pool.raw`, in a second `dir` pool, `kluster-fast`,
-    over the directory `conventions.HOMELAB_POOL_DISK_DIR` names in the
-    ZFS dataset `fast/kluster`; the dataset and the directory are host
-    preparation (homelab-host.md §4), and the pool is protected, since a
-    delete stops it under the worker's claims. The disk is
-    created empty, raw, at the capacity
+    `kluster-worker-pool.raw`. It is created empty, raw, at the capacity
     `conventions.HOMELAB_POOL_DISK_GIB` declares, which `HomelabHost`
     takes as `pool_disk_gib`. It states no `size`: the capacity is
     stated in the disk's stylesheet, as the system disk's is, with an
