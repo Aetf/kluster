@@ -1078,8 +1078,7 @@ async def test_a_hosts_ssh_is_open_in_both_families_and_each_leads_to_the_host(m
     """One port, the host's own number at both ends: a forward to its address, and an allow toward its network.
 
     The allow names the network and no address, so a new prefix from the
-    internet provider leaves it in force. A host without `internet_ssh` gets
-    neither.
+    internet provider leaves it in force.
     """
     async with declaring():
         with invented_hosts.standing_in():
@@ -1100,12 +1099,16 @@ async def test_a_hosts_ssh_is_open_in_both_families_and_each_leads_to_the_host(m
         assert allow['source']['zoneId'] == zone_id(unifi.ZONE_EXTERNAL)
         assert allow['destination']['zoneId'] == zone_id(unifi.ZONE_INTERNAL)
         assert allow['destination']['networkIds'] == [unifi.CONTROLLER_NETWORKS[host.at.network]]
-    assert any(isinstance(host, conventions.hosts.UplinkHost) for host in invented_hosts.HOSTS)
-    assert conventions.hosts.WORKER not in {host for host, _ in conventions.hosts.ssh_entries()}
-    for host in invented_hosts.HOSTS:
-        if host.internet_ssh is None:
-            assert f'{NAME}-ssh-{host.label}-v4' not in forwards
-            assert f'{NAME}-ssh-{host.label}-v6' not in policies
+
+
+@pytest.mark.asyncio
+async def test_ssh_is_opened_to_the_hosts_that_set_internet_ssh_and_to_no_other() -> None:
+    async with declaring():
+        with invented_hosts.standing_in():
+            firewall = build()
+
+    opened = {key for key in (*firewall.forwards, *firewall.policies) if key.startswith('ssh-')}
+    assert opened == {f'ssh-{host.label}-{family}' for host in invented_hosts.SSH_HOSTS for family in ('v4', 'v6')}
 
 
 @pytest.mark.asyncio

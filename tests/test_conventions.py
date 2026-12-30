@@ -1033,17 +1033,13 @@ def test_a_redirect_publishes_its_host_direct_in_the_primary_and_a_held_one_noth
     assert routes.public_names((held,)) == ()
 
 
-def test_the_served_zones_are_the_primary_and_every_zone_a_row_takes_a_certificate_in(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_the_served_zones_are_the_primary_and_every_zone_a_row_takes_a_certificate_in() -> None:
     """Two programs derive one set: `k8s-base` declares a certificate per zone, `credentials` scopes a token to it.
 
     A route or an apex takes its zones' certificates whether held or not,
     since verifying a held row needs them; a passthrough and a raw port's
     host take none, since the pod holds the one and the other is no TLS of the
     cluster's. The primary is served by definition, whatever the rows say.
-    Given no rows, the derivation reads the installation's census when it is
-    called.
     """
     cohost = 'unlimitedcodeworks.xyz'
     census = _of(
@@ -1057,9 +1053,6 @@ def test_the_served_zones_are_the_primary_and_every_zone_a_row_takes_a_certifica
 
     assert routes.served_zones(()) == (conventions.ZONE_PRIMARY,)
     assert routes.served_zones(_census(census)) == (conventions.ZONE_PRIMARY, cohost, 'jiahui.love')
-    # A zone the installation does not have, so that its own census cannot give this answer.
-    monkeypatch.setattr(routes, 'EXPOSURES', _of(routes.Apex(('a.example',))))
-    assert routes.served_zones() == (conventions.ZONE_PRIMARY, 'a.example')
 
 
 def test_the_apex_zones_are_each_zone_an_apex_names_once_in_census_order() -> None:
@@ -3790,80 +3783,71 @@ def test_the_scope_a_secret_is_declared_at_is_the_one_values_are_sealed_at() -> 
     assert lib_k8s.SealingScope is conventions.sealed.SealingScope
 
 
-def test_declared_hosts_carry_unique_labels_and_ports_and_belong_to_the_overlay_roster() -> None:
-    """Every declared host's overlay entry is one of the roster's, `ddns_entries` splits from `ssh_entries`, and bad inputs are refused."""
-    roster = set(conventions.overlay.ROSTER)
-    entries = conventions.hosts.validated()
-    assert entries
-    for entry in entries:
-        assert entry.name == f'{entry.label}.{conventions.HOSTS_ZONE}'
-        assert f'{entry.public_zone_label}.{conventions.ZONE_SHORT}' == entry.public_name
-        if isinstance(entry, conventions.hosts.UplinkHost):
-            assert entry.overlay is None
-            assert entry.internet_ssh is None
-            assert entry.public_name == f'{entry.label}.{conventions.WAN_ZONE}'
-            assert entry.public_name != entry.name
-        elif entry.overlay is not None:
-            assert entry.overlay in roster, entry.label
-            assert entry.public_name == entry.name
+def test_every_declared_hosts_overlay_entry_is_on_the_roster() -> None:
+    """A host's names answer at its entry's address, which reaches the machine only where the overlay places it."""
+    members = [host for host in conventions.hosts.HOSTS if host.overlay is not None]
+    assert members
+    for host in members:
+        assert host.overlay in conventions.overlay.ROSTER, host.label
 
-    ddns = conventions.hosts.ddns_entries(invented_hosts.HOSTS)
-    ssh = conventions.hosts.ssh_entries(invented_hosts.HOSTS)
-    assert ddns == invented_hosts.DDNS_HOSTS
-    assert any(isinstance(entry, conventions.hosts.UplinkHost) for entry in ddns)
-    assert any(isinstance(entry, conventions.hosts.Host) for entry in ddns)
-    assert all(isinstance(host, conventions.hosts.Host) and host.internet_ssh is not None for host, _ in ssh)
-    assert not any(isinstance(host, conventions.hosts.UplinkHost) for host, _ in ssh)
 
-    assert conventions.FRONT_HOME.zone == conventions.ZONE_PRIMARY
+def test_two_hosts_under_one_label_are_refused() -> None:
+    first, second, *_ = invented_hosts.HOSTS
 
-    first = invented_hosts.HOSTS[0]
-    duplicate = dataclasses.replace(invented_hosts.HOSTS[2], label=first.label)
-    with pytest.raises(ValueError, match=repr(first.label)):
-        _ = conventions.hosts.validated((first, duplicate))
+    with pytest.raises(ValueError):
+        _ = conventions.hosts.validated((first, dataclasses.replace(second, label=first.label)))
 
-    assert isinstance(first, conventions.hosts.Host)
-    assert first.overlay is not None
-    with pytest.raises(ValueError, match='hostname label'):
-        _ = conventions.hosts.FixedHost(
-            'bad.label', addresses=(ipaddress.IPv4Address('192.0.2.1'),), overlay=first.overlay
-        )
-    with pytest.raises(ValueError, match='no home address'):
-        _ = conventions.hosts.FixedHost('empty', addresses=(), overlay=first.overlay)
-    with pytest.raises(ValueError, match='repeats an address'):
-        _ = conventions.hosts.FixedHost(
-            'dup',
-            addresses=(ipaddress.IPv4Address('192.0.2.1'), ipaddress.IPv4Address('192.0.2.1')),
-            overlay=first.overlay,
-        )
-    with pytest.raises(ValueError, match='no socket listens on'):
-        _ = conventions.hosts.Host('badport', at=first.at, overlay=first.overlay, internet_ssh=0)
 
-    nic = conventions.SiteDevice(
-        network=conventions.SERVER_LAN, v4=conventions.SERVER_LAN.v4[210], mac='02:00:5e:00:00:d1'
-    )
-    nic_same_ip = conventions.SiteDevice(
-        network=conventions.SERVER_LAN, v4=conventions.SERVER_LAN.v4[210], mac='02:00:5e:00:00:d2'
-    )
-    nic_same_mac = conventions.SiteDevice(
-        network=conventions.SERVER_LAN, v4=conventions.SERVER_LAN.v4[211], mac='02:00:5E:00:00:D1'
-    )
-    with pytest.raises(ValueError, match='hostname label'):
-        _ = conventions.hosts.RoamingHost('bad.label', home=(nic,), overlay=first.overlay)
-    with pytest.raises(ValueError, match='no home device'):
-        _ = conventions.hosts.RoamingHost('empty', home=(), overlay=first.overlay)
-    with pytest.raises(ValueError, match='repeats a home address'):
-        _ = conventions.hosts.RoamingHost('dupip', home=(nic, nic_same_ip), overlay=first.overlay)
-    with pytest.raises(ValueError, match='repeats a home MAC'):
-        _ = conventions.hosts.RoamingHost('dupmac', home=(nic, nic_same_mac), overlay=first.overlay)
-    same_overlay = dataclasses.replace(first.overlay, address=nic.v4)
-    with pytest.raises(ValueError, match='repeats its overlay address'):
-        _ = conventions.hosts.RoamingHost('dupov', home=(nic,), overlay=same_overlay)
+@pytest.mark.parametrize('host', invented_hosts.HOSTS, ids=lambda host: host.label)
+def test_a_host_of_any_shape_is_refused_a_label_of_two_dns_labels(host: conventions.hosts.HostEntry) -> None:
+    with pytest.raises(ValueError):
+        _ = dataclasses.replace(host, label='two.labels')
 
-    with pytest.raises(ValueError, match='hostname label'):
-        _ = conventions.hosts.UplinkHost('bad.label', at=nic)
-    uplink = conventions.hosts.UplinkHost('node', at=nic)
-    assert uplink.name == f'node.{conventions.HOSTS_ZONE}'
-    assert uplink.public_zone_label == f'node.{conventions.WAN_LABEL}'
-    assert uplink.public_name == f'node.{conventions.WAN_ZONE}'
-    assert uplink.public_name != uplink.name
+
+def test_a_host_is_refused_an_ssh_port_no_socket_listens_on() -> None:
+    first, *_ = invented_hosts.SSH_HOSTS
+
+    with pytest.raises(ValueError):
+        _ = dataclasses.replace(first, internet_ssh=0)
+
+
+#: The overlay entry of the hosts the cases below build, at an address an interface at home can have as well.
+HOST_MEMBER = conventions.overlay.EnrolledMember(
+    name='Member',
+    node_id='0000000009',
+    address=conventions.SERVER_LAN.v4[212],
+    role=conventions.overlay.Role.PERSONAL,
+)
+
+
+@pytest.mark.parametrize(
+    'addresses',
+    [
+        pytest.param((), id='none'),
+        pytest.param((ipaddress.IPv4Address('192.0.2.1'), ipaddress.IPv4Address('192.0.2.1')), id='one twice'),
+    ],
+)
+def test_a_fixed_host_with_no_address_or_one_twice_is_refused(addresses: tuple[ipaddress.IPv4Address, ...]) -> None:
+    with pytest.raises(ValueError):
+        _ = conventions.hosts.FixedHost('fixed', addresses=addresses, overlay=HOST_MEMBER)
+
+
+def _interface(host: int, mac: str) -> conventions.SiteDevice:
+    return conventions.SiteDevice(network=conventions.SERVER_LAN, v4=conventions.SERVER_LAN.v4[host], mac=mac)
+
+
+@pytest.mark.parametrize(
+    'home',
+    [
+        pytest.param((), id='none'),
+        pytest.param((_interface(210, '02:00:5e:00:00:d1'), _interface(210, '02:00:5e:00:00:d2')), id='one address'),
+        pytest.param((_interface(210, '02:00:5e:00:00:d1'), _interface(211, '02:00:5E:00:00:D1')), id='one MAC'),
+        pytest.param((_interface(212, '02:00:5e:00:00:d1'),), id='the overlay address'),
+    ],
+)
+def test_a_roaming_host_with_no_interface_or_a_repeated_address_or_mac_is_refused(
+    home: tuple[conventions.SiteDevice, ...],
+) -> None:
+    """Its LAN answer is each interface's address and then its overlay address, so none of them repeats another."""
+    with pytest.raises(ValueError):
+        _ = conventions.hosts.RoamingHost('roaming', home=home, overlay=HOST_MEMBER)

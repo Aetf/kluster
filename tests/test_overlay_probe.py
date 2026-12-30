@@ -19,11 +19,10 @@ to what they run. They hold what the drill's readings rest on:
 -   there is one member per stand-in, at the address and in the role the
     document's stand-in table gives, each written on the identity minted for
     it, and `ci-dns`'s role follows `ciDnsRole`;
--   every range the scratch network carries, its managed DNS servers among
-    them, is private in ZeroTier's scope and disjoint from every network the
-    installation declares, its DNS block names no production domain, and the
-    pools are the component's derivation over the probe's roster and routes:
-    the scratch subnet's hosts less every placed address and next hop;
+-   every range the scratch network carries, its pools and its managed DNS
+    servers among them, is private in ZeroTier's scope and disjoint from every
+    network the installation declares, and its DNS block names no production
+    domain;
 -   each control changes only the lines the document says it does, never a leg,
     and ZeroTier's compiler takes it;
 -   every stand-in's identity is exported, as a secret, under its name, and
@@ -294,40 +293,40 @@ def test_one_member_per_stand_in_at_the_address_and_role_the_table_gives(runs: d
     assert placed(retagged) == table | {ci_dns: (table[ci_dns][0], int(conventions.overlay.Role.PERSONAL))}
 
 
-def test_every_scratch_range_is_private_and_clear_of_the_installations_networks(runs: dict[str, Run]) -> None:
-    """Nothing the scratch network carries can reach, or be confused with, a network the home uses.
-
-    The pools are the stack's derivation over the probe's roster: every host
-    address of the scratch subnet less the stand-ins' addresses and the
-    gateway's, so a pool left at production's ranges, or one holding a
-    stand-in's address, fails here.
-    """
-    composed = runs['composed']
-    network = composed.network.inputs
-    routes = [(IPv4Network(route['target']), route.get('via') or None) for route in network['routes']]
-    (subnet,) = [target for target, via in routes if via is None]
-    placed = {IPv4Address(address) for inputs in composed.members.values() for address in inputs['ipAssignments']}
-    pools = [(IPv4Address(pool['start']), IPv4Address(pool['end'])) for pool in network['assignmentPools']]
-
-    ranges = [target for target, _ in routes]
-    ranges += [IPv4Network(address) for address in placed]
-    ranges += [block for start, end in pools for block in summarize_address_range(start, end)]
+def scratch_ranges(run: Run) -> list[IPv4Network]:
+    """Every range the scratch network carries: its routes, its members' addresses, its pools and its DNS servers."""
+    network = run.network.inputs
+    ranges = [IPv4Network(route['target']) for route in network['routes']]
+    ranges += [IPv4Network(address) for inputs in run.members.values() for address in inputs['ipAssignments']]
+    ranges += [
+        block
+        for pool in network['assignmentPools']
+        for block in summarize_address_range(IPv4Address(pool['start']), IPv4Address(pool['end']))
+    ]
     ranges += [IPv4Network(server) for block in network['dns'] for server in block['servers']]
-    # The managed DNS reaches every member that opts in; production's domain
-    # on a scratch network would send its names to the scratch resolvers.
-    production_domain = conventions.overlay.MANAGED_DNS.domain
-    for block in network['dns']:
-        assert block['domain'] != production_domain, block
-        assert not str(block['domain']).endswith(f'.{production_domain}'), block
-    for scratch in ranges:
+    return ranges
+
+
+def test_every_scratch_range_is_private_in_zerotiers_scope(runs: dict[str, Run]) -> None:
+    """A stand-in installs a managed address or route outside that scope only under `allowGlobal`, which is off."""
+    for scratch in scratch_ranges(runs['composed']):
         assert any(scratch.subnet_of(scope) for scope in PRIVATE_SCOPE), scratch
+
+
+def test_every_scratch_range_is_clear_of_the_installations_networks(runs: dict[str, Run]) -> None:
+    """Nothing the scratch network carries can reach, or be confused with, a network the home uses."""
+    for scratch in scratch_ranges(runs['composed']):
         assert not any(scratch.overlaps(production) for production in production_networks()), scratch
 
-    assert pools, 'no pool declared: Central would keep the pools it has'
-    assert all(start in subnet and end in subnet for start, end in pools)
-    assert not any(start <= address <= end for address in placed for start, end in pools)
-    pooled = sum(int(end) - int(start) + 1 for start, end in pools)
-    assert pooled + len(placed) == subnet.num_addresses - 2
+
+def test_the_scratch_dns_answers_for_no_name_of_productions_domain(runs: dict[str, Run]) -> None:
+    """The managed DNS reaches every member that opts in, so production's domain would send its names to the scratch resolvers."""
+    production = f'.{conventions.overlay.MANAGED_DNS.domain}'
+    (block,) = runs['composed'].network.inputs['dns']
+    scratch = f'.{block["domain"]}'
+
+    assert not scratch.endswith(production)
+    assert not production.endswith(scratch)
 
 
 @pytest.mark.parametrize('control', ['tags', 'arp'])

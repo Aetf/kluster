@@ -802,12 +802,14 @@ def _stepped(*events: dict[str, object]) -> Scenario:
     return Scenario(status=cli.REFUSED, events=[*events, SUMMARY], plain=cli.REFUSED)
 
 
-def test_a_plan_with_a_step_says_what_changes_and_no_value(digest_of: Callable[[Scenario], list[str] | None]) -> None:
-    """A replacement is one change, whichever steps the engine makes it of, and is said ahead of an update."""
+def test_a_digest_counts_and_names_each_resource_the_plan_changes_and_no_other(
+    digest_of: Callable[[Scenario], list[str] | None],
+) -> None:
+    """A replacement is one change, whichever steps the engine makes it of."""
     digest = digest_of(
         _stepped(
-            step_event('update', 'node-b'),
             step_event('update', 'node-a'),
+            step_event('update', 'node-b'),
             step_event('same', 'untouched'),
             step_event('read', 'looked-up'),
             PROVIDER_STEP,
@@ -818,12 +820,40 @@ def test_a_plan_with_a_step_says_what_changes_and_no_value(digest_of: Callable[[
     assert digest is not None
     assert '替换 1 个' in digest[0]
     assert '更新 2 个' in digest[0]
-    replaced, updated = (line for line in digest if 'Instance' in line)
-    assert 'node-c' in replaced
-    assert 'node-a、node-b' in updated
-    assert '数据' in digest[1]
-    for left_out in ('untouched', 'looked-up', 'default', PROPERTY):
+    (replaced,) = (line for line in digest if 'node-c' in line)
+    assert replaced.startswith('替换 Instance')
+    (updated,) = (line for line in digest if 'node-a' in line)
+    assert updated.startswith('更新 Instance')
+    assert 'node-b' in updated
+    for left_out in ('untouched', 'looked-up', 'default'):
         assert left_out not in '\n'.join(digest)
+
+
+def test_a_digest_holds_no_value_of_a_property(digest_of: Callable[[Scenario], list[str] | None]) -> None:
+    """The run's annotations are public."""
+    digest = digest_of(_stepped(step_event('update', 'node-a'), *(step_event(op, 'node-b') for op in REPLACEMENT)))
+
+    assert digest is not None
+    assert PROPERTY not in '\n'.join(digest)
+
+
+def test_a_digest_says_a_replacement_ahead_of_an_update(digest_of: Callable[[Scenario], list[str] | None]) -> None:
+    """A digest that is too long loses its end, so what can lose data is said first."""
+    digest = digest_of(_stepped(step_event('update', 'node-a'), *(step_event(op, 'node-b') for op in REPLACEMENT)))
+
+    assert digest is not None
+    replaced, updated = (line for line in digest if 'node-' in line)
+    assert 'node-b' in replaced
+    assert 'node-a' in updated
+
+
+def test_a_digest_of_a_replacement_warns_that_data_may_be_lost(
+    digest_of: Callable[[Scenario], list[str] | None],
+) -> None:
+    digest = digest_of(_stepped(*(step_event(op, 'node-a') for op in REPLACEMENT)))
+
+    assert digest is not None
+    assert any('数据' in line for line in digest)
 
 
 def test_a_step_only_the_second_preview_plans_is_said_from_its_log(
