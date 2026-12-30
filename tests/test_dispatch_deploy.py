@@ -8,17 +8,22 @@ only where the first one does not hold the machine's lock.
 
 from __future__ import annotations
 
+import fcntl
+import json
 import logging
+import sys
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pinned_tools
+import process_sessions
 import pytest
-from memory_forge import SESSION, TAKES, World
+from memory_forge import SESSION, TAKES, World, run
 
-from kluster.scripts.dispatch import brief, claim, filing, holds, ledger
+from kluster.scripts.dispatch import brief, claim, filing, holds, ledger, merge
 from kluster.scripts.dispatch.claim import Precondition, Refused
 from kluster.scripts.dispatch.deploy import OPERATOR, Chain, Stopped
 from kluster.scripts.dispatch.forge import CODE, Bucket, Deploy, ForgeError, Issue, Merge
@@ -234,7 +239,7 @@ def test_two_that_are_held_apart_as_their_train_waits_have_a_deploy_each(world: 
     assert _carried(world) == [[A], [B]]
 
 
-def test_a_landing_does_not_stay_for_another_that_waits_for_the_chain_and_names_it(world: World) -> None:
+def test_a_named_landing_under_a_hold_releases_after_closing_out_and_leaves_the_next_untouched(world: World) -> None:
     for name in (A, B):
         world.add(name, refs=READING)
     _green(world, A, B)
@@ -242,10 +247,31 @@ def test_a_landing_does_not_stay_for_another_that_waits_for_the_chain_and_names_
     world.queue(A, B)
     world.forge.deploying = DEPLOYING
 
-    assert list(world.land(asked=A)) == [B]
+    assert not world.land(asked=A)
 
     world.ended(A)
-    assert world.queued() == [B]
+    assert world.queued() == [B] and world.pushes(B) == 1
+
+    # A second named landing waits for the deploy chain to be at rest and lands `B` on its own deploy.
+    assert not world.land(asked=B)
+
+    world.ended(A, B)
+    assert _carried(world) == [[A], [B]]
+
+
+def test_a_named_landing_waits_for_a_queued_repair_of_a_failed_deploy_that_unblocks_it(world: World) -> None:
+    alert = world.forge.raise_alert()
+    world.add(A)
+    world.add(B, refs=alert)
+    _green(world, A, B)
+    world.queue(A, B)
+    world.forge.deploying = DEPLOYING
+
+    assert not world.land(asked=A)
+
+    world.ended(A, B)
+    assert not world.forge.issue(alert).open
+    assert _carried(world) == [[B], [A]]
 
 
 def _second_deploy(world: World) -> None:
@@ -709,3 +735,147 @@ def test_a_deploy_carrying_no_listed_pull_requests_logs_cleanly_and_idle_follow_
     assert len(records) == 1 and records[0].levelno == logging.INFO
     message = records[0].getMessage()
     assert run.url in message and 'succeeded' in message and 'no listed pull requests' in message
+
+
+def test_two_chains_sharing_a_checkout_file_one_approval_issue_despite_listing_lag(world: World) -> None:
+    world.add(A)
+    _green(world, A)
+    world.forge.stepping = {'a.txt'}
+    world.forge.late = 10
+    world.forge.fast_forward(world.head(A))
+    checkout = Jj(world.checkout)
+    first = Chain(world.forge, checkout, world.forge.clock.wait())
+    second = Chain(world.forge, checkout, world.forge.clock.wait())
+
+    first_msg = first.asks()
+    # Label listing still hides the newly filed issue because the clock has not advanced past `late`.
+    assert not world.forge.issues(label=OPERATOR)
+    second_msg = second.asks()
+
+    [filed] = [issue for issue in world.forge.issues() if OPERATOR in issue.labels]
+    assert first_msg is not None and second_msg == first_msg
+    assert f'#{filed.number}' in first_msg
+
+    # Once the recorded issue is closed, a fresh chain verifies via direct GET and files a new open issue.
+    world.forge.close(filed.number, 'Closed.')
+    third = Chain(world.forge, checkout, world.forge.clock.wait())
+    third_msg = third.asks()
+    [reopened] = [issue for issue in world.forge.issues() if OPERATOR in issue.labels]
+    assert third_msg is not None and reopened.number != filed.number and f'#{reopened.number}' in third_msg
+
+
+def test_transient_forge_error_on_recorded_approval_issue_retries_without_filing_a_duplicate(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.add(A)
+    _green(world, A)
+    world.forge.stepping = {'a.txt'}
+    # Keep listing lag longer than `Wait.poll` so retry still depends on the local record.
+    world.forge.late = 600
+    world.forge.fast_forward(world.head(A))
+    checkout = Jj(world.checkout)
+    first = Chain(world.forge, checkout, world.forge.clock.wait())
+    first_msg = first.asks()
+    [filed] = [issue for issue in world.forge.issues() if OPERATOR in issue.labels]
+    assert not world.forge.issues(label=OPERATOR)
+
+    real_issue = world.forge.issue
+    failed = 0
+
+    def flaky_issue(number: int) -> Issue:
+        nonlocal failed
+        if number == filed.number and failed < 2:
+            failed += 1
+            raise ForgeError('HTTP 502 Bad Gateway')
+        return real_issue(number)
+
+    monkeypatch.setattr(world.forge, 'issue', flaky_issue)
+    second = Chain(world.forge, checkout, world.forge.clock.wait())
+
+    with pytest.raises(ForgeError, match='502'):
+        _ = second.asks()
+    assert len([issue for issue in world.forge.issues_.values() if OPERATOR in issue.labels]) == 1
+
+    # Retrying through `patient()` succeeds once the transient error clears, still under listing lag.
+    second_msg = second.patient(second.asks)
+    assert not world.forge.issues(label=OPERATOR)
+    assert first_msg is not None and second_msg == first_msg
+    assert failed == 2
+    assert len([issue for issue in world.forge.issues_.values() if OPERATOR in issue.labels]) == 1
+
+
+def test_gone_recorded_approval_issue_is_dropped_and_a_fresh_issue_is_filed(world: World) -> None:
+    world.add(A)
+    _green(world, A)
+    world.forge.stepping = {'a.txt'}
+    world.forge.fast_forward(world.head(A))
+    [run_at_approval] = world.forge.chain_runs()
+    opening = f'**The deploy waits for the approval of `physical`**: {run_at_approval.url}'
+    root = Path(run(world.checkout, 'jj', 'git', 'root').strip())
+    checkout = Jj(world.checkout)
+    with checkout.asking() as asked:
+        asked[opening] = 99999
+
+    chain = Chain(world.forge, checkout, world.forge.clock.wait())
+    msg = chain.asks()
+
+    [filed] = [issue for issue in world.forge.issues() if OPERATOR in issue.labels]
+    assert msg is not None and f'#{filed.number}' in msg
+    assert json.loads((root / merge.ASKED).read_text(encoding='utf-8'))[opening] == filed.number
+
+
+def test_asking_lock_is_independent_of_merge_lock_and_serializes_concurrent_holders(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Path(run(world.checkout, 'jj', 'git', 'root').strip())
+    ask_lock = root / merge.LOCK_ASK
+    asked_path = root / merge.ASKED
+    checkout = Jj(world.checkout)
+
+    # `asking()` succeeds while `alone()` holds the merge lock, and tolerates a corrupt record file.
+    _ = asked_path.write_text('{not valid json\n', encoding='utf-8')
+    with checkout.alone(SESSION), checkout.asking() as asked:
+        assert asked == {}
+        asked['opening-a'] = 10
+    assert json.loads(asked_path.read_text(encoding='utf-8')) == {'opening-a': 10}
+    assert not asked_path.with_name(f'{merge.ASKED}.new').exists()
+
+    # A concurrent process holding `asking()` blocks another caller on `LOCK_ASK` until it writes and releases.
+    script = (
+        'import sys; from pathlib import Path; '
+        'from kluster.scripts.dispatch.merge import Jj; '
+        'checkout = Jj(Path(sys.argv[1])); '
+        'cm = checkout.asking(); '
+        'asked = cm.__enter__(); '
+        'asked["opening-b"] = 20; '
+        'print("locked", flush=True); '
+        'sys.stdin.read(); '
+        'cm.__exit__(None, None, None)'
+    )
+    with process_sessions.started(
+        [sys.executable, '-c', script, str(world.checkout)],
+        stdin=process_sessions.PIPE,
+        stdout=process_sessions.PIPE,
+        text=True,
+    ) as child:
+        assert child.stdout is not None and child.stdin is not None
+        assert child.stdout.readline().strip() == 'locked'
+        contended = False
+        real_flock = fcntl.flock
+
+        def flock(fd: Any, operation: int) -> None:
+            nonlocal contended
+            if operation == fcntl.LOCK_EX:
+                with pytest.raises(BlockingIOError):
+                    real_flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                contended = True
+                assert child.stdin is not None
+                child.stdin.close()
+            real_flock(fd, operation)
+
+        monkeypatch.setattr(fcntl, 'flock', flock)
+        with checkout.asking() as asked:
+            assert contended
+            assert asked == {'opening-a': 10, 'opening-b': 20}
+        assert child.wait(timeout=10) == 0
+    assert ask_lock.exists()

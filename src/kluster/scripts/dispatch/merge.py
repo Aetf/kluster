@@ -85,6 +85,12 @@ REMAINS = 'What remains:'
 LOCK = 'kluster-dispatch-merge.lock'
 #: Advisory status of the current lock holder, written beside `LOCK` as single-line JSON (`Holder`).
 HOLDER = 'kluster-dispatch-merge.holder'
+#: The file an approval prompt locks (`Jj.asking`), independent of `LOCK` so deploy watchers never wait on a landing.
+LOCK_ASK = 'kluster-dispatch-ask.lock'
+#: Approval issues recorded on this machine, keyed by their opening line (`Jj.asking`), beside `LOCK_ASK`.
+ASKED = 'kluster-dispatch-ask.json'
+#: Most recent entries kept in `ASKED`: bounds the file over the repository's life.
+_MAX_ASKED = 64
 #: Sentinel distinct from every `Holder | None` value, so the first contention always logs.
 _UNSEEN = object()
 #: Where the rules of a landing are in the repository: this package with all below it, and beside it what names the
@@ -266,6 +272,34 @@ def _write_holder(path: Path, holder: Holder) -> None:
         log.warning('could not update lock holder status at %s: %s', path, exc)
 
 
+def _read_asked(path: Path) -> dict[str, int]:
+    """Read `{opening: issue_number}` from `path`; empty if missing, unreadable, or malformed."""
+    try:
+        raw: object = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    data = cast(dict[object, object], raw)
+    return {
+        key: value
+        for key, value in data.items()
+        if isinstance(key, str) and isinstance(value, int) and not isinstance(value, bool) and value > 0
+    }
+
+
+def _write_asked(path: Path, recorded: Mapping[str, int]) -> None:
+    """Atomically write the most recent `_MAX_ASKED` entries of `recorded` to `path`, logging on failure."""
+    trimmed = dict(list(recorded.items())[-_MAX_ASKED:])
+    payload = json.dumps(trimmed) + '\n'
+    staging = path.with_name(f'{path.name}.new')
+    try:
+        _ = staging.write_text(payload, encoding='utf-8')
+        os.replace(staging, path)
+    except OSError as exc:
+        log.warning('could not update approval prompt record at %s: %s', path, exc)
+
+
 class Repository(Protocol):
     """The `jj` repository the dispatcher's checkout and every workspace share."""
 
@@ -285,6 +319,14 @@ class Repository(Protocol):
 
         Yields a callback that updates the holder's current phase while the lock
         is held, or None when `stop` returns True before the lock is acquired.
+        """
+        ...
+
+    def asking(self) -> AbstractContextManager[dict[str, int]]:
+        """Serialize approval prompting on this machine, independent of `alone`, yielding the local `{opening: issue}` map.
+
+        Updates made to the yielded mapping are written atomically before the
+        lock is released.
         """
         ...
 
@@ -454,6 +496,22 @@ class Jj:
                     holder_path.unlink(missing_ok=True)
                 except OSError as exc:
                     log.warning('could not remove lock holder status at %s: %s', holder_path, exc)
+
+    @contextmanager
+    def asking(self) -> Generator[dict[str, int]]:
+        # The kernel drops the lock with the process that holds it.
+        root = Path(self._run('git', 'root').strip())
+        lock_path = root / LOCK_ASK
+        record_path = root / ASKED
+        with lock_path.open('a') as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            recorded = _read_asked(record_path)
+            before = dict(recorded)
+            try:
+                yield recorded
+            finally:
+                if recorded != before:
+                    _write_asked(record_path, recorded)
 
     def fetch(self) -> None:
         unmerged = self._run('log', '-r', 'mutable() & ~::main & ~empty()', '--no-graph', '-T', 'builtin_log_oneline')

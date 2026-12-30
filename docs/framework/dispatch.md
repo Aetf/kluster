@@ -1152,12 +1152,17 @@ that did is finished by any session:
     current phase, and waiting landings log that status whenever it
     changes. `fuser "$(jj git root)/kluster-dispatch-merge.lock"` names the
     processes of the landings on this machine that move the queue, or wait
-    for one that does. One that follows a deploy holds no lock and is not
-    among them. A named `dispatch merge <pr> <head> --land` leaves the
+    for one that does. One that follows a deploy holds no merge lock and is
+    not among them (it takes only a brief `kluster-dispatch-ask.lock` while
+    recording an approval prompt so concurrent watchers on one machine file
+    once). A named `dispatch merge <pr> <head> --land` leaves the
     lock wait once its pull request leaves the queue — whether merged and
     closed out, or left out — to follow its deploy or exit without
-    acquiring the lock. Any landing may be terminated: it leaves nothing
-    to undo.
+    acquiring the lock. Once it holds `kluster-dispatch-merge.lock`, a named
+    landing likewise releases it as soon as its pull request is closed out,
+    left out, or held with nothing queued able to unblock it, leaving
+    remaining queued pull requests for another landing. Any landing may be
+    terminated: it leaves nothing to undo.
 
     **Queueing refuses, before it changes anything**, unless the pull
     request is open, no draft, and asks to merge into `main`; a live
@@ -1325,7 +1330,9 @@ that did is finished by any session:
     hunks `main` already carries is one. A commit that somebody put under
     the reviewed ones is no part of them, and does not land.
 
-    **A landing goes round until nothing in the queue can move.** Each
+    **A landing goes round until nothing in the queue can move** — or, for a
+    named pull request, until that pull request is closed out, left out, or
+    held with nothing queued able to unblock it. Each
     round reads the queue and every record anew, and does these in order:
 
     1.  It closes out what has merged, and leaves out what its record no
@@ -1337,7 +1344,10 @@ that did is finished by any session:
         below it and the first on `main`. A run is a member's own where
         nothing stands under its commits but `main`, or the pull request
         it is built on. One whose own run is under way keeps its place,
-        and the train goes without it. One whose runs were cancelled has
+        and the train goes without it. While waiting on pending own runs
+        with no train ready, the landing wakes as soon as another pull
+        request enters the queue or a waited-on pull request leaves it,
+        starting a fresh round. One whose runs were cancelled has
         them run again. One that conflicts with a member below it keeps its
         place too, since that one may not land.
     3.  It pushes every branch of the train in one push, which names the
@@ -1435,8 +1445,10 @@ that did is finished by any session:
 
     **Any number of sessions may land at once.** On one machine a lock on
     a file beside the repository's store lets one landing move the queue
-    at a time, and another waits for it. None holds it while it waits for
-    a deploy. Between machines nothing locks. A lander
+    at a time, and another waits for it. None holds the merge lock while it
+    waits for a deploy; only recording an approval prompt takes a separate
+    short-lived `kluster-dispatch-ask.lock` beside it so concurrent watchers
+    on one machine file once. Between machines nothing locks. A lander
     that finds a train on the tip of `main` builds the same members, and
     where the commits come out the same, it pushes nothing and waits for
     the run that is under way. Where they come out otherwise, it waits for

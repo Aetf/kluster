@@ -19,8 +19,8 @@ import os
 import shutil
 import signal
 import sys
-from collections.abc import Callable, Collection, Mapping
-from contextlib import ExitStack
+from collections.abc import Callable, Collection, Generator, Mapping
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -34,7 +34,7 @@ from memory_forge import BODY, SESSION, TAKES, Clock, Member, World, run
 from kluster.lib import workstation
 from kluster.scripts.dispatch import cli, ledger, merge, prcheck, ready, record, train
 from kluster.scripts.dispatch.claim import Precondition, Refused
-from kluster.scripts.dispatch.forge import ACTIONS, GITHUB, QUEUE, Bucket, Comment, ForgeError, Issue, PullRequest
+from kluster.scripts.dispatch.forge import ACTIONS, GITHUB, QUEUE, Bucket, Comment, ForgeError, Issue, PullRequest, Wait
 from kluster.scripts.dispatch.merge import Jj
 from kluster.scripts.dispatch.train import Stopped
 
@@ -1531,3 +1531,250 @@ def test_a_transient_forge_error_during_the_lock_wait_warns_and_keeps_waiting(
             r.levelno == logging.WARNING and f'#{world.members[A].number}' in r.getMessage() for r in caplog.records
         )
         assert json.loads(holder_path.read_text(encoding='utf-8'))['session'] == 'session-holder'
+
+
+def test_a_named_landing_releases_the_lock_once_its_pull_request_closes_out_leaving_others_queued(world: World) -> None:
+    world.add(A)
+    world.add(B)
+    _ran(world)
+    world.queue(A)
+    world.forge.deploying = TAKES
+    root = _git_root(world)
+    lock_path, holder_path = root / merge.LOCK, root / merge.HOLDER
+    world.forge.before_merge = lambda: world.queue(B)
+    lock_free: list[bool] = []
+
+    def check_lock_released() -> None:
+        if world.forge.requests[world.members[A].number].state == 'MERGED' and A not in world.queued():
+            assert not holder_path.exists()
+            with lock_path.open('a') as probe:
+                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            lock_free.append(True)
+        else:
+            world.forge.clock.in_pause.insert(0, check_lock_released)
+
+    world.forge.clock.in_pause = [check_lock_released]
+
+    out = world.land(asked=A)
+
+    assert out == {}
+    world.ended(A)
+    assert world.queued() == [B]
+    assert world.pushes(B) == 1
+    assert lock_free == [True]
+
+
+@pytest.mark.parametrize('reason', ['conflict', 'red', 'external-blocker'])
+def test_a_named_landing_releases_the_lock_when_left_out_or_blocked_without_landing_others(
+    world: World, reason: str
+) -> None:
+    if reason == 'conflict':
+        world.add(A, {'shared.txt': 'as a has it\n'})
+    else:
+        world.add(A)
+    world.add(B)
+    if reason == 'red':
+        world.forge.fails = lambda files: ('checks',) if 'a.txt' in files else ()
+    _ran(world)
+    if reason == 'conflict':
+        _ = _moves(world, 'shared.txt', 'as main has it\n')()
+    elif reason == 'external-blocker':
+        world.forge.add(BYSTANDER, 'area/ops', 'kind/task')
+        world.forge.link(BYSTANDER, world.members[A].issue)
+    world.queue(A, B)
+
+    out = world.land(asked=A)
+
+    assert list(out) == [A]
+    world.ended()
+    assert world.pushes(B) == 1
+    assert not (_git_root(world) / merge.HOLDER).exists()
+    if reason == 'external-blocker':
+        assert f'#{BYSTANDER}' in out[A]
+        assert world.queued() == [A, B]
+    else:
+        assert world.queued() == [B]
+
+
+@pytest.mark.parametrize('how', ['blocker', 'lower'])
+def test_a_named_landing_lands_a_queued_member_that_unblocks_its_pull_request(world: World, how: str) -> None:
+    world.add(B)
+    if how == 'lower':
+        world.add(A, on='the-b')
+    else:
+        world.add(A)
+        world.forge.link(world.members[B].issue, world.members[A].issue)
+    _ran(world)
+    # Queue `A` ahead of `B` so `A` is held in `_free` while `B` is free.
+    world.queue(A, B)
+
+    assert not world.land(asked=A)
+
+    world.ended(A, B)
+    assert world.main() == [B, A]
+
+
+def test_waiting_for_own_runs_wakes_when_another_pull_request_joins_the_queue(world: World) -> None:
+    # `B` finishes its own run before `A` and `C` are pushed, so `A` and `C` are pending while `B` is green.
+    world.add(B)
+    _ran(world)
+    world.add(A)
+    world.add(C)
+    world.queue(A)
+    started = world.forge.clock.now
+    landed_at: dict[str, datetime] = {}
+
+    def record_b_merge() -> None:
+        landed_at[B] = world.forge.clock.now
+
+    world.forge.before_merge = record_b_merge
+    # Queue still-pending `C` on the first pause (must not spin), then already-green `B` on the second.
+    world.forge.clock.in_pause = [lambda: world.queue(C), lambda: world.queue(B)]
+
+    assert not world.land()
+
+    world.ended(A, B, C)
+    assert B in landed_at and landed_at[B] - started < timedelta(seconds=TAKES)
+    assert world.main()[0] == B
+
+
+def test_waiting_for_own_runs_wakes_immediately_when_the_waited_pull_request_is_withdrawn(world: World) -> None:
+    world.add(A)
+    world.queue(A)
+    started = world.forge.clock.now
+    world.forge.clock.in_pause = [lambda: world.withdraw(A)]
+
+    out = world.land()
+
+    assert out == {}
+    world.ended()
+    assert not world.queued()
+    assert world.forge.clock.now - started < timedelta(seconds=TAKES)
+
+
+@pytest.mark.parametrize('how', ['red', 'parted'])
+def test_a_stale_round_one_hold_does_not_overwrite_left_out_reason_in_round_two(world: World, how: str) -> None:
+    world.add(B)
+    if how == 'parted':
+        world.add(A, on='the-b')
+        world.build(B, {'b.txt': 'the work of b, revised\n'}, 'main@origin')
+        world.push(B)
+        world.review(B)
+        _ran(world)
+    else:
+        # `B` is green while `A` is still pending in round 1 (so `A` enters `self.held`), then fails by round 2.
+        _ran(world)
+        world.add(A)
+        world.forge.link(world.members[B].issue, world.members[A].issue)
+        world.forge.fails = lambda files: ('checks',) if 'a.txt' in files else ()
+        world.forge.before_merge = lambda: setattr(
+            world.forge.clock, 'now', world.forge.clock.now + timedelta(seconds=TAKES)
+        )
+    # Queue `A` ahead of `B` so round 1 records `self.held[A]` before landing `B`.
+    world.queue(A, B)
+
+    out = world.land(asked=A)
+
+    assert list(out) == [A]
+    assert 'waits for' not in out[A]
+    assert world.answers(A)
+    world.ended(B)
+    assert not world.queued()
+    if how == 'red':
+        assert 'checks' in out[A]
+
+
+@pytest.mark.parametrize('outcome', ['merged-externally', 'merged-on-lock-wait', 'withdrawn-on-lock-wait'])
+def test_a_named_landing_clears_a_stale_hold_when_its_pull_request_merges_or_leaves_the_queue(
+    world: World, monkeypatch: pytest.MonkeyPatch, outcome: str
+) -> None:
+    if outcome == 'merged-externally':
+        world.add(A)
+        _ran(world)
+        world.forge.add(BYSTANDER, 'area/ops', 'kind/task')
+        world.forge.link(BYSTANDER, world.members[A].issue)
+        world.queue(A)
+        holder_path = _git_root(world) / merge.HOLDER
+        real_pull = world.forge.pull_request
+        saw_held = False
+        merged = False
+
+        def pull_request(number: int) -> PullRequest:
+            nonlocal saw_held, merged
+            if holder_path.exists():
+                saw_held = True
+            elif saw_held and not merged and number == world.members[A].number:
+                merged = True
+                world.forge.fast_forward(world.head(A))
+            return real_pull(number)
+
+        monkeypatch.setattr(world.forge, 'pull_request', pull_request)
+
+        out = world.land(asked=A)
+
+        assert merged and out == {}
+        assert world.main() == [A]
+        return
+
+    alert = world.forge.raise_alert()
+    world.add(A)
+    world.add(B, refs=alert)
+    _ran(world)
+    world.queue(A, B)
+    world.forge.deploying = TAKES
+    held = ExitStack()
+    calls = 0
+    real_alone = Jj.alone
+
+    def settle() -> None:
+        if outcome == 'merged-on-lock-wait':
+            world.forge.merge_by_hand(world.members[A].number)
+            world.forge.unlabel_pull(world.members[A].number, QUEUE)
+        else:
+            world.withdraw(A)
+
+    @contextmanager
+    def contend(
+        self: Jj,
+        session: str,
+        *,
+        pull: int | None = None,
+        wait: Wait | None = None,
+        stop: Callable[[], bool] | None = None,
+    ) -> Generator[Callable[[str], None] | None]:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            _ = held.enter_context(real_alone(self, 'session-holder'))
+            world.forge.clock.in_pause.insert(0, settle)
+        with real_alone(self, session, pull=pull, wait=wait, stop=stop) as note:
+            yield note
+
+    monkeypatch.setattr(Jj, 'alone', contend)
+    try:
+        out = world.land(asked=A)
+    finally:
+        held.close()
+
+    assert calls == 2
+    if outcome == 'merged-on-lock-wait':
+        assert out == {}
+        assert world.forge.requests[world.members[A].number].state == 'MERGED'
+    else:
+        assert out == {A: train.UNQUEUED}
+        world.ended(B)
+
+
+def test_a_named_landing_does_not_leak_another_members_round_one_hold_after_closing_out(world: World) -> None:
+    world.add(A)
+    world.add(B, on='the-a')
+    _ran(world)
+    # Queue stacked `B` ahead of `A` so round 1 records `self.held[B]` while landing `A`.
+    world.queue(B, A)
+
+    out = world.land(asked=A)
+
+    assert out == {}
+    world.ended(A)
+    assert world.queued() == [B]
+    assert world.pushes(B) == 1

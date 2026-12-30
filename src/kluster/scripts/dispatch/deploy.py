@@ -28,7 +28,7 @@ from itertools import takewhile
 from typing import Protocol
 
 from . import ledger, ready
-from .forge import CODE, MAIN, Bucket, Deploy, Forge, ForgeError, Issue, Wait, said
+from .forge import CODE, MAIN, Bucket, Deploy, Forge, ForgeError, Gone, Issue, Wait, said
 from .merge import MergeForge, Repository
 from .prcheck import PullUnreadable, dispatched
 from .ready import Word
@@ -268,21 +268,23 @@ class Chain:
 
         They are those of the pull requests it carries whose ready record
         names a step of `physical`. Where none does, that is an issue filed
-        here.
+        here. Serialized on this machine via `Repository.asking` so concurrent
+        deploy watchers file and comment once.
         """
         carried = self._carried(run, self._runs())
         opening = f'**The deploy waits for the approval of `physical`**: {run.url}'
-        named: list[int] = []
-        for number in carried:
-            issue, word = self._step(number)
-            if issue is None or word is None:
-                continue
-            named.append(issue)
-            if not said(self.forge, issue, opening):
-                self.forge.comment(issue, _question(opening, number, word))
-            if OPERATOR not in self.forge.issue(issue).labels:
-                self.forge.relabel(issue, add=[OPERATOR])
-        return named or [self._file(run, opening, carried)]
+        with self.repository.asking() as asked:
+            named: list[int] = []
+            for number in carried:
+                issue, word = self._step(number)
+                if issue is None or word is None:
+                    continue
+                named.append(issue)
+                if not said(self.forge, issue, opening):
+                    self.forge.comment(issue, _question(opening, number, word))
+                if OPERATOR not in self.forge.issue(issue).labels:
+                    self.forge.relabel(issue, add=[OPERATOR])
+            return named or [self._file(run, opening, carried, asked)]
 
     def _step(self, number: int) -> tuple[int | None, Word | None]:
         """The open issue of merged pull request `number`, and the word of its ready record where that covers a step."""
@@ -297,12 +299,27 @@ class Chain:
             return None, None
         return issue.number, stands.word
 
-    def _file(self, run: Deploy, opening: str, carried: Collection[int]) -> int:
+    def _file(self, run: Deploy, opening: str, carried: Collection[int], asked: dict[str, int]) -> int:
         """The open issue that asks for the approval of `run`, filed where there is none."""
         if opening in self._filed:
             return self._filed[opening]
+        recorded = asked.get(opening)
+        if recorded is not None:
+            try:
+                issue = self.forge.issue(recorded)
+            except Gone as exc:
+                log.warning('recorded approval issue #%d is gone: %s', recorded, exc)
+                _ = asked.pop(opening, None)
+            else:
+                if issue.open and opening in issue.body:
+                    self._filed[opening] = recorded
+                    return recorded
+                _ = asked.pop(opening, None)
         filed = next((i for i in self.forge.issues(label=OPERATOR) if opening in i.body), None)
         if filed is not None:
+            _ = asked.pop(opening, None)
+            asked[opening] = filed.number
+            self._filed[opening] = filed.number
             return filed.number
         log.info('filing what asks the operator for the approval')
         pulls = ', '.join(f'{CODE}#{number}' for number in carried) or 'no pull request that merged lately'
@@ -314,8 +331,11 @@ class Chain:
             ),
             labels=['area/physical', 'kind/ops', OPERATOR],
         )
-        self._filed[opening] = int(url.rsplit('/', 1)[1])
-        return self._filed[opening]
+        number = int(url.rsplit('/', 1)[1])
+        _ = asked.pop(opening, None)
+        asked[opening] = number
+        self._filed[opening] = number
+        return number
 
 
 #: What closes each question, after what the plan is.

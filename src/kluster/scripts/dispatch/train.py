@@ -2,8 +2,8 @@
 
 The queue is `forge.QUEUE` on a pull request, and what a member of it lands by
 is its ready record (`ready`), which names commits. `land` goes round until
-nothing in the queue can move (`_Lander.round`), and each round reads it whole
-from the forge:
+nothing in the queue can move — or, for a named pull request, until it has
+settled (`_Lander.round`) — and each round reads the queue whole from the forge:
 
 1.  It closes out what has merged and carries the label still, whoever landed
     it, and leaves out what its record no longer covers (`merge.check`). What
@@ -17,8 +17,9 @@ from the forge:
     protection of `main` takes only to a commit whose required checks passed
     (github.md §3).
 
-**The deploy is followed once nothing in the queue can move**, and without the
-lock that keeps a second landing on this machine waiting (`land`, `deploy`).
+**The deploy is followed once nothing in the queue can move — or, for a named
+pull request, once it has settled** — and without the lock that keeps a second
+landing on this machine waiting (`land`, `deploy`).
 
 **What lands was built here, from the records as they stand.** No commit is
 taken because it is on a branch: each is made again from the reviewed ones
@@ -68,9 +69,9 @@ from typing import Concatenate, Protocol
 from . import holds, products, ready
 from .claim import Precondition
 from .deploy import Chain, ChainForge, Stopped
-from .forge import MAIN, MERGED, QUEUE, Bucket, Check, ForgeError, Issue, PullRequest, Run, Wait
+from .forge import LEDGER, MAIN, MERGED, QUEUE, Bucket, Check, ForgeError, Issue, PullRequest, Run, Wait
 from .holds import Holds, Member
-from .merge import Repository, Thread, check, close_out, closing_as_described, opener
+from .merge import Repository, Thread, check, close_out, closing, closing_as_described, opener
 from .prcheck import Dispatched, PullUnreadable, dispatched
 from .record import RecordUnreadable, Waiver
 
@@ -212,6 +213,32 @@ def _silent(_: str) -> None:
     """Default phase callback when no lock holder status is updated."""
 
 
+def _unblockable(target: int, members: Sequence[Member], free: Sequence[Member], hold: Holds) -> bool:
+    """Whether members that can already land can clear every hold on `target`, directly or in turn."""
+    landable = {m.number: m for m in free}
+    while target not in landable:
+        closed = {number for m in landable.values() for number in closing(m.pull, m.dispatch)}
+        repaired = hold.alert is None or any(hold.alert.number in m.names for m in landable.values())
+        added = False
+        for member in members:
+            if member.number in landable:
+                continue
+            repairs = hold.alert is not None and hold.alert.number in member.names
+            if not repairs and any(issue.number not in member.names for issue in hold.blocking):
+                continue
+            if not repaired and not repairs:
+                continue
+            if member.lower is not None and member.lower not in landable:
+                continue
+            if any(b.repository != LEDGER or b.number not in closed for b in hold.blockers.get(member.number, ())):
+                continue
+            landable[member.number] = member
+            added = True
+        if not added:
+            return False
+    return True
+
+
 @dataclass
 class _Lander:
     """The landings of one `land`."""
@@ -225,6 +252,8 @@ class _Lander:
     built: products.Products
     #: The rules this run judges by (`merge.rules`).
     rules: Mapping[str, str]
+    #: The pull request this landing was asked for; None for a queue-wide landing.
+    pull: int | None = None
     #: Whether the queue has been read.
     read: bool = False
     #: The commit of `main` this round builds on.
@@ -243,6 +272,8 @@ class _Lander:
     held: dict[int, str] = field(default_factory=dict[int, str])
     #: The pull request that lands once the deploy chain is at rest.
     behind: int | None = None
+    #: Whether the last round saw an open deploy alert.
+    deploy_alert: bool = False
     #: What the last round could not do for a pull request, which another try may.
     owed: dict[int, str] = field(default_factory=dict[int, str])
     #: The pull requests this run goes on without, each with what went on failing for it.
@@ -257,7 +288,7 @@ class _Lander:
     _note: Callable[[str], None] = field(default=_silent, repr=False)
 
     def land(self, note: Callable[[str], None] = _silent) -> None:
-        """Go round until nothing in the queue can move, a round the forge fails run again for as long as `Wait.head`.
+        """Go round until nothing in the queue can move, or `pull` settles; a round the forge fails retries up to `Wait.head`.
 
         What goes on failing for one pull request alone is then gone on
         without, and what fails otherwise is `Stopped`.
@@ -291,12 +322,17 @@ class _Lander:
     def round(self) -> bool:
         """One round, from the reading of the queue; whether another may move what this one did not."""
         self._note('reading the queue')
+        self.deploy_alert = False
         queued = self.forge.queued()
+        seen_queued = set(queued)
         if not queued and not self.read:
             log.info(EMPTY)
         self.read = True
         self.owed = {number: self.aside[number] for number in queued if number in self.aside}
-        members = self._queue([number for number in queued if number not in self.aside])
+        members = self._queue([number for number in queued if number not in self.aside], need=self.pull)
+        if self.pull is not None and self.pull not in {m.number for m in members}:
+            self.held.clear()
+            return False
         judged = {m.number: self._judge(m, m.head, m.past) for m in members if self._own_position(m, members)}
         self.apart -= judged.keys()
         for member in list(members):
@@ -304,11 +340,17 @@ class _Lander:
             if verdict.verdict is Verdict.RED:
                 members.remove(member)
                 self._leave_out(member, f'Its own run at {member.head} failed: {", ".join(verdict.red)}.')
+        if self.pull is not None and self.pull not in {m.number for m in members}:
+            self.held.clear()
+            return False
         late = {number for number, verdict in judged.items() if verdict.verdict is Verdict.LATE}
         self.held = {m.number: self.held[m.number] for m in members if m.number in self.held}
         hold = self._holds(members)
+        self.deploy_alert = hold.alert is not None
         self._ask()
         free = self._free(members, hold)
+        if self.pull is not None and self.pull in self.held and not _unblockable(self.pull, members, free, hold):
+            return False
         if self.first not in {m.number for m in free} - late:
             self.first = None
         train = self._standing(free) if self.first is None else {}
@@ -326,6 +368,8 @@ class _Lander:
             train = {}
         train = train or self._train(free, judged, hold)
         alone = self._alone([m for m in free if m not in train], judged)
+        if self.pull is not None and (self.pull in self.out or self.pull in self.owed):
+            return False
         if not self._push({**train, **alone}):
             return True
         for member, commit in alone.items():
@@ -342,17 +386,22 @@ class _Lander:
         self._note(f'waiting for the own runs of {_numbers([m.number for m in waiting])}')
         log.info('waiting for the own runs of %s', _numbers([m.number for m in waiting]))
         while all(self._judge(m, head, m.past).verdict is Verdict.PENDING for m, head in waiting.items()):
+            now_queued = set(self.forge.queued())
             self.failing = None
+            if now_queued - seen_queued or any(m.number not in now_queued for m in waiting):
+                break
             self.wait.sleep(self.wait.poll)
         return True
 
     # -- the queue -------------------------------------------------------------
 
-    def _queue(self, numbers: Sequence[int]) -> list[Member]:
+    def _queue(self, numbers: Sequence[int], *, need: int | None = None) -> list[Member]:
         """Those of `numbers` that wait to land, in that order, once `main` is fetched.
 
         One that merged is closed out, and one that cannot land is left out.
         Raises `Stopped` before it judges any by other rules than `main` has.
+        With `need`, skips remaining open pull requests once `need` is absent
+        from them, save any whose reviewed change just landed as `main` moved.
         """
         pulls = [self._pull(number) for number in numbers]
         if any(pull.state != MERGED for pull in pulls):
@@ -363,6 +412,8 @@ class _Lander:
             if pull.state == MERGED:
                 self._close(pull)
         waiting = [pull for pull in pulls if pull.state != MERGED]
+        if need is not None and not any(pull.number == need for pull in waiting):
+            waiting = [pull for pull in waiting if pull.number in self.landed]
         if waiting:
             self._same_rules()
         members: list[Member] = []
@@ -831,7 +882,7 @@ def land(
     """
     wait = wait or Wait()
     chain = Chain(forge, repository, wait)
-    lander = _Lander(forge, repository, chain, session, wait, built, rules)
+    lander = _Lander(forge, repository, chain, session, wait, built, rules, pull=pull)
     stopped: list[str] = []
     try:
         _until_deployed(lander, pull)
@@ -881,19 +932,27 @@ def _until_deployed(lander: _Lander, pull: int | None) -> None:
         with lander.repository.alone(lander.session, pull=pull, wait=lander.wait, stop=stop) as note:
             if note is not None:
                 lander.land(note)
+            else:
+                lander.held.clear()
         if pull is not None:
             landed = lander.chain.patient(lambda: lander.forge.pull_request(pull))
             if landed.state == MERGED:
+                lander.held.clear()
+                lander.behind = None
                 _ = lander.chain.follow(landed.landed)
                 return
-        if lander.behind is not None and pull not in lander.out and pull not in lander.held:
+        if lander.behind is not None and pull not in {*lander.out, *lander.owed}:
             lander.chain.rest()
             continue
+        fresh = lander.moved if lander.moved != followed else None
         if pull is not None:
+            if pull in lander.held and fresh is not None and lander.deploy_alert:
+                _ = lander.chain.follow(fresh)
+                followed = lander.moved
+                continue
             if pull not in {*lander.out, *lander.held, *lander.owed}:
                 lander.out[pull] = UNQUEUED
             return
-        fresh = lander.moved if lander.moved != followed else None
         waited = lander.chain.follow(fresh)
         followed = lander.moved
         if fresh is None and not waited:
