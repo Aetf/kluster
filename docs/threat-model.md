@@ -240,7 +240,8 @@ still names what it named. Today:
     `chart-cert-manager`, `chart-cloudnative-pg`,
     `chart-plugin-barman-cloud`, `chart-victoria-metrics-k8s-stack`,
     `chart-node-feature-discovery`, `chart-reloader`,
-    `chart-gha-runner-scale-set-controller`, `chart-sealed-secrets`,
+    `chart-gha-runner-scale-set-controller`,
+    `chart-gha-runner-scale-set`, `chart-sealed-secrets`,
     `chart-intel-device-plugins-operator` and
     `chart-intel-device-plugins-gpu`;
 -   the definitions `k8s-base` applies from a release's asset rather than
@@ -421,12 +422,17 @@ in `renovate.json5`.
 hold** (declarative/cluster-infra.md §1, item 15): the listing of every
 pod, account and role of the cluster; the emptying of any Role, which
 breaks what leans on it; and in its own namespace the Secrets, and pods
-of its choosing at `restricted`. In the namespace of a scale set, that
-set's chart opens the Secrets, pods, accounts and roles to it as well.
-Where that namespace is `privileged`, as rfc-011 §4.5 has the runners'
-be, a pod it starts there can hold any node, and with a control plane
-every Secret. That is accepted by the second clause of §4: the charts
-whose pods hold a node already arrive the same way.
+of its choosing at `restricted`. In the runners' namespace, `runners`,
+the scale set's chart opens the Secrets, pods, accounts and roles to it as
+well. That namespace is `privileged`, and a policy at admission holds
+every pod there to the runner's own shape, whoever creates it
+(declarative/cluster-infra.md §1, item 15). So what is left to a holder of
+the controller's token there is what a job has, on the worker alone (§2.11): a
+pod of any image, root in a user namespace of its own, which reaches the
+worker only by breaking out of that namespace. That is accepted by the
+second clause of §4: the charts whose pods hold a node already arrive the
+same way. The holder also reads the token that registers the runners, a
+Secret there, with what it reaches at GitHub (§4).
 
 **CI's image build runs bases that waited for nothing**, and that is an
 accepted residual. The `build` job of `images.yml` runs a recipe's steps
@@ -695,6 +701,32 @@ notes. The vendor itself is a platform (§2.6).
     destructive call can ask before each, since the tools say that they
     are (`destructiveHint`). A note is data to whoever reads it.
 
+### 2.11 The neighboring project's CI jobs
+
+The jobs of the operator's neighboring project, which run on the worker,
+in the runners of `kluster.components.apps.runners`. **Trusted, as an
+application of the operator's own is, and not as a tenant held apart.**
+
+-   **What that rests on is who can start a job**: whoever may write to
+    that repository, and nobody else. It is private, and its settings run
+    no workflow of a fork. Today that is every account with write access
+    to it, and its dependency bot. A job runs the branch and what the
+    branch names, its dependencies and its actions among them, which that
+    project answers for.
+    **The trust is read again where the repository becomes public, or runs
+    a fork's workflow.**
+-   **What it accepts**: a job that breaks out of its pod reaches every
+    claim on the worker, and the NAS export, which the host gives the
+    worker read-write. A job is root in a user namespace of its own, with
+    the capabilities that `podman` needs there, so what it would break
+    through is the kernel's.
+-   **What stands between a job and the rest** is what holds any
+    application: its pod is in a user namespace, reaches no private address
+    outside the cluster and no node's listeners (declarative/workloads.md
+    §1), holds no token of the cluster's API, and mounts nothing but its
+    own scratch. It never holds the token that registered it: the controller
+    hands its runner a configuration that is good for one job.
+
 ## 3. What is defended
 
 -   **The merge boundary**, in two halves:
@@ -741,7 +773,8 @@ window alone.
 The first half of the merge boundary holds: for the operator stacks'
 credentials outright, and for `physical`'s on the assumption that the
 earlier generation of the stack passphrase, which their ciphertexts in
-git history are under, has not leaked (§3.1). Of the second half the forge
+git history are under, has not leaked, and that no classic token of the
+account is in the cluster (§3.1). Of the second half the forge
 enforces the required checks alone, and that is accepted (§3.2).
 The workstation is outside the boundary by construction (§3.3).
 
@@ -751,11 +784,14 @@ The workstation is outside the boundary by construction (§3.3).
 > adds, with the configuration secrets of `dns`, `k8s-base` and `apps`,
 > the `dns` overlay membership, read and write access to every stack's
 > state, and through the cluster those secrets open, read and write of
-> the operations repository's issues and Actions write on `kluster`;
+> the operations repository's issues, Actions write on `kluster` and the
+> token the neighboring project's runners are registered with (§4);
 > `physical`'s credentials, and the operator stacks', never reach it.
 
 That is the half as it holds, for `physical` on the assumption stated
-below. `physical`'s configuration is under a passphrase of its own,
+below, and where the runners' token is no classic one: such a token can
+lift the rule that keeps `physical`'s Environments to protected branches
+(§3.2). `physical`'s configuration is under a passphrase of its own,
 which only `physical-plan` and `physical` receive. Those Environments
 take protected branches only, so a job of a pull request or of a branch
 push that names either is refused before any step of it runs: GitHub
@@ -786,9 +822,10 @@ anything. Their configuration secrets include the cluster's kubeconfig,
 once `credentials derived sync --only kubeconfig` has copied it into
 `k8s-base` and `apps` (credentials.md §3), and with it whatever the
 cluster holds: the alerts App's key among it, whose token reads and
-writes the operations repository's issues, and the trigger App's, whose
-token holds Actions write on `kluster` (§2.7), each an accepted finding
-(§4).
+writes the operations repository's issues, the trigger App's, whose
+token holds Actions write on `kluster` (§2.7), and the runners'
+registration token, each an accepted finding (§4), the last as far as it
+is no classic one (§3.2).
 
 Pull requests keep their previews: for `dns`, `k8s-base` and `apps` a
 preview is the only rendered diff anyone reads before the change applies,
@@ -879,6 +916,26 @@ workstation. A session on the workstation would hold that App's key as it
 holds the account. The unattended route's own residual, below, would stay
 as it is. [rfc-005](rfc/rfc-005-threat-model.md) §5.2 weighs the check
 with the other options.
+
+**One more would be a classic token of the account in the cluster, and that
+is not accepted.** The neighboring project's runners can be registered with
+one (credentials.md §3), and whatever opens the cluster holds what they are
+registered with, an unmerged ref's run among them (§3.1). A classic token
+does it by the scope `repo`, which writes every repository of the account,
+this one too, and nothing above bounds it here. By GitHub's documents the
+same scope
+
+-   [approves a waiting deployment](https://docs.github.com/en/rest/actions/workflow-runs#review-pending-deployments-for-a-workflow-run),
+    so a resource step of `physical` waits for nobody else;
+-   [changes an Environment](https://docs.github.com/en/rest/deployments/environments#create-or-update-an-environment),
+    the rule among its settings that `physical-plan` and `physical` take
+    protected branches only, and
+    [starts a workflow at any ref](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event).
+    So an unmerged ref's run could receive `physical`'s passphrase, and
+    the first half of the boundary would not hold (§3.1).
+
+A fine-grained token confined to the neighboring project's repository
+reaches nothing here.
 
 **Two routes merge with nobody present, and both stay**: the
 dispatcher's `dispatch merge` and `dispatch land`, which wait for the
@@ -1035,6 +1092,18 @@ needs this key. Keeping the key out would cost a relay outside the
 cluster to hold it, or the drift check's clock outside the cluster and a
 watcher of that clock inside it. No arrangement of the key inside the
 cluster narrows the reach.
+
+**That whatever opens the cluster reads the token the neighboring
+project's runners are registered with is accepted**, by the operator's
+ruling. The token is a sealed value of this repository, as every other
+credential of the cluster is, and an unmerged ref's run opens it with the
+rest (§3.1). The one the legacy cluster registers with is a classic token of
+the operator's account, made by hand, and a classic token registers a
+repository's runners by the scope `repo`, which reads and writes every
+repository of the account (credentials.md §3). A GitHub App would reach one
+repository alone. The token's scopes and its end are not on record. The
+ruling does not cover what a classic token gives in this repository
+(§3.2), so none is sealed before that is ruled on.
 
 The kube-apiserver's public port fails the second clause. Every
 application namespace's egress block denies its pods the API's port at a

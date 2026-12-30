@@ -101,6 +101,23 @@ SPEC_PASS_THROUGH: Mapping[str, Mapping[tuple[str, ...], CustomResourceSpec]] = 
 #: is a free-form map. Read in each chart's templates at its pinned version: a
 #: bump that stops reading one is a change to this table.
 TEMPLATE_READ: Mapping[str, Mapping[tuple[str, ...], bool]] = {
+    # `templates/autoscalingrunnerset.yaml` and `templates/_helpers.tpl` at
+    # 0.15.1 read each of these, and `values.yaml` comments every one but
+    # `template.spec`, of which it sets the container. A runner's pod, a
+    # listener's and the set's annotations are rendered whole.
+    'gha-runner-scale-set': {
+        ('runnerScaleSetName',): False,
+        ('minRunners',): False,
+        ('maxRunners',): False,
+        ('controllerServiceAccount',): False,
+        ('controllerServiceAccount', 'name'): False,
+        ('controllerServiceAccount', 'namespace'): False,
+        ('listenerTemplate',): True,
+        ('resourceMeta',): False,
+        ('resourceMeta', 'autoscalingRunnerSet'): False,
+        ('resourceMeta', 'autoscalingRunnerSet', 'annotations'): True,
+        ('template', 'spec'): True,
+    },
     # `templates/deployment.yaml` at 0.15.1 renders the health probes' flag and
     # both of the container's probes for `flags.healthProbeBindAddress`, which
     # `values.yaml` comments, below another key.

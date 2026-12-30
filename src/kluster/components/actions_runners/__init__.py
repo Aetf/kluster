@@ -1,9 +1,10 @@
-"""GitHub's runner scale sets: the controller that runs them, and the definitions of their kinds.
+"""GitHub's runner scale sets: the controller that runs them, the definitions of their kinds, and what their pods may be.
 
 What the controller may do, what a restart of it leaves running and which
 releases of a scale set it keeps are declarative/cluster-infra.md §1, item 15;
 how a bump moves the definitions is §1.2 there. The component declares no scale
-set and holds no credential.
+set and holds no credential. It declares the policy on the pods of the runners'
+namespace (`.admission`), which is an application's (`components.apps.runners`).
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from collections.abc import Sequence
 import pulumi
 
 from kluster import conventions
+from kluster.components.actions_runners.admission import runner_pods
 from kluster.lib.k8s import Cpu, Legacy, LegacyNode, Memory, Resources, helm_chart, namespace
 from kluster.lib.versions import ChartPin
 from putils import Component
@@ -64,7 +66,7 @@ def chart_values() -> dict[str, object]:
 
 
 class RunnerController(Component, pulumi_type='kluster:actions_runners:RunnerController'):
-    """The controller and its definitions, in a namespace of their own.
+    """The controller and its definitions, in a namespace of their own, and the policy on the runners' pods.
 
     `after` is what every child is installed behind. It is stated on the
     children rather than left to the component's own `depends_on`, which
@@ -90,5 +92,6 @@ class RunnerController(Component, pulumi_type='kluster:actions_runners:RunnerCon
             values=chart_values(),
             opts=behind,
         )
+        runner_pods(f'{name}-pods', opts=behind)
 
         self.register_outputs({})

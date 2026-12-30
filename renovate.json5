@@ -1465,6 +1465,58 @@
       groupSlug: 'topolvm',
     },
     {
+      // The chart of the neighboring project's runners and that of the
+      // controller that runs them, out of the in-cluster group and into one of
+      // their own. The controller deletes a scale set whose chart is of another
+      // minor, so the two pins are held to one by a test, and each is red
+      // without the other. The two are in two stacks' files. Their minor takes
+      // every runner away until the longest running job has ended, so it
+      // waits on no other pin and is merged at a time of its own.
+      //
+      // Position is load-bearing, as for the Cilium rule: this sits *after*
+      // the in-cluster rule, which matches the same pins by file and data
+      // source, so its group wins. A test holds the order.
+      matchFileNames: [
+        'versions/k8s-base.yaml',
+        'versions/apps.yaml',
+      ],
+      matchDepNames: [
+        'gha-runner-scale-set',
+        'gha-runner-scale-set-controller',
+      ],
+      groupName: 'runner scale set',
+      groupSlug: 'runner-scale-set',
+      prBodyNotes: [
+        'This replaces the runners\' scale set. The controller\'s stack goes first, and from then until `apps` has run, no new job starts. The `up` of `apps` waits for the running jobs, 90 minutes at the most: merge it while few run. Where it runs out, run the deploy again once the jobs have ended. Re-read the values the component sets against the chart at the new tag (`update_crds`, run on this branch, records them), and `controllers/actions.github.com/resourcebuilder.go` for a volume or a container the controller adds to a runner\'s pod: the policy `runner-pods` refuses what `src/kluster/components/actions_runners/admission.py` does not name.',
+      ],
+    },
+    {
+      // The image the runners run, out of the in-cluster group and into one of
+      // its own: GitHub refuses a release some time after a newer one, and
+      // every runner goes with it (framework/ci.md §4), so its move waits on no
+      // other pin. A rebuild under one version stays with the other self-built
+      // images', in the rule above.
+      //
+      // Position is load-bearing, as for the Cilium rule: this sits *after*
+      // the in-cluster rule, so its group wins. A test holds the order.
+      matchFileNames: [
+        'versions/apps.yaml',
+      ],
+      matchDepNames: [
+        'ghcr.io/aetf/actions-runner',
+      ],
+      matchUpdateTypes: [
+        'major',
+        'minor',
+        'patch',
+      ],
+      groupName: 'actions-runner',
+      groupSlug: 'actions-runner',
+      prBodyNotes: [
+        'This is the second half of a move of GitHub\'s runner, which has a date to reach the runners by: docs/framework/ci.md §4 says how to read the day. Jobs that run keep the old image, and each new one gets this.',
+      ],
+    },
+    {
       // GitHub's runner, the base of `docker/actions-runner.Containerfile`. The
       // rules above offer each release at once and by itself; a major waits on
       // the dashboard, as every major does. The runners do not update

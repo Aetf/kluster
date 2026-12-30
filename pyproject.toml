@@ -540,6 +540,7 @@ forbidden_modules = [
     "kluster.components.apps.matrix",
     "kluster.components.apps.memhub",
     "kluster.components.apps.qbittorrent",
+    "kluster.components.apps.runners",
     "kluster.components.apps.shoko",
     "kluster.components.apps.splitpro",
     "kluster.components.apps.spoolman",

@@ -53,6 +53,7 @@ from kluster.conventions.cluster import (
     CERT_MANAGER_NAMESPACE,
     ETCD_BACKUP_NAMESPACE,
     MONITORING_NAMESPACE,
+    RUNNERS_NAMESPACE,
     STATE_UPKEEP_NAMESPACE,
     WRITER_KEY_FIELDS,
 )
@@ -83,6 +84,7 @@ __all__ = (
     'QBITTORRENT_API_KEY_LENGTH',
     'QBITTORRENT_API_KEY_PREFIX',
     'READER_KEYS_BY_SCOPE',
+    'RUNNER_REGISTRATION',
     'STATE_UPKEEP_BUNDLE',
     'VALUES',
     'WRITER_KEYS_BY_SCOPE',
@@ -493,6 +495,22 @@ QBITTORRENT_API_KEY_FORM = re.compile(
     f'{re.escape(QBITTORRENT_API_KEY_PREFIX)}[{QBITTORRENT_API_KEY_ALPHABET}]{{{QBITTORRENT_API_KEY_LENGTH}}}'
 )
 
+#: The token the controller of GitHub's runner scale sets registers the
+#: neighboring project's runners with: a personal access token of the operator's
+#: account, under the data key the controller reads one by
+#: (`apis/actions.github.com/v1alpha1/appconfig`, 0.15.1). `credentials derived
+#: runner-registration record` takes and seals it, and it is escrowed nowhere: a
+#: lost one is another token made on the account's page (credentials.md §3).
+#: Strict, in the runners' namespace, because the set names one Secret there.
+RUNNER_REGISTRATION = SealedValue(
+    name='runner-registration',
+    namespace=RUNNERS_NAMESPACE,
+    keys=('github_token',),
+    stack=STACK_NAMES.apps,
+    sealed_by=SealingCommand('runner-registration', 'record'),
+    unread="the legacy cluster's set holds the runners' one name at GitHub, until the move wires `components.apps.runners`",
+)
+
 
 #: The stack that declares what reads a backed namespace's writer keys, for
 #: each namespace where that is not `apps`: a namespace the platform holds,
@@ -601,6 +619,7 @@ VALUES: Mapping[str, SealedValue] = MappingProxyType(
             AUTHELIA_STORAGE_KEY,
             CONNECTOR_SECRETS,
             QBITTORRENT_API_KEY,
+            RUNNER_REGISTRATION,
             *NAMESPACE_WRITER_KEYS,
         )
     }

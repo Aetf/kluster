@@ -5,9 +5,10 @@ removed a key a component sets therefore installs as before, passes every
 other check, and changes what runs. `update_crds` records the value paths
 every chart pin's chart has at its pinned version
 (`packages/crds/chart-values.json`, `kluster.scripts.update_crds.values`), and
-this suite holds every path a component sets to that record. The program runs
-whole under mocks (`k8s_base_installation`), so a component added later is
-held here without being named.
+this suite holds every path a component sets to that record. The `k8s-base`
+program runs whole under mocks (`k8s_base_installation`), so a component added
+to it later is held here without being named. An application that installs a
+chart is held to the record by its own suite.
 
 What the chart has, which maps of it are free-form, and how a map the chart
 passes through to a custom resource is held to that resource's definition, is
@@ -17,42 +18,22 @@ accepted, since nothing fixes the keys there.
 
 from __future__ import annotations
 
-import json
-from collections.abc import Iterator, Mapping
-from pathlib import Path
-from typing import Any, cast
+from collections.abc import Mapping
+from typing import Any
 
 import pytest_asyncio
+from chart_records import chart_values_written, set_paths
 from k8s_base_installation import CHART, Run, applied
 
 from kluster.lib.versions import CHART as CHART_PIN
 from kluster.lib.versions import NAMESPACE
-from kluster.scripts.update_crds import record, sources
 from kluster.scripts.update_crds.values import SEPARATOR, ValuePaths
-
-ROOT = Path(__file__).parent.parent
 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module', name='applied')
 async def applied_fixture() -> Run:
     """The whole program against a `physical` that has published every output."""
     return await applied()
-
-
-def chart_values_written() -> dict[str, dict[str, object]]:
-    """`packages/crds/chart-values.json` as `update_crds` last wrote it."""
-    path = sources.bundle_path(ROOT / 'Pulumi.yaml').parent / record.CHART_VALUES_FILE_NAME
-    return cast('dict[str, dict[str, object]]', json.loads(path.read_text()))
-
-
-def set_paths(values: Mapping[str, Any], prefix: tuple[str, ...] = ()) -> Iterator[tuple[str, ...]]:
-    """Each path a component's values set: a non-empty map is walked into, anything else is a value at its path."""
-    for key, value in values.items():
-        path = (*prefix, key)
-        if isinstance(value, Mapping) and value:
-            yield from set_paths(cast('Mapping[str, Any]', value), path)
-        else:
-            yield path
 
 
 def pin_name(reference: str) -> str:

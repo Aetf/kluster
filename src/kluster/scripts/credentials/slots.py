@@ -1418,6 +1418,7 @@ ROWS: dict[str, Row] = {
     'dkim-exim': _sealed_record('dkim-exim'),
     'grafana-client': _sealed_record('grafana-client'),
     'qbittorrent-api-key': _sealed_draw('qbittorrent-api-key'),
+    'runner-registration': _sealed_record('runner-registration'),
     connectors.ROW: Row(
         register='Connector client digests',
         # The portal's half alone. The secret the digest is of goes to the

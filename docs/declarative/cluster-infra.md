@@ -991,6 +991,21 @@ classes its objects fall into (§1.2):
     so a scale set states one that meets the level
     (`listenerTemplate`), or its listener is refused.
 
+    **It declares what a pod of the runners' namespace may be**
+    (`components.actions_runners.admission`), by a
+    `ValidatingAdmissionPolicy` and its binding. That namespace,
+    `runners`, is `privileged` for the capabilities a job's `podman` needs
+    ([workloads.md](workloads.md) §4), a level that refuses nothing. The
+    policy admits there a pod in a user namespace of its own, with those
+    capabilities and no other, under the runtime's default seccomp
+    profile, and with no volume but ephemeral ones of the class `local`.
+    It refuses the rest of what `baseline` refuses: a privileged container,
+    the host's namespaces, paths and ports, a probe or a hook that names a
+    host, `sysctls`, `seLinuxOptions` and an `appArmorProfile`. It judges a pod's creation, its update and an ephemeral
+    container added to it, whoever asks. An expression that cannot be
+    evaluated refuses the pod, and the policy matches no other namespace,
+    so what a fault in it stops is the runners.
+
     **What it may do**, by the roles its chart renders. In every
     namespace it writes objects of its own four kinds, lists pods,
     accounts, roles and role bindings, and patches roles. The API server
@@ -1020,9 +1035,10 @@ classes its objects fall into (§1.2):
     own** (`IsVersionAllowed` in its
     `apis/actions.github.com/v1alpha1/version.go`, 0.15.1), once the jobs
     that run on it have ended. So the two charts' pins move together.
-    `apps` has to replace the set on such a bump rather than update it:
-    an update of an object that is gone fails, and one of an object being
-    deleted is lost with it.
+    `apps` replaces the set on such a bump rather than update it
+    (`components.apps.runners.replace_with_the_chart`): an update of an
+    object that is gone fails, and one of an object being deleted is lost
+    with it.
 
     **A scale set leaves by an `up` of `apps` before the controller or
     its definitions leave this stack.** A scale set carries a finalizer

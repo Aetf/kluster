@@ -1359,6 +1359,64 @@ def test_grafanas_client_is_refused_unless_both_keys_carry_a_value_and_nothing_i
     assert not [secret for secret in CLIENT.values() if secret in str(refused.value) or secret in caplog.text]
 
 
+# -- the runners' registration token -----------------------------------------------
+
+(RUNNERS,) = [row for row in devices.SEALED_RECORDS.values() if row.sealed == conventions.sealed.RUNNER_REGISTRATION]
+
+#: A classic token and a fine-grained one, of the forms GitHub gives them.
+RUNNERS_TOKENS = ('ghp_q3Zr8tWm2Lx9VbN4kLmP0aRtYw7HsE5cJ1dG', 'github_pat_11ABCDEFG0q3Zr8tWm2Lx9_VbN4kLmP0aRtYw7HsE5c')
+
+
+@pytest.mark.parametrize('token', RUNNERS_TOKENS, ids=['classic', 'fine-grained'])
+def test_the_runners_token_piped_in_opens_as_the_key_the_controller_reads(
+    token: str,
+    stacks: Stacks,
+    apps: PathPulumi,
+    sealer: sealing.Sealer,
+    kubeseal: str,
+    key_pair: KeyPair,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The controller reads a token under GitHub's name for it, and a Secret under any other registers nothing."""
+    assert apps.stacks
+    _piped(monkeypatch, f'{token}\n')
+    devices.record_sealed(RUNNERS, sealer=sealer, given={'token': None})
+
+    value = conventions.sealed.RUNNER_REGISTRATION
+    assert unseal(kubeseal, key_pair, value, written(stacks, value)) == {'github_token': token}
+
+
+@pytest.mark.parametrize(
+    'piped',
+    [
+        base64.b64encode(RUNNERS_TOKENS[0].encode()).decode(),
+        f'{RUNNERS_TOKENS[0]} {RUNNERS_TOKENS[0]}',
+        'ghs_AnAppsTokenOfOneHour',
+    ],
+    ids=['still-in-base64', 'two-words', 'an-apps-token'],
+)
+def test_what_is_no_personal_access_token_is_refused_before_anything_is_sealed(
+    piped: str,
+    stacks: Stacks,
+    apps: PathPulumi,
+    recorded: tuple[sealing.Sealer, RecordedKubeseal],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Sealed, it would show as runners that never register. The refusal never prints what was piped in."""
+    assert apps.stacks
+    sealer, run = recorded
+    _piped(monkeypatch, piped)
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(SlotRefused) as refused:
+        devices.record_sealed(RUNNERS, sealer=sealer, given={'token': None})
+
+    assert not run.seals()
+    assert written(stacks, conventions.sealed.RUNNER_REGISTRATION) == {}
+    assert piped not in str(refused.value)
+    assert piped not in caplog.text
+
+
 # -- Authelia's storage key ---------------------------------------------------
 
 STORAGE_KEY = conventions.sealed.AUTHELIA_STORAGE_KEY

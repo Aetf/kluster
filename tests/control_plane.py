@@ -330,7 +330,9 @@ def running(label: str, files: Path, *, controllers: tuple[str, ...] = ()) -> Ge
         _ = (home / _CLIENT_KUBECONFIG).write_text(json.dumps(_kubeconfig(token, port)))
         # The server binds every address of the namespace, since which of them
         # pasta delivers the host's connections to is its release's to choose.
-        # Nothing reaches the namespace but through the published port.
+        # Nothing reaches the namespace but through the published port. A
+        # privileged container is allowed, as Talos has the cluster's server
+        # allow one, so that what refuses one here is what would there.
         _ = podman(
             'create', '--name', server, *common, *joining(etcd), '--tmpfs', '/certs',
             images['kube-apiserver'], 'kube-apiserver',
@@ -339,6 +341,7 @@ def running(label: str, files: Path, *, controllers: tuple[str, ...] = ()) -> Ge
             '--service-cluster-ip-range=10.0.0.0/24', '--service-account-issuer=https://kubernetes.default.svc',
             '--service-account-key-file=/sa.pub', '--service-account-signing-key-file=/sa.key',
             '--token-auth-file=/tokens.csv', '--anonymous-auth=false', '--authorization-mode=AlwaysAllow',
+            '--allow-privileged=true',
         )  # fmt: skip
         for name in ('sa.key', 'sa.pub', 'tokens.csv'):
             _ = podman('cp', str(files / name), f'{server}:/{name}')

@@ -580,6 +580,31 @@ def is_a_webhook_id(key: str) -> Callable[[Mapping[str, str]], None]:
     return verify
 
 
+#: A personal access token by its prefix, a classic one's and a fine-grained
+#: one's (docs.github.com, "About authentication to GitHub", "GitHub's token
+#: formats"). GitHub's other tokens are an App's or an OAuth app's, made for
+#: what that app does.
+PERSONAL_ACCESS_TOKEN = re.compile(r'(ghp_|github_pat_)[A-Za-z0-9_]+')
+
+
+def is_a_personal_access_token(key: str) -> Callable[[Mapping[str, str]], None]:
+    """A `SealedRecord.verify` refusing the value at `key` unless it has the form of a personal access token, of either kind.
+
+    What a pipe carries where a field was decoded twice, or not at all, is
+    refused so. Nothing here asks GitHub, so a token that has ended passes. A
+    refusal never prints the value.
+    """
+
+    def verify(values: Mapping[str, str]) -> None:
+        if not PERSONAL_ACCESS_TOKEN.fullmatch(values[key]):
+            raise pulumi_config.SlotRefused(
+                f'{key} has not the form of a personal access token of GitHub, `ghp_…` or `github_pat_…`, '
+                'so nothing was sealed'
+            )
+
+    return verify
+
+
 def matches_published_dkim(published: str, *, key: str) -> Callable[[Mapping[str, str]], None]:
     """A `SealedRecord.verify` refusing a private key at `key` unless its public half is the one `published` carries.
 
@@ -740,6 +765,38 @@ SEALED_RECORDS: dict[str, SealedRecord] = {
                 'in base64.'
             ),
             unpack=secret_data('data'),
+        ),
+        SealedRecord(
+            member='runner-registration',
+            register='GitHub token (runners)',
+            title="the runners' registration token",
+            console=(
+                "A personal access token of the operator's account, by which GitHub\n"
+                "  registers the neighboring project's runners. The legacy cluster holds\n"
+                '  one: its scale set registers with it, out of the Secret\n'
+                '  pre-defined-secret in arc-runners. Piped straight from it, so it touches\n'
+                '  no file and no terminal:\n'
+                f'    {LEGACY_KUBECTL} \\\n'
+                '      -n arc-runners get secret pre-defined-secret \\\n'
+                "      -o jsonpath='{.data.github_token}' | base64 -d \\\n"
+                '      | credentials derived runner-registration record\n'
+                '  A new one is made on GitHub → Settings → Developer settings → Personal\n'
+                '  access tokens → Fine-grained tokens: Only select repositories, the\n'
+                "  neighboring project's alone, and the repository permission\n"
+                '  Administration, read and write.\n'
+                '  Once, from main, before the merge that wires the runners. What has not\n'
+                '  the form of such a token is refused before anything is sealed.'
+            ),
+            fields=(Field('token', 'github_token', 'the personal access token', multiline=True),),
+            sealed=conventions.sealed.RUNNER_REGISTRATION,
+            made="made on the account's page, or carried from the legacy cluster's scale set",
+            taken='piped in',
+            rotation=(
+                "Rotating it is a new token on the account's page and this command again. Once the new ciphertext is "
+                "deployed and the listener's pod has been deleted, which starts it on the new token, the superseded "
+                'one is deleted on that page.'
+            ),
+            verify=is_a_personal_access_token('github_token'),
         ),
     )
 }
@@ -935,6 +992,7 @@ __all__ = (
     'BGP',
     'DEVICES',
     'GITHUB_ADMIN',
+    'PERSONAL_ACCESS_TOKEN',
     'SEALED_DRAWS',
     'SEALED_RECORDS',
     'STDIN',
@@ -947,6 +1005,7 @@ __all__ = (
     'borrow',
     'deliver',
     'generate_sealed',
+    'is_a_personal_access_token',
     'is_a_webhook_id',
     'matches_published_dkim',
     'qbittorrent_api_key',

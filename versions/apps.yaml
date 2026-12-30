@@ -121,3 +121,17 @@ versions:image-seedwatch: ghcr.io/aetf/seedwatch:20261128-49c1992@sha256:f25c5ca
 # (`docker/mcp-sdk.conf`), with the program a ConfigMap of the component's
 # (`kluster.components.apps.memhub`). The digest is the image index's.
 versions:image-memhub: ghcr.io/aetf/mcp-sdk:4.2.6@sha256:c8360a916bfcbc1cef6898d7cc0410c13501f815b0017563cde458e4e7ca6752
+
+# The neighboring project's CI runners, of no wave: the chart of their scale
+# set, which moves with its controller's, `gha-runner-scale-set-controller` in
+# `versions/k8s-base.yaml` (cluster-infra.md §1 item 15), and the image they
+# run, built by this repository (`docker/actions-runner.conf`). GitHub refuses
+# an outdated runner, so this pin has a date to follow each release by
+# (framework/ci.md §4).
+versions:chart-gha-runner-scale-set:
+  repository: oci://ghcr.io/actions/actions-runner-controller-charts
+  version: 0.15.1
+  digest: sha256:2ae7e43db61047aa3c4182e73c8f58ace35e796fa07d41b64fb3c39e81e1f365
+  # It declares a set and defines nothing.
+  definitions: false
+versions:image-actions-runner: ghcr.io/aetf/actions-runner:2.339.1@sha256:5e785dcb4868ebd52d94e14bfd0e44fd51fa8c92f3fa0b45b9c7cecad5d35e58

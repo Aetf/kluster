@@ -57,6 +57,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 import apps_program
+import apps_runners
 import k8s_base_installation
 import pinned_tools
 import process_sessions
@@ -68,7 +69,7 @@ from client_kubeconfig import certificate_user, kubeconfig
 from k8s_base_installation import Run, applied
 
 from kluster import conventions
-from kluster.components.apps import authelia, exim, hath
+from kluster.components.apps import authelia, exim, hath, runners
 from kluster.components.apps.database import drill_job
 from kluster.components.cilium import worker_gua_sync
 from kluster.components.monitoring import (
@@ -5583,6 +5584,69 @@ def worker_gua_sync_family(group: Group) -> Iterator[Case]:
         )
 
 
+#: The listener's container as kube-state-metrics labels it: the pod the
+#: controller names after the set.
+LISTENER = {
+    'namespace': conventions.RUNNER_CONTROLLER_NAMESPACE,
+    'pod': f'{runners.SCALE_SET}-5f7c9d-listener',
+    'container': 'listener',
+}
+
+
+def runners_family(group: Group) -> Iterator[Case]:
+    """The runners' listener: away with no series, starting and ending again and again, away for less than the alert waits, and kube-state-metrics away."""
+    rule = group.rule(runners.LISTENER_AWAY.alert)
+    alert = rule['alert']
+    running = 'kube_pod_container_status_running'
+    start, bound = dt.timedelta(0), _minutes(15)
+
+    def reported(until: dt.timedelta, points: Mapping[dt.timedelta, Point] | None = None) -> Series:
+        return series('up', KSM, points or {start: 1}, until)
+
+    def away(share: str) -> Alert:
+        return Alert(rule, reading=f'最近 10 分钟里 {share} 的时间没有监听进程')
+
+    gone, back = _minutes(20), _minutes(50)
+    until = back + bound
+    yield Case(
+        'the listener goes, its series with it, and comes back',
+        [reported(until), series(running, {**KSM, **LISTENER}, {start: 1, gone: STALE, back: 1}, until)],
+        [
+            Check(gone - MARGIN, alert),
+            Check(gone + bound - 2 * MARGIN, alert),
+            Check(gone + bound + 2 * MARGIN, alert, [away('100%')]),
+            Check(back + bound - MARGIN, alert),
+        ],
+    )
+    yield Case(
+        'no listener has ever run',
+        [reported(until)],
+        [Check(until - MARGIN, alert, [away('100%')])],
+    )
+    # One reading in five finds it running, as GitHub refuses each in turn.
+    steps = range(until // SCRAPE_INTERVAL + 1)
+    refused: Mapping[dt.timedelta, Point] = {SCRAPE_INTERVAL * k: 1 if k % 5 == 0 else None for k in steps}
+    yield Case(
+        'each listener ends as it starts',
+        [reported(until), series(running, {**KSM, **LISTENER}, refused, until)],
+        [Check(until - MARGIN, alert, [away('80%')])],
+    )
+    restarted = gone + _minutes(8)
+    yield Case(
+        'the listener is away for a restart of its node',
+        [reported(until), series(running, {**KSM, **LISTENER}, {start: 1, gone: STALE, restarted: 1}, until)],
+        [Check(_minutes(minute), alert) for minute in range(1, until // _minutes(1))],
+    )
+    yield Case(
+        'kube-state-metrics answers nothing',
+        [
+            reported(until, {start: 1, gone: 0}),
+            series(running, {**KSM, **LISTENER}, {start: 1, gone: STALE}, until),
+        ],
+        [Check(_minutes(minute), alert) for minute in range(1, until // _minutes(1))],
+    )
+
+
 #: Each declared group's cases, by the group's name.
 FAMILIES: Mapping[str, Family] = {
     'alert-channel': Family(alert_channel),
@@ -5612,6 +5676,7 @@ FAMILIES: Mapping[str, Family] = {
     authelia.GATE_RULES.name: Family(_gate),
     hath.METRICS.job: scraped_family(_hath),
     exim.METRICS.job: scraped_family(_exim),
+    runners.NAME: Family(runners_family),
 }
 
 
@@ -5626,12 +5691,13 @@ async def groups_fixture() -> dict[str, Group]:
     the program renders a row's. The `apps` program's groups are those that
     hold a rule whose expression names no `kube_cronjob_` series: a group of
     the scheduled-job family's two rules over one CronJob is the templates'
-    that family's cases evaluate.
+    that family's cases evaluate. The runners are declared beside the program,
+    as their land wires them.
     """
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(k8s_base_installation, 'KUBECONFIG', kubeconfig(certificate_user(COPY_NOT_AFTER)))
         run: Run = await applied()
-    apps = await apps_program.declared()
+    apps = await apps_program.declared(apps_runners.declared)
     declared_groups = [
         *(group for rule in run.monitor.of_type(VM_RULE) for group in rule.inputs['spec']['groups']),
         *(

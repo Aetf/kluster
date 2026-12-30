@@ -500,10 +500,46 @@ def test_immichs_database_and_vchord_share_one_postgres_major() -> None:
     assert vchord_major == database_major
 
 
+def test_the_runners_set_and_its_controller_are_of_one_minor() -> None:
+    """The controller deletes a scale set whose chart is of another minor than its own (cluster-infra.md §1 item 15).
+
+    Renovate looks each chart up by itself, and the two are in two stacks'
+    files.
+    """
+    charts = Versions(read_versions(VERSIONS_DIR)).chart
+    controller, runners = (
+        charts[name].version.split('.')[:2] for name in ('gha-runner-scale-set-controller', 'gha-runner-scale-set')
+    )
+
+    assert runners == controller
+
+
+def test_the_runners_pins_wait_on_no_other_pin() -> None:
+    """The runners' two charts travel together, and their image by itself, outside the group of every other pin of the cluster's.
+
+    A group's pull request waits on each of its members, and GitHub sets a day
+    by which a release has to reach the runners (framework/ci.md §4). Renovate
+    reports none of this as a fault.
+    """
+    config = renovate_config()
+    release = {'matchUpdateTypes': ('minor',)}
+
+    def group(path: str, name: str) -> object:
+        return merged(config, {**presented(config, path, name), **release}, 'groupSlug')
+
+    controller = group('versions/k8s-base.yaml', 'gha-runner-scale-set-controller')
+    chart = group('versions/apps.yaml', 'gha-runner-scale-set')
+    image = group('versions/apps.yaml', 'ghcr.io/aetf/actions-runner')
+    others = {group('versions/k8s-base.yaml', 'reloader'), group('versions/apps.yaml', 'docker.io/devture/exim-relay')}
+
+    assert controller == chart
+    assert len({chart, image, *others}) == 2 + len(others)
+
+
 #: The images that no pin names yet: an image lands ahead of its first pin,
 #: whose digest is there only once it is published. The change that pins one
 #: takes its name out.
-AWAITING_A_PIN = {'actions-runner'}
+AWAITING_A_PIN: frozenset[str] = frozenset()
 
 
 @pytest.mark.parametrize('image', sorted(path.stem for path in (ROOT / 'docker').glob('*.Containerfile')))

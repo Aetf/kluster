@@ -1455,10 +1455,12 @@ declaration fixes no keys, and any path below one is accepted: an empty
 properties, whether by `additionalProperties`, `patternProperties` or a
 definition's `x-kubernetes-preserve-unknown-fields`.
 `tests/test_chart_values.py`
-runs the `k8s-base` program under mocks and holds every path each
-installed chart's values set to the record, naming the component, the
-chart and the path it lacks. A test holds the record's versions to
-`versions/k8s-base.yaml`, so any chart bump is red until `update_crds`
+runs the `k8s-base` program under mocks and holds every path the values
+of each chart it installs set to the record, naming the component, the
+chart and the path it lacks. An application that installs a chart holds
+its values to the record in its own suite, as the CI runners' does
+(`tests/test_apps_runners.py`). A test holds the record's versions to
+every chart pin under `versions/`, so any chart bump is red until `update_crds`
 has read the chart again on its branch, and stays red if a component sets
 a key the new version does not have.
 

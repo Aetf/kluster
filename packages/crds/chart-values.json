@@ -2274,6 +2274,38 @@
     ],
     "version": "0.29.0"
   },
+  "versions:chart-gha-runner-scale-set": {
+    "free-form": [
+      "listenerTemplate",
+      "resourceMeta.autoscalingRunnerSet.annotations",
+      "template.spec"
+    ],
+    "paths": [
+      "controllerServiceAccount",
+      "controllerServiceAccount.name",
+      "controllerServiceAccount.namespace",
+      "githubConfigSecret",
+      "githubConfigSecret.github_token",
+      "githubConfigUrl",
+      "listenerConfig",
+      "listenerConfig.scaler",
+      "listenerConfig.scaler.burst",
+      "listenerConfig.scaler.qps",
+      "listenerTemplate",
+      "maxRunners",
+      "minRunners",
+      "namespaceOverride",
+      "resourceMeta",
+      "resourceMeta.autoscalingRunnerSet",
+      "resourceMeta.autoscalingRunnerSet.annotations",
+      "runnerScaleSetName",
+      "scaleSetLabels",
+      "template",
+      "template.spec",
+      "template.spec.containers"
+    ],
+    "version": "0.15.1"
+  },
   "versions:chart-gha-runner-scale-set-controller": {
     "free-form": [
       "affinity",

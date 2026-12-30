@@ -759,7 +759,9 @@ machine_secrets
         `kube-system`, which Talos exempts, holds one. Today those on the
         worker are in the pods of Cilium's agent and of `TopoLVM`'s node
         service, which are the node's root without it, so the raised limit
-        gives them nothing. What any other container in such a namespace
+        gives them nothing, and in those of the CI runners, which make
+        theirs inside the one their pod is given
+        ([workloads.md](workloads.md) §4). What any other container in such a namespace
         may add is cluster-infra.md §0.
     -   **Any pod may ask for `hostUsers: false`**, at every level, and is
         given a namespace. Its containers then make no other but by the

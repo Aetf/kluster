@@ -379,6 +379,10 @@ TOPOLVM_NAMESPACE = 'topolvm-system'
 #: runners' namespace, so it names both.
 RUNNER_CONTROLLER_NAMESPACE = 'arc-systems'
 RUNNER_CONTROLLER = 'actions-runner-controller'
+#: The namespace the neighboring project's CI runners run in, an application's
+#: (`components.apps.runners`). `k8s-base` names it too: the policy on what a
+#: pod there may be is cluster-scoped (`components.actions_runners.admission`).
+RUNNERS_NAMESPACE = 'runners'
 
 #: The metrics recent store, by its name in the bucket and in its backup's
 #: row. Its vmsingle object is the stack chart's own, which the chart names
