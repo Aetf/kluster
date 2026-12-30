@@ -339,10 +339,14 @@ select = [
 allowed-confusables = ["–", "，", "：", "（", "）", "；"]
 
 [tool.ruff.lint.flake8-import-conventions]
-# Modules the test harness replaces an attribute of, which are imported as a
-# module and never by member (docs/style/python.md, "Repository rules"):
+# Modules the tests replace an attribute of, which are imported as a module and
+# never by member (docs/style/python.md, "Repository rules"):
 # `from module import name` binds a copy the replacement never reaches.
-banned-from = ["kluster.lib.state_backend.table", "kluster.lib.workstation"]
+banned-from = [
+    "kluster.conventions.hosts",
+    "kluster.lib.state_backend.table",
+    "kluster.lib.workstation",
+]
 
 [tool.ruff.lint.per-file-ignores]
 # The hub re-exports its modules' names by path, and the modules import each
