@@ -152,7 +152,7 @@ def audit(forge: PullForge, workspaces: Sequence[str], built: products.Products)
         Finding(
             Anomaly.CLOSE_OUT_OWED,
             f'pull request #{pull.number}',
-            f'has merged and carries `{QUEUE}`: `dispatch merge --land` finishes its close-out, from any session, unless '
+            f'has merged and carries `{QUEUE}`: `dispatch land` finishes its close-out, from any session, unless '
             'the one that landed it still runs',
         )
         for pull in owed

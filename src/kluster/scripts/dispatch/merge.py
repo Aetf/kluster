@@ -2,8 +2,9 @@
 
 `dispatch merge <pr> <head>` posts a ready record, the holder's word that the
 head was reviewed and may land (`ready`), and puts `forge.QUEUE` on the pull
-request, the label last (`queue`). `--land` lands what carries it, whoever
-queued it (`train`); dispatch.md §2.1 gives the command.
+request, the label last (`queue`). `dispatch land` — and `--land` on
+`dispatch merge`, for that pull request — lands what carries it, whoever
+queued it (`train`); dispatch.md §2.1 gives both commands.
 
 **What may land** is one function, `check`, over the forge, the ledger and the
 ready record. `queue` asks it before it writes anything, and a lander asks it
@@ -130,10 +131,6 @@ def rules() -> dict[str, str]:
 
 class StackUntold(Exception):
     """Nothing says where a branch's own commits begin, though it holds another pull request's."""
-
-
-class NothingToQueue(ValueError):
-    """What `dispatch merge` was given names no pull request at a head; nothing was read or changed."""
 
 
 class NoWord(ValueError):
@@ -318,7 +315,9 @@ class Repository(Protocol):
         """Hold off every other landing on this machine, in any workspace of the repository, waiting for one that runs.
 
         Yields a callback that updates the holder's current phase while the lock
-        is held, or None when `stop` returns True before the lock is acquired.
+        is held, or None when `stop` returns True before the lock is acquired or
+        when a queue-wide landing (`pull is None`) finds another live queue-wide
+        landing already holding the lock.
         """
         ...
 
@@ -462,6 +461,14 @@ class Jj:
                     break
                 except BlockingIOError:
                     current = _read_holder(holder_path)
+                    if pull is None and current is not None and current.pull is None:
+                        log.info(
+                            'another queue-wide landing on this machine already holds %s (%s); exiting',
+                            lock_path,
+                            current.describe(),
+                        )
+                        yield None
+                        return
                     if current != last:
                         if current is not None:
                             log.info(

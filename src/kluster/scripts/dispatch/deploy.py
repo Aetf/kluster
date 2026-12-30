@@ -118,7 +118,7 @@ class Chain:
         for issue in raised:
             if not ledger.claimed(issue):
                 log.info('closing #%d, the alert of a failed deploy: %s succeeded since', issue.number, newest.url)
-                self.forge.close(issue.number, f'Closed by `dispatch merge --land`: {newest.url} succeeded since.')
+                self.forge.close(issue.number, f'Closed by `dispatch land`: {newest.url} succeeded since.')
         return None
 
     def busy(self) -> bool:
@@ -231,7 +231,7 @@ class Chain:
             except ForgeError as exc:
                 failing = failing or self.wait.now()
                 if self.wait.now() - failing >= timedelta(seconds=self.wait.head):
-                    raise Stopped(f'{exc}. The deploy goes on, and `dispatch merge --land` waits for it again') from exc
+                    raise Stopped(f'{exc}. The deploy goes on, and `dispatch land` waits for it again') from exc
                 log.warning('asking the forge again: %s', exc)
                 self.wait.sleep(self.wait.poll)
 

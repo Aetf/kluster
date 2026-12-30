@@ -1,4 +1,4 @@
-"""`dispatch merge --land`: what the queue at `main` lands, run with the pinned `jj` against `memory_forge`'s git remote.
+"""`dispatch land`: what the queue at `main` lands, run with the pinned `jj` against `memory_forge`'s git remote.
 
 Each member has an issue, a record, a branch and a review of its own, and
 adds a file of its own, so what landed is read off `main`. Time is
@@ -374,7 +374,7 @@ def test_a_command_run_from_a_checkout_behind_main_takes_nothing_out_and_its_las
     monkeypatch.setattr(workstation, 'repo_root', lambda: world.checkout)
     monkeypatch.setenv(cli.SESSION, SESSION)
 
-    assert cli.main(['merge', '--land']) == cli.REFUSED
+    assert cli.main(['land']) == cli.REFUSED
 
     assert (world.queued(), world.answers(A), world.pushes(A)) == ([A, B], [], 1)
     *said, last = caplog.records[-1].getMessage().splitlines()
@@ -1066,24 +1066,87 @@ def test_a_close_out_owed_for_a_landing_on_another_machine_is_done_with_nothing_
     'argv',
     [
         ['merge'],
+        ['merge', '--queue'],
+        ['merge', '--land'],
+        ['merge', '--land', '--remains', 'the rest'],
+        ['merge', '4900', '--queue'],
+        ['merge', '4900', '--land'],
         ['merge', '4900', 'a' * 40],
         ['merge', '--queue', '--land'],
         ['merge', '4900', 'a' * 40, '--queue', '--land'],
     ],
 )
-def test_the_command_line_has_to_say_whether_the_command_waits(argv: list[str]) -> None:
+def test_dispatch_merge_requires_pr_head_and_one_mode(argv: list[str]) -> None:
     with pytest.raises(SystemExit):
         _ = cli.build_parser().parse_args(argv)
 
 
-@pytest.mark.parametrize(
-    'argv',
-    [['merge', '--queue'], ['merge', '4900', '--land'], ['merge', '--land', '--remains', 'the rest']],
-    ids=['queue-nothing', 'a-number-without-its-head', 'what-is-said-of-nothing'],
-)
-def test_what_names_no_pull_request_at_a_head_queues_nothing(argv: list[str]) -> None:
-    with pytest.raises(merge.NothingToQueue):
-        _ = cli.asked(cli.build_parser().parse_args(argv))
+def test_dispatch_land_cli_lands_queue_and_takes_over_named_pull_request_without_queueing(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.add(A)
+    world.add(B)
+    _ran(world)
+    _moves(world)()
+    world.queue(A)
+    world.forge.before_merge = lambda: world.queue(B)
+    monkeypatch.setattr(cli, 'Gh', lambda: world.forge)
+    monkeypatch.setattr(workstation, 'repo_root', lambda: world.checkout)
+    monkeypatch.setattr(cli.products, 'Products', lambda: world.built)
+    monkeypatch.setattr(cli.merge, 'rules', dict[str, str])
+    monkeypatch.setattr(train, 'Wait', world.forge.clock.wait)
+    monkeypatch.delenv(cli.SESSION, raising=False)
+
+    assert cli.main(['land']) == cli.REFUSED
+
+    monkeypatch.setenv(cli.SESSION, ELSEWHERE)
+    ready_before = [c.body for c in world.forge.comments(world.members[A].issue) if c.body.startswith(ready.HEADING)]
+
+    assert cli.main(['land', str(world.members[A].number)]) == cli.DONE
+
+    world.ended(A)
+    assert world.end_record(A).session == ELSEWHERE
+    assert world.queued() == [B] and world.pushes(B) == 1
+    assert [
+        c.body for c in world.forge.comments(world.members[A].issue) if c.body.startswith(ready.HEADING)
+    ] == ready_before
+
+    world.forge.before_merge = None
+    assert cli.main(['land']) == cli.DONE
+
+    world.ended(A, B)
+    assert world.end_record(B).session == ELSEWHERE
+
+
+@pytest.mark.parametrize('outcome', ['unqueued', 'held', 'left-out'])
+def test_dispatch_land_cli_refuses_named_pull_request_when_unqueued_held_or_left_out(
+    world: World, monkeypatch: pytest.MonkeyPatch, outcome: str
+) -> None:
+    world.add(A)
+    if outcome == 'held':
+        _ran(world)
+        world.forge.add(BYSTANDER, 'area/ops', 'kind/task')
+        world.forge.link(BYSTANDER, world.members[A].issue)
+        world.queue(A)
+    elif outcome == 'left-out':
+        world.forge.fails = lambda files: ('checks',) if 'a.txt' in files else ()
+        _ran(world)
+        world.queue(A)
+    monkeypatch.setattr(cli, 'Gh', lambda: world.forge)
+    monkeypatch.setattr(workstation, 'repo_root', lambda: world.checkout)
+    monkeypatch.setattr(cli.products, 'Products', lambda: world.built)
+    monkeypatch.setattr(cli.merge, 'rules', dict[str, str])
+    monkeypatch.setattr(train, 'Wait', world.forge.clock.wait)
+    monkeypatch.setenv(cli.SESSION, ELSEWHERE)
+    ready_before = [c.body for c in world.forge.comments(world.members[A].issue) if c.body.startswith(ready.HEADING)]
+
+    assert cli.main(['land', str(world.members[A].number)]) == cli.REFUSED
+
+    world.ended()
+    assert [
+        c.body for c in world.forge.comments(world.members[A].issue) if c.body.startswith(ready.HEADING)
+    ] == ready_before
+    assert world.queued() == ([A] if outcome == 'held' else [])
 
 
 def _commits(world: World, name: str, author: str, committer: str, path: str, text: str, *, anew: bool = False) -> None:
@@ -1387,6 +1450,55 @@ def test_a_killed_lock_holders_dead_pid_is_not_reported_and_its_status_file_is_r
     assert len(waits) == 1
     assert str(dead_pid) not in waits[0]
     assert 'dead-session' not in waits[0]
+
+
+def test_a_queue_wide_landing_exits_immediately_when_another_live_queue_wide_landing_holds_the_lock(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.add(A)
+    _ran(world)
+    world.queue(A)
+    holder_path = _git_root(world) / merge.HOLDER
+    started = world.forge.clock.now
+    world.forge.clock.in_pause = [
+        lambda: pytest.fail('queue-wide landing must not sleep when another live queue-wide landing holds the lock')
+    ]
+
+    def no_follow(_self: object, _commit: str | None) -> bool:
+        pytest.fail('queue-wide landing must not follow a deploy after yielding to a live queue-wide holder')
+
+    monkeypatch.setattr(train.Chain, 'follow', no_follow)
+
+    with ExitStack() as held:
+        _ = held.enter_context(Jj(world.checkout).alone('session-holder', pull=None))
+        with caplog.at_level(logging.INFO):
+            out = world.land(session=ELSEWHERE)
+
+        assert out == {}
+        assert world.forge.clock.now == started
+        assert world.queued() == [A] and world.main() == []
+        assert json.loads(holder_path.read_text(encoding='utf-8'))['session'] == 'session-holder'
+
+    exits = [r.getMessage() for r in caplog.records if merge.LOCK in r.getMessage()]
+    assert len(exits) == 1
+    assert all(token in exits[0] for token in (str(os.getpid()), 'session-holder', 'for the queue'))
+
+
+def test_a_queue_wide_landing_waits_for_a_named_lock_holder_and_drains_the_queue_on_release(world: World) -> None:
+    world.add(A)
+    _ran(world)
+    world.queue(A)
+    held = ExitStack()
+    try:
+        _ = held.enter_context(Jj(world.checkout).alone('session-named', pull=4901))
+        world.forge.clock.in_pause = [held.close]
+
+        out = world.land(session=ELSEWHERE)
+    finally:
+        held.close()
+
+    assert out == {}
+    world.ended(A)
 
 
 def test_a_landing_updates_the_lock_holder_phase_while_checking_and_landing(world: World) -> None:

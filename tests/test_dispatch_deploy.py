@@ -274,6 +274,61 @@ def test_a_named_landing_waits_for_a_queued_repair_of_a_failed_deploy_that_unblo
     assert _carried(world) == [[B], [A]]
 
 
+def test_queue_wide_landing_exits_after_deploy_leaving_pull_requests_queued_during_deploy_untouched(
+    world: World,
+) -> None:
+    world.add(A)
+    world.add(B)
+    _green(world, A, B)
+    world.queue(A)
+    world.forge.deploying = DEPLOYING
+    world.forge.clock.in_pause = [_once_landed(world, A, lambda: world.queue(B))]
+
+    assert not world.land()
+
+    world.ended(A)
+    assert world.queued() == [B] and world.pushes(B) == 1
+    assert _carried(world) == [[A]]
+
+
+def test_queue_wide_landing_exits_after_deploy_when_remaining_holds_are_not_a_deploy_alert(world: World) -> None:
+    for name in (A, B, C):
+        world.add(name)
+    _green(world, A, B, C)
+    _ = _blocked(world)
+    world.queue(A, B)
+    world.forge.deploying = DEPLOYING
+    world.forge.clock.in_pause = [_once_landed(world, B, lambda: world.queue(C))]
+
+    out = world.land()
+
+    assert list(out) == [A] and f'#{READING}' in out[A]
+    world.ended(B)
+    assert world.queued() == [A, C] and world.pushes(C) == 1
+    assert _carried(world) == [[B]]
+
+
+def test_queue_wide_landing_continues_after_following_an_in_progress_repair_deploy(world: World) -> None:
+    """Another session landed the repair and exited before its deploy ended; this landing follows it and unblocks `A`."""
+    alert = world.forge.raise_alert()
+    world.add(A)
+    world.add(B, refs=alert)
+    _green(world, A, B)
+    world.forge.deploying = DEPLOYING
+    world.queue(B)
+    world.forge.clock.in_pause = [_once_landed(world, B, _stop)]
+    with pytest.raises(_Killed):
+        _ = world.land(session=ELSEWHERE, asked=B)
+    assert world.forge.issue(alert).open
+    world.queue(A)
+
+    assert not world.land()
+
+    world.ended(A, B)
+    assert not world.forge.issue(alert).open
+    assert _carried(world) == [[B], [A]]
+
+
 def _second_deploy(world: World) -> None:
     """Another session lands `B`, holds `main`, and queues what names the issue that does."""
     world.queue(B)

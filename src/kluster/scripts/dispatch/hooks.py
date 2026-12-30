@@ -239,7 +239,7 @@ def _leads(words: Sequence[str], start: int, valued: Collection[str], *subcomman
 _GIT_VALUED = frozenset({'-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env'})
 _JJ_VALUED = frozenset({'-R', '--repository', '--at-op', '--at-operation', '--config', '--config-file', '--color'})
 #: The `dispatch` subcommands that act as a dispatcher (dispatch.md §2.1).
-_DISPATCHER_STEPS = ('claim', 'abandon', 'merge', 'hold')
+_DISPATCHER_STEPS = ('claim', 'abandon', 'merge', 'land', 'hold')
 #: What a builder's command is refused for, when it cannot be read as words.
 _UNREAD_BUILDER = re.compile(
     rf'\bgit\s+(?:fetch|pull)\b|\bdispatch\s+(?:{"|".join(_DISPATCHER_STEPS)})\b|\bbookmark\s+(?:set|move)\b'

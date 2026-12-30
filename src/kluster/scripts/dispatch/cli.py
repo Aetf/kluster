@@ -11,7 +11,7 @@
     dispatch gates appeal <pr> <report>
     dispatch merge <pr> <head> (--queue | --land) [--remains <what remains>]
                    [--operator-word <quote> [--past <check>...] [--step <what a preview of physical showed>]]
-    dispatch merge --land
+    dispatch land [<pr>]
     dispatch hold <issue> (<why> | --lift [<why>])
     dispatch push <branch> [--drop]
     dispatch pr open --head <branch> --title <title> --body-file <file>
@@ -21,7 +21,7 @@
 
 Run from the dispatcher's checkout — `push` from the workspace its work is in,
 and `pr` from either — under `mise x uv -- uv run`, which puts the pinned `gh`
-and `jj` on `PATH`. `claim`, `abandon`, `merge`, `hold`, `say` and `listen`
+and `jj` on `PATH`. `claim`, `abandon`, `merge`, `land`, `hold`, `say` and `listen`
 name the dispatcher by `DISPATCH_SESSION`, which the session sets to a text of
 its own, and refuse without it, while `status` says then nothing of what the
 session holds. Every command that asks a model gate (`gates/`) asks with the
@@ -191,27 +191,27 @@ def build_parser() -> argparse.ArgumentParser:
     _ = appealing.add_argument('report', type=Path, help="a file holding the builder's report")
     merging = commands.add_parser(
         'merge',
-        help='queue a pull request at main, or land what is queued',
+        help='queue a pull request at main, and optionally land it',
         description=(
-            'Queue a pull request at the head its review read, which any session then lands, or land the queue, whoever '
-            'queued what is in it, and end each dispatch (dispatch.md §2.1). With --land a pull request may be given, '
-            'which is queued first. The close-out of one that has merged already is queued and done the same way.'
+            'Queue a pull request at the head its review read, which any session then lands with `dispatch land`, '
+            'or queue it and stay until it is deployed with `--land` (dispatch.md §2.1). The close-out of one that '
+            'has merged already is queued the same way.'
         ),
         usage=(
             'dispatch merge <pr> <head> (--queue | --land) [--remains REMAINS] '
-            '[--operator-word OPERATOR_WORD --past CHECK ...]\n       dispatch merge --land'
+            '[--operator-word OPERATOR_WORD [--past CHECK ...] [--step SHOWN]]'
         ),
     )
-    _ = merging.add_argument('pr', type=int, nargs='?')
-    _ = merging.add_argument('head', nargs='?', help='the full head SHA its latest review read')
+    _ = merging.add_argument('pr', type=int)
+    _ = merging.add_argument('head', help='the full head SHA its latest review read')
     waiting = merging.add_mutually_exclusive_group(required=True)
     _ = waiting.add_argument('--queue', action='store_true', help='queue it, and return')
     _ = waiting.add_argument(
         '--land',
         action='store_true',
         help=(
-            'go on until the pull request is deployed, or, with none given, until nothing in the queue can move and no '
-            'deploy is under way: usually twenty minutes a train, and ten for its deploy'
+            'go on until the pull request is deployed, left out, or held: usually twenty minutes a train, and ten '
+            'for its deploy'
         ),
     )
     _ = merging.add_argument(
@@ -235,6 +235,23 @@ def build_parser() -> argparse.ArgumentParser:
         '--step',
         metavar='SHOWN',
         help='what a preview of `physical` showed of a resource step the deploy makes, whose approval the word covers',
+    )
+    landing = commands.add_parser(
+        'land',
+        help='land what is queued at main, or follow one queued pull request to its deploy',
+        description=(
+            'Land what is queued at `main`, whoever queued it, end each dispatch, and follow the deploy '
+            '(dispatch.md §2.1). Without `<pr>`, it drains what can move, follows its deploy, and stops once nothing '
+            'remains held behind a deploy alert. With `<pr>`, it takes over or follows that pull request until it is '
+            'deployed, left out, or held, without queueing or checking dispatch ownership.'
+        ),
+        usage='dispatch land [<pr>]',
+    )
+    _ = landing.add_argument(
+        'pr',
+        type=int,
+        nargs='?',
+        help='a queued pull request to land or follow to its deploy; omit to land the queue',
     )
     holding = commands.add_parser(
         'hold',
@@ -383,26 +400,22 @@ def _gate_step(args: argparse.Namespace) -> int:
     return DONE
 
 
-def asked(args: argparse.Namespace) -> merge.Asked | None:
-    """The pull request `dispatch merge` is given to queue; None for `--land` alone. Raises `NothingToQueue`."""
-    if args.head is not None:
-        return merge.Asked.of(
-            args.pr,
-            args.head,
-            remains=args.remains,
-            operator_word=args.operator_word,
-            past=list[str](args.past),
-            step=args.step,
-        )
-    if args.queue or args.pr is not None or args.remains or args.operator_word or args.past or args.step:
-        raise merge.NothingToQueue('what is queued is a pull request at its reviewed head: give both, `<pr> <head>`')
-    return None
+def asked(args: argparse.Namespace) -> merge.Asked:
+    """The pull request `dispatch merge` is given to queue."""
+    return merge.Asked.of(
+        args.pr,
+        args.head,
+        remains=args.remains,
+        operator_word=args.operator_word,
+        past=list[str](args.past),
+        step=args.step,
+    )
 
 
 def _merge(forge: Gh, args: argparse.Namespace, session: str) -> int:
     rules = merge.rules()
     given, repository = asked(args), merge.Jj(workstation.repo_root())
-    issue = merge.queue(forge, repository, given, session) if given is not None else None
+    issue = merge.queue(forge, repository, given, session)
     blockers = holds.blockers(forge, issue) if issue is not None else ()
     for blocker in blockers:
         log.warning(
@@ -417,19 +430,26 @@ def _merge(forge: Gh, args: argparse.Namespace, session: str) -> int:
         if blockers:
             log.info(
                 '#%d stays in the queue until its blockers are closed, then any session lands it with '
-                '`dispatch merge --land`; a session last moved main %s',
+                '`dispatch land`; a session last moved main %s',
                 args.pr,
                 last,
             )
         else:
             log.info(
-                '#%d waits for any session to land it with `dispatch merge --land`; a session last moved main %s',
+                '#%d waits for any session to land it with `dispatch land`; a session last moved main %s',
                 args.pr,
                 last,
             )
         return DONE
     out = train.land(forge, repository, session, pull=args.pr, built=products.Products(), rules=rules)
     return REFUSED if args.pr in out else DONE
+
+
+def _land(forge: Gh, args: argparse.Namespace, session: str) -> int:
+    rules = merge.rules()
+    repository = merge.Jj(workstation.repo_root())
+    out = train.land(forge, repository, session, pull=args.pr, built=products.Products(), rules=rules)
+    return REFUSED if args.pr is not None and args.pr in out else DONE
 
 
 def _keep(file: Path, place: channel.Place) -> None:
@@ -529,6 +549,8 @@ def _run(args: argparse.Namespace) -> int:
         return DONE
     if args.command == 'merge':
         return _merge(forge, args, session)
+    if args.command == 'land':
+        return _land(forge, args, session)
     if args.command == 'hold':
         if args.lift:
             holds.lift(forge, args.issue, args.why, session)
@@ -578,7 +600,6 @@ def main(argv: list[str] | None = None) -> int:
         calibration.RecordUnreadable,
         cases.CasesUnreadable,
         claim.WordRefused,
-        merge.NothingToQueue,
         merge.NoWord,
         comment.EvidenceTooLong,
         comment.EvidenceUnreadable,

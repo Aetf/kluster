@@ -75,9 +75,9 @@ decided where the brief left it open.
     primary checkout is the operator's.
 -   **On the forge you write your branch and your pull request, and nothing
     else**, and nothing would stop you ([dispatch.md](dispatch.md) §2.2). So
-    you merge nothing, by `gh` or by `dispatch`, and run none of
-    `dispatch claim`, `abandon` and `hold`. You do not fetch, put no bookmark
-    elsewhere by hand, and start no agent.
+    you merge or land nothing, by `gh` or by `dispatch`, and run none of
+    `dispatch claim`, `abandon`, `merge`, `land` and `hold`. You do not
+    fetch, put no bookmark elsewhere by hand, and start no agent.
 -   **Your last push holds all the work.** You commit nothing after it.
     You leave the workspace standing, and the merge removes it. Only where
     you finish with no pull request do you remove it yourself

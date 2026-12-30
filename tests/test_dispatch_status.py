@@ -210,9 +210,9 @@ STATES: dict[str, tuple[Callable[[MemoryForge], object], Sequence[str]]] = {
         _left_out,
         ['left out', 'have the new head reviewed', f'`dispatch merge {PULL} {HEAD} --queue --remains '],
     ),
-    'landed': (_landed, ['`dispatch merge --land`']),
+    'landed': (_landed, ['`dispatch land`']),
     'merged-by-hand': (_by_hand, [f'`dispatch merge {PULL} {HEAD} --queue --remains ']),
-    'landed-with-its-issue-closed': (_closing(_landed), ['`dispatch merge --land`']),
+    'landed-with-its-issue-closed': (_closing(_landed), ['`dispatch land`']),
     'merged-by-hand-with-its-issue-closed': (_closing(_by_hand), [f'`dispatch merge {PULL} {HEAD} --queue`']),
     'at-work-with-its-issue-closed': (_closing(_open), ['-f state=open`', f'`dispatch abandon {ISSUE} ']),
     'closed': (_closed, ['closed without a merge', f'`dispatch abandon {ISSUE} --dispatch b-900`']),
@@ -298,7 +298,7 @@ def test_a_queue_that_nobody_lands_is_told_and_one_that_somebody_does_is_not(que
     queued.clock.now += UNTENDED
     [told] = _status(queued).nobodys
     assert f'#{OTHER_PULL} may land' in told
-    assert '`dispatch merge --land`' in told
+    assert '`dispatch land`' in told
 
     _moved(queued)
     assert not _status(queued).nobodys
@@ -344,7 +344,7 @@ def test_a_close_out_that_is_owed_is_told(queued: MemoryForge) -> None:
     [told] = _status(queued).nobodys
 
     assert f'#{OTHER_PULL}' in told
-    assert '`dispatch merge --land`' in told
+    assert '`dispatch land`' in told
 
 
 def test_what_holds_main_is_told_with_its_reason_its_age_and_what_ends_it() -> None:

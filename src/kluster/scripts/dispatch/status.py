@@ -216,12 +216,12 @@ def _stands(forge: StatusForge, held: Dispatch, issue: Issue, queue: Mapping[int
 def _in_queue(queued: _Queued) -> str:
     number = queued.pull.number
     if queued.owed:
-        return f'#{number} has landed, and `dispatch merge --land` finishes its close-out, from any session'
+        return f'#{number} has landed, and `dispatch land` finishes its close-out, from any session'
     if queued.why is not None:
         return f'#{number} is in the queue since {_at(queued.since)}, and {queued.why}'
     return (
         f'#{number} is in the queue since {_at(queued.since)}, and needs this session no more: any session lands it, '
-        'with `dispatch merge --land`'
+        'with `dispatch land`'
     )
 
 
@@ -268,7 +268,7 @@ def _untended(forge: StatusForge, queue: Collection[_Queued], now: datetime) -> 
         last = f'at {_at(landed)}' if landed is not None else 'longer ago than the forge lists'
         yield (
             f'{_numbers(one.pull.number for one in free)} may land, queued first at {_at(since)}, and a session last '
-            f'moved `main` {last}: `dispatch merge --land`, from a session that may move it'
+            f'moved `main` {last}: `dispatch land`, from a session that may move it'
         )
 
 
@@ -456,7 +456,7 @@ def status(
     ]
     owed = [number for number, one in queue.items() if one.owed and number not in own]
     if owed:
-        nobodys.append(f'{_numbers(owed)} landed, with a close-out owed: `dispatch merge --land` finishes it')
+        nobodys.append(f'{_numbers(owed)} landed, with a close-out owed: `dispatch land` finishes it')
     nobodys += _untended(forge, queue.values(), now)
     nobodys += _held_back(queue.values(), own)
     log.info('reading when the holder of each other claim gave a sign last')

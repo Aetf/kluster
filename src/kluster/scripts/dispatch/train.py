@@ -1,4 +1,4 @@
-"""`dispatch merge --land`: what waits in the queue at `main` lands, whoever queued it, and each dispatch ends.
+"""`dispatch land`: what waits in the queue at `main` lands, whoever queued it, and each dispatch ends.
 
 The queue is `forge.QUEUE` on a pull request, and what a member of it lands by
 is its ready record (`ready`), which names commits. `land` goes round until
@@ -19,7 +19,11 @@ settled (`_Lander.round`) — and each round reads the queue whole from the forg
 
 **The deploy is followed once nothing in the queue can move — or, for a named
 pull request, once it has settled** — and without the lock that keeps a second
-landing on this machine waiting (`land`, `deploy`).
+landing on this machine waiting (`land`, `deploy`). A queue-wide landing exits
+immediately when another live queue-wide landing already holds the lock on this
+machine; otherwise it exits once its deploy finishes unless a member waited for
+the deploy chain to be at rest or remained held behind an open deploy alert that
+the deploy may have cleared.
 
 **What lands was built here, from the records as they stand.** No commit is
 taken because it is on a branch: each is made again from the reviewed ones
@@ -307,9 +311,7 @@ class _Lander:
                             self._set_aside(exc.number, str(exc.why))
                             self.failing = None
                             continue
-                        raise Stopped(
-                            f'{exc}. What waits is still queued, and `dispatch merge --land` goes on'
-                        ) from exc
+                        raise Stopped(f'{exc}. What waits is still queued, and `dispatch land` goes on') from exc
                     self._note('waiting for the forge after an error')
                     log.warning('the round failed, going round again: %s', exc)
                     self.wait.sleep(self.wait.poll)
@@ -435,7 +437,7 @@ class _Lander:
             raise Stopped(
                 f'`main` has other rules than this landing runs ({", ".join(differ)}), so it judges nothing '
                 'more, and what waits is still queued. Bring this checkout to `main` (dispatch.md §2 rule 4), and '
-                'start `dispatch merge --land` again'
+                'start `dispatch land` again'
             )
 
     def _holds(self, members: Sequence[Member]) -> Holds:
@@ -868,8 +870,12 @@ def land(
 
     With `pull`, it ends once the deploy that carries that pull request has
     ended, whoever landed it, or once that one is left out or held. Without,
-    it ends once nothing is left in the queue but what is held, and no deploy
-    is under way.
+    it exits immediately when another live queue-wide landing already holds the
+    lock on this machine; otherwise it lands what can move, follows the deploy
+    that carries what moved (or the run under way when nothing did), and exits
+    once that deploy ends unless a member waited for the deploy chain to be at
+    rest or remained held behind an open deploy alert that the deploy may have
+    cleared.
 
     One landing moves the queue at a time on a machine, and none holds
     another off while it waits for a deploy. `built` is where a close-out
@@ -934,6 +940,8 @@ def _until_deployed(lander: _Lander, pull: int | None) -> None:
                 lander.land(note)
             else:
                 lander.held.clear()
+                if pull is None:
+                    return
         if pull is not None:
             landed = lander.chain.patient(lambda: lander.forge.pull_request(pull))
             if landed.state == MERGED:
@@ -955,5 +963,5 @@ def _until_deployed(lander: _Lander, pull: int | None) -> None:
             return
         waited = lander.chain.follow(fresh)
         followed = lander.moved
-        if fresh is None and not waited:
+        if not (lander.held and lander.deploy_alert and (fresh is not None or waited)):
             return

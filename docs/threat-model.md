@@ -868,14 +868,15 @@ as it is. [rfc-005](rfc/rfc-005-threat-model.md) §5.2 weighs the check
 with the other options.
 
 **Two routes merge with nobody present, and both stay**: the
-dispatcher's `dispatch merge`, which waits for the required checks itself
-and moves `main` only to a head it built from the reviewed commits, where
-a pull request below the top of a train lands on the top's checks and has
-none of its own (framework/dispatch.md §2.1), and the unattended route,
+dispatcher's `dispatch merge` and `dispatch land`, which wait for the
+required checks themselves and move `main` only to a head they built
+from the reviewed commits, where a pull request below the top of a train
+lands on the top's checks and has none of its own
+(framework/dispatch.md §2.1), and the unattended route,
 which merges a Renovate bump behind its allow-list and its zero-diff
 proof with nobody reading it (framework/ci.md §3).
 
-**A ready record is another session's word.** `dispatch merge --land` lands
+**A ready record is another session's word.** `dispatch land` lands
 what every session queued, and closes it out, by the ready record on the
 issue, or on a bump's pull request itself (framework/dispatch.md §2.1). Any
 session of the account can write that comment, in another's name too, and

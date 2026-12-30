@@ -757,7 +757,7 @@ them out of each other's way:
 3.  **Each dispatcher queues its own pull requests, and whoever lands,
     lands them all.** What a landing needs and the forge does not say
     elsewhere stands in the ready record (§2.1), so
-    `dispatch merge --land` lands what every session queued, in the order
+    `dispatch land` lands what every session queued, in the order
     of the queue, and finishes the close-out of what has merged. The
     session that queued a pull request is needed again only where that
     was left out, which a comment beside its ready record says. No one
@@ -1021,7 +1021,7 @@ that did is finished by any session:
     description names is not there, and nothing else says who the holder
     is, every session is told, since any of them may be. A comment is a
     session's own where it says so: in its first line, or in what `claim`,
-    `abandon`, `merge` and `hold` post in the session's name.
+    `abandon`, `merge`, `land` and `hold` post in the session's name.
 
     It hears comments alone: no edit of one, and no review submitted by the
     forge's review form, neither its text nor its comments on lines.
@@ -1110,29 +1110,40 @@ that did is finished by any session:
     expression, and reading for either stays the reviewer's.
 -   **`dispatch merge <pr> <head> --queue`** puts a pull request in the
     queue at `main`, at the full head SHA its latest review read, and
-    returns. **`dispatch merge --land`** lands the queue, whoever queued
-    what is in it, and goes on until nothing is left in it but what is
-    held (below), and the last deploy has ended.
-    `dispatch merge <pr> <head> --land` does both, and stays until the
-    deploy that carries that pull request has ended, whoever landed it,
-    or until that one is left out or held.
+    returns. **`dispatch merge <pr> <head> --land`** queues it and stays
+    until the deploy that carries that pull request has ended, whoever
+    landed it, or until that one is left out or held. Both `<pr>` and
+    `<head>` are required on `dispatch merge`.
 
-    **The caller says which, and the command has no default.** It reads
-    neither the machine nor the harness to choose. A session that may not
-    move `main`, or is about to end, says `--queue`, and is told when a
-    session last moved `main`, which is the last moment at which one read
-    the queue; queueing also reports any open issue blocking the pull
-    request's own. A landing takes a run of CI for each train, and then a
-    run of the deploy chain, so it runs where nothing bounds its life,
-    detached from the session, and not as a harness's background task,
-    whose time limit terminates it:
+    **`dispatch land [<pr>]`** lands what is queued, whoever queued it,
+    without queueing or checking dispatch ownership. Without `<pr>`, it
+    drains what can move in the queue, follows its deploy (or the deploy
+    already under way when nothing moved), and exits once that deploy
+    ends, unless a member waited for the deploy chain to be at rest
+    (`blocks-main`) or remained held behind an open deploy alert that the
+    deploy may have cleared; pull requests queued during the deploy stay
+    for a later landing rather than extending this one. With `<pr>`, it
+    takes over or follows that queued pull request until it is deployed,
+    left out, or held — the same scope as `dispatch merge <pr> <head>
+    --land`, without writing a ready record.
+
+    **On `dispatch merge`, the caller says `--queue` or `--land`, with no
+    default.** It reads neither the machine nor the harness to choose. A
+    session that may not move `main`, or is about to end, says `--queue`,
+    and is told when a session last moved `main`, which is the last moment
+    at which one read the queue; queueing also reports any open issue
+    blocking the pull request's own. A landing takes a run of CI for each
+    train, and then a run of the deploy chain, so it runs where nothing
+    bounds its life, detached from the session, and not as a harness's
+    background task, whose time limit terminates it:
 
         setsid nohup mise x uv -- uv run dispatch merge <pr> <head> --land > <log> 2>&1 &
 
-    A session following its own pull request runs that form, since the end
-    of `dispatch merge --land` is the queue's: it stays until nothing
-    unheld remains and the last deploy has ended, moving on whenever
-    another session queues a pull request. `<log>` is a file under the
+    A session following its own pull request runs that form, or
+    `dispatch land <pr>` when the pull request is already queued, since
+    queue-wide `dispatch land` drains every unheld pull request queued
+    before it releases the lock and follows the last deploy that ran.
+    `<log>` is a file under the
     `.claude/` of the checkout the command runs in, not one in the
     dispatch's workspace or its directory, which the close-out removes.
     The command's outcome is the end of `<log>`, which the dispatcher
@@ -1155,14 +1166,19 @@ that did is finished by any session:
     for one that does. One that follows a deploy holds no merge lock and is
     not among them (it takes only a brief `kluster-dispatch-ask.lock` while
     recording an approval prompt so concurrent watchers on one machine file
-    once). A named `dispatch merge <pr> <head> --land` leaves the
-    lock wait once its pull request leaves the queue — whether merged and
-    closed out, or left out — to follow its deploy or exit without
-    acquiring the lock. Once it holds `kluster-dispatch-merge.lock`, a named
-    landing likewise releases it as soon as its pull request is closed out,
-    left out, or held with nothing queued able to unblock it, leaving
-    remaining queued pull requests for another landing. Any landing may be
-    terminated: it leaves nothing to undo.
+    once). A named landing (`dispatch merge <pr> <head> --land` or
+    `dispatch land <pr>`) leaves the lock wait once its pull request leaves
+    the queue — whether merged and closed out, or left out — to follow its
+    deploy or exit without acquiring the lock. Once it holds
+    `kluster-dispatch-merge.lock`, a named landing likewise releases it as
+    soon as its pull request is closed out, left out, or held with nothing
+    queued able to unblock it, leaving remaining queued pull requests for
+    another landing. A queue-wide `dispatch land` that finds another live
+    queue-wide landing already holding `kluster-dispatch-merge.lock` logs
+    the holder and exits immediately without sleeping or waiting for a
+    deploy, while waiting as usual when the holder is a named landing or
+    holder details are unavailable or stale. Any landing may be terminated:
+    it leaves nothing to undo.
 
     **Queueing refuses, before it changes anything**, unless the pull
     request is open, no draft, and asks to merge into `main`; a live
@@ -1445,7 +1461,9 @@ that did is finished by any session:
 
     **Any number of sessions may land at once.** On one machine a lock on
     a file beside the repository's store lets one landing move the queue
-    at a time, and another waits for it. None holds the merge lock while it
+    at a time; another waits for it, except a second queue-wide landing,
+    which exits immediately when a live queue-wide holder already owns the
+    queue. None holds the merge lock while it
     waits for a deploy; only recording an approval prompt takes a separate
     short-lived `kluster-dispatch-ask.lock` beside it so concurrent watchers
     on one machine file once. Between machines nothing locks. A lander
@@ -1628,7 +1646,7 @@ that did is finished by any session:
     another's branch goes on it where that name is given. The command says
     `forward` then, and not `first round`.
 
-`claim`, `abandon`, `merge`, `hold`, `say` and `listen` name the
+`claim`, `abandon`, `merge`, `land`, `hold`, `say` and `listen` name the
 dispatcher by `DISPATCH_SESSION`, a text of letters, digits, `-` and `_` that no other
 session has and that stays the same for as long as the session holds a
 claim, and refuse without it. `dispatch status` goes by it too, and says
@@ -1711,7 +1729,7 @@ the table says so where that is all there is.
 | A pull request's description has its form (§1.1) | `dispatch pr`, `dispatch gates` and the queue refuse it otherwise | `gh pr create` |
 | The report of a builder, or of a design naming a `branch` or a `pr`, names the head that is on the forge, with the work in it (§4) | `dispatch push` refuses work that is still in `@`, and prints the head it has read back; the queue takes that head alone, in full. **The agent keeps the rest**: it commits nothing after its last push | A report that names another |
 | A workspace ends with its dispatch (§1.2) | **The agent keeps it** until its pull request has merged. Then the merge removes it, and the audit names one that is left | A finished report with no pull request, while its workspace stands, or one with a pull request, once the workspace is gone |
-| A builder does not fetch, puts no bookmark elsewhere by hand, starts no agent, and runs none of `dispatch claim`, `abandon`, `merge` and `hold` (§1.2, §1.3) | **The builder keeps it**, by [roles.md](roles.md) §2. Nothing here sees a fetch, and `dispatch` cannot tell the builder from its dispatcher, whose name it carries (§2.1) | Each of these |
+| A builder does not fetch, puts no bookmark elsewhere by hand, starts no agent, and runs none of `dispatch claim`, `abandon`, `merge`, `land` and `hold` (§1.2, §1.3) | **The builder keeps it**, by [roles.md](roles.md) §2. Nothing here sees a fetch, and `dispatch` cannot tell the builder from its dispatcher, whose name it carries (§2.1) | Each of these |
 | A report names its brief, and one that stops to ask opens with `Stopped:` (§4) | **The agent keeps it** | Any repository agent's report without its brief, and a builder's, or a design's naming a `branch` or a `pr`, without `Stopped:` |
 | A session has a name of its own, and begins with `dispatch status` (§2.1) | The commands that write in its name refuse without it. **The session keeps the rest**: the same name for as long as it holds a claim, and the beginning | Nothing: one hook sets the name, and another prints the status |
 

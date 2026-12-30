@@ -739,8 +739,9 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     whose approval upgrades it before the apply (the Kubernetes bullet
     below).
 
-    **The approval is asked for on the ledger.** A `dispatch merge --land`
-    that follows a deploy to its approval puts `operator/action` on the
+    **The approval is asked for on the ledger.** A landing (`dispatch land`
+    or `dispatch merge <pr> <head> --land`) that follows a deploy to its
+    approval puts `operator/action` on the
     issue of each pull request whose ready record names a resource step,
     with the run, what a preview showed and the operator's word, or files
     an issue that asks ([dispatch.md](dispatch.md) §2.1). It then ends,
@@ -1890,7 +1891,7 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     the stacks the failed job and every job after it would have applied
     still run the code of the last chain that reached them. A repeat is
     a comment on the open issue, so several failed runs are one issue.
-    **While it is open, `dispatch merge --land` lands nothing but its
+    **While it is open, `dispatch land` lands nothing but its
     repair** ([dispatch.md](dispatch.md) §2.1), a pull request whose
     description names it. The landing that follows a deploy, or the next
     one, closes it once the run of the newest commit and the last run to
