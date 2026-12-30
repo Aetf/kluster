@@ -52,7 +52,7 @@ jobs:
         timeout-minutes: 20
         with:
           cache: false
-          tools: 'pulumi uv postgres conda:libxslt kubectl talosctl'
+          tools: 'pulumi uv conda:libxslt kubectl talosctl'
       - uses: ./.github/actions/state-backend
         timeout-minutes: 5
         with:

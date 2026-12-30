@@ -22,7 +22,7 @@ inputs:
   tools:
     description: Space-separated mise tools to install.
     required: false
-    default: 'pulumi uv postgres'
+    default: 'pulumi uv'
 
 runs:
   using: composite

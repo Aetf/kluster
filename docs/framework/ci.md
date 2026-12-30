@@ -628,9 +628,9 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     joined, the join's reading again on failure. The composite holds what
     every such job needs on the runner before the program runs, in one
     place: mise at its pin (the installer bullet below) installing only
-    the tool subset named by its `tools` input (default `pulumi uv
-    postgres`, widened to `pulumi uv postgres conda:libxslt kubectl
-    talosctl` for `physical` jobs), `uv sync --locked --no-dev` for the
+    the tool subset named by its `tools` input (default `pulumi uv`,
+    widened to `pulumi uv conda:libxslt kubectl talosctl` for `physical`
+    jobs), `uv sync --locked --no-dev` for the
     runtime Python environment, `MISE_EXEC_AUTO_INSTALL=false` exported
     to `$GITHUB_ENV` so later `mise x -- ...` steps do not install the
     omitted tools from `mise.toml`, optional Actions caching of mise

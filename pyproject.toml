@@ -92,6 +92,9 @@ dependencies = [
     # `dispatch gates calibrate` scores (`kluster.scripts.dispatch.gates.calibrate`):
     # a maximum-cardinality, maximum-weight matching.
     "networkx>=3.7,<4",
+    # The Postgres client library that reads and deletes state-backend lock rows
+    # (`kluster.scripts.state_backend.locks`); the `binary` extra bundles libpq.
+    "psycopg[binary]>=3.3.10,<4",
 ]
 
 [project.scripts]

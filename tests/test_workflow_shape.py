@@ -67,7 +67,8 @@ but the alert, runs for a pull request whatever they came to, and passes only
 when all of them succeeded. Every `jdx/mise-action` step in `checks.yml`
 scopes its tools with `install_args` under `MISE_EXEC_AUTO_INSTALL=false`,
 with every pin of `mise.toml` and `mise.ci.toml` classified against the
-`tests-*` jobs.
+`tests-*` jobs; and `.github/actions/stack-tools` together with every workflow
+step that calls it omits `postgres` and names only tools pinned in `mise.toml`.
 
 And every `Up` step that applies a stack whose objects start pods on the
 control planes runs `pulumi up` at the parallelism the workflow's own `env`
@@ -560,6 +561,93 @@ def test_checks_scopes_every_mise_install() -> None:
             f'missing={sorted(expected_test_tools - scoped[name])}, '
             f'extra={sorted(scoped[name] - expected_test_tools)}'
         )
+
+
+def test_stack_tools_and_its_callers_omit_postgres_and_declare_known_tools() -> None:
+    """`stack-tools` and every workflow step calling it omit `postgres` and name only tools pinned in `mise.toml`.
+
+    Lock release runs through `psycopg[binary]`, so no deploy, preview, drift,
+    or noop-automerge job needs the `postgres` (`conda:postgresql`) mise pin.
+    """
+    mise_tools = set(tomllib.loads((ROOT / 'mise.toml').read_text())['tools'])
+    action = read_workflow(GITHUB / 'actions' / 'stack-tools' / 'action.yml')
+    inputs = mapping(action.get('inputs'), 'stack-tools inputs:')
+    tools_input = mapping(inputs.get('tools'), 'stack-tools inputs.tools:')
+    raw_default = tools_input.get('default')
+    assert isinstance(raw_default, str) and raw_default.strip(), 'stack-tools inputs.tools.default must be non-empty'
+    default_listed = raw_default.split()
+    assert len(default_listed) == len(set(default_listed)), f'stack-tools default repeats a tool: {default_listed}'
+    default_tools = set(default_listed)
+    assert default_tools <= mise_tools, (
+        f'stack-tools default names undeclared tools: {sorted(default_tools - mise_tools)}'
+    )
+    assert 'postgres' not in default_tools, f'stack-tools default still includes postgres: {default_listed}'
+
+    action_steps = _steps(mapping(action.get('runs'), 'stack-tools runs:'), 'stack-tools')
+    (mise_step,) = [step for step in action_steps if str(step.get('uses', '')).startswith(MISE_ACTION_PREFIX)]
+    mise_inputs = mapping(mise_step.get('with', {}), 'stack-tools jdx/mise-action with:')
+    assert str(mise_inputs.get('install_args', '')).strip() == '${{ inputs.tools }}', (
+        f'stack-tools jdx/mise-action install_args is {mise_inputs.get("install_args")!r}, '
+        "expected '${{ inputs.tools }}'"
+    )
+    auto_install_export = re.compile(
+        r"""^\s*echo\s+['"]?MISE_EXEC_AUTO_INSTALL=false['"]?\s*>>\s*['"]?\$GITHUB_ENV['"]?\s*$""",
+        re.M,
+    )
+    export_steps = [
+        index
+        for index, step in enumerate(action_steps)
+        if isinstance(run := step.get('run'), str) and auto_install_export.search(run)
+    ]
+    assert export_steps, 'stack-tools does not export MISE_EXEC_AUTO_INSTALL=false to $GITHUB_ENV'
+    bare_mise = re.compile(r'^\s*(?!#).*\bmise\s+x\s+--', re.M)
+    bare_mise_steps = [
+        index
+        for index, step in enumerate(action_steps)
+        if isinstance(run := step.get('run'), str) and bare_mise.search(run)
+    ]
+    assert all(export_steps[0] < index for index in bare_mise_steps), (
+        'stack-tools runs `mise x --` before exporting MISE_EXEC_AUTO_INSTALL=false to $GITHUB_ENV'
+    )
+
+    callers: list[str] = []
+    findings: list[str] = []
+    for path in workflows_and_actions():
+        if path.parent.name != 'workflows':
+            continue
+        for name, job in workflow_jobs(read_workflow(path), github_name(path)).items():
+            if 'uses' in job:
+                continue
+            where = f'{github_name(path)}: {name}'
+            for step in _steps(job, where):
+                if step.get('uses') != STACK_TOOLS_ACTION:
+                    continue
+                callers.append(where)
+                step_with = mapping(step.get('with', {}), f'{where} stack-tools with:')
+                if 'tools' not in step_with:
+                    continue
+                raw = step_with['tools']
+                if not isinstance(raw, str) or not raw.strip():
+                    findings.append(f'{where}: stack-tools tools input must be a non-empty string, got {raw!r}')
+                    continue
+                listed = raw.split()
+                if len(listed) != len(set(listed)):
+                    findings.append(f'{where}: stack-tools tools repeats a tool: {listed}')
+                tools = set(listed)
+                unknown = sorted(tools - mise_tools)
+                if unknown:
+                    findings.append(f'{where}: stack-tools tools names undeclared tools: {unknown}')
+                if 'postgres' in tools:
+                    findings.append(f'{where}: stack-tools tools still includes postgres: {listed}')
+
+    assert {
+        'workflows/deploy.yml: plan-physical',
+        'workflows/deploy.yml: up-physical',
+        'workflows/deploy.yml: up-dns',
+        'workflows/drift.yml: drift-physical',
+        'workflows/preview.yml: preview',
+    } <= set(callers), callers
+    assert findings == [], findings
 
 
 def test_the_parts_of_the_suite_are_the_whole_of_it() -> None:

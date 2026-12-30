@@ -12,9 +12,10 @@ whose connection string reaches the box.
 The box is the image the appliance pins, with nothing in front of it: what is
 held here is the lock's format and the proof read from it, and the role the
 command connects as is the image's superuser. How the appliance's own roles
-and pooler carry a `psql` statement is `tests/test_state_roles.py`'s.
+and pooler carry the lock release's `psycopg` statements is
+`tests/test_state_roles.py`'s.
 
-Skipped where the image is not local, or `pulumi`, `psql` or `podman` is not on
+Skipped where the image is not local, or `pulumi` or `podman` is not on
 `PATH`, with the reason named.
 """
 
@@ -24,14 +25,17 @@ import datetime as dt
 import math
 import shutil
 import socket
+import threading
 import time
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+import dormant_timer
 import held_ports
 import process_sessions
+import psycopg
 import pytest
 import waiting
 from scratch_projects import scratch_project
@@ -65,7 +69,6 @@ UNLOCK_FAILED = 'there was a problem deleting the lock'
 
 pytestmark = [
     pytest.mark.skipif(shutil.which('pulumi') is None, reason='pulumi is not on PATH (mise x -- ...)'),
-    pytest.mark.skipif(shutil.which(table.PSQL) is None, reason='psql is not on PATH (mise x -- ...)'),
     pytest.mark.timeout(CASE_TIMEOUT),
 ]
 
@@ -82,15 +85,17 @@ class Box:
 
     def sql(self, statement: str) -> str:
         """`statement` as the superuser, its rows printed unaligned."""
-        done = process_sessions.run(
-            [table.PSQL, '--no-psqlrc', '-v', 'ON_ERROR_STOP=1', '-At', f'--dbname={self.url("postgres")}'],
-            input=statement,
-            text=True,
-            timeout=COMMAND_TIMEOUT,
-        )
-        if done.returncode != 0:
-            raise table.StateError(done.stderr.strip())
-        return done.stdout.strip()
+        try:
+            with (
+                psycopg.connect(self.url('postgres'), autocommit=True, connect_timeout=COMMAND_TIMEOUT) as conn,
+                conn.cursor() as cur,
+            ):
+                cur.execute(statement.encode())
+                if cur.description is None:
+                    return ''
+                return '\n'.join('|'.join(str(column) for column in row) for row in cur.fetchall())
+        except (psycopg.Error, OSError) as exc:
+            raise table.StateError(str(exc)) from exc
 
     def state_keys(self) -> set[str]:
         return set(self.sql(f'SELECT key FROM {table.STATE_TABLE}').splitlines())
@@ -229,7 +234,7 @@ def _leave_lock(box: Box, root: Path) -> Left:
 
 @pytest.fixture
 def release(box: Box, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """The bundle the release reads the box over, and each of its `psql` statements bounded below the case."""
+    """The bundle the release reads the box over, and each of its lock statements bounded below the case."""
     directory = tmp_path / 'bundle'
     directory.mkdir()
     _ = (directory / bundle.URL_FILE).write_text(f'{box.url("postgres")}\n')
@@ -387,3 +392,142 @@ def test_a_backend_that_never_answers_fails_once_the_wait_is_spent(tmp_path: Pat
 
     assert status == 1
     assert clock.now >= 60
+
+
+def test_listing_session_is_read_only_and_sets_statement_timeout(box: Box, release: Path) -> None:
+    target = state.connection(release)
+    with locks.session(target, what='the read-only probe', read_only=True, timeout=30) as cur:
+        cur.execute('SHOW default_transaction_read_only')
+        assert cur.fetchone() == ('on',)
+        cur.execute("SELECT setting FROM pg_settings WHERE name = 'statement_timeout'")
+        assert cur.fetchone() == ('30000',)
+
+    with (
+        pytest.raises(table.StateError, match=r'the read-only write probe failed:.*read-only'),
+        locks.session(target, what='the read-only write probe', read_only=True) as cur,
+    ):
+        cur.execute('CREATE TABLE read_only_probe (id int)')
+
+
+def test_listing_and_delete_surface_sql_errors_as_state_error(box: Box) -> None:
+    missing = table.Connection(
+        url=box.url('postgres').replace(f'/{settings.DATABASE}', '/postgres', 1),
+        env={},
+    )
+
+    with pytest.raises(table.StateError, match=rf'the listing of the locks in {table.STATE_TABLE} failed:.*exist'):
+        _ = locks.listing(missing)
+
+    with pytest.raises(table.StateError, match=rf'the delete of 1 lock\(s\) from {table.STATE_TABLE} failed:.*exist'):
+        _ = locks.delete(missing, ['pulumi_state/.pulumi/locks/missing.json'])
+
+
+def test_listing_surfaces_server_statement_timeout_as_state_error(
+    box: Box, release: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the client timer dormant, the transaction-local `statement_timeout` alone bounds `locks.listing`."""
+    _ = _leave_lock(box, tmp_path)
+    timers = dormant_timer.install(monkeypatch, locks.threading)
+    with psycopg.connect(box.url('postgres'), connect_timeout=COMMAND_TIMEOUT) as holder, holder.transaction():
+        holder.execute(f'LOCK TABLE {table.STATE_TABLE} IN ACCESS EXCLUSIVE MODE'.encode())
+        with pytest.raises(
+            table.StateError,
+            match=rf'the listing of the locks in {table.STATE_TABLE} did not finish within 0\.001s',
+        ):
+            _ = locks.listing(state.connection(release), timeout=0.001)
+
+    assert len(timers) == 1
+    assert timers[0].started
+    assert timers[0].cancelled
+
+
+def test_listing_cancels_a_blocked_query_when_the_timer_fires(
+    box: Box, release: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Firing the cancel callback sends a real cancellation to Postgres and surfaces `table.StateError`."""
+    _ = _leave_lock(box, tmp_path)
+    timers = dormant_timer.install(monkeypatch, locks.threading)
+    target = state.connection(release)
+    caught: list[BaseException] = []
+
+    def blocked() -> None:
+        try:
+            _ = locks.listing(target, timeout=COMMAND_TIMEOUT)
+        except BaseException as exc:  # noqa: BLE001 -- re-asserted on the main thread
+            caught.append(exc)
+
+    with psycopg.connect(box.url('postgres'), connect_timeout=COMMAND_TIMEOUT) as holder, holder.transaction():
+        holder.execute(f'LOCK TABLE {table.STATE_TABLE} IN ACCESS EXCLUSIVE MODE'.encode())
+        worker = threading.Thread(target=blocked, daemon=True)
+        worker.start()
+        _ = waiting.until(
+            lambda: bool(
+                timers
+                and timers[0].started
+                and box.sql(
+                    'SELECT count(*) FROM pg_stat_activity '
+                    f"WHERE wait_event = 'relation' AND query LIKE '%{table.STATE_TABLE}%'"
+                )
+                == '1'
+            ),
+            'locks.listing waits on the table lock',
+            within=COMMAND_TIMEOUT,
+        )
+        timers[0].callback()
+        worker.join(timeout=COMMAND_TIMEOUT)
+        assert not worker.is_alive()
+        # `cancel_safe` cancels the server-side statement too, so Postgres
+        # releases the blocked query while `holder` still holds the table lock.
+        _ = waiting.until(
+            lambda: (
+                box.sql(
+                    'SELECT count(*) FROM pg_stat_activity '
+                    f"WHERE wait_event = 'relation' AND query LIKE '%{table.STATE_TABLE}%'"
+                )
+                == '0'
+            ),
+            'Postgres clears the cancelled locks.listing query',
+            within=COMMAND_TIMEOUT,
+        )
+
+    assert len(caught) == 1
+    assert isinstance(caught[0], table.StateError)
+    assert f'the listing of the locks in {table.STATE_TABLE} did not finish within {COMMAND_TIMEOUT}s' in str(caught[0])
+    assert timers[0].cancelled
+
+
+def test_session_cancel_after_dropped_connection_raises_no_unhandled_error(
+    box: Box, release: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Firing the cancel callback after `libpq` has dropped `conn->sock` does not raise and surfaces `table.StateError`."""
+    timers = dormant_timer.install(monkeypatch, locks.threading)
+    target = state.connection(release)
+    callback_finished = False
+
+    with (
+        pytest.raises(table.StateError, match=rf'the dropped probe did not finish within {COMMAND_TIMEOUT}s'),
+        locks.session(target, what='the dropped probe', read_only=True, timeout=COMMAND_TIMEOUT) as cur,
+    ):
+        cur.execute('SELECT pg_backend_pid()')
+        row = cur.fetchone()
+        assert row is not None
+        backend_pid = row[0]
+        _ = box.sql(f'SELECT pg_terminate_backend({backend_pid})')
+        try:
+            cur.execute('SELECT 1')
+        except psycopg.OperationalError:
+            # `pqDropConnection()` has already closed `conn->sock`, while
+            # `session`'s `finally:` has not yet set `done`: the exact
+            # window where a timer thread can run `_cancel()`.
+            assert len(timers) == 1
+            try:
+                timers[0].callback()
+                callback_finished = True
+            except BaseException as exc:  # noqa: BLE001 -- fail directly instead of letting locks.session catch it
+                pytest.fail(f'_cancel() raised {exc!r}')
+            raise
+
+    assert callback_finished
+    # Calling again after `finally:` has set `done` and closed both handles is a no-op.
+    timers[0].callback()
+    assert timers[0].cancelled

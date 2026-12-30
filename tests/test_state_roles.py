@@ -83,6 +83,7 @@ import struct
 import subprocess as sp
 import sys
 import tarfile
+import threading
 import uuid
 from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import AbstractContextManager, ExitStack, closing, contextmanager, suppress
@@ -92,9 +93,11 @@ from pathlib import Path, PurePosixPath
 from typing import IO, Any, NoReturn, cast
 from urllib import parse as urllib_parse
 
+import dormant_timer
 import held_ports
 import process_sessions
 import psutil
+import psycopg
 import pytest
 import waiting
 from pod_containers import joining
@@ -110,7 +113,7 @@ from kluster.lib.state_backend import render, settings, state, table
 from kluster.providers import postgres_tls
 from kluster.scripts.credentials import derived, pki, pulumi_config
 from kluster.scripts.operator_stack import driver
-from kluster.scripts.state_backend import census, cli, config
+from kluster.scripts.state_backend import census, cli, config, locks
 
 ADDRESS = '127.0.0.1'
 IMAGE = settings.POSTGRES_IMAGE
@@ -3339,3 +3342,144 @@ def test_the_delete_takes_what_the_listing_selects_and_nothing_else_it_is_handed
 def test_a_key_is_the_kind_its_place_in_the_layout_says(path: str, kind: table.Kind) -> None:
     assert table.kind(f'{settings.DATABASE}/{path}', settings.DATABASE) is kind
     assert table.kind(f'other/{path}', settings.DATABASE) is table.Kind.OTHER
+
+
+def test_locks_lists_and_deletes_only_named_keys_through_the_pooler_with_mtls(
+    reused: ReusedBox,
+    roots: config.Roots,
+    clients: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`locks.listing` and `locks.delete` run through PgBouncer's transaction pool over mTLS.
+
+    Setting ambient `PGSSL*` variables to nonexistent paths proves `locks` maps
+    `target.env` explicitly into `psycopg.connect` without mutating `os.environ`.
+    """
+    box = reused.unopened()
+    ci = _bundle(roots, box, clients, settings.CI_ROLE)
+    project = tmp_path / 'project'
+    _stack_init(ci, project, STACK)
+
+    first_key = f'{settings.DATABASE}/{locks.LOCKS}organization/{project.name}/{STACK}/a-first.json'
+    second_key = f'{settings.DATABASE}/{locks.LOCKS}organization/{project.name}/{STACK}/b-second.json'
+    first_payload = base64.b64encode(
+        json.dumps(
+            {
+                'pid': 101,
+                'username': 'ci',
+                'hostname': 'runner-1',
+                'timestamp': '2026-12-29T12:00:00Z',
+            }
+        ).encode()
+    ).decode()
+    second_payload = base64.b64encode(
+        json.dumps(
+            {
+                'pid': 202,
+                'username': 'ci',
+                'hostname': 'runner-2',
+                'timestamp': '2026-12-29T12:01:00Z',
+            }
+        ).encode()
+    ).decode()
+    _ = box.local(
+        f'INSERT INTO {BACKEND_TABLE} (key, data) VALUES '
+        f"('{first_key}', '{json.dumps({'data': first_payload})}'), "
+        f"('{second_key}', '{json.dumps({'data': second_payload})}')"
+    )
+    before = _keys(box)
+    assert {first_key, second_key} <= before
+
+    bogus = str(tmp_path / 'ambient-missing')
+    for variable in (CA_ENV, CERT_ENV, KEY_ENV):
+        monkeypatch.setenv(variable, bogus)
+
+    assert locks.listing(ci) == [(first_key, first_payload), (second_key, second_payload)]
+    assert locks.delete(ci, [first_key]) == [first_key]
+    assert locks.listing(ci) == [(second_key, second_payload)]
+    assert _keys(box) == before - {first_key}
+    assert {os.environ[variable] for variable in (CA_ENV, CERT_ENV, KEY_ENV)} == {bogus}
+
+
+def test_locks_statement_timeout_does_not_leak_across_the_pooled_backend(
+    start: Start,
+    capped: dict[str, Any],
+    roots: config.Roots,
+    clients: Path,
+) -> None:
+    """`locks.session` sets `statement_timeout` transaction-locally, so the next client on the same backend sees `'0'`.
+
+    At a pool cap of one, the transaction entry lends the same Postgres server
+    process to both clients in turn; session-scoped `set_config(..., false)`
+    would leave `30000` on that server process for the next client.
+    """
+    box = start.appliance(capped)
+    ci = _bundle(roots, box, clients, settings.CI_ROLE)
+    with locks.session(ci, what='the timeout scope probe', read_only=True, timeout=30) as cur:
+        cur.execute('SELECT pg_backend_pid(), current_setting(%s)', ('statement_timeout',))
+        row = cur.fetchone()
+        assert row is not None
+        backend_pid, during = row
+        assert during == '30s'
+
+    after = _psql(ci, "SELECT pg_backend_pid(), setting FROM pg_settings WHERE name = 'statement_timeout'")
+    assert after == f'{backend_pid}|0'
+
+
+def test_locks_bounds_a_wait_in_pgbouncers_queue_when_the_timer_fires(
+    start: Start,
+    capped: dict[str, Any],
+    roots: config.Roots,
+    clients: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When the pooler holds `locks.listing` in `cl_waiting`, firing the timer unblocks it and clears the queue.
+
+    PgBouncer drops a CancelRequest for a waiting client that has no server
+    linked yet, so `locks.session` shuts down its pinned duplicate socket after
+    `cancel_safe` to bound a wait inside `query_wait_timeout`.
+    """
+    box = start.appliance(capped)
+    ci = _bundle(roots, box, clients, settings.CI_ROLE)
+    timers = dormant_timer.install(monkeypatch, locks.threading)
+    caught: list[BaseException] = []
+
+    def waiting_listing() -> None:
+        try:
+            _ = locks.listing(ci, timeout=COMMAND_TIMEOUT)
+        except BaseException as exc:  # noqa: BLE001 -- re-asserted on the main thread
+            caught.append(exc)
+
+    with (
+        psycopg.connect(
+            ci.url,
+            prepare_threshold=None,
+            connect_timeout=COMMAND_TIMEOUT,
+            sslrootcert=ci.env[CA_ENV],
+            sslcert=ci.env[CERT_ENV],
+            sslkey=ci.env[KEY_ENV],
+        ) as holder,
+        holder.transaction(),
+    ):
+        holder.execute('SELECT 1')
+        worker = threading.Thread(target=waiting_listing, daemon=True)
+        worker.start()
+        _ = waiting.until(
+            lambda: bool(timers and timers[0].started and _waiting(box) == 1),
+            'locks.listing enters PgBouncer cl_waiting queue',
+            within=COMMAND_TIMEOUT,
+        )
+        timers[0].callback()
+        worker.join(timeout=COMMAND_TIMEOUT)
+        assert not worker.is_alive()
+
+    _ = waiting.until(
+        lambda: _waiting(box) == 0,
+        'PgBouncer clears the timed-out client once the pool frees',
+        within=COMMAND_TIMEOUT,
+    )
+    assert len(caught) == 1
+    assert isinstance(caught[0], table.StateError)
+    assert f'the listing of the locks in {table.STATE_TABLE} did not finish within {COMMAND_TIMEOUT}s' in str(caught[0])
+    assert timers[0].cancelled

@@ -2,8 +2,8 @@
 
 Pulumi's Postgres backend keeps every object in one table (`STATE_TABLE`),
 keyed by the object's path under the database's own prefix. This module
-reads that layout (`Kind`, `COPIES`, `RECORD`), and holds every statement
-this repository runs against the table outside a dump: the census of its
+reads that layout (`Kind`, `COPIES`, `RECORD`), and holds the census and
+prune statements this repository runs against the table: the census of its
 keys and stored sizes, the prune of the copies stored in a format their
 stack no longer writes (`superseded`), the retention rule (`EXPIRED`), and
 the ceiling's read of each value's size. `run` takes them in one order,
@@ -22,7 +22,7 @@ from the same values for a program (`Settings`,
 `kluster.lib.state_backend.state.table_settings`). Each value is written
 once, where it is defined.
 
-**Every statement goes through `psql`** (`query`), with the script on
+**Every statement here goes through `psql`** (`query`), with the script on
 standard input and every value it takes as a variable quoted by `psql`, so
 no key is spliced into SQL text. A read runs in a session the server holds
 read-only, whatever its statements say.
@@ -272,10 +272,8 @@ def query(
     secret**, which is what lets a refusal of its answer quote it, unlike
     `execute`'s: the head of an answer that is not JSON here, and an entry
     of the wrong shape in a caller's own reading of it. Today's statements
-    select keys, sizes and clauses (this module's) and each lock's own value
-    (`kluster.scripts.state_backend.locks.LISTING_QUERY`), which is
-    `lockContent`'s pid, user, host and time. A statement that selects a
-    checkpoint, or any other value that can hold a secret, goes through
+    select keys, sizes and clauses (this module's). A statement that selects
+    a checkpoint, or any other value that can hold a secret, goes through
     something else.
     """
     argv = [

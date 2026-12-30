@@ -46,12 +46,20 @@ import binascii
 import datetime as dt
 import json
 import logging
+import os
 import re
+import socket
+import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
-from typing import cast
+from typing import Any, cast
 
+import psycopg
+from psycopg import sql
+
+from kluster.lib import bundle
 from kluster.lib.state_backend import settings, table
 
 log = logging.getLogger(__name__)
@@ -79,26 +87,20 @@ def duration(seconds: float) -> str:
 #: The directory, under the database's own prefix, that holds every lock.
 LOCKS = f'{table.BOOKKEEPING}{table.Kind.LOCKS.value}'
 
-#: Every lock key and the value it holds, as one JSON document. A lock's value
-#: is a few hundred bytes, so `->>` here costs the backend nothing, unlike the
-#: same expression over a checkpoint.
-LISTING_QUERY = (
-    "SELECT coalesce(json_agg(json_build_array(key, data->>'data') ORDER BY key), '[]') "
-    f"FROM {table.STATE_TABLE} WHERE starts_with(key, :'prefix')"
-)
+#: Every lock key under the database's lock prefix and its stored value. A
+#: lock's value is a few hundred bytes, so `->>` here costs the backend
+#: nothing, unlike the same expression over a checkpoint.
+LISTING_QUERY = sql.SQL(
+    "SELECT key, data->>'data' FROM {} WHERE starts_with(key, %s) ORDER BY key",
+).format(sql.Identifier(table.STATE_TABLE))
 
-#: The delete of each key in the `keys` variable, a JSON array, answering with
-#: the keys it deleted. A lock's key names the one process that drew its
-#: identifier, and that process has exited before this runs, so nothing
-#: writes a key between its read and its delete.
-DELETE_STATEMENT = f"""
-WITH gone AS (
-    DELETE FROM {table.STATE_TABLE}
-    WHERE key IN (SELECT json_array_elements_text(:'keys'::json))
-    RETURNING key
-)
-SELECT coalesce(json_agg(key ORDER BY key), '[]') FROM gone;
-"""
+#: The delete of each key in the parameter array, answering with the keys it
+#: deleted. A lock's key names the one process that drew its identifier, and
+#: that process has exited before this runs, so nothing writes a key between
+#: its read and its delete.
+DELETE_STATEMENT = sql.SQL(
+    'WITH gone AS (DELETE FROM {} WHERE key = ANY(%s) RETURNING key) SELECT key FROM gone ORDER BY key',
+).format(sql.Identifier(table.STATE_TABLE))
 
 
 @dataclass(frozen=True)
@@ -179,30 +181,153 @@ def ours(lock: Lock, *, start: Start, hostname: str) -> bool:
     return (found.pid, found.hostname) == (start.pid, hostname) and found.timestamp >= start.at
 
 
-def listing(target: table.Connection) -> list[tuple[str, str]]:
+def _diagnostic(exc: psycopg.Error | OSError) -> str:
+    """One concise diagnostic line from `exc`, carrying no query values or secrets."""
+    if isinstance(exc, psycopg.Error) and exc.diag.message_primary:
+        return exc.diag.message_primary.strip()
+    lines = [line.strip() for line in str(exc).splitlines() if line.strip()]
+    return lines[0] if lines else type(exc).__name__
+
+
+def _timeout_text(seconds: float) -> str:
+    """Format a timeout bound as whole seconds when integral, matching `table.execute`."""
+    return f'{int(seconds)}s' if seconds.is_integer() else f'{seconds:g}s'
+
+
+def _duplicate_socket(conn: psycopg.Connection[tuple[Any, ...]]) -> socket.socket | None:
+    """Pin a duplicate handle to `conn`'s socket before any query can drop it.
+
+    Holding a duplicate socket keeps the kernel open file description bound to
+    this connection even if `libpq`'s `pqDropConnection()` closes `conn->sock`
+    mid-query, eliminating cross-thread `pgconn.socket` access and fd-reuse
+    races.
+    """
+    fd = conn.pgconn.socket
+    if fd < 0:
+        return None
+    dup_fd = os.dup(fd)
+    try:
+        return socket.socket(fileno=dup_fd)
+    except BaseException:
+        os.close(dup_fd)
+        raise
+
+
+@contextmanager
+def session(
+    target: table.Connection,
+    *,
+    what: str,
+    read_only: bool,
+    timeout: float | None = None,
+) -> Generator[psycopg.Cursor[tuple[Any, ...]]]:
+    """One bounded transaction over `target`, mapping `psycopg` failures into `table.StateError`.
+
+    `prepare_threshold=None` keeps every statement unnamed for PgBouncer's
+    transaction pooling with `max_prepared_statements = 0`
+    (`machine/butane.yaml.j2`). SSL variables from `target.env` are passed as
+    explicit keyword arguments so a bundle overrides ambient `PGSSL*` without
+    mutating `os.environ`. Read-only mode travels as a startup option that
+    PgBouncer tracks; `statement_timeout` is applied transaction-locally via
+    `set_config(..., true)` so no session state leaks across pooled backends;
+    and a client-side cancel timer bounds waits in the pooler's queue before
+    Postgres begins executing.
+    """
+    bound = float(table.LISTING_TIMEOUT if timeout is None else timeout)
+    timed_out = threading.Event()
+    try:
+        conn = psycopg.connect(
+            target.url,
+            prepare_threshold=None,
+            connect_timeout=table.CONNECT_TIMEOUT,
+            sslrootcert=target.env.get(bundle.CA_ENV),
+            sslcert=target.env.get(bundle.CERT_ENV),
+            sslkey=target.env.get(bundle.KEY_ENV),
+            # PgBouncer tracks `default_transaction_read_only` as a startup
+            # parameter and refuses untracked parameters such as
+            # `statement_timeout` at connection startup (machine/butane.yaml.j2).
+            options='-c default_transaction_read_only=on' if read_only else None,
+        )
+        lock = threading.Lock()
+        done = threading.Event()
+        dup_sock: socket.socket | None = None
+        timer: threading.Timer | None = None
+        try:
+            dup_sock = _duplicate_socket(conn)
+
+            def _cancel() -> None:
+                with lock:
+                    if done.is_set():
+                        return
+                    timed_out.set()
+                    with suppress(psycopg.Error, OSError):
+                        conn.cancel_safe(timeout=float(table.CONNECT_TIMEOUT))
+                    if not done.is_set() and dup_sock is not None:
+                        # PgBouncer drops a CancelRequest for a client waiting
+                        # in its pool queue (`cl_waiting`) before a server is
+                        # assigned, and a blackholed socket never delivers a
+                        # server error. Shutting down our pinned duplicate wakes
+                        # libpq's wait immediately without touching libpq's own
+                        # fd before `conn.close()`.
+                        with suppress(OSError):
+                            dup_sock.shutdown(socket.SHUT_RDWR)
+
+            timer = threading.Timer(bound, _cancel)
+            timer.daemon = True
+            timer.start()
+            with conn.transaction(), conn.cursor() as cur:
+                timeout_ms = max(1, round(bound * 1000))
+                cur.execute("SELECT set_config('statement_timeout', %s, true)", (str(timeout_ms),))
+                yield cur
+        finally:
+            done.set()
+            if timer is not None:
+                timer.cancel()
+            with lock:
+                try:
+                    conn.close()
+                finally:
+                    if dup_sock is not None:
+                        dup_sock.close()
+    except (psycopg.Error, OSError) as exc:
+        if timed_out.is_set() or (
+            isinstance(exc, psycopg.errors.QueryCanceled)
+            and 'statement timeout' in (exc.diag.message_primary or '').lower()
+        ):
+            raise table.StateError(f'{what} did not finish within {_timeout_text(bound)}') from exc
+        raise table.StateError(f'{what} failed: {_diagnostic(exc)}') from exc
+
+
+def listing(target: table.Connection, *, timeout: float | None = None) -> list[tuple[str, str]]:
     """Every lock key of the state table and its stored value."""
     what = f'the listing of the locks in {table.STATE_TABLE}'
-    found = table.query(target, LISTING_QUERY, what=what, variables={'prefix': f'{settings.DATABASE}/{LOCKS}'})
-    if not isinstance(found, list):
-        raise table.StateError(f'{what} printed a {type(found).__name__}, not a list of locks')
+    with session(target, what=what, read_only=True, timeout=timeout) as cur:
+        cur.execute(LISTING_QUERY, (f'{settings.DATABASE}/{LOCKS}',))
+        found = cur.fetchall()
     rows: list[tuple[str, str]] = []
-    for entry in cast('list[object]', found):
-        pair = cast('list[object]', entry) if isinstance(entry, list) else []
-        if len(pair) != 2 or not isinstance(pair[0], str) or not isinstance(pair[1], str):
-            raise table.StateError(f'{what} printed an entry that is no key and value: {entry!r}')
-        rows.append((pair[0], pair[1]))
+    for entry in found:
+        if len(entry) != 2 or not isinstance(entry[0], str) or not isinstance(entry[1], str):
+            types = tuple(type(value).__name__ for value in entry)
+            raise table.StateError(f'{what} returned an entry that is no key and value: {types}')
+        rows.append((entry[0], entry[1]))
     return rows
 
 
-def delete(target: table.Connection, keys: Sequence[str]) -> list[str]:
+def delete(target: table.Connection, keys: Sequence[str], *, timeout: float | None = None) -> list[str]:
     """Delete the lock rows `keys` name, returning the keys deleted."""
     if not keys:
         return []
     what = f'the delete of {len(keys)} lock(s) from {table.STATE_TABLE}'
-    deleted = table.query(target, DELETE_STATEMENT, what=what, variables={'keys': json.dumps(list(keys))})
-    if not isinstance(deleted, list) or not all(isinstance(key, str) for key in cast('list[object]', deleted)):
-        raise table.StateError(f'{what} answered something other than the keys it deleted: {deleted!r}')
-    return cast('list[str]', deleted)
+    with session(target, what=what, read_only=False, timeout=timeout) as cur:
+        cur.execute(DELETE_STATEMENT, (list(keys),))
+        found = cur.fetchall()
+    deleted: list[str] = []
+    for entry in found:
+        if len(entry) != 1 or not isinstance(entry[0], str):
+            types = tuple(type(value).__name__ for value in entry)
+            raise table.StateError(f'{what} answered something other than the keys it deleted: {types}')
+        deleted.append(entry[0])
+    return deleted
 
 
 def _attempt(target: table.Connection, *, stack: str, start: Start, hostname: str) -> None:
