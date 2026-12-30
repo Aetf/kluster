@@ -522,9 +522,7 @@ unprivileged account. *Lives in* physical/homelab-host.md §4.
 The X-Forwarded-For source is the worker's own address,
 `conventions.HOMELAB_NODE_IPV4`, which the device relay's connection to
 Home Assistant is masqueraded to, so HA's trusted proxies hold the
-worker's address and Cloudflare's published ranges, beside the overlay,
-`10.144.0.0/16`, over which the legacy front reaches HA, an entry that
-goes with Wave B's retirement. They are
+worker's address and Cloudflare's published ranges. They are
 held in HA's stored HTTP configuration, since HA 2026.8 and later ignore
 an `http:` block in its YAML. Without
 the worker's address, HA answers 400 to every request through the name,

@@ -110,19 +110,19 @@ def test_the_members_a_run_dials_are_the_roster_entries_its_targets_or_its_route
     roster = conventions.overlay.ROSTER
     for entry in roster:
         assert zt_reading.Inputs('n', every=f'{entry.address}:22').dialed() == [entry], entry.name
-    haos = conventions.overlay.member('haos')
-    routed = zt_reading.Inputs('n', any_of='192.0.2.7:80 192.0.2.8:80', routes=f'192.0.2.0/29 via {haos.address}')
+    homelab = conventions.overlay.member(conventions.overlay.MEMBER_HOMELAB)
+    routed = zt_reading.Inputs('n', any_of='192.0.2.7:80 192.0.2.8:80', routes=f'192.0.2.0/29 via {homelab.address}')
     unrouted = zt_reading.Inputs('n', every='192.0.2.7:80')
     first, second = roster[0], roster[1]
     twice = zt_reading.Inputs('n', every=f'{second.address}:22 {first.address}:22', any_of=f'{second.address}:443')
 
-    assert routed.dialed() == [haos]
+    assert routed.dialed() == [homelab]
     assert unrouted.dialed() == []
     assert twice.dialed() == [second, first]
     # Routes that overlap: the target goes the way of the longest prefix
     # holding it, whichever is listed first.
     udm = conventions.overlay.member(conventions.overlay.MEMBER_UDM)
-    overlapping = f'192.0.2.0/24 via {haos.address}\n192.0.2.7/32 via {udm.address}'
+    overlapping = f'192.0.2.0/24 via {homelab.address}\n192.0.2.7/32 via {udm.address}'
     assert zt_reading.Inputs('n', every='192.0.2.7:80', routes=overlapping).dialed() == [udm]
 
 

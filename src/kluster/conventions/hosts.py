@@ -6,10 +6,12 @@ no lease, an overlay address on the tunnel and away, or a DDNS-maintained
 public name. Each row takes one of these shapes so that illegal states cannot
 be written:
 
--   `Host` is a machine on a home `SiteNetwork` whose answer splits by where
-    the asker is: its home addresses to LAN clients, its overlay address to
-    overlay clients, and — where `internet_ssh` is set — its global addresses
-    in public DNS (with `CAA 0 issue ";"`) rather than its overlay address.
+-   `Host` is a machine on a home `SiteNetwork`. Where it is an overlay member
+    its answer splits by where the asker is: its home addresses to LAN
+    clients, its overlay address to overlay clients. One that is no member
+    answers every client with its home addresses. Public DNS carries its
+    global addresses where `internet_ssh` is set (with `CAA 0 issue ";"`), its
+    overlay address where it has that alone, and nothing where it has neither.
     Only a `Host` carries `internet_ssh`, so a host open to the internet over
     ssh always carries a `SiteHost`.
 -   `FixedHost` is a host whose home and tunnel answers are one ordered list
@@ -80,19 +82,20 @@ def _refuse_label(label: str) -> None:
 
 @dataclass(frozen=True)
 class Host:
-    """A machine at home on a site network, answered by where the asker is."""
+    """A machine at home on a site network, answered by where the asker is if it is an overlay member."""
 
     label: str
     at: SiteHost
-    overlay: RosterEntry
+    overlay: RosterEntry | None = None
     """Its entry on the overlay roster, whose address answers overlay clients
-    and — where `internet_ssh` is `None` — public DNS."""
+    and — where `internet_ssh` is `None` — public DNS; `None` for a machine
+    that is no member, whose home addresses answer overlay clients too."""
     internet_ssh: int | None = None
     """The port the internet reaches its ssh at, the same number at the home's
     addresses as on the host, which declares the gateway's openings and the
     name it keeps with it (physical/gateway.md §4.2 rule 10); `None` for a
-    host reached from home and over the overlay alone. What answers the port,
-    and whom it admits, is the host's own configuration
+    host reached from home and over the overlay, or its tunnel, alone. What
+    answers the port, and whom it admits, is the host's own configuration
     (physical/homelab-host.md §8)."""
 
     def __post_init__(self) -> None:
@@ -242,7 +245,7 @@ HostEntry = Host | FixedHost | RoamingHost | UplinkHost
 #: up by string (rfc-002 §5.3).
 # 59901 is the host's main sshd, which the internet does not reach.
 HOMELAB = Host('homelab', at=HOMELAB_HOST, overlay=member(MEMBER_HOMELAB), internet_ssh=59902)
-HAOS = Host('haos', at=HOME_ASSISTANT, overlay=member('haos'))
+HAOS = Host('haos', at=HOME_ASSISTANT)
 # The gateway's proxy answers plain HTTP with a redirect to the console; SSH
 # falls on to the device's own leg when the proxy refuses port 22
 # (declarative/dns.md §3, §4).

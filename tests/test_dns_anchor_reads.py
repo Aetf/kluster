@@ -209,9 +209,9 @@ def test_the_overlay_block_is_the_whole_roster_and_waits_on_no_other_stack(unapp
         name = f'{conventions.ZONE_SHORT}-{host.public_zone_label}-caa'
         assert records[name]['type'] == 'CAA', host.label
         assert records[name]['data'] == {'flags': 0, 'tag': 'issue', 'value': ';'}, host.label
-    for host in invented_hosts.OVERLAY_ONLY_HOSTS:
+    for host, address in invented_hosts.OVERLAY_ONLY_HOSTS:
         name = f'{conventions.ZONE_SHORT}-{host.public_zone_label}-a'
-        assert records[name]['content'] == str(host.overlay.address), host.label
+        assert records[name]['content'] == address, host.label
 
 
 def test_the_rest_of_the_census_is_declared_too(unapplied: Run) -> None:

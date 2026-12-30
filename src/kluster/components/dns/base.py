@@ -289,9 +289,10 @@ def _hosts(hosts: Iterable[conventions.hosts.HostEntry] | None = None) -> tuple[
     and no public record is declared at `<label>.h.ucw.phd` for an `UplinkHost`.
     The CAA holds for the host's public name and for any name whose `CNAME`
     chain targets it, keyed by label since `caa` keys a zone's authorizations
-    by authority and this names none. Every other declared host publishes a
-    direct `A` record at its `public_zone_label` carrying its overlay address
-    from `conventions.overlay.ROSTER`.
+    by authority and this names none. Every other declared host on the overlay
+    publishes a direct `A` record at its `public_zone_label` carrying its
+    overlay address from `conventions.overlay.ROSTER`. One that is no member
+    has no public record.
     """
     records: list[Record] = []
     for host in conventions.hosts.validated(hosts):
@@ -306,7 +307,7 @@ def _hosts(hosts: Iterable[conventions.hosts.HostEntry] | None = None) -> tuple[
                     comment='no authority issues for a name at an address that changes hands',
                 )
             )
-        else:
+        elif host.overlay is not None:
             records.append(
                 a(
                     host.public_zone_label,

@@ -547,6 +547,21 @@ def test_a_declared_host_splits_answers_by_asker_subnet_and_a_fixed_host_answers
     )
 
 
+def test_a_host_that_is_no_overlay_member_answers_every_client_with_its_home_addresses() -> None:
+    """A tunnelled client is a home client to such a host, so no answer is held back from it."""
+    at = conventions.SiteHost(
+        network=conventions.SERVER_LAN, v4=conventions.SERVER_LAN.v4[201], mac='02:00:5e:00:00:a1'
+    )
+    rows = host_rewrites((conventions.hosts.Host('box', at=at),), overlay_subnet=IPv4Network('10.144.0.0/16'))
+
+    assert user_rules([RuleBlock('hosts', rows)])[2:] == (
+        f'|box^$dnsrewrite=NOERROR;A;{at.v4}',
+        f'|box^$dnsrewrite=NOERROR;AAAA;{at.v6}',
+        f'|box.h.ucw.phd^$dnsrewrite=NOERROR;A;{at.v4}',
+        f'|box.h.ucw.phd^$dnsrewrite=NOERROR;AAAA;{at.v6}',
+    )
+
+
 def test_a_roaming_host_answers_ordered_home_ipv4s_then_overlay_on_lan_and_overlay_alone_on_tunnel() -> None:
     """A `RoamingHost` emits ordered home IPv4s followed by overlay IPv4 outside the overlay subnet (no AAAA), and overlay IPv4 alone inside it."""
     subnet = IPv4Network('10.144.0.0/16')
@@ -831,6 +846,7 @@ def test_host_aliases_answer_directly_as_their_target_host_not_by_cname() -> Non
         by_domain.setdefault(row.domain, []).append(row)
     for label, target in HOST_ALIASES:
         assert isinstance(target, conventions.hosts.Host)
+        assert target.overlay is not None
         for domain in (label, f'{label}.{conventions.HOSTS_ZONE}'):
             assert by_domain[domain] == [
                 Rewrite(domain=domain, answer=target.at.v4, scope=ClientScope(subnet, negated=True)),
@@ -877,7 +893,7 @@ def test_transitional_rewrites_keep_retiring_names_split_for_hosts_vip_for_bare_
         ),
         Rewrite(
             domain='aetf-arch-homelab.home.arpa',
-            answer=conventions.hosts.HOMELAB.overlay.address,
+            answer=conventions.overlay.member(conventions.overlay.MEMBER_HOMELAB).address,
             scope=ClientScope(subnet),
         ),
     ]

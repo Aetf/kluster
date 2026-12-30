@@ -258,13 +258,6 @@ ROSTER: tuple[RosterEntry, ...] = (
         role=Role.INFRA,
         note='the legacy deployment, retiring in Wave F',
     ),
-    EnrolledMember(
-        name='haos',
-        node_id='788d26ad08',
-        address=IPv4Address('10.144.84.129'),
-        role=Role.INFRA,
-        note='home automation, reachable while the cluster is not',
-    ),
     GeneratedMember(
         name=MEMBER_CI_PHYSICAL,
         address=CI_PHYSICAL,

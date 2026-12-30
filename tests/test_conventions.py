@@ -3790,7 +3790,7 @@ def test_the_scope_a_secret_is_declared_at_is_the_one_values_are_sealed_at() -> 
 
 
 def test_declared_hosts_carry_unique_labels_and_ports_and_belong_to_the_overlay_roster() -> None:
-    """Every non-`UplinkHost` declared host is on the overlay roster, `ddns_entries` splits from `ssh_entries`, and bad inputs are refused."""
+    """Every declared host's overlay entry is one of the roster's, `ddns_entries` splits from `ssh_entries`, and bad inputs are refused."""
     roster = set(conventions.overlay.ROSTER)
     entries = conventions.hosts.validated()
     assert entries
@@ -3802,7 +3802,7 @@ def test_declared_hosts_carry_unique_labels_and_ports_and_belong_to_the_overlay_
             assert entry.internet_ssh is None
             assert entry.public_name == f'{entry.label}.{conventions.WAN_ZONE}'
             assert entry.public_name != entry.name
-        else:
+        elif entry.overlay is not None:
             assert entry.overlay in roster, entry.label
             assert entry.public_name == entry.name
 
@@ -3822,6 +3822,7 @@ def test_declared_hosts_carry_unique_labels_and_ports_and_belong_to_the_overlay_
         _ = conventions.hosts.validated((first, duplicate))
 
     assert isinstance(first, conventions.hosts.Host)
+    assert first.overlay is not None
     with pytest.raises(ValueError, match='hostname label'):
         _ = conventions.hosts.FixedHost(
             'bad.label', addresses=(ipaddress.IPv4Address('192.0.2.1'),), overlay=first.overlay

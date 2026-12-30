@@ -1805,9 +1805,9 @@ It lives in `conventions` rather than in one stack's data because two
 stacks decide from it and neither owns it: `physical` declares the
 membership from it, `dns` publishes the `*.zt` host block from it, one
 A record per entry (declarative/dns.md §2), and `conventions.hosts`
-binds each declared host's overlay member from the same roster so `dns`
-derives overlay public `A` records and tunnel-scoped host rewrites
-without duplicating addresses. A member is therefore admitted and named
+binds each declared host's overlay entry, where it has one, from the
+same roster so `dns` derives overlay public `A` records and
+tunnel-scoped host rewrites without duplicating addresses. A member is therefore admitted and named
 by the same declaration, and a device that leaves the overlay leaves
 both together.
 
@@ -1878,7 +1878,6 @@ its member.
 | `udm` | `infra` | The gateway: a static managed address, and the next hop of the default route, the tunnel (§2.2). Its entry holds the node id its daemon minted, which §2.5 step 2 reads off the device. |
 | `Aetf-Arch-Homelab` | `infra` | The homelab host: a plain member, never a router, which accepts only the overlay's own prefix from the controller (§2.2), and the recovery side-door (§3). The one address the flow rules and the libvirt session look up rather than take from a constant. |
 | `Aetf-Arch-VPS` | `infra` | The legacy deployment. Its entry leaves the roster in Wave F, no later than the machine is cancelled (cluster/migration.md §4). |
-| `haos` | `infra` | Home automation, reachable while the cluster is not. A Linux client on its defaults, so it installs the subnet route alone (§2.2). |
 | `ci-physical` | `ci` | The `physical` stack's identity: `plan-physical`, `up-physical`, and `drift-physical` join with it. Identity generated in state (`zerotier_identity`), private key an Environment secret; `zt-physical` keeps it live in one job at a time (§2.6). IPv4-only (§2.3). |
 | `ci-dns` | `ci` | The `dns` stack's identity: `up-dns`, the drift matrix's `dns` entry, and a pull request's join proof `join (dns)` join with it — the LAN-touching work is the AdGuard pair's configuration (declarative/dns.md §3). A pull request's previews of `dns` dial nothing over the overlay and do not join (ci.md §2). Same generation, its own confinement (§2.3), serialized by `zt-dns` (§2.6). IPv4-only (§2.3). |
 | Personal devices | `personal` | Phones and laptops, each named in the roster. Full access — parity with sitting on the LAN — and the escape hatch: the tunnel into the home, which the device opens itself. Whether a device holds the tunnel and applies its resolver (§2.2, §2.7) is its own setting, decided on the device: not a roster field, because the controller can neither read nor set it. |
@@ -1976,7 +1975,7 @@ intuitive answers are wrong:
 | Android | Route Via ZeroTier, per network, in the app's network page | The default route is skipped; the system's VPN gets the overlay subnet and the multicast range (`kaaass/ZerotierFix`, `ZeroTierOneService.java`). |
 | The homelab host | Its `allowManaged=10.144.0.0/16` (below) | Refused whatever `allowDefault` says: an entry of that list admits a target it contains with a prefix no longer than the target's. |
 | The gateway | The route's `via` is its own address, and its `allowDefault` is declared off (below) | Never installed. |
-| `haos`, the VPS, the CI runners | Linux clients on their defaults, a runner joining fresh each run | Nothing is installed. |
+| The VPS, the CI runners | Linux clients on their defaults, a runner joining fresh each run | Nothing is installed. |
 | iOS | Not established: the app is closed source, and no roster member is known to be one | |
 
 So **a member that has not opted in holds the subnet route alone**, at
@@ -2001,11 +2000,11 @@ drops precede the final `accept` (§2.3), so a runner that installed the
 route would have it dropped at the first hop.
 
 Under the tunnel a home machine that is itself a member — the homelab
-host, `haos` — is dialed at its overlay address. Dialed at its LAN
+host — is dialed at its overlay address. Dialed at its LAN
 address, the request goes through the gateway and the reply returns
 directly over that machine's own overlay interface, so the gateway sees
-half a flow. Alice and bob enforce this automatically for declared
-hosts (`homelab`, `haos`, and the alias `nas`, bare and under
+half a flow. Alice and bob enforce this automatically for the declared
+hosts that are members (`homelab`, and the alias `nas`, bare and under
 `h.ucw.phd`), answering clients in `10.144.0.0/16` with the host's
 overlay IPv4 alone instead of its home addresses (declarative/dns.md
 §3). Every other flow the gateway forwards enters and leaves by
@@ -2013,16 +2012,23 @@ the same pair of interfaces in both directions, and arrives on the
 overlay interface from an overlay source, which a strict reverse-path
 check passes.
 
+**A home machine that is no member is dialed at its home address, from
+the tunnel as from home.** Home Assistant is one, and this is how it is
+reached while the cluster is not: in a browser at `http://haos:8123`, at
+home and from away by a device that opens the tunnel, where alice and
+bob answer with its address on the IoT VLAN. The full name,
+`haos.h.ucw.phd`, is for what is no browser: a browser asks for every
+full name under `.phd` over HTTPS, and Home Assistant serves plain HTTP.
+
 **From home, another machine's overlay address is reached by a member
 alone.** A member sends to it over its own overlay interface. A home
 machine that is not on the overlay sends to its default gateway, which
 refuses the connection at once (§4.2 rule 11). Forwarded, it would stall
 where the member has a leg on the client's own network: the member
 answers over that leg, and the gateway again sees half a flow. From
-another home network the answer comes back through the gateway and the
-connection stands, as `haos` answered a machine of the server LAN (read
-2026-12-26). The refusal ends that too. The gateway's own overlay
-address answers from home, member or not.
+another home network the answer would come back through the gateway and
+the connection stand. The refusal ends that too. The gateway's own
+overlay address answers from home, member or not.
 
 **The tunnel's limits**:
 
@@ -3347,7 +3353,7 @@ enforces.
 
 | Member | Applies the block | If its setting is on without the tunnel |
 | --- | --- | --- |
-| Linux: the homelab host, `haos`, the gateway, the VPS, the runners, a laptop | Never. The client implements no DNS there, and `allowDNS` changes nothing. | Does not arise. |
+| Linux: the homelab host, the gateway, the VPS, the runners, a laptop | Never. The client implements no DNS there, and `allowDNS` changes nothing. | Does not arise. |
 | macOS | Only under `allowDNS`, off by default. The client registers a supplemental resolver and search domain scoped to `h.ucw.phd` (`osdep/MacDNSHelper.mm`). | At home, it reaches alice and bob directly. Away, every `*.h.ucw.phd` name fails on that device, and nothing else does. |
 | Windows | Kept off (`allowDNS=0`): ZeroTier registers a Name Resolution Policy Table rule for `h.ucw.phd` with no search suffix (`osdep/WinDNSHelper.cpp`), which neither sends `*.<primary>` names nor completes bare labels. Use the full-tunnel rule below instead. | If the `.` rule below is left on while the gateway cannot be reached, no name resolves until the off shortcut removes it. |
 | Android | Only in the app's Network DNS mode. The join dialog starts in No DNS, where the VPN carries no server and resolution stays with the network the phone is on. | Away from home, every lookup fails (below). |
@@ -3391,9 +3397,9 @@ to alice and bob, and Chrome hands name resolution to Windows whenever
 any Name Resolution Policy Table rule is present. Left on, everything
 works at home and away, and if the home cannot be reached no name
 resolves until the off shortcut runs. Left off, everything works at
-home; away, ordinary names, public services, and the four declared hosts
-(`homelab`, `haos`, `gw`, `xps`) resolve while home-only services do
-not.
+home; away, ordinary names, public services, and the declared hosts with
+a public record (`homelab`, `gw`, `xps`) resolve while home-only services
+and `haos.h.ucw.phd` do not.
 
 On Android the hatch is the ZeroTier switch itself. The app fixes the
 DNS mode in its join dialog and offers no later edit, while Route Via
@@ -3657,8 +3663,7 @@ down, or the gateway, fail the job at the join.
 
     From step 5 until the drift run of step 7 nothing reaches the site
     over the overlay, so every shell of the sitting is opened another way:
-    the gateway, the homelab host and `haos` at their LAN addresses, and
-    the VPS over the internet. Commands run from the root of the checkout
+    the gateway and the homelab host at their LAN addresses, and the VPS over the internet. Commands run from the root of the checkout
     that holds `.credentials/`, unless a step names a host. Four things
     are the operator's: the tunnel off in step 1, the approval in step 3,
     the devices of step 8 and the word for step 9.
@@ -3744,7 +3749,7 @@ down, or the gateway, fail the job at the join.
         a new one, and the same on every Linux member that does not
         override it. Step 8 needs it.
     6.  **Every other `INFRA` entry of `conventions.overlay.ROSTER`**:
-        today the homelab host, `haos` and `Aetf-Arch-VPS`. One with no
+        today the homelab host and `Aetf-Arch-VPS`. One with no
         item here is moved as the homelab host is, or by what manages its
         daemon.
 
@@ -3777,12 +3782,6 @@ down, or the gateway, fail the job at the join.
             line `allowManaged=10.144.0.0/16`, which is the drop-in's to
             write ([homelab-host.md](homelab-host.md) §4); and the
             `SSH-2.0-` banner of the gateway.
-        -   **`haos`**: the option `networks` of its ZeroTier add-on is set
-            to the new id alone, and the add-on restarted. Each start
-            builds the daemon's networks anew from that option, so the
-            restart is the leave and the join. The other options stay as
-            they are, the add-on's API token among them. `ping -c 3
-            10.144.84.129` from the homelab host then answers.
         -   **Until the legacy cluster retires** (`kluster-ops#79`), its
             two nodes, the homelab host and `Aetf-Arch-VPS`, keep the
             interface name that their flannel is configured with, by the
@@ -5702,9 +5701,9 @@ return leg itself, and the controller stores the shape with the flag off
 
     **What it closes** is the way through the gateway from every network
     of the Internal zone to another machine's overlay address. Two of
-    those paths work without the rule, since the replies come back
-    through the gateway: to `haos` from a network other than its own,
-    and to a member away that holds the tunnel. No path of the design
+    those paths would work without the rule, since the replies come back
+    through the gateway: to a member at home from a network it has no leg
+    on, and to a member away that holds the tunnel. No path of the design
     runs either way. A member reaches another over its own overlay
     interface, and the gateway forwards nothing of it. The gateway's own
     overlay address is on the pair toward Gateway (§4.1), and answers
@@ -5828,8 +5827,9 @@ networks sends to an address the table does not hold: the internet, the
 `lan` pool, the overlay. What is sent to such a device, from the
 internet included, raises nothing.
 
-**A path between the cluster and a device at home needs an exclusion
-when it meets every one of these conditions:**
+**A path between a device at home and the cluster, or a device on the
+tunnel (§2.2), needs an exclusion when it meets every one of these
+conditions:**
 
 -   the device is on one of the two inspected networks;
 -   the path crosses the gateway;
@@ -5856,6 +5856,12 @@ Today's paths, by that condition:
     and is left inspected because a match costs little: it keeps that
     one client from port 80 of that VIP, which answers it only
     redirects, and leaves port 443 alone.
+-   **Home Assistant from the tunnel** meets it, since its answers leave
+    the IoT VLAN in plain HTTP for an address of the overlay, and is
+    left inspected because a match costs little there too: it keeps that
+    one device from Home Assistant's port for the 300 s. The path is for
+    a person away while the cluster is down (§2.2), and the public name
+    serves everybody else.
 
 **The exclusions are held in the console**, under
 `CyberSecure → Threat Management → Detection Exclusions`, and the table

@@ -539,7 +539,7 @@ def test_the_homes_front_publishes_a_direct_cname_to_the_worker_host() -> None:
 
 
 def test_declared_hosts_publish_caa_when_ddns_backed_and_overlay_a_otherwise() -> None:
-    """DDNS-backed hosts publish only `CAA` `issue ";"` in `ZONE_SHORT` (`kluster-ddns` owns `A`/`AAAA`); all other declared hosts publish their overlay `A` direct."""
+    """DDNS-backed hosts publish only `CAA` `issue ";"` in `ZONE_SHORT` (`kluster-ddns` owns `A`/`AAAA`); every other declared host on the overlay publishes its overlay `A` direct, and one that is no member publishes nothing."""
     assert invented_hosts.DDNS_HOSTS
     assert invented_hosts.OVERLAY_ONLY_HOSTS
     host_names = {host.public_name for host in invented_hosts.HOSTS}
@@ -562,8 +562,8 @@ def test_declared_hosts_publish_caa_when_ddns_backed_and_overlay_a_otherwise() -
         for host in invented_hosts.DDNS_HOSTS
     }
     assert overlay_a_records == {
-        (host.public_name, 'A', str(host.overlay.address), False, conventions.ANCHOR_TTL)
-        for host in invented_hosts.OVERLAY_ONLY_HOSTS
+        (host.public_name, 'A', address, False, conventions.ANCHOR_TTL)
+        for host, address in invented_hosts.OVERLAY_ONLY_HOSTS
     }
     # No `UplinkHost` publishes any public record under `HOSTS_ZONE`.
     uplink_home_names = {host.name for host in invented_hosts.HOSTS if isinstance(host, conventions.hosts.UplinkHost)}

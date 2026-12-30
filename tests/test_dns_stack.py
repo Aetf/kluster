@@ -228,7 +228,7 @@ def test_the_homes_front_declares_a_direct_cname_to_the_worker_host(
 def test_ddns_hosts_declare_only_caa_while_other_declared_hosts_publish_their_overlay_a(
     stack: AppliedPhysical,
 ) -> None:
-    """Each DDNS-backed host publishes only `CAA` `issue ";"` (`kluster-ddns` owns `A`/`AAAA`); every other declared host publishes its overlay `A` direct."""
+    """Each DDNS-backed host publishes only `CAA` `issue ";"` (`kluster-ddns` owns `A`/`AAAA`); every other declared host on the overlay publishes its overlay `A` direct, and one that is no member publishes nothing."""
     assert invented_hosts.DDNS_HOSTS
     assert invented_hosts.OVERLAY_ONLY_HOSTS
     names = {host.public_name for host in invented_hosts.HOSTS}
@@ -251,8 +251,8 @@ def test_ddns_hosts_declare_only_caa_while_other_declared_hosts_publish_their_ov
         for host in invented_hosts.DDNS_HOSTS
     }
     assert other_declared == {
-        (host.public_name, 'A', str(host.overlay.address), False, conventions.ANCHOR_TTL)
-        for host in invented_hosts.OVERLAY_ONLY_HOSTS
+        (host.public_name, 'A', address, False, conventions.ANCHOR_TTL)
+        for host, address in invented_hosts.OVERLAY_ONLY_HOSTS
     }
     uplink_home_names = {host.name for host in invented_hosts.HOSTS if isinstance(host, conventions.hosts.UplinkHost)}
     assert uplink_home_names
@@ -619,9 +619,18 @@ def test_the_rule_list_wires_declared_hosts_split_answers_wpad_and_transitional_
         for host in invented_hosts.HOSTS:
             for name in (host.label, host.name):
                 if isinstance(host, conventions.hosts.Host):
-                    assert f'|{name}^$dnsrewrite=NOERROR;A;{host.at.v4},client=~{subnet}' in rules
-                    assert f'|{name}^$dnsrewrite=NOERROR;AAAA;{host.at.v6},client=~{subnet}' in rules
-                    assert f'|{name}^$dnsrewrite=NOERROR;A;{host.overlay.address},client={subnet}' in rules
+                    matching = [rule for rule in rules if rule.startswith(f'|{name}^$dnsrewrite=')]
+                    if host.overlay is None:
+                        assert matching == [
+                            f'|{name}^$dnsrewrite=NOERROR;A;{host.at.v4}',
+                            f'|{name}^$dnsrewrite=NOERROR;AAAA;{host.at.v6}',
+                        ]
+                    else:
+                        assert matching == [
+                            f'|{name}^$dnsrewrite=NOERROR;A;{host.at.v4},client=~{subnet}',
+                            f'|{name}^$dnsrewrite=NOERROR;AAAA;{host.at.v6},client=~{subnet}',
+                            f'|{name}^$dnsrewrite=NOERROR;A;{host.overlay.address},client={subnet}',
+                        ]
                 elif isinstance(host, conventions.hosts.RoamingHost):
                     matching = [rule for rule in rules if rule.startswith(f'|{name}^$dnsrewrite=')]
                     assert matching == [
@@ -637,9 +646,10 @@ def test_the_rule_list_wires_declared_hosts_split_answers_wpad_and_transitional_
                     matching = [rule for rule in rules if rule.startswith(f'|{name}^$dnsrewrite=')]
                     assert matching == [f'|{name}^$dnsrewrite=NOERROR;A;{addr}' for addr in host.addresses]
         # `nas` and transitional declared-host rows answer directly, not as CNAMEs.
+        homelab = conventions.overlay.member(conventions.overlay.MEMBER_HOMELAB)
         for name in ('nas', f'nas.{conventions.HOSTS_ZONE}', 'aetf-arch-homelab.home.arpa', 'nas.home.arpa'):
             assert f'|{name}^$dnsrewrite=NOERROR;A;{conventions.hosts.HOMELAB.at.v4},client=~{subnet}' in rules
-            assert f'|{name}^$dnsrewrite=NOERROR;A;{conventions.hosts.HOMELAB.overlay.address},client={subnet}' in rules
+            assert f'|{name}^$dnsrewrite=NOERROR;A;{homelab.address},client={subnet}' in rules
         assert [rule for rule in rules if rule.startswith('|dmse.home.arpa^$dnsrewrite=')] == [
             f'|dmse.home.arpa^$dnsrewrite=NOERROR;A;{addr}' for addr in conventions.hosts.GATEWAY.addresses
         ]

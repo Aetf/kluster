@@ -626,11 +626,13 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     `internet_ssh` (today `homelab.h.ucw.phd`) answers in public DNS with
     the home's global addresses (maintained by `kluster-ddns` below),
     while every other declared host under `h.ucw.phd` that carries an
-    overlay membership (today `haos.h.ucw.phd`, `gw.h.ucw.phd`, and
+    overlay membership (today `gw.h.ucw.phd` and
     `xps.h.ucw.phd`) publishes its overlay `A` record direct in `ucw.phd`
     (`conventions.overlay.ROSTER`), so away from home without the full
     tunnel its name resolves to its overlay address from public DNS.
-    Every declared host with an overlay membership keeps its
+    A `Host` that is neither (today `haos.h.ucw.phd`) has no public
+    record, and away from home its name resolves on the full tunnel
+    alone. Every declared host with an overlay membership keeps its
     `*.zt.ucw.phd` record beside it as an overlay roster member.
 -   **`<host>.wan.ucw.phd`** (`conventions.WAN_ZONE`) holds non-split
     public site uplinks (`conventions.hosts.UplinkHost`, today
@@ -761,17 +763,24 @@ applies its resolver, which is a home client by then (physical/gateway.md
 the home audience and not an audience of its own (architecture.md §3.3),
 so no service rewrite answers an overlay client differently from a home
 one. **A declared label wins over a device's own, and a host's name,
-alone among names, is answered by where the asker is.** Because a
-declared host (`homelab`, `haos`, `xps`) is itself an overlay member,
-dialing its LAN address across the full tunnel creates an asymmetric
-flow through the gateway (physical/gateway.md §2.2). Alice and bob
-therefore split a declared host's answer on `conventions.overlay.SUBNET`:
+alone among names, is answered by where the asker is.** Where a
+declared host (`homelab`, `xps`) is itself an overlay member, dialing its
+LAN address across the full tunnel creates an asymmetric flow through
+the gateway (physical/gateway.md §2.2). Alice and bob therefore split
+such a host's answer on `conventions.overlay.SUBNET`:
 
--   **Stationary hosts (`homelab`, `haos`, `conventions.hosts.Host`)**:
+-   **Stationary hosts on the overlay (`homelab`, `conventions.hosts.Host`)**:
     clients outside the overlay subnet (`client=~10.144.0.0/16`) receive
     the host's home IPv4 and EUI-64 ULA; clients inside it
     (`client=10.144.0.0/16`) receive the host's overlay IPv4 alone
     (answering `AAAA` with an empty `NOERROR`).
+-   **Stationary hosts off the overlay (`haos`, a `conventions.hosts.Host`
+    with no `overlay`)**: clients on every network receive the host's
+    home IPv4 and EUI-64 ULA without a client scope. A device on the full
+    tunnel reaches it as a home client does. From away that is by IPv4,
+    the one family the tunnel carries, and a client that dials the ULA
+    first meets what it meets for every service's name
+    (cluster/architecture.md §1.3).
 -   **Roaming hosts (`xps`, `conventions.hosts.RoamingHost`)**: clients
     outside the overlay subnet (`client=~10.144.0.0/16`) receive the
     host's reserved home IPv4 addresses in declared order followed by

@@ -1050,7 +1050,7 @@ def test_uplink_targets_stay_inside_the_gateway_dyndns_zone_and_validate_bridges
 
     # With no DDNS-backed hosts, uplink_targets() is empty.
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(conventions.hosts, 'HOSTS', invented_hosts.OVERLAY_ONLY_HOSTS)
+        patch.setattr(conventions.hosts, 'HOSTS', tuple(host for host, _ in invented_hosts.OVERLAY_ONLY_HOSTS))
         assert ddns.uplink_targets(gateway.NETWORK_BRIDGES) == ()
 
     # Missing bridge for a DDNS host's network is refused.

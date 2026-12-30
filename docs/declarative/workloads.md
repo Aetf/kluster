@@ -799,11 +799,8 @@ per-app number:
     proxies hold the worker's address, and Cloudflare's published ranges
     beside it, since a request through the proxy reaches Envoy from a
     Cloudflare edge, which Envoy appends to the header (rfc-008 §4.1).
-    Beside those two they hold the overlay, `10.144.0.0/16`, over which
-    the legacy front reaches Home Assistant, an entry that goes with Wave
-    B's retirement. The list is held in Home
-    Assistant's stored HTTP configuration: Home Assistant 2026.8 and
-    later ignore an `http:` block in its YAML. The relay is `DeviceRelay`
+    The list is held in Home Assistant's stored HTTP configuration: Home
+    Assistant 2026.8 and later ignore an `http:` block in its YAML. The relay is `DeviceRelay`
     (`kluster.components.apps.device`), one for each row that names a
     device, in a namespace named after the row's key in
     `conventions.routes.EXPOSURES`: the front door's readings find a

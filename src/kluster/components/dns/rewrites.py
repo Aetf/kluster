@@ -331,12 +331,14 @@ def host_answer_rewrites(
 ) -> tuple[Rewrite, ...]:
     """The rewrite rows that answer `domains` for one declared host.
 
-    A `Host` splits by asker network: outside `overlay_subnet` it answers with
-    its home IPv4 and ULA, and inside `overlay_subnet` it answers with its
-    overlay IPv4 alone (so AAAA returns empty `NOERROR`). A `RoamingHost`
-    splits the same way: outside `overlay_subnet` it answers with its home IPv4
-    addresses in declared order followed by its overlay IPv4 fallback (and no
-    ULA), and inside `overlay_subnet` it answers with its overlay IPv4 alone.
+    A `Host` on the overlay splits by asker network: outside `overlay_subnet`
+    it answers with its home IPv4 and ULA, and inside `overlay_subnet` it
+    answers with its overlay IPv4 alone (so AAAA returns empty `NOERROR`). A
+    `Host` that is no member answers every client with its home IPv4 and ULA
+    unscoped. A `RoamingHost` splits as a member does: outside
+    `overlay_subnet` it answers with its home IPv4 addresses in declared order
+    followed by its overlay IPv4 fallback (and no ULA), and inside
+    `overlay_subnet` it answers with its overlay IPv4 alone.
     An `UplinkHost` answers every client with its site IPv4 unscoped (and
     empty `NOERROR` for AAAA). A `FixedHost` answers every client with its
     ordered IPv4 addresses unscoped.
@@ -345,10 +347,12 @@ def host_answer_rewrites(
     outside = ClientScope(overlay_subnet, negated=True)
     inside = ClientScope(overlay_subnet)
     if isinstance(host, conventions.hosts.Host):
+        home = None if host.overlay is None else outside
         for domain in domains:
-            emitted.append(Rewrite(domain=domain, answer=host.at.v4, scope=outside))
-            emitted.append(Rewrite(domain=domain, answer=host.at.v6, scope=outside))
-            emitted.append(Rewrite(domain=domain, answer=host.overlay.address, scope=inside))
+            emitted.append(Rewrite(domain=domain, answer=host.at.v4, scope=home))
+            emitted.append(Rewrite(domain=domain, answer=host.at.v6, scope=home))
+            if host.overlay is not None:
+                emitted.append(Rewrite(domain=domain, answer=host.overlay.address, scope=inside))
     elif isinstance(host, conventions.hosts.RoamingHost):
         for domain in domains:
             emitted.extend(Rewrite(domain=domain, answer=device.v4, scope=outside) for device in host.home)

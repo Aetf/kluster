@@ -428,9 +428,9 @@ from away is a `lan` client, with `lan`'s trust, reached at the same
 VIPs and answered by the same resolvers, and differs from one at home
 only in the path, a network-layer fact. So no row names the overlay, no
 Gateway or VIP is announced on it, and service rewrites keep one home
-view. Declared host names alone split by asker subnet, answering a
-tunnelled client with the host's overlay address so traffic to a host
-that is itself an overlay member does not cross the gateway
+view. The name of a declared host that is itself an overlay member alone
+splits by asker subnet, answering a tunnelled client with the host's
+overlay address so traffic to it does not cross the gateway
 asymmetrically (declarative/dns.md §3, physical/gateway.md §2.2).
 
 Envoy is Cilium's per-node DaemonSet, on every node, and Gateway
@@ -544,9 +544,10 @@ both IP families (cluster-infra.md §2).
     address the public record gives: a device on neither network, and a
     member that has not opened the tunnel. Declared host names under
     `h.ucw.phd` (and bare) are the one exception to one home view:
-    stationary hosts (`homelab`, `haos`) answer LAN clients with home
-    IPv4 and ULA and overlay clients (`10.144.0.0/16`) with overlay IPv4
-    alone; roaming hosts (`xps`) answer LAN clients with ordered
+    stationary hosts on the overlay (`homelab`) answer LAN clients with
+    home IPv4 and ULA and overlay clients (`10.144.0.0/16`) with overlay
+    IPv4 alone; stationary hosts off it (`haos`) answer both with their
+    home IPv4 and ULA; roaming hosts (`xps`) answer LAN clients with ordered
     reserved home IPv4s followed by overlay IPv4 fallback (no ULA) and
     overlay clients with overlay IPv4 alone; uplink hosts (`worker`)
     answer both with their site IPv4 alone (no ULA); and `gw` answers
