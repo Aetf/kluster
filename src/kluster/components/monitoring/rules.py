@@ -138,6 +138,9 @@ at all. The per-job alerts hold back then, and whenever no target on any cloud
 node answers (`CLOUD_NODES_UNREAD`). That is `CloudNodesUnreachable`, `urgent`,
 where the home has the internet, and nothing where it has none, since the
 home's uplink is all that is lost then (operations.md §6.4 and §3).
+`AlertNotificationsFailing` holds back then too, and for
+`NOTIFICATIONS_SETTLE` after, since the posts an outage of the home stopped
+stay in the window it counts over (operations.md §4).
 
 **Every alert reads kube-state-metrics' series over a range**, so a restart
 of it, which leaves a gap in every one of them, changes no alert's verdict:
@@ -245,6 +248,7 @@ from kluster.lib.monitoring.jobs import (
     LOG_AGENT_JOB,
     LOG_STORE_JOB,
     NODE_EXPORTER_JOB,
+    SCRAPE_INTERVAL,
     TARGET_DOWN_PENDING,
     TOPOLVM_NODE_JOB,
     bridged,
@@ -295,6 +299,7 @@ __all__ = (
     'MANY_RULES_MINUTES',
     'MANY_RULES_SPAN',
     'NODE_BOOTED_WINDOW',
+    'NOTIFICATIONS_SETTLE',
     'PLAYBOOK_URL_ANNOTATION',
     'POOL_DATA_PERCENT',
     'POOL_METADATA_PERCENT',
@@ -1820,9 +1825,45 @@ def _rule_spec(rule: AlertRule | RecordingRule) -> dict[str, object]:
     }
 
 
+#: The targets that say whether vmagent reaches a cloud node: `up` of three
+#: jobs, each with a target on every node there, so no fault of one exporter
+#: reads as a node out of reach. Each writes the `node` its target runs on.
+_CLOUD_TARGETS = (
+    f'up{{{JOB_LABEL}=~"{ETCD_JOB}|{KUBELET_JOB}|{NODE_EXPORTER_JOB}", node=~"{"|".join(conventions.CLOUD_NODES)}"}}'
+)
+
+#: No target on any cloud node answers vmagent, which scrapes from the home
+#: site: every cloud node is cut off from the home, or down, or the home has no
+#: internet. `absent` is the same after vmagent restarts meanwhile: service
+#: discovery asks the API server, and then lists no cloud target. It holds
+#: with no `up` at all too, which is `ScraperDown`.
+CLOUD_NODES_UNREAD = f'max({_CLOUD_TARGETS}) == 0 or absent({_CLOUD_TARGETS})'
+
 #: The window `AlertNotificationsFailing` counts failed notifications over.
 _NOTIFICATIONS_WINDOW = dt.timedelta(minutes=15)
 _NOTIFICATIONS = conventions.duration(_NOTIFICATIONS_WINDOW)
+
+#: How long `AlertNotificationsFailing` holds back once a cloud node answers
+#: again: until every failure of an outage of the home has left the window. The
+#: five minutes over it are for a post that still fails after the home is back,
+#: which it does for about three: an attempt in hand ends within
+#: `commenter.RELAY_TIMEOUT`, a minute; alertmanager makes the next at most 90
+#: seconds later, the longest wait of its backoff (60 seconds and half of that
+#: at random, the defaults of `cenkalti/backoff` v4.3.0, which
+#: `notify/notify.go` L909 takes at v0.32.1); and the failure is read at the
+#: next scrape.
+NOTIFICATIONS_SETTLE = _NOTIFICATIONS_WINDOW + dt.timedelta(minutes=5)
+
+#: No cloud node answered at some scrape of the last `NOTIFICATIONS_SETTLE`.
+#: An outage of the home is read off the cloud nodes, which stop answering
+#: within a scrape or two of its start. Nor is it asked that GitHub answered no
+#: write, as `CloudNodesUnreachable` asks for one (`_HOME_ONLINE`): the last
+#: write before an outage counts for `HOME_ONLINE_WINDOW`, so the alert would
+#: fire in an outage's first minutes.
+_LATELY_UNREAD = (
+    f'count_over_time(({CLOUD_NODES_UNREAD})'
+    f'[{conventions.duration(NOTIFICATIONS_SETTLE)}:{conventions.duration(SCRAPE_INTERVAL)}])'
+)
 
 #: Each node's `Ready` condition as kube-state-metrics publishes it: one series
 #: per node of the `true` status, 1 where the condition holds and 0 where it
@@ -2074,9 +2115,15 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
             # and a server error are answered at different receivers
             # (operations.md §4). The series' own `instance`, alertmanager's
             # pod address, would make a restart of alertmanager a new alert.
+            # It says nothing of an outage of the whole home, during it or
+            # after it, which keeps what the issue receiver is posted from
+            # leaving (cluster/architecture.md §4.3).
             AlertRule(
                 alert='AlertNotificationsFailing',
-                expr=f'sum by (integration, reason) (increase(alertmanager_notifications_failed_total[{_NOTIFICATIONS}])) > 0',
+                expr=(
+                    f'sum by (integration, reason) (increase(alertmanager_notifications_failed_total[{_NOTIFICATIONS}])) > 0'
+                    f' unless on() {_LATELY_UNREAD}'
+                ),
                 tier=Tier.ROUTINE,
                 subject='{{ $labels.integration }}（{{ $labels.reason }}）',
                 title='告警通知发不出去',
@@ -2268,20 +2315,6 @@ SCRAPER_DOWN = AlertRule(
     playbook=_TARGETS_PLAYBOOK,
     pending=TARGET_DOWN_PENDING,
 )
-
-#: The targets that say whether vmagent reaches a cloud node: `up` of three
-#: jobs, each with a target on every node there, so no fault of one exporter
-#: reads as a node out of reach. Each writes the `node` its target runs on.
-_CLOUD_TARGETS = (
-    f'up{{{JOB_LABEL}=~"{ETCD_JOB}|{KUBELET_JOB}|{NODE_EXPORTER_JOB}", node=~"{"|".join(conventions.CLOUD_NODES)}"}}'
-)
-
-#: No target on any cloud node answers vmagent, which scrapes from the home
-#: site: every cloud node is cut off from the home, or down, or the home has no
-#: internet. `absent` is the same after vmagent restarts meanwhile: service
-#: discovery asks the API server, and then lists no cloud target. It holds
-#: with no `up` at all too, which is `ScraperDown`.
-CLOUD_NODES_UNREAD = f'max({_CLOUD_TARGETS}) == 0 or absent({_CLOUD_TARGETS})'
 
 #: How far back the home's last answer from the internet is looked for. Longer
 #: than two writes of the issue leg lie apart, which is `ISSUE_LEG_REPEAT`,

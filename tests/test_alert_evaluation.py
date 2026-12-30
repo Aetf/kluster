@@ -108,6 +108,7 @@ from kluster.components.monitoring.rules import (
     MANY_RULES_MINUTES,
     MANY_RULES_SPAN,
     NODE_BOOTED_WINDOW,
+    NOTIFICATIONS_SETTLE,
     POOL_DATA_PERCENT,
     POOL_METADATA_PERCENT,
     POOL_READ_WINDOW,
@@ -567,10 +568,13 @@ def _writes(at: Sequence[dt.timedelta], start: dt.timedelta = dt.timedelta(0)) -
 
 
 def alert_channel(group: Group) -> Iterator[Case]:
-    """Alertmanager's failed deliveries, inside the rule's window and after it, and the two check-ins.
+    """Alertmanager's failed deliveries, inside the rule's window and after it, with the home on the internet and around its outages, and the two check-ins.
 
     A failing integration is one alert whatever reports it: a restart of
-    alertmanager leaves its count under a new `instance`, beside the old.
+    alertmanager leaves its count under a new `instance`, beside the old. The
+    rule holds back for `NOTIFICATIONS_SETTLE` after a scrape that no cloud
+    node answered, and reads the time before a case's first sample as one, so
+    a delivery whose failure is to be told fails later than that into its case.
     The issue leg's check-in fires always. The cluster's fires while the
     issue receiver's count of its writes rose within `ISSUE_LEG_WINDOW`, one
     write an `ISSUE_LEG_REPEAT` as the issue leg's check-in makes them: it
@@ -588,17 +592,33 @@ def alert_channel(group: Group) -> Iterator[Case]:
         subject = f'{integration["integration"]}（{integration["reason"]}）'
         return Alert(failing, integration, subject, count=count)
 
-    until = _minutes(40)
+    start = dt.timedelta(0)
+
+    def cloud(points: Mapping[dt.timedelta, Point], until: dt.timedelta) -> list[Series]:
+        return [
+            series('up', {JOB_LABEL: job, 'instance': f'{node}:{job}', 'node': node}, points, until)
+            for node in conventions.CLOUD_NODES
+            for job in CLOUD_JOBS
+        ]
+
+    def silent(until: dt.timedelta) -> list[Check]:
+        return [Check(_minutes(m), failing['alert']) for m in range(until // _minutes(1))]
+
+    fails = NOTIFICATIONS_SETTLE + _minutes(5)
+    window = _minutes(15)
+    until = fails + window + _minutes(5)
     yield Case(
         'no delivery fails',
-        [series(metric, labels, {dt.timedelta(0): 0}, until)],
-        [Check(_minutes(20), failing['alert']), Check(_minutes(20), ISSUE_LEG_CHECK_IN.alert, [issue_leg])],
+        [*cloud({start: 1}, until), series(metric, labels, {start: 0}, until)],
+        [Check(fails, failing['alert']), Check(fails, ISSUE_LEG_CHECK_IN.alert, [issue_leg])],
     )
-    fails = _minutes(10)
-    window = _minutes(15)
     yield Case(
-        'a delivery fails',
-        [series(metric, labels, {dt.timedelta(0): 0, fails: 1}, until)],
+        'a delivery fails while the cloud nodes answer, and the issue receiver writes nothing',
+        [
+            *cloud({start: 1}, until),
+            series(metric, labels, {start: 0, fails: 1}, until),
+            series(ISSUE_WRITES, ISSUE_WRITES_LABELS, {start: 1}, until),
+        ],
         [
             Check(fails - MARGIN, failing['alert']),
             Check(fails + MARGIN, failing['alert'], [failed(1)]),
@@ -610,10 +630,55 @@ def alert_channel(group: Group) -> Iterator[Case]:
     yield Case(
         'a delivery fails before alertmanager restarts and after',
         [
-            series(metric, labels, {dt.timedelta(0): 0, fails: 1}, until),
-            series(metric, restarted, {dt.timedelta(0): 0, fails: 1}, until),
+            *cloud({start: 1}, until),
+            series(metric, labels, {start: 0, fails: 1}, until),
+            series(metric, restarted, {start: 0, fails: 1}, until),
         ],
         [Check(fails + MARGIN, failing['alert'], [failed(2)])],
+    )
+    # A post that cannot be written fails a minute after it began, the
+    # check-in's group interval, and once a minute from then on. The last ones
+    # fail once the cloud nodes answer again.
+    settled = NOTIFICATIONS_SETTLE + _minutes(5)
+    lag = _minutes(4)
+    a_minute = SCRAPE_INTERVAL / _minutes(1)
+
+    for length in (_minutes(2), _minutes(60)):
+        until = settled + length + 2 * NOTIFICATIONS_SETTLE
+        writes = [ISSUE_LEG_REPEAT * step for step in range(1, until // ISSUE_LEG_REPEAT)]
+        yield Case(
+            f'the whole home is offline for {conventions.duration(length)}',
+            [
+                *cloud({start: 1, settled: 0, settled + length: 1}, until),
+                counter(
+                    metric,
+                    labels,
+                    {settled + HEARTBEAT_GROUP_INTERVAL: a_minute, settled + length + lag: 0},
+                    until,
+                ),
+                series(
+                    ISSUE_WRITES,
+                    ISSUE_WRITES_LABELS,
+                    _writes([at for at in writes if not settled <= at < settled + length + lag]),
+                    until,
+                ),
+            ],
+            silent(until),
+        )
+    back = settled + _minutes(60)
+    told = back + NOTIFICATIONS_SETTLE
+    until = told + _minutes(20)
+    yield Case(
+        'a leg breaks while the whole home is offline, and stays broken',
+        [
+            *cloud({start: 1, settled: 0, back: 1}, until),
+            counter(metric, labels, {settled + HEARTBEAT_GROUP_INTERVAL: a_minute}, until),
+        ],
+        [
+            *silent(told),
+            Check(told + MARGIN, failing['alert'], [failed(15)]),
+            Check(until - MARGIN, failing['alert'], [failed(15)]),
+        ],
     )
     leg = ISSUE_LEG_WINDOW
     long = 4 * leg

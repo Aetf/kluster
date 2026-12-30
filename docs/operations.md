@@ -2326,7 +2326,8 @@ It stands in for alerts that cannot speak then, `GateCheckErrors`,
 `RouteErrors`, `EtcdNoLeader` and `NodeNotReady` among them: each reads a
 cloud node, or what kube-state-metrics learns from the API server, across
 the same path. While no cloud node answers, no `ScrapeTargetDown` fires,
-for the cloud's jobs or another (§6.4).
+for the cloud's jobs or another (§6.4), and `AlertNotificationsFailing`
+holds back (§4).
 
 **An outage of the whole home raises nothing**, on purpose
 (architecture.md §4.3). That the home has the internet is read off the
@@ -7639,8 +7640,39 @@ contract the issues and the Home Assistant side are built against:
     so it is an issue: a failing Home Assistant webhook is reported
     there, and a failing issue leg stops the cluster's check-in, whose
     expiry is the push (below). While the issue leg fails, this alert
-    stands on alertmanager's own list (step 5). From the root of the
-    checkout:
+    stands on alertmanager's own list (step 5).
+
+    **An outage of the whole home does not raise it**, during it or
+    after it. The posts to the issue receiver fail then, and nothing is
+    to be repaired for them: alertmanager makes them again once the home
+    is back, but for an alert that fired and resolved meanwhile, which
+    opens no issue (below). The alert holds back while no cloud node
+    answers vmagent, and for 20 minutes from the first answer on
+    (`rules.NOTIFICATIONS_SETTLE`): its own 15, and five for the posts
+    that alertmanager is still retrying as the home comes back. So a leg
+    that is really broken after an outage, whenever it broke, raises it
+    20 minutes after the cloud nodes answer again. An alert that fired
+    before the outage is marked resolved, and fires again then if the
+    leg still fails.
+
+    **What else holds it back.** The cloud nodes also stop answering where
+    the home has the internet and only its link to them is down. That is
+    `CloudNodesUnreachable` (§3), and a leg that fails by itself meanwhile
+    is told by the cluster's check-in (below), which either leg ends when it
+    stops: its expiry is pushed by Home Assistant itself. What that does
+    not say, a leg that fails for some alerts alone, or a Home Assistant
+    that is down, waits for the link and the 20 minutes. A line that is
+    lost more often than every 20 minutes holds the alert back for as long
+    as it goes on, with the same check-in behind it. A restart of the
+    worker, or of vmagent where it leaves a gap of a minute in the scrapes,
+    reads the same, so the alert holds back for 20 minutes after that too.
+
+    **What of an outage still raises it** is a loss of under a minute or
+    so, in which a post can fail while a cloud node still answers every
+    scrape. Nothing is to be repaired for that either: the commenter's log
+    (step 4) shows the posts after it go through.
+
+    From the root of the checkout:
     1.  **Read alertmanager's log**,
         `mise x -- kubectl -n monitoring logs -l app.kubernetes.io/name=vmalertmanager`,
         for the integration that fails, the URL it posted to and the
@@ -7685,7 +7717,8 @@ contract the issues and the Home Assistant side are built against:
         then `http://localhost:9093`.
     6.  **Confirm**: the alert resolves 15 minutes after the last failed
         delivery, and the next firing alert reaches the receiver that
-        failed.
+        failed. A resolve sooner than that confirms nothing: the cloud
+        nodes stopped answering, and the alert holds back.
 -   **A scheduled job that stops.** Nothing reports a scheduled ops-repo
     workflow whose runs stop: its alert job reports a run that failed,
     and is itself part of a run. Whether one runs is read as the census

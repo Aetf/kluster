@@ -1076,9 +1076,11 @@ producers' shapes:
     the issue receiver, which reaches it over the home's uplink, and the
     alerts for each scrape job hold back in both. So nothing about the
     cloud nodes waits at alertmanager to be sent once the home is back.
-    What can follow an outage is `AlertNotificationsFailing`, one issue,
-    for the posts that the issue receiver could not write meanwhile, and
-    any alert whose own fault outlasts it. An outage longer than the issue
+    Nor does the outage leave an issue about the posts that the issue
+    receiver could not write meanwhile: `AlertNotificationsFailing` holds
+    back while no cloud node answers, and until those failures have left
+    the window it counts over (operations.md §4). What can follow an
+    outage is an alert whose own fault outlasts it. An outage longer than the issue
     leg's window ends the cluster's check-in too, whose push is lost with
     the uplink. The gateway keeps the record of
     the outage (physical/gateway.md §3, "The uplink's own record of a
