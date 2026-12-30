@@ -591,24 +591,6 @@ _TARGET = f'{AUTH_CANARY.cronjob}-target'
 _TARGET_LABELS: Mapping[str, str] = {'app.kubernetes.io/name': _TARGET}
 _TARGET_PORT = 8080
 
-#: What Envoy counts, on a route's cluster, of the requests its router takes:
-#: one sent on a connection to an endpoint, one that waits for a connection,
-#: and one with no endpoint to choose (`source/common/conn_pool/conn_pool_base.cc`
-#: L276 and L708, and `source/common/upstream/cluster_manager_impl.cc` L2145,
-#: at Envoy v1.39.5). The gate's filter stands ahead of the router
-#: (`operator/pkg/model/translation/envoy_http_connection_manager.go` L108-128
-#: at Cilium v1.20.4) and answers a refusal and a failed check itself, so
-#: none of the three grows for a request it did not let through. The counts
-#: by code do: the filter charges each refusal to the route's cluster under
-#: its code (`source/extensions/filters/http/ext_authz/ext_authz.cc`
-#: L1019-1031 at Envoy v1.39.5), so a canary's run that passes grows
-#: `envoy_cluster_upstream_rq` there, and no alert on the gate reads it.
-_ROUTER_TOOK = (
-    'envoy_cluster_upstream_rq_total',
-    'envoy_cluster_upstream_rq_pending_total',
-    'envoy_cluster_upstream_cx_none_healthy',
-)
-
 #: How long `GateOpen` stays firing after the last reading that holds a
 #: request let through. One open gate among the cloud nodes answers only the
 #: runs that reach its node, and the window is what keeps the alert up between
@@ -624,6 +606,16 @@ _GATE_READING = dt.timedelta(minutes=5)
 def _let_through() -> str:
     """The most requests the router took for the canary's target in any `_GATE_READING` of the last `GATE_WINDOW`; no value where it took none.
 
+    The gate's filter stands ahead of the router
+    (`operator/pkg/model/translation/envoy_http_connection_manager.go` L108-128
+    at Cilium v1.20.4) and answers a refusal and a failed check itself, so none
+    of the router's counts (`readings.ROUTER_TOOK`) grows for a request it did
+    not let through. The counts by code do: the filter charges each refusal to
+    the route's cluster under its code
+    (`source/extensions/filters/http/ext_authz/ext_authz.cc` L1019-1031 at
+    Envoy v1.39.5), so a canary's run that passes grows
+    `envoy_cluster_upstream_rq` there, and no alert on the gate reads it.
+
     Each Envoy's count is held to its being read at the reading's start, so a
     count read again after a gap in its scrape, as across a loss of the home
     uplink, reads as nothing rather than as requests let through. What that
@@ -635,7 +627,7 @@ def _let_through() -> str:
     """
     cluster = readings.route_cluster(conventions.GATEWAY_INTERNET, CANARY_NAMESPACE, _TARGET, _TARGET_PORT)
     over = conventions.duration(_GATE_READING)
-    counts = (readings.series(metric, cluster, job=CILIUM_ENVOY_JOB) for metric in _ROUTER_TOOK)
+    counts = (readings.series(metric, cluster, job=CILIUM_ENVOY_JOB) for metric in readings.ROUTER_TOOK)
     grew = ' or '.join(f'sum(increase({count}[{over}]) and {count} offset {over}) > 0' for count in counts)
     return f'max_over_time(({grew})[{conventions.duration(GATE_WINDOW)}:{conventions.duration(SCRAPE_INTERVAL)}])'
 

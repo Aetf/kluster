@@ -152,9 +152,10 @@ recording rule and the SLO alerts over it are rule groups of their own
 (`rules.READING_GROUPS`), and the `Control planes` dashboard draws every
 reading from the history store beside any earlier period (`dashboard`), a
 `ConfigMap` the stack's dashboard sidecar hands to Grafana. The node
-exporter's scrape and the Cilium agent's label each series with its node
-(`NODE_EXPORTER_ENDPOINT`, `CILIUM_AGENT_ENDPOINT`), as the operator's node
-scrapes do the kubelet's and etcd's, since a reading of a node groups by it.
+exporter's scrape, the Cilium agent's and Envoy's label each series with its
+node (`NODE_EXPORTER_ENDPOINT`, `CILIUM_AGENT_ENDPOINT`,
+`CILIUM_ENVOY_ENDPOINT`), as the operator's node scrapes do the kubelet's and
+etcd's, since a reading or an alert of a node groups by it.
 
 **Each metrics store's mutating endpoints take keys** (`AUTH_KEYS`): deleting series,
 taking snapshots and forcing merges are otherwise open to any pod that
@@ -318,6 +319,7 @@ __all__ = (
     'AUTH_KEYS',
     'AUTH_KEYS_SECRET',
     'CILIUM_AGENT_ENDPOINT',
+    'CILIUM_ENVOY_ENDPOINT',
     'CILIUM_SCRAPES',
     'ETCD_DROPPED',
     'EVALUATION_INTERVAL',
@@ -868,20 +870,26 @@ CILIUM_AGENT_ENDPOINT: Mapping[str, Any] = {
     ],
 }
 
+#: Envoy's metrics endpoint, with its node and a stated `job`
+#: (`CILIUM_ENVOY_JOB`) on each series, for the reasons the agent's has them.
+CILIUM_ENVOY_ENDPOINT: Mapping[str, Any] = {
+    'port': 'envoy-metrics',
+    'relabelConfigs': [
+        {'sourceLabels': ['__meta_kubernetes_pod_node_name'], 'targetLabel': 'node'},
+        {'targetLabel': 'job', 'replacement': CILIUM_ENVOY_JOB},
+    ],
+}
+
 #: Cilium's four metrics endpoints, in the pod labels and port names of the
 #: pinned chart (Cilium v1.20.4, the agent's and Envoy's DaemonSets and the
 #: operator's Deployment, with the metrics the cilium component enables): the
-#: agent's own (`CILIUM_AGENT_ENDPOINT`) and Hubble's on the agent, Envoy's,
-#: under a stated job (`CILIUM_ENVOY_JOB`), and the operator's. Each is on the
-#: host network, at a port the node firewall opens to the cluster's own ranges
+#: agent's own (`CILIUM_AGENT_ENDPOINT`) and Hubble's on the agent, Envoy's
+#: (`CILIUM_ENVOY_ENDPOINT`), and the operator's. Each is on the host network,
+#: at a port the node firewall opens to the cluster's own ranges
 #: (`components.talos.POD_REACHED_PORTS`).
 CILIUM_SCRAPES: tuple[CiliumScrape, ...] = (
     CiliumScrape('cilium-agent', {'k8s-app': 'cilium'}, (CILIUM_AGENT_ENDPOINT, {'port': 'hubble-metrics'})),
-    CiliumScrape(
-        'cilium-envoy',
-        {'k8s-app': 'cilium-envoy'},
-        ({'port': 'envoy-metrics', 'relabelConfigs': [{'targetLabel': 'job', 'replacement': CILIUM_ENVOY_JOB}]},),
-    ),
+    CiliumScrape('cilium-envoy', {'k8s-app': 'cilium-envoy'}, (CILIUM_ENVOY_ENDPOINT,)),
     CiliumScrape('cilium-operator', {'io.cilium/app': 'operator'}, ({'port': 'prometheus'},)),
 )
 

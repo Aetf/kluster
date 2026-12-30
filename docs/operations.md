@@ -415,8 +415,30 @@ branch on `main`, which drops every commit renovate did not write.
     `running` with `ready: true`, and the `Node` is `Ready`; the second
     opens with the seconds since the node booted. After a control plane,
     §2.7 step 1 passes again, with a member list from every control
-    plane; after the worker, it still has both extensions, as above. A
-    reading that fails is taken again for five minutes before it counts.
+    plane; after the worker, it still has both extensions, as above.
+    **The node's front is read last**, since the reboot started its Envoy
+    again, by the commands §2.2 gives under "A ready Envoy may still
+    refuse every request", whose `<node>` is `<name>` here and not the
+    address:
+
+    -   *On a cloud node*, `200` passes and `500` fails.
+    -   *On the worker*, `500` at both names fails, and a status from
+        `200` to `499` at either name passes.
+    -   *At `000`, nothing answered.* That fails, once the same machine has
+        had a status from another cloud node, or, for the worker, is at
+        home.
+    -   *At anything else*, the count of the log decides, and passes at
+        `0`.
+
+    A command that prints no status or no count is no reading, and the
+    node has not passed. A reading that fails is taken again for five
+    minutes before it counts. **Where the front is the only reading that
+    fails, §13.9 step 3 comes before the items below.** It makes the node's
+    Envoy again, which costs its front some seconds. A `rollback` costs a
+    reboot, and starts Envoy again as well, so the front it cures says
+    nothing of the release. A node whose front alone still fails goes to
+    the operator wherever an item below sends it to §3.
+
     Where all pass and the `Node` still reads `SchedulingDisabled`,
     `mise x -- kubectl uncordon <name>` lifts the cordon. Where one fails,
     the first says which of three the node is. A boot of the new release
@@ -464,7 +486,8 @@ branch on `main`, which drops every commit renovate did not write.
             it: the readings, `mise x -- talosctl -n <node> dmesg`,
             `mise x -- talosctl -n <node> services`, and
             `mise x -- talosctl -n <node> logs <service>` for each that
-            is not healthy.
+            is not healthy. Where the front failed, so does the log of its
+            Envoy, by the command of §13.9 step 3.
         2.  For a control plane, §2.7 step 1 is read. It goes on where
             the others pass it, each with its member list, and their
             rows of `etcd status` name one leader, `false` under
@@ -722,19 +745,24 @@ branch on `main`, which drops every commit renovate did not write.
     **A ready Envoy may still refuse every request.** Its probes read none of
     Cilium's maps, and without the map of identities it answers each
     request at a Gateway with a `500` of its own. The roll goes on past
-    such a pod, and no alert names it: `RouteErrors` counts what backends
-    answer, and none was asked, while the gate's filter stands ahead of the
-    one that refuses, so the authentication canary passes. It is read at
-    each node, once its new pod is ready:
+    such a pod. `FrontErrors` (§13.9) names the node, about 15 minutes
+    after the fault began, by when the roll can be over. `RouteErrors` stays
+    silent, since it counts what backends answer, and none was asked, and
+    the authentication canary passes, since the gate's filter stands ahead
+    of the one that refuses. So the front is read at each node, once its new
+    pod is ready, with `<node>` the node's name in Kubernetes. A command that
+    prints neither a status nor a count is no reading, and a node that shows
+    the fault goes to §13.9 step 3:
 
     -   **A cloud node**, by the node check at the node's own address, from
         a machine with IPv6. It prints `200` where the node serves, and
-        `500` is this fault. Any other answer, or none, is not: the check
-        also fails where the node's path to the home site does. The
-        balancer asks the same and takes a node that fails out of rotation,
-        unless every node fails (declarative/physical.md §1):
+        `500` is this fault. Any other status is not: the check also fails
+        where the node's path to the home site does, and `000` is no answer
+        at all, from a front that does not listen or to a machine with no
+        IPv6. The balancer asks the same and takes a node that fails out of
+        rotation, unless every node fails (declarative/physical.md §1):
 
-            G=$(mise x uv -- uv run ci-stack physical stack output node_guas --json | mise x -- jq -r --arg n <node> '.[$n]')
+            G=$(mise x uv -- uv run ci-stack physical stack output node_guas --json | mise x -- jq -er --arg n <node> '.[$n] // error("no node is named \($n)")') &&
             curl --noproxy '*' -sS -o /dev/null -w '%{http_code}\n' "http://[$G]/kluster-node-check"
 
     -   **The worker**, by a name of `lan-gw` and one of `media-gw`, asked
@@ -7898,6 +7926,7 @@ stands outside this document, `BackupStale`'s, in cluster/storage.md §5.
 | §13.5 here | `GateCheckSlow` |
 | §13.6 here | `RouteErrors` |
 | §13.7 here | `RouteSlow` |
+| §13.9 here | `FrontErrors` |
 | §14.1 here | `CertificateRenewalOverdue` |
 | §15.1 here | `LogsDropped` |
 | §16.1 here | `WorkerGuaSyncLbNotReady` |
@@ -7937,7 +7966,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | The mail relay's own alert (a queue that holds a message through two retry intervals) | §10.5 here |
 | The GPU plugin (a node that stops offering Intel GPU allocatable capacity), and whether an application's work ran on the GPU | §11 here |
 | The volumes (an empty copy, or one whose files went unread; a claim that gets no volume, or that is filling up; a node's thin pool missing, or filling up; a disk's read or write that failed, by a node's kernel) | §12 here |
-| The workloads (a container that keeps restarting, or one killed for its memory; a Deployment, StatefulSet or DaemonSet short of its ready replicas; the gate's check failing to reach the portal, or answering slowly; a route at the front door answering errors, or slowly; a device's name timing out while the device answers at home) | §13 here |
+| The workloads (a container that keeps restarting, or one killed for its memory; a Deployment, StatefulSet or DaemonSet short of its ready replicas; the gate's check failing to reach the portal, or answering slowly; a route at the front door answering errors, or slowly; a node whose front answers every request with an error; a device's name timing out while the device answers at home) | §13 here |
 | The certificates (a certificate cert-manager issues that is overdue for renewal, or that has stayed not ready) | §14 here |
 | The log store (lines lost on their way into it; its claim at a node's replacement) | §15 here |
 | Worker IPv6 sync (the worker's IPv6 load-balancer entry not ready, home delegated-prefix egress deny degraded, or reconciliation failing) | §16 here |
@@ -12128,32 +12157,33 @@ nothing.
 
 What to do when a container or a workload the cluster runs does not
 stay up, the gate does not reach the portal or answers slowly, a route
-at the front door answers errors or slowly, or a device's name times out
-(§13.8, which no alert names). The workload family is
-the SLO alerts over the workloads' readings of
+at the front door answers errors or slowly, a device's name times out
+(§13.8, which no alert names), or a node's front refuses every request.
+The workload family is the SLO alerts over the workloads' readings of
 `kluster.lib.monitoring.readings`, which `components.monitoring.rules`
 records and alerts on in its `workloads` group
 ([declarative/cluster-infra.md](declarative/cluster-infra.md) §1,
-item 6). They read the series kube-state-metrics publishes for every
-pod, Deployment, StatefulSet and DaemonSet in the cluster, whatever
-program or chart declared it, and Envoy's own: the errors of the gate's
-ExternalAuth check that every Envoy counts, the time the check waits
-for the portal, and each route's responses and their time, by the
-cluster Envoy forwards the route to. The restarts' alert reads an
-application's containers alone, those in a namespace outside the
-platform's. A platform container's restarts are a diagnostic, drawn in
-the same row: one that reaches an objective, as Envoy's does, is read
-where that objective is read, at the front door, in the backups'
-freshness, at the check-in, and a controller that holds a lease reaches
-none, and item 3 of §13.1 reads its restart. Each alert's threshold is
-its reading's budget, the bound
-[cluster/migration.md](cluster/migration.md) §0 rule
-6 holds each wave to, so an alert here between soaks is what would stop
-the next wave, and the soak's end reads the same readings again (§8.6).
-The `Control planes` dashboard draws them in its `Workloads` row, and
-what the portal spends in its `Portal` row. The
-commands below run from the root of the checkout, with `<namespace>`,
-`<pod>`, `<container>` and `<name>` the alert's labels.
+item 6), and `FrontErrors` beside them, over no reading. They read the
+series kube-state-metrics publishes for every pod, Deployment,
+StatefulSet and DaemonSet in the cluster, whatever program or chart
+declared it, and Envoy's own: the errors of the gate's ExternalAuth
+check that every Envoy counts, the time the check waits for the portal,
+each route's responses and their time, by the cluster Envoy forwards the
+route to, and what each node's Envoy answered at its Gateways. The
+restarts' alert reads an application's containers alone, those in a
+namespace outside the platform's. A platform container's restarts are a
+diagnostic, drawn in the same row: one that reaches an objective, as
+Envoy's does, is read where that objective is read, at the front door,
+in the backups' freshness, at the check-in, and a controller that holds
+a lease reaches none, and item 3 of §13.1 reads its restart. The
+threshold of each alert but `FrontErrors` is its reading's budget, the
+bound [cluster/migration.md](cluster/migration.md) §0 rule 6 holds each
+wave to, so such an alert between soaks is what would stop the next
+wave, and the soak's end reads the same readings again (§8.6). The
+`Control planes` dashboard draws them in its `Workloads` row, and what
+the portal spends in its `Portal` row. The commands below run from the
+root of the checkout, with `<namespace>`, `<pod>`, `<container>` and
+`<name>` the alert's labels.
 
 A route's alert carries the route in its label `envoy_cluster_name`,
 the cluster Envoy forwards the route to:
@@ -12575,6 +12605,95 @@ alertmanager's pushes through it fail too.
        excluded.
 6. **Confirm**: the request that matched, sent again, leaves no entry in
    the list, and the name answers.
+
+### 13.9 A node's front answers every request with an error
+
+**Trigger: `FrontErrors`**, `routine`. In every 5 minutes for 10 minutes
+on end, the Envoy of the node the alert's `node` names answered requests
+at its Gateways with a `5xx`, and its router took none for a backend: the
+errors are Envoy's own. The alert's value counts them over the last 5
+minutes. One fault that does this is an Envoy that is up and ready and
+cannot read Cilium's maps, which answers `500` (§2.2). Where Envoy started
+with the fault, the alert fires about 15 minutes after that start, 5 of
+them for the window to empty of what was forwarded before. It resolves once
+a request is forwarded again, or once 5 minutes pass with no `5xx`.
+
+**On the worker, every name with a home side fails at home, and `library`,
+which the worker answers for the internet too, fails for everybody.** On
+one cloud node, the balancer's node check fails, and the balancer sends
+visitors to the others; with the fault on every cloud node, it sends them
+there all the same ([declarative/physical.md](declarative/physical.md) §1),
+and every request from outside that the gate lets through fails, as does
+one from home for a name with no home side. `RouteErrors` and the
+authentication canary say nothing of it (§2.2). A request that a backend
+fails, or for which Envoy finds no endpoint, counts as taken by the router,
+and raises `RouteErrors` alone.
+
+**What it does not see**: a front that refuses with a `4xx` or does not
+listen at all, and a node that nobody asks, since 5 minutes without a
+request start the ten again. The balancer asks each cloud node all the
+time, so only the worker can go unasked. Nor does it see a fault that
+began without a start of Envoy, as at a start of the agent, while a
+connection from before it still brings requests: Cilium's filter reads the
+maps when a connection is accepted, so that one is served on. The 15
+minutes then count from the last request on such a connection.
+
+**Gist**, with `<node>` the alert's `node`:
+
+1. **Read when the node's Envoy started, and its log.**
+
+       mise x -- kubectl -n kube-system get pod -l k8s-app=cilium-envoy --field-selector spec.nodeName=<node> -o jsonpath='{.items[*].status.containerStatuses[*].state.running.startedAt}{"\n"}'
+
+   Then the log's count of the two lines the fault writes, by the command
+   §2.2 gives under "Either". What changed on the node around that start is
+   most likely the cause: a roll of Cilium, a Talos upgrade, or a boot,
+   which `NodeBooted` names (§3).
+2. **Confirm it at the node**, by the reading §2.2 gives for a cloud node
+   or for the worker. It needs no Grafana, which the worker's front may be
+   refusing too. While the alert fires, any `5xx` there confirms it, on the
+   worker at both names, since the router took nothing. A `500` with the
+   log's two lines is Cilium's maps. Any other goes to step 3 all the same.
+
+   **Where the worker answers with a status from `200` to `499` at
+   either name, its front serves**, and all that anybody asked for was a
+   route that Envoy answers with an error of its own, as it does where
+   Cilium resolves no backend for it. The alert resolves with this
+   check, whose requests are forwarded, and returns while only that
+   route is asked for, so its end says nothing. This prints how many
+   routes have a backend that does not resolve, and then each with its
+   reason; without a count it is no reading:
+
+       routes=$(mise x -- kubectl get httproute -A -o json) && mise x -- jq -r '[.items[] | {name: "\(.metadata.namespace)/\(.metadata.name)", why: (first(.status.parents[]?.conditions[]? | select(.type == "ResolvedRefs" and .status == "False")) | .message)}] | length, (.[] | "\(.name): \(.why)")' <<<"$routes"
+
+   The backend is put right where the route's application declares it, and
+   the count is `0` once it is. The steps below are not for this case.
+3. **Make the node's pods again, and undo what changed only where that does
+   not cure it.** The log goes on an issue first, since it goes with the
+   pod:
+
+       mise x -- kubectl -n kube-system logs "$(mise x -- kubectl -n kube-system get pod -l k8s-app=cilium-envoy --field-selector spec.nodeName=<node> -o name)"
+
+   Then the Envoy pod is deleted, and the DaemonSet makes a new one, which
+   opens the maps again. That closes the node's front for some seconds
+   (§2.2). The command prints the pod it deleted, and where it prints none,
+   nothing was deleted:
+
+       mise x -- kubectl -n kube-system delete pod -l k8s-app=cilium-envoy --field-selector spec.nodeName=<node>
+
+   Once the new pod is ready, step 2's check is taken again. Where it still
+   fails, the agent's pod is deleted by the same command with
+   `k8s-app=cilium`. Once its new pod is ready, the Envoy pod is deleted
+   once more, since Envoy opens the maps when its listeners are set up and
+   does not try again. Once that pod is ready, the check is taken a last
+   time. Where it still fails, what changed is undone:
+
+   -   *After a roll of Cilium*, a pull request moves the pin back (§2.2).
+   -   *After a Talos upgrade*, the node goes back by item 2 of §2.1's
+       readings, or goes to the operator where that item says it may not.
+   -   *After neither*, the node goes to the operator, with the log.
+4. **Confirm**: step 2's check of the node passes, with a `200` on a cloud
+   node, or on the worker with a status from `200` to `499` at either name,
+   and the alert resolves.
 
 ## 14. The certificates' playbooks
 

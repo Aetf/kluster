@@ -1561,7 +1561,8 @@ def _front_door(group: Group) -> Iterator[Case]:
     Where a reading selects clusters, the case holds what the selection
     decides: a `501` and the gate's check's own `5xx` are no route's error, a
     route that holds a request open is bound by no latency, and a route's
-    backend answering slowly is not the gate's check.
+    backend answering slowly is not the gate's check. A front that refuses
+    every request itself is told from one whose backend fails.
     """
     start = dt.timedelta(0)
     errors = group.rule('RouteErrors')
@@ -1723,6 +1724,61 @@ def _front_door(group: Group) -> Iterator[Case]:
         samples=[
             Sample(until, group.record('gate_check_seconds'), [({}, 0)]),
             Sample(until, group.record('route_seconds'), [({'envoy_cluster_name': ROUTE_CLUSTER}, 0)]),
+        ],
+    )
+    # Both nodes answer `5xx` alone from `begins` on: a cloud node's Envoy that
+    # refuses every request before its router, its own and the balancer's node
+    # check among them, and still asks the portal; and the worker's, whose one
+    # route asked for has no endpoint. A third node's Envoy redirects every
+    # request it is asked and forwards none, which is no error.
+    front = group.rule('FrontErrors')
+    window = _minutes(5)
+    fires = begins + window + _pending(front)
+    until = fires + _minutes(5)
+
+    def envoy(node: str, metric: str, slopes: Mapping[dt.timedelta, float], **labels: str) -> Series:
+        return counter(metric, {JOB_LABEL: CILIUM_ENVOY_JOB, 'node': node, **labels}, slopes, until)
+
+    fails: Mapping[dt.timedelta, float] = {begins: 1}
+    refuses: Mapping[dt.timedelta, float] = {start: 1, begins: 0}
+    yield Case(
+        "a cloud node's front refuses every request, and the worker's finds no endpoint of a route's backend",
+        [
+            *(
+                envoy(
+                    node,
+                    'envoy_http_downstream_rq_xx',
+                    fails,
+                    envoy_http_conn_manager_prefix='listener-secure',
+                    envoy_response_code_class='5',
+                )
+                for node in (CONTROL, WORKER)
+            ),
+            envoy(
+                conventions.CLOUD_NODES[1],
+                'envoy_http_downstream_rq_xx',
+                {start: 1},
+                envoy_http_conn_manager_prefix='listener-insecure',
+                envoy_response_code_class='3',
+            ),
+            envoy(CONTROL, SENT, refuses, envoy_cluster_name=NODE_CHECK_CLUSTER),
+            envoy(CONTROL, SENT, {start: 1}, envoy_cluster_name=GATE_CLUSTER),
+            envoy(WORKER, SENT, {}, envoy_cluster_name=ROUTE_CLUSTER),
+            envoy(WORKER, NO_ENDPOINT, fails, envoy_cluster_name=ROUTE_CLUSTER),
+            envoy(WORKER, UPSTREAM_REQUESTS, fails, envoy_cluster_name=ROUTE_CLUSTER, envoy_response_code='503'),
+        ],
+        [
+            Check(fires - MARGIN, front['alert']),
+            Check(
+                fires + 2 * MARGIN,
+                front['alert'],
+                [Alert(front, {'node': CONTROL}, CONTROL, count=window // SCRAPE_INTERVAL)],
+            ),
+            Check(
+                fires + 2 * MARGIN,
+                errors['alert'],
+                [_route(errors, ROUTE_CLUSTER, count=window // SCRAPE_INTERVAL)],
+            ),
         ],
     )
 

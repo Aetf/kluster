@@ -950,27 +950,35 @@ def _pod_scraped(
     return relabeled, _relabel(written, endpoint.get('metricRelabelConfigs', []))
 
 
-def test_the_cilium_agents_series_reach_the_readings_that_select_them_labeled_with_their_node(
-    applied: Run,
+@pytest.mark.parametrize(
+    ('workload', 'sample'),
+    [
+        ('cilium', {'__name__': readings.NODE_HEALTH, 'type': 'node', 'status': 'unreachable'}),
+        ('cilium-envoy', {'__name__': readings.ROUTER_TOOK[0], 'envoy_cluster_name': 'a-cluster'}),
+    ],
+)
+def test_the_series_of_ciliums_agent_and_envoy_reach_what_selects_them_labeled_with_their_node(
+    applied: Run, workload: str, sample: Mapping[str, str]
 ) -> None:
-    """Each reading of the agent's series selects them by a job and groups them by node, whatever name the object is given.
+    """Each reading and each alert over a reading's group selects the series by a job, and may group them by node, whatever name the object is given.
 
-    The probe counts and the agent's `up` are written with its target's
-    labels, so the target is what carries both.
+    The samples and the target's `up` are written with the target's labels,
+    so the target is what carries both.
     """
     (scrape,) = [
         it
         for it in applied.monitor.of_type(VM_POD_SCRAPE)
-        if it.inputs['spec']['selector']['matchLabels'] == {'k8s-app': 'cilium'}
+        if it.inputs['spec']['selector']['matchLabels'] == {'k8s-app': workload}
     ]
+    family = sample['__name__'].split('_')[0]
     read = {
         job
-        for reading in readings.READINGS
-        for selector in selectors(reading.expr)
-        if selector.metric.startswith('cilium_')
+        for group in rules.READING_GROUPS
+        for rule in group.rules
+        for selector in selectors(rule.expr)
+        if selector.metric.startswith(f'{family}_')
         for job in selector.jobs or {''}
     }
-    sample = {'__name__': readings.NODE_HEALTH, 'type': 'node', 'status': 'unreachable'}
 
     assert read
     for name in (scrape.name, 'another-name'):

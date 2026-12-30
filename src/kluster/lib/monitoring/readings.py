@@ -205,6 +205,7 @@ __all__ = (
     'ENVOY_PODS',
     'ETHERNET',
     'EXTERNAL_AUTH',
+    'FORWARDED',
     'HELD_OPEN',
     'KUBESPAN',
     'LEADERS',
@@ -218,6 +219,7 @@ __all__ = (
     'READINGS',
     'RECORD_PREFIX',
     'REPLICAS',
+    'ROUTER_TOOK',
     'ROUTES',
     'THIS_CLUSTER',
     'WAL_FSYNC_SECOND',
@@ -1483,6 +1485,10 @@ def route_cluster(gateway: str, namespace: str, service: str, port: int) -> str:
 #: an HTTP ExternalAuth backend rather than by the portal's name.
 EXTERNAL_AUTH = (_GATEWAYS, f'{_CLUSTER}=~".+/http_.+"')
 
+#: The clusters a Gateway forwards requests to: every one of its clusters but
+#: the gate's check, which Envoy asks for itself.
+FORWARDED = (_GATEWAYS, f'{_CLUSTER}!~".+/http_.+"')
+
 #: The clusters of the routes: every backend a Gateway forwards to but the
 #: gate's check and a Service of the Gateways' own namespace, such as the
 #: balancer's node check, which answers for a node rather than for a route's
@@ -1521,6 +1527,18 @@ HELD_OPEN = f'{_CLUSTER}!~".+/({"|".join(_HELD)})_.+"' if _HELD else ''
 #: `source/common/router/router.cc`, at v1.39.5).
 _REQUESTS = 'envoy_cluster_upstream_rq'
 _REQUEST_TIME = 'envoy_cluster_upstream_rq_time'
+
+#: What Envoy counts, on a cluster, of the requests its router takes for it:
+#: one sent on a connection to an endpoint, one that waits for a connection,
+#: and one with no endpoint to choose (`source/common/conn_pool/conn_pool_base.cc`
+#: L276 and L708, and `source/common/upstream/cluster_manager_impl.cc` L2145,
+#: at Envoy v1.39.5). A request that waits and is then sent is in two of them.
+#: A request that a filter ahead of the router answers is in none.
+ROUTER_TOOK = (
+    f'{_REQUESTS}_total',
+    f'{_REQUESTS}_pending_total',
+    'envoy_cluster_upstream_cx_none_healthy',
+)
 
 #: A response that is an error: a `5xx` other than `501`, which an
 #: application answers to a call it does not implement and which is no

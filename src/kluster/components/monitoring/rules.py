@@ -70,7 +70,8 @@ and `urgent` past half of its quota, at which every write the cluster makes
 stops (nodes.md §1.2). Beside them, `EtcdNoLeader` reads etcd's own
 series of whether each member has a leader, urgent where they show its
 quorum lost, and `EtcdNoWrites`, urgent, its count of the puts it applied,
-which stands still where writes stop for any cause.
+which stands still where writes stop for any cause; and `FrontErrors` reads
+Envoy's own series of a node whose front refuses every request.
 
 **Every backed claim's last copy is watched for being empty, beside its
 freshness** (`BACKUP_SIZE_GROUP`), over the files the backup-sizes reader
@@ -113,9 +114,12 @@ DaemonSet, every application's route at the front door and the gate's
 ExternalAuth check are watched by the workload family**, whatever program or
 chart declares them: the SLO alerts over the readings of
 `readings.Resource.WORKLOADS`, each at the budget rule 6 holds a wave to, so
-what stops a wave alerts between waves at the same bound. Each names
-operations.md §13. The portal's readings (`readings.Resource.PORTAL`) are
-recorded and drawn, and carry no alert.
+what stops a wave alerts between waves at the same bound. Beside them,
+`FrontErrors` fires for a node whose Envoy answers with an error of its own
+and forwards no request (`_front_errors`), which `RouteErrors` cannot see,
+since no route counts such a request. Each names operations.md §13. The
+portal's readings (`readings.Resource.PORTAL`) are recorded and drawn, and
+carry no alert.
 
 **Every scrape job some alerting rule reads is watched by the scrape-target
 family** (`rule_groups`): a rule that reads no series evaluates over none and
@@ -242,6 +246,7 @@ from kluster.conventions.alert import Citation, Tier
 from kluster.conventions.schedule import ScheduledJob
 from kluster.lib.monitoring import readings
 from kluster.lib.monitoring.jobs import (
+    CILIUM_ENVOY_JOB,
     ETCD_JOB,
     KUBE_STATE_METRICS_JOB,
     KUBELET_JOB,
@@ -858,6 +863,42 @@ def chinese(length: dt.timedelta) -> str:
 
 _RESTARTS = _reading('container_restarts', dt.timedelta(hours=2))
 
+#: What Envoy answered at a node's Gateways with a `5xx`, whoever the answer
+#: came from: a connection manager counts each response by its class
+#: (`ActiveStream::chargeStats` in `source/common/http/conn_manager_impl.cc` at
+#: Envoy v1.39.5). Cilium names a Gateway's managers `listener-…`
+#: (`operator/pkg/model/translation/envoy_listener.go` L51-55 at v1.20.4), and
+#: the others are Envoy's own, for its admin, health and metrics listeners.
+_FRONT_5XX = readings.series(
+    'envoy_http_downstream_rq_xx',
+    'envoy_http_conn_manager_prefix=~"listener-.+"',
+    'envoy_response_code_class="5"',
+    job=CILIUM_ENVOY_JOB,
+)
+
+
+def _front_errors() -> str:
+    """The `5xx` each node's Envoy answered at its Gateways over `_FIVE`, where its router took no request for a backend; no value for any other node.
+
+    A `5xx` that a backend answered, or that Envoy answered for want of one, is
+    a request the router took (`readings.ROUTER_TOOK`), so a node where it took
+    any says nothing here. The gate's check is left out (`readings.FORWARDED`):
+    an Envoy that refuses everything still asks the portal. The balancer's node
+    check is a request like any other, and keeps a cloud node read while nobody
+    visits.
+
+    For one window after an Envoy is first read, or read again after a gap, a
+    count that holds what came before can read as growth and another as none,
+    so an alert over this holds for longer than a window.
+    """
+    over = conventions.duration(_FIVE)
+    took = ' or '.join(
+        f'sum by (node) (increase({readings.series(metric, *readings.FORWARDED, job=CILIUM_ENVOY_JOB)}[{over}])) > 0'
+        for metric in readings.ROUTER_TOOK
+    )
+    return f'sum by (node) (increase({_FRONT_5XX}[{over}])) > 0 unless on (node) ({took})'
+
+
 #: The alerts over the readings, by the resource whose readings they read
 #: (Aetf/kluster-ops#790 §5). `urgent` for the alerts the operator ruled must
 #: be acted on within minutes (cluster/architecture.md §4.3), and
@@ -1026,6 +1067,20 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
                 first_step='先看错误码：503 多半是后端没在运行，500 是应用自己出错。',
                 reading=f'{chinese(_FIVE)}内 {COUNT} 次错误',
                 section='13.6',
+                pending=_TEN,
+            ),
+            # No SLO alert: the front's own errors have no reading, and so no
+            # budget to hold a wave to.
+            AlertRule(
+                alert='FrontErrors',
+                expr=_front_errors(),
+                tier=Tier.ROUTINE,
+                subject='{{ $labels.node }}',
+                title='入口对所有请求报错',
+                meaning='这台节点的入口没把任何请求转给应用。worker 坏了，走家里入口的应用都打不开；云节点坏了，外面先由其余云节点顶着。',
+                first_step='看这台节点的 Envoy 何时启动、日志里报什么错；启动前后改过什么，多半就是原因。',
+                reading=f'{chinese(_FIVE)}内 {COUNT} 次错误',
+                playbook=Citation(_SLO_PLAYBOOKS, '13.9'),
                 pending=_TEN,
             ),
             slo(

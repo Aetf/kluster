@@ -668,18 +668,19 @@ classes its objects fall into (§1.2):
     a node carries tens of labels, node-feature-discovery's most of
     them, and vmsingle ignores the whole row of a series past 40
     labels, so a series carrying them all is never stored. The node
-    exporter's scrape and the Cilium agent's label each series with its
-    node's name too, which the operator gives a pod's target no other
-    way, since a reading of a node groups by it. The API server's scrape drops
-    the buckets of its largest histogram families, which no reading
-    uses, and keeps their `_count` and `_sum`. **etcd is scraped** on
-    its metrics listener (`ETCD_METRICS_PORT`) on every control plane,
-    by a node scrape the component declares, which drops etcd's
-    gRPC-server and debugging families. vmagent's request, from the
-    home site it is held at, reaches each listener over KubeSpan, which
-    the node firewall accepts ahead of every rule. No node opens the
-    port, so a scraper on a control plane would not reach the listener of
-    its own node ([physical.md](physical.md) §2). **The homelab
+    exporter's scrape, the Cilium agent's and Envoy's label each series
+    with its node's name too, which the operator gives a pod's target no
+    other way, since a reading or an alert of a node groups by it. The
+    API server's scrape drops the buckets of its largest histogram
+    families, which no reading uses, and keeps their `_count` and
+    `_sum`. **etcd is scraped** on its metrics listener
+    (`ETCD_METRICS_PORT`) on every control plane, by a node scrape the
+    component declares, which drops etcd's gRPC-server and debugging
+    families. vmagent's request, from the home site it is held at,
+    reaches each listener over KubeSpan, which the node firewall accepts
+    ahead of every rule. No node opens the port, so a scraper on a
+    control plane would not reach the listener of its own node
+    ([physical.md](physical.md) §2). **The homelab
     host is scraped** by a static scrape of the node exporter it runs at
     its leg on the cluster VLAN, which keeps the series the host's rules
     read and no other
@@ -758,6 +759,11 @@ classes its objects fall into (§1.2):
     bound passes, so a rollout of the portal or of a route's backend,
     or a lone slow window, does not raise it. The history store keeps every series these
     read, or a latency's record, so `perf gate` reads each over a soak.
+    `FrontErrors` stands beside them with no reading and no budget: it
+    fires for a node whose Envoy answers requests at its Gateways with a
+    `5xx` and forwards none to a backend, in every 5 minutes for ten
+    minutes. That error is the front's own, which no count of a backend's
+    answers holds (operations.md §13.9).
     **Every scrape job an alert reads is watched by the scrape-target
     family** (operations.md §6.4): a job that reports nothing leaves
     each alert that reads it evaluating over no series, silent rather
