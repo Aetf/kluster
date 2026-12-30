@@ -653,6 +653,13 @@ branch on `main`, which drops every commit renovate did not write.
         mise x -- kubectl -n kube-system rollout status daemonset/cilium-envoy
         mise x -- kubectl -n kube-system rollout status deployment/cilium-operator
 
+    **A node's front closes while its Envoy is replaced.** The old pod is
+    killed after 1 s with the connections it carries, and new ones to that
+    node are refused until the new pod has its listeners from the agent,
+    some seconds by estimate. The balancer checks a node every 10 s and
+    takes it out after three failures, OCI's defaults, so on a cloud node
+    visitors meet the gap, and on the worker the home does.
+
     **Each control plane's disk takes the images beside etcd, the
     leader's among them.** `EtcdDiskStall` (§8.1) can fire for each, and
     a stall of the leader's disk pauses the API's writes for the stall, or
@@ -711,6 +718,36 @@ branch on `main`, which drops every commit renovate did not write.
 
     The DaemonSet makes each deleted pod again at the new version. The
     chain is dispatched once every node is `Ready` again.
+
+    **A ready Envoy may still refuse every request.** Its probes read none of
+    Cilium's maps, and without the map of identities it answers each
+    request at a Gateway with a `500` of its own. The roll goes on past
+    such a pod, and no alert names it: `RouteErrors` counts what backends
+    answer, and none was asked, while the gate's filter stands ahead of the
+    one that refuses, so the authentication canary passes. It is read at
+    each node, once its new pod is ready:
+
+    -   **A cloud node**, by the node check at the node's own address, from
+        a machine with IPv6. It prints `200` where the node serves, and
+        `500` is this fault. Any other answer, or none, is not: the check
+        also fails where the node's path to the home site does. The
+        balancer asks the same and takes a node that fails out of rotation,
+        unless every node fails (declarative/physical.md §1):
+
+            G=$(mise x uv -- uv run ci-stack physical stack output node_guas --json | mise x -- jq -r --arg n <node> '.[$n]')
+            curl --noproxy '*' -sS -o /dev/null -w '%{http_code}\n' "http://[$G]/kluster-node-check"
+
+    -   **The worker**, by a name of `lan-gw` and one of `media-gw`, asked
+        at home. No other node answers for these. Each prints the address
+        of its front and a status, and a `500` at both is this fault:
+
+            for n in ups tube; do curl --noproxy '*' -sS -m 20 -o /dev/null -w "$n %{remote_ip} %{http_code}\n" "https://$n.unlimited-code.works/"; done
+
+    -   **Either**, by the pod's log, with this count of the two lines the
+        fault writes there. It passes at `0`, and a read that prints no
+        count is no reading:
+
+            log=$(mise x -- kubectl -n kube-system logs "$(mise x -- kubectl -n kube-system get pod -l k8s-app=cilium-envoy --field-selector spec.nodeName=<node> -o name)") && grep -cE 'Cannot open ipcache|Unknown local Ingress IP' <<<"$log"
 -   **§2.3 State-backend lifecycle** — owned by
     physical/state-backend.md §7 (pointer, not a copy).
 -   **§2.4 CNPG major upgrade** — owned by workloads.md §4

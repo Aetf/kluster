@@ -102,6 +102,14 @@ AGENT_ADDED_CAPABILITIES = ('NET_BIND_SERVICE',)
 #: The state-cleaning init container's capabilities, as both guides list them.
 CLEAN_STATE_CAPABILITIES = ('NET_ADMIN', 'SYS_ADMIN', 'SYS_RESOURCE')
 
+#: What Envoy's container adds, in place of the chart's `NET_ADMIN` and
+#: `SYS_ADMIN`: the fewest the image's starter runs with, which holds them
+#: itself and hands the process that serves none. `NET_ADMIN` sets the mark and
+#: the transparency of the proxy's sockets, and `BPF` passes the starter's check
+#: and admits the `bpf` call that reads Cilium's maps. cluster-infra.md §2 says
+#: what `SYS_ADMIN` would open to the process that serves.
+ENVOY_CAPABILITIES = ('NET_ADMIN', 'BPF')
+
 #: How the agent's and Envoy's DaemonSets each roll: the pod of one node at a
 #: time, where the chart's own strategy takes two, so that neither roll pulls
 #: its image on two control planes at once (cluster/nodes.md §1.2).
@@ -230,6 +238,7 @@ def chart_values() -> dict[str, Any]:
             'updateStrategy': ONE_NODE_AT_A_TIME,
             'prometheus': {'enabled': True},
             'resources': {'requests': {'memory': ENVOY_MEMORY_REQUEST}},
+            'securityContext': {'capabilities': {'envoy': list(ENVOY_CAPABILITIES)}},
             # The chart's default, stated so that a moved default cannot pass
             # a backend's timeouts held above it (cluster-infra.md §2).
             'idleTimeoutDurationSeconds': conventions.GATEWAY_UPSTREAM_IDLE_TIMEOUT // dt.timedelta(seconds=1),

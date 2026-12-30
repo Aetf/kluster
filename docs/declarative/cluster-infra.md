@@ -1321,6 +1321,36 @@ All decided behavior from architecture.md §3, expressed as config:
     §1.1), until a reading under traffic replaces it. A limit would have
     the kernel all but stop the front door at the threshold under it
     (physical.md §2).
+-   **Envoy's container adds `NET_ADMIN` and `BPF`**, where the chart's
+    default is `NET_ADMIN` and `SYS_ADMIN`. The image starts a small
+    parent, the starter, which forks the Envoy that serves with no
+    capability and `NO_NEW_PRIVS`. What needs a capability the starter
+    does for it: it opens Cilium's pinned maps, looks a key up in them, and
+    sets the mark and the transparency of a socket
+    (`starter/privileged_service_server.cc` in `cilium/proxy` at the commit
+    the image's tag names). It refuses to run without `NET_ADMIN` and one of
+    `SYS_ADMIN` and `BPF`.
+    -   **Why not `SYS_ADMIN`**: the process that serves has no capability,
+        and still runs under the container's seccomp profile. The
+        runtime's default profile lets a container that adds `SYS_ADMIN`
+        call `unshare`, and `clone` with a namespace flag. So on a node that
+        admits user namespaces, whoever took over the Envoy that the
+        internet reaches could make one and hold every capability inside
+        it. For `BPF` the profile adds the `bpf` call and nothing else
+        (`contrib/seccomp/seccomp_default.go`, containerd v2.2.10).
+    -   **What `BPF` is for**: the starter's own check, and that call in
+        the profile. The kernel asks a capability for neither of the
+        starter's two uses of it. A map is opened by the permissions of its
+        pin, which is root's, as the starter is, and
+        `kernel.unprivileged_bpf_disabled`, which Talos sets to 1, closes
+        the creation of maps and the loading of programs alone
+        (`kernel/bpf/syscall.c`, Linux 6.18.68).
+    -   **No `NET_BIND_SERVICE`**: a Gateway's listener binds a port the
+        agent picks, from 10000 up, and the datapath hands it what arrives
+        on the Gateway's own.
+
+    An Envoy that cannot read the maps still reports itself ready and
+    answers `500`; operations.md §2.2 says how that is read.
 -   **No `NodePort`** (Aetf/kluster-ops#397): whatever the datapath
     answers on a node's own address is internet-facing on a cloud
     node, because the subnet narrows no TCP or UDP port in either
