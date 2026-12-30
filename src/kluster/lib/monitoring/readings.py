@@ -267,6 +267,7 @@ PLATFORM_NAMESPACES: tuple[str, ...] = (
     conventions.NFD_NAMESPACE,
     conventions.CNPG_NAMESPACE,
     conventions.RELOADER_NAMESPACE,
+    conventions.RUNNER_CONTROLLER_NAMESPACE,
     conventions.SNAPSHOT_CONTROLLER_NAMESPACE,
     conventions.STATE_UPKEEP_NAMESPACE,
     conventions.TOPOLVM_NAMESPACE,

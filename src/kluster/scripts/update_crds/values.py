@@ -101,6 +101,10 @@ SPEC_PASS_THROUGH: Mapping[str, Mapping[tuple[str, ...], CustomResourceSpec]] = 
 #: is a free-form map. Read in each chart's templates at its pinned version: a
 #: bump that stops reading one is a change to this table.
 TEMPLATE_READ: Mapping[str, Mapping[tuple[str, ...], bool]] = {
+    # `templates/deployment.yaml` at 0.15.1 renders the health probes' flag and
+    # both of the container's probes for `flags.healthProbeBindAddress`, which
+    # `values.yaml` comments, below another key.
+    'gha-runner-scale-set-controller': {('flags', 'healthProbeBindAddress'): False},
     # `templates/deployment.yaml` L109-112 at 3.14.0 renders `resources` whole,
     # and `values.yaml` L176-182 sets its `requests` and comments `limits`, a
     # map of resource names.

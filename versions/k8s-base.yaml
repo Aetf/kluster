@@ -204,6 +204,19 @@ versions:chart-reloader:
   digest: sha256:af2e01b729b9460048ed9482bf6c391154270903072f0e7b1e01db9aba9ea7a5
   definitions: false
 
+# The controller of GitHub's runner scale sets. It deletes a scale set whose
+# chart is of another minor (cluster-infra.md §1 item 15), so the pin of the
+# scale set's chart, `gha-runner-scale-set`, moves in the same pull request.
+versions:chart-gha-runner-scale-set-controller:
+  repository: oci://ghcr.io/actions/actions-runner-controller-charts
+  version: 0.15.1
+  digest: sha256:c2497a6dedaaa723322abfe9ea2f5a81b9b8fbb90b38e45d7835b6c7629a3aae
+  # The chart installs its definitions, from its `crds/` directory. No
+  # component declares an object of their kinds, since a scale set is its own
+  # chart's, so the CRD bundle leaves them out: they embed a pod's schema whole
+  # and would add a class for each of its fields to `sdks/crds`.
+  definitions: false
+
 versions:chart-sealed-secrets:
   repository: oci://registry-1.docker.io/bitnamicharts
   version: 2.19.3

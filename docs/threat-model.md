@@ -240,7 +240,8 @@ still names what it named. Today:
     `chart-cert-manager`, `chart-cloudnative-pg`,
     `chart-plugin-barman-cloud`, `chart-victoria-metrics-k8s-stack`,
     `chart-node-feature-discovery`, `chart-reloader`,
-    `chart-sealed-secrets`, `chart-intel-device-plugins-operator` and
+    `chart-gha-runner-scale-set-controller`, `chart-sealed-secrets`,
+    `chart-intel-device-plugins-operator` and
     `chart-intel-device-plugins-gpu`;
 -   the definitions `k8s-base` applies from a release's asset rather than
     from a chart, by the sha256 their pin in `versions/k8s-base.yaml`
@@ -415,6 +416,17 @@ offers by one that opens on any day. A new major waits on approval on the
 dependency dashboard.
 Which routes wait, and why a week, is the comment on `minimumReleaseAge`
 in `renovate.json5`.
+
+**What a poisoned release of the runner scale sets' controller would
+hold** (declarative/cluster-infra.md §1, item 15): the listing of every
+pod, account and role of the cluster; the emptying of any Role, which
+breaks what leans on it; and in its own namespace the Secrets, and pods
+of its choosing at `restricted`. In the namespace of a scale set, that
+set's chart opens the Secrets, pods, accounts and roles to it as well.
+Where that namespace is `privileged`, as rfc-011 §4.5 has the runners'
+be, a pod it starts there can hold any node, and with a control plane
+every Secret. That is accepted by the second clause of §4: the charts
+whose pods hold a node already arrive the same way.
 
 **CI's image build runs bases that waited for nothing**, and that is an
 accepted residual. The `build` job of `images.yml` runs a recipe's steps

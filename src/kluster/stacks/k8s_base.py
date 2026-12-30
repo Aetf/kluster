@@ -4,8 +4,9 @@ Gateway API CRDs, Cilium, sealed-secrets, cert-manager, CNPG and VolSync with
 the volume snapshot definitions it watches and the snapshot controller,
 TopoLVM with the StorageClasses it serves, VictoriaMetrics, NFD and the GPU plugin, the small standing set the legacy
 cluster proved, the hourly etcd snapshot with its daily restore-verify, the
-state table's daily upkeep, the `PriorityClass` a held pod runs at and the
-patches that put a replica of the cluster's DNS on each site — in the
+state table's daily upkeep, the `PriorityClass` a held pod runs at, the
+patches that put a replica of the cluster's DNS on each site and the
+controller of GitHub's runner scale sets — in the
 dependency order
 docs/declarative/cluster-infra.md §1 states. The component list is closed:
 additions argue for themselves in writing first.
@@ -94,6 +95,7 @@ import pulumi_kubernetes as k8s
 import pulumi_random as random
 
 from kluster import conventions
+from kluster.components.actions_runners import RunnerController
 from kluster.components.apps.exposure import Fronts
 from kluster.components.backup.etcd import EtcdRestoreVerify, EtcdSnapshots
 from kluster.components.backup.snapshots import SnapshotController, SnapshotDefinitions
@@ -365,6 +367,13 @@ async def main() -> None:
         opts=opts,
     )
     _ = Reloader('reloader', chart=versions.chart['reloader'], after=[cilium], opts=opts)
+    # A scale set it runs is an application, a component of `apps`.
+    _ = RunnerController(
+        'actions-runner-controller',
+        chart=versions.chart['gha-runner-scale-set-controller'],
+        after=[cilium],
+        opts=opts,
+    )
 
 
 def _grafana_fronts(

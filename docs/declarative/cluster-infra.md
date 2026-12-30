@@ -77,9 +77,10 @@ that speaks the k8s API, consumed by `apps`.
     controller — stays under Talos' exemption. A chart whose pods need
     no host and still miss `restricted` has its security-context values
     set to meet it where the chart exposes them (reloader's container
-    context, empty at its pin, is the instance, and the component sets
-    it), and takes `baseline`, with the reason, only where the chart
-    does not (rfc-007 §8). Every such namespace is created through
+    context, and the runner controller's pod and container contexts,
+    each empty at its pin and set by the component, are today's
+    instances), and takes `baseline`, with the reason, only where the
+    chart does not (rfc-007 §8). Every such namespace is created through
     `kluster.lib.k8s.namespace`, which gives it `restricted` unless the
     declaration names a looser level with its reason (`LooserLevel`).
 -   **A pod that sees the host's processes and does not hold its node
@@ -971,6 +972,57 @@ classes its objects fall into (§1.2):
     (item 6) with `routine` alerts (`WorkerGuaSyncLbNotReady`,
     `WorkerHomePrefixDenyDegraded`, and
     `WorkerGuaSyncReconcileFailing`, operations.md §16).
+15. **The controller of GitHub's runner scale sets**
+    (`components.actions_runners`), with the definitions of its four
+    kinds. **What it pays for its place with** is the CI of the
+    neighboring project, which runs on the worker as an application
+    (rfc-011 §4.5): nothing else starts a runner for a job that waits and
+    takes it away after. A scale set is a component of `apps`. The
+    controller and the definitions are cluster-scoped, so they are here.
+    It is behind Cilium, a free pod of one replica in a namespace of its
+    own, `arc-systems`, at `restricted`. The controller starts each scale
+    set's listener in that namespace too and gives it no security context,
+    so a scale set states one that meets the level
+    (`listenerTemplate`), or its listener is refused.
+
+    **What it may do**, by the roles its chart renders. In every
+    namespace it writes objects of its own four kinds, lists pods,
+    accounts, roles and role bindings, and patches roles. The API server
+    lets it write into a role only rules it holds itself, so it can empty
+    any Role or put rules of its own in place of the others, and it
+    reaches no `ClusterRole`. By these roles it reads Secrets in no
+    namespace but its own. The Secrets, pods, accounts and roles of a
+    scale set's namespace are opened to it there, by the scale set's own
+    chart. Its chart can hold it to one namespace
+    (`flags.watchSingleNamespace`), which would take from it the listing
+    of the others and the patch of their roles. That is not set, because
+    this chart would then render roles into the runners' namespace, and
+    an application's namespace is not this stack's to create (§0).
+
+    **A restart of it stops no job.** Runners and listeners are pods of
+    their own, and a job talks to GitHub from its runner's. While the
+    controller is down no new runner starts and none that has ended is
+    cleaned up, so jobs wait, and it takes up where the objects stand
+    once it is back. So one replica is enough. `WorkloadShort` reports it
+    down (operations.md §13.3), from the readiness probe the component
+    turns on. Both probes ask whether its process answers. They ask
+    nothing of the API server or of GitHub, so an outage of either
+    restarts no running controller, and a ready one says nothing of
+    whether a scale set has a listener.
+
+    **It deletes a scale set whose chart is of another minor than its
+    own** (`IsVersionAllowed` in its
+    `apis/actions.github.com/v1alpha1/version.go`, 0.15.1), once the jobs
+    that run on it have ended. So the two charts' pins move together.
+    `apps` has to replace the set on such a bump rather than update it:
+    an update of an object that is gone fails, and one of an object being
+    deleted is lost with it.
+
+    **A scale set leaves by an `up` of `apps` before the controller or
+    its definitions leave this stack.** A scale set carries a finalizer
+    that only the controller removes, and the chart's Deployment is
+    deleted ahead of its definitions. So with a set still standing the
+    deletion of its definition never ends, and the `up` fails on it.
 
 Every chart this list installs is pinned in `versions/k8s-base.yaml`
 as `versions:chart-<name>`, the Gateway API definitions as
@@ -995,8 +1047,9 @@ layer of its own that goes once such a check fits
 (`components.monitoring.operator_objects`).
 A chart pin carries where the chart is served and its version — with the
 digest of its manifest where the chart comes from an OCI registry, which
-Helm pulls it by — and what the regeneration needs: whether the chart
-renders definitions, the values that make it render them, and the floor
+Helm pulls it by — and what the regeneration needs: whether the chart's
+definitions go into the bundle, the values that make it render them, and
+the floor
 its operator version has to clear with the section that states it. The
 floor is checked by `update_crds` against the `appVersion` the chart
 declares. Renovate moves the pins (operations.md §1), and a bump of one
@@ -1010,7 +1063,10 @@ the pinned chart set rather than whatever some cluster happens to have
 installed. Two consequences worth naming. Cilium's chart contains no
 CRD at all — the agent registers its own at runtime — so its
 definitions are read from the checked-in YAML at the release tag the
-Cilium chart's pin names, and a chart bump moves both. And the
+Cilium chart's pin names, and a chart bump moves both. The runner
+controller's chart does contain definitions, and its pin leaves them out
+of the bundle: they embed a pod's whole schema, and no component
+declares an object of their kinds. And the
 VictoriaMetrics stack installs only `operator.victoriametrics.com`:
 this cluster has no `ServiceMonitor` and no `PodMonitor`, so a scrape
 target is declared as the VictoriaMetrics object, never as a
@@ -1205,10 +1261,18 @@ The API every component installs through, wrapped as
     fails the render, naming it. The annotation stays on the live
     object, and nothing in this cluster reads it.
 -   **CRDs.** Definitions in a chart's `crds/` directory are installed by
-    default and become Pulumi's resources; `skip_crds` opts out. Helm
-    never upgrades a CRD it installed that way, which is the reason
-    Gateway API is a separate install-order entry rather than something
-    a chart brings along. A chart that ships its definitions as ordinary
+    default and become Pulumi's resources; `skip_crds` opts out. `helm
+    upgrade` leaves such a definition as it was first installed. Here
+    every run renders the directory with the rest of the chart
+    (`IncludeCRDs` in the provider's
+    `provider/pkg/provider/helm/v4/chart.go`, v4.35.2), so a bump that
+    changes a definition shows it in the preview and updates it, ahead of
+    the chart's workload (the three classes, above). A definition the new
+    release dropped is deleted, and with it every object it defined, once
+    each one's finalizers are gone. The
+    Gateway API's definitions are an install-order entry of their own
+    because no chart here carries them. A chart that ships its
+    definitions as ordinary
     templates behind a value instead (cert-manager) is unaffected by
     either switch and needs that value set.
 -   **`lookup` reads the cluster.** The render is a server-side dry run,

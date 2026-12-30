@@ -2,7 +2,7 @@
 
 The program runs whole, against a `physical` that has published its addresses
 (`k8s_base_installation`), and the cases read what it handed the provider:
-the sealing controller, cert-manager and reloader
+the sealing controller, cert-manager, reloader and the runner controller
 (rfc-007 §6.1, §8), the namespaces each creates, and the order they are
 installed in (declarative/cluster-infra.md §1). The run's configuration is
 what the stack file holds, every sealed value the stack declares sealed in,
@@ -44,6 +44,7 @@ ENFORCE = 'pod-security.kubernetes.io/enforce'
 SEALING = 'sealed-secrets'
 CERT_MANAGER = 'cert-manager'
 RELOADER = 'reloader'
+RUNNER_CONTROLLER = 'actions-runner-controller'
 CILIUM = 'cilium'
 
 
@@ -56,10 +57,18 @@ async def applied_fixture() -> Run:
 # -- Each chart, from its pin -------------------------------------------------
 
 
-@pytest.mark.parametrize('chart', [SEALING, CERT_MANAGER, RELOADER])
-def test_each_chart_is_installed_from_its_pin(applied: Run, chart: str) -> None:
+@pytest.mark.parametrize(
+    ('chart', 'pinned'),
+    [
+        (SEALING, 'sealed-secrets'),
+        (CERT_MANAGER, 'cert-manager'),
+        (RELOADER, 'reloader'),
+        (RUNNER_CONTROLLER, 'gha-runner-scale-set-controller'),
+    ],
+)
+def test_each_chart_is_installed_from_its_pin(applied: Run, chart: str, pinned: str) -> None:
     """The reference and the version are the pin's; an HTTP repository's address is passed beside the name."""
-    pin = VERSIONS.chart[chart]
+    pin = VERSIONS.chart[pinned]
     inputs = applied.inputs(CHART, chart)
 
     assert (inputs['chart'], inputs['version']) == (pin.reference, pin.version)
@@ -104,7 +113,7 @@ def test_reloaders_container_drops_every_capability_and_refuses_privilege_escala
 # -- Namespaces ---------------------------------------------------------------
 
 
-@pytest.mark.parametrize('chart', [CERT_MANAGER, RELOADER])
+@pytest.mark.parametrize('chart', [CERT_MANAGER, RELOADER, RUNNER_CONTROLLER])
 def test_each_chart_installs_into_the_namespace_its_component_creates(applied: Run, chart: str) -> None:
     """Into the namespace that states the level, and behind it, so the namespace exists before the chart's objects."""
     created = applied.inputs(NAMESPACE, f'{chart}-namespace')['metadata']['name']

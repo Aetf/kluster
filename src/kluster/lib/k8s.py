@@ -297,9 +297,8 @@ def helm_chart(
         for an OCI chart its digest.
     :param values: The values the chart is installed with. The pin's
         `render_values` are `update_crds`'s, not these.
-    :param skip_crds: Leave the chart's bundled CRDs uninstalled. Helm never
-        upgrades a CRD it installed that way, so a component whose CRDs are
-        declared separately sets this and keeps them upgradable.
+    :param skip_crds: Leave the definitions in the chart's `crds/` directory
+        out, for a component that declares them itself.
 
     Every chart is installed with `kluster.lib.install_order` as its Helm
     post-renderer, so the objects it renders are created in three classes --

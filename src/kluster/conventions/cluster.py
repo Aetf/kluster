@@ -373,6 +373,12 @@ SNAPSHOT_CONTROLLER_NAMESPACE = 'snapshot-controller'
 #: The namespace TopoLVM's driver runs in, its controller and its pod on every
 #: node with a thin pool: its upstream's default.
 TOPOLVM_NAMESPACE = 'topolvm-system'
+#: The namespace the controller of GitHub's runner scale sets runs in, the one
+#: its upstream's documentation installs it into, and the name of its Deployment
+#: and its ServiceAccount there. A scale set's chart binds that account in the
+#: runners' namespace, so it names both.
+RUNNER_CONTROLLER_NAMESPACE = 'arc-systems'
+RUNNER_CONTROLLER = 'actions-runner-controller'
 
 #: The metrics recent store, by its name in the bucket and in its backup's
 #: row. Its vmsingle object is the stack chart's own, which the chart names

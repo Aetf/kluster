@@ -106,6 +106,12 @@ VERSIONS_CONFIG: dict[str, object] = {
         'version': '9.3.0',
         'definitions': False,
     },
+    'versions:chart-gha-runner-scale-set-controller': {
+        'repository': 'oci://registry.example.invalid/charts',
+        'version': '9.41.0',
+        'digest': f'sha256:{"a" * 64}',
+        'definitions': False,
+    },
     'versions:chart-cloudnative-pg': {
         'repository': 'oci://registry.example.invalid/charts',
         'version': '9.6.0',
