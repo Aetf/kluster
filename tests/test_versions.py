@@ -17,6 +17,7 @@ from pathlib import Path
 import pulumi
 import pytest
 from renovate_config import (
+    Json5Object,
     Pin,
     as_version,
     effective,
@@ -24,8 +25,10 @@ from renovate_config import (
     looked_up,
     merged,
     pins_off,
+    pins_read,
     presented,
     reaches,
+    reads,
     renovate_config,
     versioning,
 )
@@ -393,6 +396,47 @@ def test_renovate_reads_every_image_pin_whole() -> None:
 IMAGE_PINS = read_versions(VERSIONS_DIR).names(IMAGE)
 
 
+def _assert_pin_is_a_release_renovate_can_replace(
+    config: Json5Object,
+    rel: str,
+    pin: Pin,
+    *,
+    hinted_versioning: bool = False,
+) -> None:
+    """Assert `pin` at `rel` is a non-prerelease version under its effective versioning, with any suffix declared."""
+    assert pin.value is not None, f'{rel} ({pin.name}) has no tag'
+    read = as_version(versioning(config, pin, rel), pin.value)
+
+    assert read is not None, f'{rel} ({pin.name}): {pin.value} is no version'
+    assert not read.prerelease, f'{rel} ({pin.name}): {pin.value} is a prerelease'
+    if '-' in pin.value:
+        rule = effective(config, looked_up(pin, rel), 'versioning')
+        if rule is not None:
+            another = f'{pin.name}-by-another-name'
+            beside = looked_up(replace(pin, name=another, package=another), rel)
+            assert not reaches(rule, beside), (
+                f'{rel} ({pin.name}): the versioning of {pin.value} is stated of other images as well:\n{rule}'
+            )
+        else:
+            assert hinted_versioning, f'{rel} ({pin.name}): no rule or hint says how the suffix of {pin.value} moves'
+
+
+def _docker_conf_pins(config: Json5Object) -> list[tuple[str, Pin, bool]]:
+    """Every `docker`-datasource pin the custom managers read off `docker/*.conf`, with whether its versioning is hinted."""
+    found: list[tuple[str, Pin, bool]] = []
+    for path in sorted((ROOT / 'docker').glob('*.conf')):
+        rel = str(path.relative_to(ROOT))
+        text = path.read_text()
+        for manager in config['customManagers']:
+            if not reads(manager, rel):
+                continue
+            for pin in pins_read(manager, text):
+                if pin.datasource == 'docker':
+                    hinted = pin.versioning is not None and 'versioningTemplate' not in manager
+                    found.append((rel, pin, hinted))
+    return found
+
+
 @pytest.mark.parametrize('name', IMAGE_PINS)
 def test_every_image_pin_is_a_release_renovate_can_replace(name: str) -> None:
     """The pinned tag is a release under the versioning renovate looks it up by, and a suffix in it is accounted for.
@@ -408,17 +452,22 @@ def test_every_image_pin_is_a_release_renovate_can_replace(name: str) -> None:
     config = renovate_config()
     (rel, pin) = next((rel, pin) for key, rel, pin in _read_by_renovate() if key == name)
     assert sum(1 for key, _, _ in _read_by_renovate() if key == name) == 1
-    assert pin.value is not None
-    read = as_version(versioning(config, pin, rel), pin.value)
+    _assert_pin_is_a_release_renovate_can_replace(config, rel, pin)
 
-    assert read is not None, f'{pin.value} is no version'
-    assert not read.prerelease, f'{pin.value} is a prerelease'
-    if '-' in pin.value:
-        rule = effective(config, looked_up(pin, rel), 'versioning')
-        assert rule is not None, f'no rule says how the suffix of {pin.value} moves'
-        another = f'{pin.name}-by-another-name'
-        beside = looked_up(replace(pin, name=another, package=another), rel)
-        assert not reaches(rule, beside), f'the versioning of {pin.value} is stated of other images as well:\n{rule}'
+
+def test_every_docker_conf_image_pin_is_a_release_renovate_can_replace() -> None:
+    """Every `docker`-datasource pin in `docker/*.conf` is a release under its versioning, with any suffix declared.
+
+    A suffixed tag declares its versioning in a package rule naming its
+    dependency or in an inline `versioning=` hint on the pin itself, never
+    through the `docker` default, a blanket rule or a manager template
+    (framework/pulumi.md §3.2, framework/ci.md §4).
+    """
+    config = renovate_config()
+    pins = _docker_conf_pins(config)
+    assert pins, 'no docker-datasource pins read off docker/*.conf'
+    for rel, pin, hinted in pins:
+        _assert_pin_is_a_release_renovate_can_replace(config, rel, pin, hinted_versioning=hinted)
 
 
 def test_immichs_two_images_are_one_release() -> None:

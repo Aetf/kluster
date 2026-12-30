@@ -775,14 +775,14 @@
       // release of the line repeats: the OpenVINO build of immich's
       // machine-learning service (`v3.3.3-openvino`), the `pg_cron` operand on
       // CloudNativePG's `standard` image of Debian trixie
-      // (`17.10-standard-trixie`), CloudNativePG's upstream `standard-bookworm`
-      // operand (`19.0-standard-bookworm`), and pgsty's VectorChord
-      // `ImageVolume` extension image (`1.5.0-19`). Docker versioning offers
-      // only a tag with the same suffix, so each pin stays on its flavour and
-      // PostgreSQL major and is moved to another by hand. It is what renovate
-      // reads an image by anyway, and is stated here because a suffix that
-      // moves between releases would sit still under it without a word
-      // (framework/pulumi.md §3.2).
+      // (`17.10-standard-trixie`), CloudNativePG's upstream `standard`
+      // operands (`17.10-standard-trixie`, `19.0-standard-bookworm`), and
+      // pgsty's VectorChord `ImageVolume` extension image (`1.5.0-19`). Docker
+      // versioning offers only a tag with the same suffix, so each pin stays
+      // on its flavour and PostgreSQL major and is moved to another by hand.
+      // It is what renovate reads an image by anyway, and is stated here
+      // because a suffix that moves between releases would sit still under it
+      // without a word (framework/pulumi.md §3.2).
       matchDepNames: [
         'ghcr.io/immich-app/immich-machine-learning',
         'ghcr.io/aetf/pgcron-cnpg',
@@ -1672,6 +1672,11 @@
       // version by itself: renovate refreshes its digest, and moves tag and
       // digest together on a release read off the tag through the
       // `versioning=` its hint names.
+      //
+      // A `docker` pin whose tag carries a suffix declares its versioning in
+      // its hint's `versioning=` or in a package rule above that names its
+      // dependency (framework/pulumi.md §3.2, framework/ci.md §4), and a test
+      // holds every such pin to one.
       customType: 'regex',
       managerFilePatterns: [
         '/^docker/[^/]+\\.conf$/',

@@ -2311,6 +2311,12 @@ rules hold that, and `tests/test_images.py` holds each:
     match docker versioning directly, or whose repository mixes other
     tag shapes (such as `ETCD` in `etcd-age.conf`), carries a regex
     versioning in its renovate hint, so a release is still read off it.
+    Any `docker` pin in a `.conf` whose tag carries a suffix declares
+    how that suffix is read — in its hint's `versioning=` or in a
+    package rule in `renovate.json5` that names its dependency
+    ([pulumi.md](pulumi.md) §3.2) — and `tests/test_versions.py` holds
+    every `docker` pin in a `.conf` to that rule and refuses any whose
+    tag is no release under its versioning.
     An `ADD` names its bytes by a `--checksum`, or by a commit written
     whole in the URL a forge serves its archive at. A signed fetch names a release by its version alone, and
     the recipe checks the publisher's signature over it before it reads the
