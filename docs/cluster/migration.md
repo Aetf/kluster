@@ -755,15 +755,31 @@ spends its way back (rfc-008 §5.9).
             whole, here and in step 4: one that does not show the
             homelab member's own mapping (the same rule 8) is no reading;
         -   last, with the stop directly after, the torrent set, each
-            torrent's hash, category, tags, save path, state, ratio,
-            seeding time and upload, with the state and the message of
-            each of its trackers, and seedwatch's report, whole. The
-            legacy seedwatch reaps on its passes until it is stopped. The
-            server's API gives the whole set in one request,
-            `torrents/info?includeTrackers=true`. Its answer holds
-            passkeys in the trackers' addresses, so it is reduced to
-            these fields, and each address to its host, before anything
-            is saved.
+            torrent's hash, category, tags, save path, download path,
+            content path, state, progress, ratio, seeding time and upload,
+            with the state and the message of each of its trackers, and
+            the path, the size and the progress of each of its files; and
+            seedwatch's report, whole. The legacy seedwatch reaps on its
+            passes until it is stopped. The server's API gives the whole
+            set in one request,
+            `torrents/info?includeTrackers=true&includeFiles=true`. Its
+            answer holds passkeys, in the trackers' addresses and beside
+            them, so it is reduced to these fields, and each address to its
+            host, before anything is saved. From the root of the checkout,
+            with `W` the wave's directory outside it:
+
+                curl --noproxy '*' -fsS 'http://127.0.0.1:9876/api/v2/torrents/info?includeTrackers=true&includeFiles=true' | mise x -- jq '[.[]
+                  | {hash, category, tags, save_path, download_path, content_path, state, progress, ratio, seeding_time, uploaded,
+                     trackers: [.trackers[] | {host: (.url | sub("^[^:]+://"; "") | sub("[/:].*"; "")), status, msg}],
+                     files: [.files[]? | {name, size, progress}]}]' > "$W/head.json"
+                mise x -- jq -r '"\(length) torrents", (group_by(.state)[] | "  \(length) \(.[0].state)"),
+                  "finished, with no finished file: \(map(select(.progress == 1 and all(.files[]; .progress < 1)) | .hash))"' "$W/head.json"
+
+            It is whole where the count is the one that the interface
+            shows, no state begins with `checking` or is `moving`, and the
+            last line ends in `[]`. A torrent that is being checked has
+            files that are there and does not give them as finished, so
+            none of those would be looked for.
     3.  **The stop** is the operator's, on the homelab host, since it
         takes `sudo`:
 
@@ -794,6 +810,37 @@ spends its way back (rfc-008 §5.9).
         is committed to aconfmgr and yadm. The units and the profile stay
         until the soak ends, as the way back.
 
+        **The seeded files are then read where they lie**, on the host, by
+        the user its unit runs as. `present.py` opens each file that the
+        head has as finished, and prints how large it is and when it was
+        last written, or the error where it does not open:
+
+            mise x -- jq -a '[.[] | . as $torrent
+              | ([.save_path, .download_path] | map(select(. != "" and (. as $dir | $torrent.content_path + "/" | startswith($dir + "/")))) | max_by(length)) as $dir
+              | .files[] | select(.progress == 1) | "\($dir)/\(.name)"] | unique' "$W/head.json" > "$W/seeded.json"
+            cat > "$W/present.py" <<'EOF'
+            import json, os, sys
+            for path in json.load(sys.stdin):
+                try:
+                    with open(path, 'rb') as file:
+                        stat = os.fstat(file.fileno())
+                    found = [stat.st_size, int(stat.st_mtime)]
+                except OSError as error:
+                    found = [type(error).__name__]
+                print(json.dumps([*found, path]))
+            EOF
+            python3 "$W/present.py" < "$W/seeded.json" > "$W/present-host.txt"
+            mise x -- jq length "$W/seeded.json"; wc -l < "$W/present-host.txt"
+            grep -v '^\[[0-9]' "$W/present-host.txt"
+
+        It is whole where the two counts agree and are not 0. The last
+        command prints each file that was not there, or not readable,
+        before anything moved, and each is accounted for before the fills:
+        by a torrent that was reaped or that finished between the head and
+        the stop, or by one that the head has in error. Step 6 compares
+        with this reading, and not with the sizes the torrents give, since
+        a file can be of another size than its torrent says and be seeded.
+
         The interface, seeding and seedwatch are down from here until the
         fills are done, and Home Assistant's integration until its entry
         is added again (step 7). The names of the retiring zone answer
@@ -823,24 +870,68 @@ spends its way back (rfc-008 §5.9).
         NAT rules list the forward of 53363 to the worker, for TCP and for
         UDP, both pods run on the worker, and seedwatch's report,
         `/api/report` at its name, shows `dry_run` true, no error, and a
-        report with no torrents, which it reads from the server. An answer whose report is still empty
-        (`null`) is no reading. An error means that the pass could not
-        read the server. seedwatch's log says why, a refused request or a
-        server it did not reach, and once that is mended a rescan, the
-        button on its page, reads again.
+        report with no torrents, which it reads from the server. An answer
+        whose report is still empty (`null`) is no reading. An error means
+        that the pass could not read the server. seedwatch's log says why,
+        a refused request or a server it did not reach, and once that is
+        mended a rescan, the button on its page, reads again. The peer
+        port's Service, `qbittorrent-peer-internet`, holds both of the
+        worker's addresses in its status, and its annotation
+        `lbipam.cilium.io/ips` names the same two, which `worker-gua-sync`
+        writes.
     6.  **The fills.** With the deploy workflow idle, and nothing merging
         here until both are back at one, both Deployments go to no
         replicas, seedwatch first. Once their pods are gone, each claim
-        is emptied and then filled by §3's stream, from its directory on
+        is emptied and then filled by §3's stream, through a one-off pod,
+        the server's claim through the one below, from its directory on
         the homelab host: the server's whole profile, in which nothing is
         edited by hand (rfc-008 §5.7), from `/var/lib/qBittorrent`; and
         seedwatch's records, from
         `~/.local/share/containers/storage/volumes/seedwatch-data/_data`
-        of the user its unit runs as. The server is brought back first,
-        and its log is read for a torrent it failed to load and for a
-        recheck. A fill that fails its reading is made again from its
-        start, since the legacy profile is untouched. No fill runs across
-        03:00 UTC, when the nightly copies of both claims start.
+        of the user its unit runs as. A fill that fails its reading is
+        made again from its start, since the legacy profile is untouched.
+        No fill runs across 03:00 UTC, when the nightly copies of both
+        claims start.
+
+        **The pod on the server's claim is made from the server's own
+        Deployment**, so it mounts the profile and the export at the
+        server's paths, by the server's user, on the worker. The claim is
+        emptied through it, so it can write the claim alone: every other
+        mount is read-only. It has none of the server's labels, so no
+        Service sends it anything. With `kub` as in operations.md §3.1:
+
+            kub -n qbittorrent get deployment qbittorrent -o json | mise x -- jq '{
+              apiVersion: "v1", kind: "Pod",
+              metadata: {name: "profile-fill", namespace: "qbittorrent"},
+              spec: (.spec.template.spec | del(.initContainers) | .containers[0] |= (
+                .command = ["/sbin/tini", "--", "sleep", "infinity"]
+                | (.volumeMounts[] | select(.name != "profile")).readOnly = true
+                | del(.ports, .startupProbe, .readinessProbe, .livenessProbe)))}' | kub create -f -
+            kub -n qbittorrent wait --for=condition=Ready pod/profile-fill --timeout=5m
+            kub -n qbittorrent exec profile-fill -- find /var/lib/qBittorrent -mindepth 1 -delete
+            tar -c -C /var/lib/qBittorrent . | kub -n qbittorrent exec -i profile-fill -- tar -x -C /var/lib/qBittorrent
+
+        **Nothing starts before every seeded file is found from it**, at
+        the path, of the size and of the time step 3 read:
+
+            kub -n qbittorrent exec -i profile-fill -- python3 -c "$(cat "$W/present.py")" < "$W/seeded.json" > "$W/present-pod.txt"
+            diff "$W/present-host.txt" "$W/present-pod.txt" && echo "all $(wc -l < "$W/present-pod.txt") as they were"
+
+        A line that differs holds both Deployments at zero, and
+        `present.py` run on the host again tells which it is. A file that
+        changed there since the stop is put back, and one that the pod may
+        not read is given the right it lacks. The reading is then taken
+        again, whole. Files that the pod alone does not find are the
+        mount's fault. A fault that takes a merge sends the wave back
+        (below): a merge that changes the server's Deployment starts it at
+        its count (operations.md §3.8), ahead of this reading. One that is
+        mended on the host does not, and the reading is taken again. Once
+        the reading holds, the pod is deleted:
+
+            kub -n qbittorrent delete pod profile-fill
+
+        The server is then brought back first, and its log is read for a
+        torrent it failed to load and for a recheck.
     7.  **Verified before the cut**:
         -   the new server's torrent set against the head's, read once
             the server has settled, since a torrent reads as checking
