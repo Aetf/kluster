@@ -1,8 +1,10 @@
 # RFC 012: The Model Gates as Sessions
 
-*   **Status:** Proposed, 2026-12-30. The operator approved the design on
-    2026-12-29, to be measured on six merged pull requests before it
-    became a document. §7 is that measurement.
+*   **Status:** Accepted, 2026-12-30, promoted from a design of 2026-12-26.
+    The operator approved it and ruled on three of its choices: three
+    passes read a change, and not one over every page (§3.3); a pull
+    request's description may say how a text changes (§8.3); and the line
+    length does not bind a docstring (§8.4).
 *   **Created:** 2026-12-30
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
@@ -21,7 +23,8 @@
     the removal of what stands today.
 *   **Out of scope:** the correctness half of a review (dispatch.md §3);
     the deterministic checks of `dispatch gates`, but for the one that §8.1
-    adds; what the rules of `docs/style/` ask for.
+    adds; what the rules of `docs/style/` ask for, but for the one that §8.4
+    makes plain.
 
 ## 1. Context and problem statement
 
@@ -49,7 +52,7 @@ the reviews $370.
 review had found, 27 of them nits by the passes' own word, and 7 findings that
 were wrong. Whether mending them pays is not measured either.
 
-**The choice is between three passes and one.** One agent can read every page in
+**Three passes read a change, and not one.** One agent could read every page in
 place of three that read a group each. On the two pull requests that had both:
 
 | | Three passes | One pass |
@@ -59,18 +62,13 @@ place of three that read a group each. On the two pull requests that had both:
 | Wrong findings | 1 | 1 |
 | Price a pull request, where all three gates run | $4.95 | $2.58 |
 
-This document is written for three, and §3.3 says why. **Removing the gates of
-today and putting nothing in their place** is the other way out. It costs
-nothing and loses some ten breaches a pull request that no review names, which
-is the need that this design is for.
+§3.3 says why it is three. **Removing the gates of today and putting nothing in
+their place** would cost nothing. It would lose some ten breaches a pull request
+that no review names, which is the need that this design is for.
 
-**What goes** in any case is the package `dispatch/gates/` and its tests, some
-7,900 lines together; `anthropic` and `networkx`; the key; the samples and their
-vote, tags, appeals, recorded cases and calibration; and the check of a brief at
-its claim.
-
-**Three questions are the operator's, in §13**: three passes or one, and what
-two of the rules mean.
+**What goes** is the package `dispatch/gates/` and its tests, some 7,900 lines
+together; `anthropic` and `networkx`; the key; the samples and their vote, tags,
+appeals, recorded cases and calibration; and the check of a brief at its claim.
 
 **The problem is that one review cannot check every rule.** A change is held
 to AGENTS.md and to each page of `docs/style/`, some 1,700 lines that state
@@ -168,10 +166,11 @@ description owes and its reviewer reads.
 -   **One pass over every page.** The table of §1 has it at half the price, and
     by the dollar it is the better buy. It left out 11 of the 33, ten of which
     some pass had called worth a fix, and found three that the three had not.
-    Three are recommended because what one reader leaves out is the problem
-    being solved, and because three small groups of pages stay readable as the
-    pages grow. The ground is thin: one sample on two pull requests, where two
-    samples of the same three gates left out 8 and 9 of each other's (§7.3).
+    It loses because what one reader leaves out is the problem being solved, and
+    because three small groups of pages stay readable as the pages grow. The
+    ground is thin: one sample on two pull requests, where two samples of the
+    same three gates left out 8 and 9 of each other's (§7.3). With one pass the
+    table of §3.1 would have one row, and the rest of this document would stand.
 -   **Removal alone.** The first three slices of §12 are the same with it, so it
     is what the price of the passes is weighed against. It loses because the
     reviews' own record is the evidence that they do not hold the rules alone.
@@ -232,10 +231,12 @@ and the brief and the issue are not, so it quotes neither.
 **A pass runs on what the gates were measured on, which is Opus 5.6 with no
 effort of its own named** (**new rule**, for model-gates.md). The name stands
 beside the table, `dispatch gates` prints it with the briefs, and a change of it
-is measured again (§7.3). It is not "the model of the reviews", which is two
-here: Fable 5.2, at about twice the price, and Opus 5.6. On Sonnet 5.5, at under
-half the price, the same three passes found 18 breaches where they had found 33,
-not one of them new, and 6 wrong ones where there had been one.
+is measured again (§7.3). A harness that has no such model gives the pass to the
+one its reviews run on, and the second line of the comment says so. The rule
+does not name "the model of the reviews", which is two here: Fable 5.2, at about
+twice the price, and Opus 5.6. On Sonnet 5.5, at under half the price, the same
+three passes found 18 breaches where they had found 33, not one of them new, and
+6 wrong ones where there had been one.
 
 **A pass is started as the harness starts any agent**, given the path of its
 brief and a shell with `gh`. Nothing of a harness is added for it: the passes of
@@ -290,9 +291,9 @@ of size, and the first line of each comment. A comment at an earlier head
 counts. Whether the review ruled on each finding it does not read, and that
 stays the reviewer's to keep, as the content of a review does today.
 
-This holds the deterministic checks too. No brief is written while one of them
-finds something (§4.1), so a change that they refuse gets no comment, and does
-not queue.
+No brief is written while a deterministic check finds something (§4.1), so a
+first round starts from a change that they pass. A later round, and a change
+that skips every gate, are held as today, by whoever runs `dispatch gates`.
 
 **No finding of a gate blocks anything by itself.** A blocking model needs a
 measured rate of error, and with it the cases, the bar and the calibration that
@@ -314,8 +315,8 @@ two of them, and on the same two a second sample of the three gates and the
 three on Sonnet 5.5. All others ran on Opus 5.6.
 
 A tech lead who had written neither the design nor a pass ruled on each
-finding, without knowing which pass had made it: 168 right, 20 wrong, and 4 open
-for the operator, which are the second and the third question of §13.
+finding, without knowing which pass had made it: 168 right, 20 wrong, and 4 that
+turned on what a rule means, which §8.3 and §8.4 say.
 
 ### 7.2 What it was to show false
 
@@ -355,13 +356,14 @@ the same six again when somebody chooses to. No change of wording owes it.
 ### 8.1 A test that a description names exists
 
 **`dispatch gates` refuses a description that names, in a code span anywhere in
-it, a `test_…` that neither a function nor a module of the tree bears, at the
-head or at the base** (**new rule**, for dispatch.md §1.1). Two of the six did,
-one in its summary and one under `## Fails without`. The reviews had found both,
-and passes did, where a search is certain and costs nothing. The base counts
-because a change names the tests that it takes away: of the last 70 pull
-requests to merge, 6 name a test that is not at the head, and only 2 of these
-one that never was.
+it, a test that neither a function nor a module of the tree bears, at the head
+or at the base** (**new rule**, for dispatch.md §1.1). It reads a whole `test_…`
+name, and not a pattern as `tests/test_x*.py`. Two of the six did, one in its
+summary and one under `## Fails without`. The reviews had found both, and passes
+did, where a search is certain and costs nothing. The base counts because a
+change names the tests that it takes away: of the last 70 pull requests to
+merge, 6 name a test that is not at the head, and only 2 of these one that never
+was.
 
 ### 8.2 The paragraphs on import time are about tests
 
@@ -370,6 +372,37 @@ one that never was.
 under "Tests", and are not of a module of the program that checks its own table
 as it loads. Two passes held one to them, and were wrong. The first paragraph
 gains the words "In a test module", and no rule changes.
+
+### 8.3 A description may say how a text changes
+
+"Every artifact is as-built", in AGENTS.md, says *every* artifact, and then
+names documents, comments and commit messages. Further down it counts the ledger
+line "in its pull request's description" among what is no provenance, which
+reads as if a description were covered. So nothing says whether a description
+may read "until now the section said …".
+
+**It may, and it leaves out the story of the work** (**new rule**, for
+AGENTS.md). A description is of the difference between `main` and the head: what
+changed and why is what it is asked for (dispatch.md §1), so what `main` said
+before is its subject. What the rule keeps out of it is the attempts, the
+rounds, and who asked for what. A commit message stays as it is, with what is so
+once the commit is in, since `git log` shows the difference beside it.
+
+### 8.4 The line length does not bind a docstring
+
+`pyproject.toml` says 120, and python.md takes the length from it. `ruff format`
+leaves a docstring and a comment alone, and the check that would report one,
+`E501`, is not selected. A pass held a docstring's line of 150 characters to the
+number.
+
+**The number binds what the formatter wraps, and neither a docstring nor a
+comment** (**new rule**, for python.md, which says so in one clause). python.md
+leaves formatting to `ruff`, and `ruff` is configured to wrap code at that
+length and not to judge text.
+
+**Rejected: selecting `E501`**, so that the machine holds the number for text
+too. It reports 646 lines in `src/` and 790 in `tests/`, to be wrapped in one
+change that every open branch would meet.
 
 ## 9. What is already conformant
 
@@ -411,9 +444,9 @@ which says little where an agent acts on every one.
 | dispatch.md §2.1 and §2.2 | What `gates` and `merge` do and refuse (§4.1 and §6 here). `claim` asks about no brief |
 | dispatch.md §3 and §4 | The reviewer's ruling, and the second run of `dispatch gates` (§5 here); the heading that `dispatch listen` passes over |
 | roles.md §3 | The reviewer's ruling, in place of the tag |
-| [style/python.md](../style/python.md) | §8.2 here, and the answer to the third question of §13 |
+| [style/python.md](../style/python.md) | §8.2 and §8.4 here |
 | [style/README.md](../style/README.md) | Loses "A rule a model gate quotes holds its heading alone" |
-| AGENTS.md, "Every artifact is as-built" | The answer to the second question of §13 |
+| AGENTS.md, "Every artifact is as-built" | §8.3 here |
 | [credentials.md](../credentials.md) §1 to §4 | Lose the key's rows, its slot and its commands |
 | [threat-model.md](../threat-model.md) §2.3 | Loses the one credential a session elsewhere may hold |
 | [README.md](../../README.md) | What it says of the gates, in the list of the directories |
@@ -426,13 +459,13 @@ what is lost between the two is their advice for some days, and no slice works
 around a package that is half gone. The paths are those that each change took
 on a copy of the repository.
 
-1.  **The pages and the check of a test's name.** §8, with the answers to the
-    second and the third question of §13. Owns `docs/style/python.md`,
-    AGENTS.md, dispatch.md §1.1 and §2.1,
+1.  **The pages and the check of a test's name.** §8. Owns
+    `docs/style/python.md`, AGENTS.md, dispatch.md §1.1 and §2.1,
     `src/kluster/scripts/dispatch/prcheck.py`,
-    `tests/test_dispatch_prcheck.py`. Done when `dispatch gates` refuses a
-    description that names a test neither the head nor the base has, and passes
-    one that names a test the change takes away.
+    `tests/test_dispatch_prcheck.py`. Done when the pages say what §8 has them
+    say, and `dispatch gates` refuses a description that names a test neither
+    the head nor the base has, and passes one that names a test the change takes
+    away, or a pattern as `tests/test_x*.py`.
 2.  **The key's end.** No pull request: the operator deletes it in the Claude
     Console, and from the desktop store of the workstation. From then on a claim
     goes ahead without the gates of today, `dispatch gates` says that they could
@@ -484,41 +517,8 @@ and 5 needs 4.
 
 ## 13. Open questions
 
-All three are the operator's.
-
-1.  **Three passes, or one over every page?** The figures are in §1, and what
-    speaks for each in §3.3.
-
-    **Recommended: three.** With one, the table of §3.1 has one row, a pull
-    request has one more comment to rule on in place of three, and the rest of
-    this document stands.
-
-2.  **Does "every artifact is as-built" cover a pull request's description,
-    where it says how a text changes?** The place is a description that reads
-    "until now the section said …". AGENTS.md says *every* artifact, and then
-    names documents, comments and commit messages. Further down it counts the
-    ledger line "in its pull request's description" among what is no provenance,
-    which reads as if a description were covered.
-
-    **Recommended: such a sentence is allowed, and the story of the work is
-    not.** A description is of the difference between `main` and the head: what
-    changed and why is what it is asked for (dispatch.md §1), so what `main`
-    said before is its subject. What the rule keeps out of it is the attempts,
-    the rounds, and who asked for what. A commit message stays as it is, with
-    what is so once the commit is in, since `git log` shows the difference
-    beside it.
-
-3.  **Does the line length in `pyproject.toml` bind a docstring?** That file
-    says 120, and python.md takes the length from it. `ruff format` leaves a
-    docstring and a comment alone, and the check that would report one, `E501`,
-    is not selected. The place is a docstring's line of 150 characters.
-
-    **Recommended: no.** python.md leaves formatting to `ruff`, and `ruff` is
-    configured to wrap code at that length and not to judge text. So the number
-    binds what the formatter wraps, and python.md says so in one clause. The
-    other answer is to select `E501` and wrap what it reports: 646 lines in
-    `src/` and 790 in `tests/`, in one change that every open branch would meet.
-    Then the machine holds it, and never a reader.
-
-Until slice 1 lands with the answers to the last two, a reviewer passes over
-such a place.
+Nothing is left for the operator: each choice that this design put is ruled, and
+stands in the section it settles. What is knowingly undecided is what §7.3 says
+the measurement does not show, and no slice waits for it. The reviews show the
+first of it as the gates run, since each says of every finding whether it asks
+for it (§5).
