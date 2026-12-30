@@ -34,7 +34,7 @@ from fake_gh import RecordedGh
 from fake_pulumi import RecordedPulumi
 from memory_kit import MemoryKit
 from scratch_projects import cli_directories, made, scratch_project
-from slot_sources import INTO_THE_FORGE
+from slot_sources import INTO_THE_FORGE, AtHand
 
 from kluster import conventions
 from kluster.lib import pulumi_cli, stack_environment, workstation
@@ -343,8 +343,19 @@ def test_the_real_cli_refuses_the_question_where_the_backend_does_not_answer(liv
         )
 
         # The CLI's own words for it, which the read's refusal carries on.
-        with pytest.raises(pulumi_config.SlotRefused, match='connection refused'):
+        with pytest.raises(pulumi_config.SlotRefused) as refused:
             _ = stack.has(QUALIFIED_KEY)
+
+    # The line the cases of a silent backend below hand the runner, from the CLI itself, with another cause.
+    refusal = unopened(
+        stack.env[pulumi_config.BACKEND_URL_ENV], f'dial tcp 127.0.0.1:{port}: connect: connection refused'
+    )
+    assert str(refused.value).endswith(refusal)
+
+
+def unopened(url: str, cause: str) -> str:
+    """The last line the pinned CLI prints where it could not open the state database at `url`, for `cause`."""
+    return f'error: unable to open state database "{url}": failed to ping PostgreSQL: {cause}'
 
 
 @real_cli
@@ -389,13 +400,19 @@ def _plant(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, program: str) -> Non
     monkeypatch.setenv('PATH', f'{stand_ins}{os.pathsep}{os.environ["PATH"]}')
 
 
+#: A `pulumi` that waits for a signal, which only the runner's kill at its bound delivers.
+HANGS = 'import signal\nsignal.pause()\n'
+
+
+def _fails_with(line: str) -> str:
+    """A `pulumi` that fails with `line` last on its standard error."""
+    return f'import sys\nprint({line!r}, file=sys.stderr)\nsys.exit(1)\n'
+
+
 @pytest.fixture
 def unanswering(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A `pulumi` that never answers, as one whose backend drops its traffic does not.
-
-    It waits for a signal that only the runner's kill at its bound delivers.
-    """
-    _plant(tmp_path, monkeypatch, 'import signal\nsignal.pause()\n')
+    """A `pulumi` that never answers, as one whose backend fell silent once it had connected does not."""
+    _plant(tmp_path, monkeypatch, HANGS)
 
 
 @pytest.fixture
@@ -505,7 +522,7 @@ def test_a_run_says_what_it_reaches_before_it_starts(
 UNANSWERING_URL = 'postgres://192.0.2.10:5432/pulumi_state'
 
 #: What a machine holding every passphrase and a backend URL tells a run, so
-#: a case below is stopped at the bound and at nothing before it.
+#: a case below is refused for the silent backend and for nothing before it.
 UNANSWERING_ENVIRONMENT = pulumi_config.BackendEnvironment(
     passphrase=lambda: 'the-stack-passphrase',
     url=UNANSWERING_URL,
@@ -514,13 +531,46 @@ UNANSWERING_ENVIRONMENT = pulumi_config.BackendEnvironment(
 )
 
 
+#: What the pinned CLI gives as the cause where no connection opened within its
+#: connect timeout: nothing answered at the address, or a listener took the
+#: connection and said nothing.
+CONNECT_TIMEOUTS = {
+    'nothing-answers': 'dial tcp 192.0.2.10:5432: i/o timeout',
+    'a-silent-listener': 'read tcp 127.0.0.1:48584->127.0.0.1:58055: i/o timeout',
+}
+
+#: The causes it gives for a backend, or a network, that did answer.
+ANSWERS = {
+    'connection-refused': 'dial tcp 192.0.2.10:5432: connect: connection refused',
+    'bad-certificate': 'tls: failed to verify certificate: x509: certificate signed by unknown authority',
+    'no-such-host': 'dial tcp: lookup backend.invalid on 127.0.0.53:53: no such host',
+    'the-server-refuses': 'pq: sorry, too many clients already (53300)',
+}
+
+
+@pytest.mark.parametrize(
+    ('cause', 'silent'),
+    [(cause, True) for cause in CONNECT_TIMEOUTS.values()] + [(cause, False) for cause in ANSWERS.values()],
+    ids=[*CONNECT_TIMEOUTS, *ANSWERS],
+)
+def test_a_state_database_that_did_not_open_is_a_silent_backend_only_where_nothing_answered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cause: str, silent: bool
+) -> None:
+    _plant(tmp_path, monkeypatch, _fails_with(unopened(UNANSWERING_URL, cause)))
+
+    with pytest.raises(pulumi_config.SlotRefused) as refused:
+        _ = pulumi_config.run_pulumi(['stack', 'ls', '--json'], cwd=tmp_path, env=os.environ, stdin=None)
+
+    assert isinstance(refused.value, pulumi_config.BackendTimedOut) is silent
+
+
 @dataclass
 class Starts:
     """The runner the cases below start the stand-in through: `pulumi_config.run_pulumi`, each start remembered.
 
     Counted here rather than by the stand-in, since a stand-in killed at its
     bound may be killed before it gets to count itself; every call starts it
-    once, through the real runner and its real bound.
+    once, through the real runner.
     """
 
     commands: list[list[str]] = dataclasses.field(default_factory=list[list[str]])
@@ -530,46 +580,54 @@ class Starts:
         return pulumi_config.run_pulumi(args, cwd=cwd, env=env, stdin=stdin)
 
 
-@pytest.fixture
-def bounded(unanswering: None, monkeypatch: pytest.MonkeyPatch) -> Starts:
-    """The stand-in that never answers, every run against it bounded by `UNANSWERED_BOUND`, and its starts."""
-    monkeypatch.setattr(pulumi_cli, 'TIMEOUT', UNANSWERED_BOUND)
+@pytest.fixture(
+    params=[
+        (HANGS, UNANSWERED_BOUND),
+        (_fails_with(unopened(UNANSWERING_URL, CONNECT_TIMEOUTS['nothing-answers'])), ANSWERED_BOUND),
+    ],
+    ids=['the-run-outlasts-its-bound', 'no-connection-opens'],
+)
+def silent(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Starts:
+    """The starts of a stand-in whose backend is silent, in each of the ways that shows (`pulumi_cli.BackendTimedOut`)."""
+    program, bound = cast('tuple[str, float]', request.param)
+    _plant(tmp_path, monkeypatch, program)
+    monkeypatch.setattr(pulumi_cli, 'TIMEOUT', bound)
     return Starts()
 
 
-def test_a_copy_into_a_backend_that_does_not_answer_starts_one_run(bounded: Starts, tmp_path: Path) -> None:
-    """The comparison a copy makes first is refused at the bound, and no write is started after it.
+def test_a_copy_into_a_backend_that_does_not_answer_starts_one_run(silent: Starts, tmp_path: Path) -> None:
+    """The comparison a copy makes first is refused, and no write is started after it.
 
     "Not held" would send the copy on to `pulumi config set`, a second wait
-    of the whole bound for the same silence.
+    for the same silence.
     """
-    stack = pulumi_config.Stack(name=STACK, directory=tmp_path, environment=UNANSWERING_ENVIRONMENT, run=bounded)
+    stack = pulumi_config.Stack(name=STACK, directory=tmp_path, environment=UNANSWERING_ENVIRONMENT, run=silent)
 
     with pytest.raises(pulumi_config.BackendTimedOut):
         _ = slots._fill_config('a-row', stack, QUALIFIED_KEY, SECRET)  # pyright: ignore[reportPrivateUsage]
 
-    assert [command[:2] for command in bounded.commands] == [['config', 'get']]
+    assert [command[:2] for command in silent.commands] == [['config', 'get']]
 
 
-def test_a_read_back_from_a_backend_that_does_not_answer_starts_one_run(bounded: Starts, tmp_path: Path) -> None:
-    """A read stopped at the bound is not followed by the question whether the stack holds the key.
+def test_a_read_back_from_a_backend_that_does_not_answer_starts_one_run(silent: Starts, tmp_path: Path) -> None:
+    """A read that got no answer is not followed by the question whether the stack holds the key.
 
     That question goes to the same backend, and its refusal would be the same
     wait again; the read's refusal travels unchanged, and is no missing record.
     """
     admin = devices.DEVICES[devices.GITHUB_ADMIN]
-    stack = pulumi_config.Stack(name=admin.stack, directory=tmp_path, environment=UNANSWERING_ENVIRONMENT, run=bounded)
+    stack = pulumi_config.Stack(name=admin.stack, directory=tmp_path, environment=UNANSWERING_ENVIRONMENT, run=silent)
 
     with pytest.raises(pulumi_config.BackendTimedOut):
         _ = devices.borrow(admin, stack=stack)
 
-    assert [command[:2] for command in bounded.commands] == [['config', 'get']]
+    assert [command[:2] for command in silent.commands] == [['config', 'get']]
 
 
 def test_a_whole_map_sync_against_a_backend_that_does_not_answer_starts_one_run(
-    bounded: Starts, caplog: pytest.LogCaptureFixture
+    silent: Starts, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Every row that needs the backend is refused with the first refusal at the bound; the others are delivered.
+    """Every row that needs the backend is refused with the first run's refusal; the others are delivered.
 
     The rows that need it are the map's own: the identities read `physical`'s
     state and the kubeconfig copies it into other stacks, all in the one
@@ -582,13 +640,13 @@ def test_a_whole_map_sync_against_a_backend_that_does_not_answer_starts_one_run(
         open_forge=lambda: Forge(token='the-admin-token', run=gh),
         open_vault=_unopened,
         open_environment=lambda: UNANSWERING_ENVIRONMENT,
-        runner=bounded,
+        runner=silent,
     )
 
     with caplog.at_level(logging.INFO), pytest.raises(pulumi_config.SlotRefused) as refused:
         _ = slots.sync(context, rows=walked)
 
-    assert len(bounded.commands) == 1, bounded.commands
+    assert len(silent.commands) == 1, silent.commands
     for name in stopped:
         assert name in str(refused.value)
     assert 'into-the-forge' not in str(refused.value)
@@ -597,8 +655,44 @@ def test_a_whole_map_sync_against_a_backend_that_does_not_answer_starts_one_run(
     assert list(gh.values.values()) == ['a-pushed-copy']
 
 
-@pytest.mark.usefixtures('bounded')
-def test_a_sync_whose_forge_opens_after_its_backend_was_stopped_at_the_bound_starts_no_run_to_read_the_token(
+def test_a_copy_whose_connection_times_out_refuses_its_row_and_the_walk_goes_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The backend answers which stacks it holds, and opens no connection for the fill that follows.
+
+    The row is refused, and the row after it, which needs no backend, is
+    delivered.
+    """
+    timed_out = _fails_with(unopened(UNANSWERING_URL, CONNECT_TIMEOUTS['nothing-answers']))
+    listing = json.dumps([{'name': STACK}])
+    _plant(
+        tmp_path,
+        monkeypatch,
+        f'import sys\nif sys.argv[1:3] == ["stack", "ls"]:\n    print({listing!r})\n    sys.exit()\n{timed_out}',
+    )
+    gh = RecordedGh()
+    started = Starts()
+    into_a_stack = slots.Row(
+        register='a value copied into a stack in the state backend',
+        source=AtHand('a-copy'),
+        targets=(slots.PulumiConfig(STACK, 'aCopiedKey'),),
+    )
+    context = slots.Context(
+        open_forge=lambda: Forge(token='the-admin-token', run=gh),
+        open_vault=_unopened,
+        open_environment=lambda: UNANSWERING_ENVIRONMENT,
+        runner=started,
+    )
+
+    with pytest.raises(pulumi_config.SlotRefused, match='into-a-stack'):
+        _ = slots.sync(context, rows={'into-a-stack': into_a_stack, 'into-the-forge': INTO_THE_FORGE})
+
+    assert [command[:2] for command in started.commands] == [['stack', 'ls'], ['config', 'get']]
+    assert list(gh.values.values()) == ['a-pushed-copy']
+
+
+@pytest.mark.usefixtures('silent')
+def test_a_sync_whose_forge_opens_after_its_backend_gave_no_answer_starts_no_run_to_read_the_token(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The admin token is read through the sync's own context: refused unstarted, in the first refusal's words.

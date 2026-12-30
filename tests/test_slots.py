@@ -1576,10 +1576,10 @@ INTO_THE_CHECKOUT = slots.Row(
 class Dropping(RecordedPulumi):
     """`RecordedPulumi`, except that a run against `STATE_BACKEND_URL` that `drops` names is stopped at the bound.
 
-    What the state backend's dropped traffic looks like from this package
-    (`pulumi_config.BackendTimedOut`). Every run against that backend,
-    answered or stopped, is kept in `reached`; a stopped one reaches none of
-    the recorded state.
+    A backend that opens no connection in time is silent as well, and to this
+    package it is the same refusal (`pulumi_config.BackendTimedOut`). Every run
+    against that backend, answered or stopped, is kept in `reached`; a stopped
+    one reaches none of the recorded state.
     """
 
     drops: Callable[[list[str]], bool] = lambda _args: True

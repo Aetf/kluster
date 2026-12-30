@@ -155,8 +155,9 @@ def _run(
     down.
 
     `env` is overlaid on this process's environment rather than replacing it:
-    what a caller adds is the bundle's three `PGSSL*` paths, while `PATH`, a
-    home directory and the rest still have to reach the tool.
+    what a caller adds is the bundle's `PGSSL*` paths (`bundle.ssl_env`) and
+    `PGCONNECT_TIMEOUT`, while `PATH`, a home directory and the rest still
+    have to reach the tool.
     """
     return table.execute(
         argv,
@@ -176,7 +177,9 @@ def pg_dump(target: table.Connection, destination: Path) -> None:
 
     The custom format because that is what the appliance's own timer writes
     and what `pg_restore` can list and reorder. Through the pooler's session
-    entry (`bundle.Purpose.DUMP`). The archive records whichever
+    entry (`bundle.Purpose.DUMP`), with connection establishment bounded by
+    `table.CONNECT_TIMEOUT` (`PGCONNECT_TIMEOUT`) while `TRANSFER_TIMEOUT`
+    bounds the transfer. The archive records whichever
     owner the box gave each object; nothing reads it back, because a restore
     hands every object to the owner the box itself names (`pg_restore`).
     """
@@ -197,7 +200,7 @@ def pg_dump(target: table.Connection, destination: Path) -> None:
         ],
         what=f'{PG_DUMP} against {table.endpoint(bundle.form(target.url, bundle.Purpose.DUMP))}',
         timeout=TRANSFER_TIMEOUT,
-        env=target.env,
+        env={**target.env, table.CONNECT_TIMEOUT_ENV: str(table.CONNECT_TIMEOUT)},
     )
     log.info('wrote %.1f MiB of archive', destination.stat().st_size / 2**20)
 
@@ -311,6 +314,9 @@ def pg_restore(target: table.Connection, archive: Path) -> None:
     archive's grants. Replayed, they would name every role the box the dump
     came from granted anything, and a role the target box does not have
     aborts the transaction.
+
+    Connection establishment is bounded by `table.CONNECT_TIMEOUT`
+    (`PGCONNECT_TIMEOUT`) while `TRANSFER_TIMEOUT` bounds the restore.
     """
     log.info(
         'restoring into %s — this writes the whole archive in one transaction',
@@ -330,7 +336,7 @@ def pg_restore(target: table.Connection, archive: Path) -> None:
         ],
         what=f'{PG_RESTORE} into {table.endpoint(bundle.form(target.url, bundle.Purpose.DUMP))}',
         timeout=TRANSFER_TIMEOUT,
-        env=target.env,
+        env={**target.env, table.CONNECT_TIMEOUT_ENV: str(table.CONNECT_TIMEOUT)},
     )
     log.info('the archive went in')
 
@@ -349,9 +355,10 @@ def stacks(target: table.Connection) -> list[str]:
     `PGCONNECT_TIMEOUT`, which the driver behind Pulumi's Postgres backend
     reads): an address whose traffic is dropped -- a lost box, or an address
     not yet pointed at a new one -- would otherwise hold the question for as
-    long as TCP retries a connection, past the runner's own bound. A run that
-    still outlasts that bound is a backend that did not answer, which the
-    runner refuses as `StoppedAtBound`, a kind of `PulumiRefused`, and which
+    long as TCP retries a connection, past the runner's own bound. A
+    connection that does not open in that time, and a run that still outlasts
+    the runner's bound, are each a backend that did not answer, which the
+    runner refuses as `BackendTimedOut`, a kind of `PulumiRefused`, and which
     is a `table.StateError` here like any other.
     """
     log.info(

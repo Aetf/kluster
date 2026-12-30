@@ -49,6 +49,7 @@ from kluster import conventions
 from kluster.lib import bundle as bundle_files
 from kluster.lib import stack_environment
 from kluster.lib import workstation as lib_workstation
+from kluster.lib.state_backend import table as state_table
 from kluster.scripts.credentials import workstation as credential_slots
 from kluster.scripts.stack_plan import local
 
@@ -274,6 +275,35 @@ def test_every_run_mise_starts_writes_the_state_compressed_and_without_backups(t
     resolved = _resolve(cwd, tmp_path / 'home', trusted=primary, extra=caller, names=expected.keys())
 
     assert resolved == expected
+
+
+@needs_mise
+@pytest.mark.parametrize('layout', ['checkout without slots', 'checkout with slots', 'workspace under .claude'])
+def test_every_run_mise_starts_bounds_state_backend_connect_timeout(tmp_path: Path, layout: str) -> None:
+    # Two spellings of one bound: `mise.toml`'s literal `PGCONNECT_TIMEOUT`,
+    # which every run `mise x` starts is handed, and `table.CONNECT_TIMEOUT`,
+    # which the Python-side Postgres clients pass themselves. Held equal and
+    # verified across every checkout layout, even when the caller exports `0`
+    # (unbounded in libpq and `lib/pq`).
+    primary = _checkout(tmp_path / 'kluster')
+    cwd = primary
+    if layout != 'checkout without slots':
+        _ = _fill_slots(primary)
+    if layout == 'workspace under .claude':
+        cwd = _checkout(primary / '.claude' / 'workspaces' / 'w')
+    config = tomllib.loads(MISE_TOML.read_text())['env']
+    expected = str(state_table.CONNECT_TIMEOUT)
+    assert config[state_table.CONNECT_TIMEOUT_ENV] == expected
+
+    resolved = _resolve(
+        cwd,
+        tmp_path / 'home',
+        trusted=primary,
+        extra={state_table.CONNECT_TIMEOUT_ENV: '0'},
+        names={state_table.CONNECT_TIMEOUT_ENV},
+    )
+
+    assert resolved == {state_table.CONNECT_TIMEOUT_ENV: expected}
 
 
 @needs_mise

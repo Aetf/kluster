@@ -117,6 +117,7 @@ AMBIENT = {
     'PULUMI_HOME': '/ambient-home/.pulumi',
     'PULUMI_SKIP_UPDATE_CHECK': 'true',
     'AWS_ACCESS_KEY_ID': 'an-ambient-key',
+    'PGCONNECT_TIMEOUT': '0',
     'PGPASSWORD': 'an-ambient-password',
     'PGSSLROOTCERT': '/ambient/ca.crt',
     'PGSSLCERT': '/ambient/client.crt',
@@ -137,6 +138,7 @@ SET_BY_THE_DRIVER = {
     bundle.CA_ENV,
     bundle.CERT_ENV,
     bundle.KEY_ENV,
+    table.CONNECT_TIMEOUT_ENV,
 }
 SLOT_URL = 'postgres://operator@192.0.2.10:5432/pulumi_state'
 SECRET_ENVELOPE = {pulumi_engine.SIGNATURE_KEY: pulumi_engine.SECRET_SIGNATURE}
@@ -568,6 +570,7 @@ def test_the_estate_backend_stack_runs_under_its_slots_and_nothing_its_caller_ca
         # backend reads, which no libpq tool is handed (`bundle.pulumi_url`).
         assert env['PULUMI_BACKEND_URL'] == f'{SLOT_URL}?binary_parameters=yes'
         assert {name: env[name] for name in (bundle.CA_ENV, bundle.CERT_ENV, bundle.KEY_ENV)} == bundle.ssl_env(slot)
+        assert env[table.CONNECT_TIMEOUT_ENV] == str(table.CONNECT_TIMEOUT)
         # Of the caller's variables that steer `pulumi` or its backend, only
         # the allowed ones reach the process.
         steering = {name for name in env if name.startswith(stack_environment.STEERING)}
@@ -594,7 +597,17 @@ def test_the_committed_stack_runs_against_the_checkouts_checkpoints(repository: 
         )
         assert env['PULUMI_DIY_BACKEND_DISABLE_CHECKPOINT_BACKUPS'] == 'true'
         assert env['PULUMI_CONFIG_PASSPHRASE'] == OPERATOR_PASSPHRASE
+        assert table.CONNECT_TIMEOUT_ENV not in env
         assert not [value for value in env.values() if 'stack-passphrase' in value or '/ambient/' in value]
+
+
+def test_backend_variables_bounds_connect_timeout_for_postgres_alone() -> None:
+    """`PGCONNECT_TIMEOUT` is set only when `estate_url` targets a Postgres backend."""
+    pg = stack_environment.backend_variables('dns', checkout=None, estate_url=SLOT_URL)
+    file_backend = stack_environment.backend_variables('dns', checkout=None, estate_url='file:///scratch/state')
+
+    assert pg[table.CONNECT_TIMEOUT_ENV] == str(table.CONNECT_TIMEOUT)
+    assert table.CONNECT_TIMEOUT_ENV not in file_backend
 
 
 def test_a_machine_without_the_operator_passphrase_is_refused_naming_the_command(tmp_path: Path) -> None:
@@ -801,7 +814,7 @@ def test_a_query_the_backend_does_not_answer_is_a_refusal_line_and_exit_2(
 
     class Silent:
         def passthrough(self, args: Sequence[str]) -> int:
-            raise pulumi_cli.StoppedAtBound(stopped)
+            raise pulumi_cli.BackendTimedOut(stopped)
 
     def opened(_cls: type[driver.Run], *_args: object, **_kwargs: object) -> Silent:
         return Silent()
@@ -3751,18 +3764,17 @@ def test_a_replacement_of_an_adopted_resource_is_refused_before_up_naming_it(
 
 @pytest.fixture
 def unanswered(monkeypatch: pytest.MonkeyPatch) -> list[Mapping[str, str]]:
-    """`pulumi stack ls` against a backend whose traffic is dropped: the runner's own bound runs out.
+    """`pulumi stack ls` against a backend whose traffic is dropped: no connection opens within the connect timeout.
 
-    Refused as the runner refuses a run that outlasts its bound, naming the
-    command, the backend and the bound.
+    Refused as the runner refuses such a run, in the CLI's own words.
     """
     asked: list[Mapping[str, str]] = []
 
     def run_pulumi(args: Sequence[str], *, cwd: Path, env: Mapping[str, str], stdin: str | None) -> str:
         asked.append(env)
-        backend = pulumi_cli.backend_named(env.get(pulumi_cli.BACKEND_URL_ENV))
-        raise pulumi_cli.StoppedAtBound(
-            f'`pulumi {" ".join(args)}` against {backend} did not finish within its bound of {pulumi_cli.TIMEOUT}s'
+        raise pulumi_cli.BackendTimedOut(
+            f'`pulumi {" ".join(args)}` failed: error: unable to open state database '
+            f'"{env[pulumi_cli.BACKEND_URL_ENV]}": failed to ping PostgreSQL: dial tcp 192.0.2.10:5432: i/o timeout'
         )
 
     monkeypatch.setattr(state.pulumi_cli, 'run_pulumi', run_pulumi)

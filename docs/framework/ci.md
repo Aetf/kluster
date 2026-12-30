@@ -60,6 +60,9 @@ the instance moves from the homelab host to an **OCI VM.Standard.E2.1.Micro**
     GitHub-ranges allowlist died on NSG rule-quota arithmetic).
     State secrets remain passphrase-encrypted regardless
     (`PULUMI_CONFIG_PASSPHRASE` in CI secrets / local mise env).
+-   **Connect timeout**: a CI run waits `table.CONNECT_TIMEOUT` seconds for
+    a connection to open, as a local one does
+    ([physical/state-backend.md](../physical/state-backend.md) §7.5).
 -   **Tenancy co-fate, mitigated**: the backend now shares fate with the
     OCI tenancy (a named risk). Mitigation is the same posture as etcd:
     a **scheduled `pg_dump` to B2** (a timer on the micro),

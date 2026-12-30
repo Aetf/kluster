@@ -932,20 +932,27 @@ def test_the_connection_is_the_url_plus_the_bundle_beside_it(bundle: Path) -> No
 
 
 def test_every_tool_that_connects_is_handed_the_bundle(
-    double: Callable[..., Double], kit: KdbxStore, registry: escrow.Registry, bundle: Path, tmp_path: Path
+    double: Callable[..., Double],
+    monkeypatch: pytest.MonkeyPatch,
+    kit: KdbxStore,
+    registry: escrow.Registry,
+    bundle: Path,
+    tmp_path: Path,
 ) -> None:
-    """`pg_dump`, `pg_restore` and `pulumi` all read the same three variables.
+    """`pg_dump`, `pg_restore` and `pulumi` all read the bundle's TLS variables and the connect timeout.
 
     They are three different clients of one connection -- libpq twice and the
     driver behind Pulumi's Postgres backend once -- and a path-free URL is
-    unusable to any of them without this.
+    unusable to any of them without the bundle's paths; an ambient
+    `PGCONNECT_TIMEOUT` must not weaken or disable the connect bound either.
     """
+    monkeypatch.setenv(table.CONNECT_TIMEOUT_ENV, '0')
     tools = double()
     taken = tmp_path / 'taken.dump.age'
     assert _dump(kit, registry, bundle, taken) == 0
     assert _restore(kit, registry, bundle, taken) == 0
 
-    expected = state.connection(bundle).env
+    expected = {**state.connection(bundle).env, table.CONNECT_TIMEOUT_ENV: str(table.CONNECT_TIMEOUT)}
     opened = tools.connections()
     assert {program for program, _ in opened} == {state.PG_DUMP, state.PG_RESTORE, 'pulumi'}
     for program, environment in opened:

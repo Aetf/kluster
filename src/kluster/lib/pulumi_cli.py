@@ -4,8 +4,8 @@ A run is one command of the pinned CLI (`mise.toml`), whose standard output
 is its answer, started from the checkout that holds `Pulumi.yaml`
 (`project_dir`) with the environment it is handed whole (`run_pulumi`).
 
-A refusal is `PulumiRefused`, a run that outlasts its bound included, which is
-refused as its own kind of it (`StoppedAtBound`). A refusal quotes the run's
+A refusal is `PulumiRefused`, and one of a run whose backend gave no answer in
+time is its own kind of it (`BackendTimedOut`). A refusal quotes the run's
 standard error and never its standard output, which is the command's answer
 and can carry secrets: a `--show-secrets` read, a stack export.
 """
@@ -13,6 +13,7 @@ and can carry secrets: a `--show-secrets` read, a stack export.
 from __future__ import annotations
 
 import logging
+import re
 import subprocess as sp
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -25,26 +26,44 @@ log = logging.getLogger(__name__)
 
 #: How long any one `pulumi` invocation may take unless its caller says
 #: otherwise. Every command talks to the state backend, so this is a network
-#: timeout rather than a formality: against a backend whose traffic is
-#: dropped -- an unroutable address, a box that is down behind a firewall that
-#: does not reject -- the CLI gives up only once TCP does, later than this.
+#: timeout rather than a formality. The connect timeout a run is given
+#: (`PGCONNECT_TIMEOUT`) bounds only the opening of a connection to a Postgres
+#: backend, and it is this bound that ends a run whose backend falls silent
+#: once the connection is open.
 TIMEOUT = 120
 
 #: The CLI's own variable naming the backend a run reads and writes.
 BACKEND_URL_ENV = 'PULUMI_BACKEND_URL'
+
+#: The last line the pinned CLI prints where no connection to its state
+#: database opened within the connect timeout: `dial` where nothing answered at
+#: the address, `read` where something took the connection and fell silent
+#: before a query could be sent. Where there was an answer, such as a refused
+#: connection, a certificate that does not verify or a name that resolves
+#: nowhere, the line ends in that answer instead.
+_CONNECT_TIMED_OUT = re.compile(
+    r'error: unable to open state database ".*": failed to ping PostgreSQL: '
+    r'(?:dial tcp \S+|read tcp \S+->\S+): i/o timeout'
+)
 
 
 class PulumiRefused(Refused):
     """A `pulumi` run failed, or the checkout it runs in could not be found."""
 
 
-class StoppedAtBound(PulumiRefused):
-    """A `pulumi` run still going at its bound, and stopped there.
+class BackendTimedOut(PulumiRefused):
+    """A `pulumi` run whose backend gave no answer in time.
 
-    Its own type because it says nothing about the stack the run asked about:
-    no answer came back at all, which is how a backend whose traffic is
-    dropped looks from here. Asking that backend anything else is another
-    wait of the same length for the same silence.
+    A silent backend shows itself in two ways: no connection to it opens
+    within the connect timeout, and the CLI gives up by itself; or the run is
+    still going at its bound, and is stopped there. A backend whose traffic is
+    dropped -- an unroutable address, a box that is down behind a firewall
+    that does not reject -- is met in the first way, and one that falls silent
+    once the run has connected to it in the second.
+
+    Its own type because it says nothing about the stack the run asked about,
+    and asking that backend anything else is another wait for the same
+    silence.
     """
 
 
@@ -68,15 +87,16 @@ def run_pulumi(
     table of a shared machine.
 
     **A run still going after `timeout` seconds is killed and refused**, as
-    `StoppedAtBound` naming the command, the backend and the bound, which is
-    how a backend whose traffic is dropped looks from here. The line logged
-    before the run names the same three, so the wait has an explanation
+    `BackendTimedOut` naming the command, the backend and the bound. The line
+    logged before the run names the same three, so the wait has an explanation
     while it lasts. With no `timeout` the bound is `TIMEOUT`, read when the
     run starts, so a harness that replaces the constant bounds every run.
 
     **A run that fails is refused quoting the last line of its standard
-    error**, or, where that is empty, naming its exit status. Its standard
-    output is never quoted: it is the command's answer, a secret among it.
+    error**, or, where that is empty, naming its exit status. It is refused as
+    `BackendTimedOut` too where that line says that no connection to the state
+    database opened within the connect timeout. Its standard output is never
+    quoted: it is the command's answer, a secret among it.
     """
     bound = TIMEOUT if timeout is None else timeout
     command = f'`pulumi {" ".join(args)}`'
@@ -94,10 +114,9 @@ def run_pulumi(
             check=False,
         )
     except sp.TimeoutExpired as exc:
-        raise StoppedAtBound(
+        raise BackendTimedOut(
             f'{command} against {backend} did not finish within its bound of {bound:g}s and was stopped; a '
-            'backend whose traffic is dropped -- an unroutable address, a box that is down behind a firewall that '
-            'does not reject -- ends a run this way'
+            'backend that falls silent once the run has connected to it ends a run this way'
         ) from exc
     if completed.returncode != 0:
         detail = completed.stderr.strip().splitlines()
@@ -105,7 +124,8 @@ def run_pulumi(
             raise PulumiRefused(
                 f'{command} failed with exit status {completed.returncode} and nothing on its standard error'
             )
-        raise PulumiRefused(f'{command} failed: {detail[-1]}')
+        kind = BackendTimedOut if _CONNECT_TIMED_OUT.fullmatch(detail[-1]) else PulumiRefused
+        raise kind(f'{command} failed: {detail[-1]}')
     return completed.stdout
 
 

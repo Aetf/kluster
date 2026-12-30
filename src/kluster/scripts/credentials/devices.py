@@ -939,9 +939,10 @@ def _read_back(device: Device, key: str, *, stack: pulumi_config.Stack) -> str:
     backend that holds no such stack while the checkout holds its committed
     file has said nothing about that file, and is not that answer. A machine
     that cannot open the stack *at all* -- no passphrase for it, no backend to
-    reach it in, a backend whose traffic is dropped until the runner's bound
-    runs out -- is a different state with a different answer, and its refusal
-    travels unchanged, with nothing asked after it.
+    reach it in, a backend that opens no connection within the connect timeout
+    or gives no answer within the runner's bound -- is a different state with a
+    different answer, and its refusal travels unchanged, with nothing asked
+    after it.
 
     Every other refusal of the read that is not the stack's answer that the
     key is absent travels unchanged too, after one more question: a state

@@ -563,6 +563,14 @@ KUBECONFIG = """
 # checks read (framework/pulumi.md §3.3).
 PULUMI_DIY_BACKEND_ZSTD = "true"
 PULUMI_DIY_BACKEND_DISABLE_CHECKPOINT_BACKUPS = "true"
+# How long a Postgres client waits to open a connection to the state backend,
+# in seconds: libpq and the `lib/pq` driver behind Pulumi's Postgres backend
+# both read `PGCONNECT_TIMEOUT`, bounding TCP dial and initial handshake
+# rather than waiting out the kernel's TCP SYN retry limit. The value is
+# `kluster.lib.state_backend.table.CONNECT_TIMEOUT`, held equal by
+# `tests/test_mise_env.py`; a literal rather than a template, so a caller's
+# own setting does not weaken or disable it in any checkout layout.
+PGCONNECT_TIMEOUT = "5"
 # The stack the prose checker's language server runs its threads on. Its
 # markdown inline-math parser scans from a lone `$` to the end of the block
 # with a `java.util.regex` lazy loop, which recurses once per character: past

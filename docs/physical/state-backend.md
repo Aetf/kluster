@@ -1453,6 +1453,10 @@ holds equal to the one `settings.POSTGRES_IMAGE` names. Both commands connect ov
 `pulumi` uses, and both hand `PGSSLROOTCERT`/`PGSSLCERT`/`PGSSLKEY` to the tool they
 run — so a `pg_dump` that is really a wrapper around a container has to
 forward those variables and mount the bundle at the paths they name.
+Both also set `PGCONNECT_TIMEOUT` to `table.CONNECT_TIMEOUT` on the
+connecting `pg_dump` and `pg_restore` invocations, bounding TCP dial and
+initial handshake while `state.TRANSFER_TIMEOUT` bounds the transfer
+itself.
 
 A run of the stack that replaces the box takes both moves for itself
 (§1): the delete hook on the instance takes the dump, of the box about
@@ -2194,8 +2198,9 @@ the server by literal IP (`sslmode=verify-full`) so the hot path never depends
 on DNS — which is itself something this backend deploys.
 
 Nothing has to be exported by hand. `mise.toml` reads the checkout's
-`.credentials/` and sets all five variables a `pulumi` run needs, so a command
-run through `mise` is already connected:
+`.credentials/` for the backend URL, the client-bundle paths, and
+the stack passphrase, and sets the state switches and `PGCONNECT_TIMEOUT`
+alongside them, so a command run through `mise` is already connected:
 
 ```sh
 mise x -- pulumi stack ls
@@ -2257,6 +2262,19 @@ somewhere else when that is wanted.
 `credentials derived pulumi-passphrase recover` writes from the escrow using
 the kit's recovery key. A checkout that has the bundle but not the passphrase
 needs that one command and nothing else.
+
+`PGCONNECT_TIMEOUT` is set as a literal in `mise.toml`'s `[env]` to
+`table.CONNECT_TIMEOUT` (held equal by `tests/test_mise_env.py`), overriding
+any ambient value in every checkout layout — primary checkouts, CI checkouts,
+and workspaces under `.claude/`. Both libpq clients and `lib/pq` (the driver
+behind Pulumi's Postgres backend) read it to bound TCP dial and initial
+handshake rather than waiting out the kernel's TCP SYN retry limit. Runs that
+strip `PG*` from their caller's environment (`stack_environment.process`) or
+open Postgres connections directly receive the same `table.CONNECT_TIMEOUT`
+bound explicitly: `stack_environment.backend_variables` sets
+`PGCONNECT_TIMEOUT` whenever `estate_url` targets `postgres://`, and
+`kluster.lib.state_backend.state` (`pg_dump`, `pg_restore`, and `stacks`),
+`table.query`, and `locks` pass it on every connection.
 
 The certificate's Common Name *is* the Postgres role: `operator` locally,
 `ci` in the pipeline. Neither is a superuser: both act as the role that owns

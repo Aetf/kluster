@@ -91,8 +91,17 @@ UNMASKED_PATHS = frozenset({'PGSSLROOTCERT', 'PGSSLCERT', 'PGSSLKEY', 'KUBECONFI
 #: checker's server runs on (`mise.toml`, kluster-ops#465); the two
 #: `PULUMI_DIY_BACKEND_` switches are how every `pulumi` run writes a stack's
 #: state, compressed and with no `backups/` copy (physical/state-backend.md
-#: §2), which a case here that runs `pulumi` sets or clears for itself.
-UNMASKED_SETTINGS = frozenset({'JAVA_OPTS', 'PULUMI_DIY_BACKEND_ZSTD', 'PULUMI_DIY_BACKEND_DISABLE_CHECKPOINT_BACKUPS'})
+#: §2), which a case here that runs `pulumi` sets or clears for itself;
+#: `PGCONNECT_TIMEOUT` bounds how long libpq and Pulumi's Postgres driver
+#: wait to open a connection (`kluster.lib.state_backend.table.CONNECT_TIMEOUT`).
+UNMASKED_SETTINGS = frozenset(
+    {
+        'JAVA_OPTS',
+        'PGCONNECT_TIMEOUT',
+        'PULUMI_DIY_BACKEND_ZSTD',
+        'PULUMI_DIY_BACKEND_DISABLE_CHECKPOINT_BACKUPS',
+    }
+)
 
 
 def strip(environment: MutableMapping[str, str]) -> None:

@@ -421,13 +421,13 @@ class Context:
     kit, recovering an escrowed row reads no stack, and copying a row whose
     every slot is a Pulumi config secret reads no admin token.
 
-    **A backend that did not answer within the runner's bound is asked
-    nothing more in the same command.** Once a run against it has been
-    stopped there (`pulumi_config.BackendTimedOut`), every later run a stack
-    opened here would start against it is refused with that refusal and
-    never started, so a command that reaches the backend for many rows waits
-    out the bound once. A backend is told apart by the URL a run is started
-    with.
+    **A backend that gave no answer in time is asked nothing more in the
+    same command.** Once a run against it has been refused for that
+    (`pulumi_config.BackendTimedOut`), its connection timed out or the run
+    stopped at the runner's bound, every later run a stack opened here would
+    start against it is refused with that refusal and never started, so a
+    command that reaches the backend for many rows waits for it once. A
+    backend is told apart by the URL a run is started with.
     """
 
     #: The forge's secret store, as the GitHub admin token, for a row with a
@@ -447,8 +447,8 @@ class Context:
     _environment: Annotated[pulumi_config.BackendEnvironment | None, Secret] = field(
         default=None, init=False, repr=False, compare=False
     )
-    #: The first refusal at the bound of each backend that gave one, keyed by
-    #: the URL in the environment its run was started with, which is the
+    #: The first refusal of a run against each backend that gave no answer, keyed
+    #: by the URL in the environment its run was started with, which is the
     #: caller's own where the stack names none and keeps the caller's; None
     #: for a run started with none, against the backend the CLI's own login
     #: names.
@@ -1597,8 +1597,8 @@ def sync(context: Context, *, rows: Mapping[str, Row] | None = None, only: str |
     what makes the run's exit status mean "the map is filled". A run naming one
     row raises immediately instead: there, the refusal *is* the answer.
 
-    **A backend that does not answer within the runner's bound is waited
-    out once.** The first run against it stopped at the bound refuses its
+    **A backend that gives no answer in time is waited for once.** The first
+    run against it to end so (`pulumi_config.BackendTimedOut`) refuses its
     row, and every later row that needs that backend is refused with the same
     refusal, no run started (`Context`), whether it needed the backend to
     obtain its value or to fill a config slot; the rows that do not need it

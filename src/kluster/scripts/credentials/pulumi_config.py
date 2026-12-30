@@ -57,12 +57,12 @@ class MachineRefused(SlotRefused):
 
 
 class BackendTimedOut(MachineRefused):
-    """A backend that gave no answer within the runner's bound: the run against it was stopped there.
+    """A backend that gave no answer in time, to the connection or to the run.
 
-    The runner's own refusal (`pulumi_cli.StoppedAtBound`), its text kept. A
+    The runner's own refusal (`pulumi_cli.BackendTimedOut`), its text kept. A
     `MachineRefused` because the run heard nothing from the backend, so it
     says nothing about what the stack holds, and every further question to
-    that backend is another wait of the whole bound for the same silence.
+    that backend is another wait for the same silence.
     """
 
 
@@ -74,12 +74,13 @@ def run_pulumi(
     The boundary between the runner, which `kluster.lib` holds for every
     caller, and this package: a `pulumi` run that failed here is a slot that
     would not take the value, which is what every caller in this package
-    catches. One that outlasted its bound is the kind of that refusal which is
-    about this machine's reach rather than about the stack (`BackendTimedOut`).
+    catches. One whose backend gave no answer in time is the kind of that
+    refusal which is about this machine's reach rather than about the stack
+    (`BackendTimedOut`).
     """
     try:
         return pulumi_cli.run_pulumi(args, cwd=cwd, env=env, stdin=stdin, timeout=timeout)
-    except pulumi_cli.StoppedAtBound as exc:
+    except pulumi_cli.BackendTimedOut as exc:
         raise BackendTimedOut(str(exc)) from exc
     except pulumi_cli.PulumiRefused as exc:
         raise SlotRefused(str(exc)) from exc
@@ -521,12 +522,13 @@ class Stack:
         and that is refused rather than answered.
 
         Neither run answers without the backend, so a backend that cannot be
-        reached -- a name that resolves nowhere, a connection refused, or
-        traffic dropped until the runner's bound runs out -- is refused here,
-        as `get` was, and is never an answer of False. Dropped traffic is
+        reached -- a name that resolves nowhere, a connection refused, or one
+        that gives no answer -- is refused here, as `get` was, and is never an
+        answer of False. No answer, whether no connection opened within the
+        connect timeout or the run was stopped at the runner's bound, is
         refused as `BackendTimedOut`, which a caller asking this after a
         refused read lets through instead of asking (`devices._read_back`), so
-        the bound is waited out once.
+        that backend is waited for once.
 
         The listing names every key in full, `<namespace>:<name>`, while `get`
         takes a key with no namespace as one in the project's own, the `name:`
@@ -573,9 +575,9 @@ class Stack:
         stored encrypted, and without the newline the plain form prints.
 
         A machine that cannot open this stack at all (`MachineRefused`), a
-        backend that did not answer within the runner's bound among them, is
+        backend that gave no answer in time (`BackendTimedOut`) among them, is
         refused as it is, so the caller does not go on to a write that would
-        wait out the bound a second time. Any other key this cannot read --
+        wait for that backend a second time. Any other key this cannot read --
         absent, or refused for any other reason -- counts as not held, so the
         caller goes on to write it, and that write either fills the slot or
         refuses with its own reason. It logs nothing of its own, and the line

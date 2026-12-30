@@ -47,6 +47,7 @@ from pathlib import Path
 
 from kluster import conventions
 from kluster.lib import acquisition, bundle, pulumi_cli, workstation
+from kluster.lib.state_backend import table
 
 #: The CLI's variable naming a run's backend, which the runner names in its own lines.
 BACKEND_URL_ENV = pulumi_cli.BACKEND_URL_ENV
@@ -63,7 +64,8 @@ MISE_TOML = 'mise.toml'
 #: `PULUMI_` is the CLI's own namespace, where every release can add a switch
 #: that moves or rewrites the state — the checkpoint's compression, retained
 #: copies, the backend layout, another backend's token. `PG` is libpq's, which
-#: the estate's Postgres backend reads for its host, user, password and TLS.
+#: the estate's Postgres backend reads for its host, user, password, TLS and
+#: connect timeout.
 #: `AWS_`, `AZURE_STORAGE_` and `GOOGLE_APPLICATION_CREDENTIALS` are the
 #: credentials of the cloud-bucket backends a `PULUMI_BACKEND_URL` can name.
 #: An operator stack's run is started with none of these from its caller's
@@ -181,10 +183,10 @@ def state_switches() -> dict[str, str]:
     definition: a switch added there, or a value changed, reaches an operator
     stack in the estate's backend as it reaches the stacks CI deploys.
     """
-    table: Mapping[str, object] = tomllib.loads((workstation.repo_root() / MISE_TOML).read_text())['env']
+    entries: Mapping[str, object] = tomllib.loads((workstation.repo_root() / MISE_TOML).read_text())['env']
     return {
         name: value
-        for name, value in table.items()
+        for name, value in entries.items()
         if name.startswith('PULUMI_') and isinstance(value, str) and '{{' not in value and '{%' not in value
     }
 
@@ -195,9 +197,13 @@ def backend_variables(stack: str, *, checkout: Path | None, estate_url: str | No
     `estate_url` is the appliance's connection string where the caller has
     one, read from its client bundle, and the run is given it in the form
     meant for `pulumi` alone (`bundle.Purpose.PULUMI`), which a URL read in
-    that form already is. An operator stack kept there is also given
-    `state_switches`, so it is stored as the stacks CI deploys are; any other
-    stack's run takes those from its caller, which `mise.toml` gave them.
+    that form already is. Whenever `estate_url` targets `postgres://`
+    (`bundle.POSTGRES_SCHEME`), `table.CONNECT_TIMEOUT_ENV` is set to
+    `table.CONNECT_TIMEOUT` as well, so the connection attempt is bounded
+    regardless of what the caller exported or what `process` stripped. An
+    operator stack kept there is also given `state_switches`, so it is stored
+    as the stacks CI deploys are; any other stack's run takes those from its
+    caller, which `mise.toml` gave them.
 
     A stack whose state is committed ignores `estate_url`, and needs
     `checkout` instead, since its backend is a directory there. Its checkpoint
@@ -212,7 +218,11 @@ def backend_variables(stack: str, *, checkout: Path | None, estate_url: str | No
     if estate_url is None:
         return {}
     backend = {BACKEND_URL_ENV: bundle.form(estate_url, bundle.Purpose.PULUMI)}
-    return backend | state_switches() if where is conventions.StateHome.BACKEND else backend
+    if estate_url.startswith(bundle.POSTGRES_SCHEME):
+        backend |= {table.CONNECT_TIMEOUT_ENV: str(table.CONNECT_TIMEOUT)}
+    if where is conventions.StateHome.BACKEND:
+        backend |= state_switches()
+    return backend
 
 
 #: How the chain's last layer asks: the question in, the answer out, or None
