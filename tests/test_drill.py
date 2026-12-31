@@ -3221,16 +3221,15 @@ def test_stores_with_no_last_copy_are_not_judged_and_the_close_names_what_was_no
     assert '--loss' in summary
 
 
-def test_a_recovery_that_gave_up_is_named_in_a_run_whose_record_names_no_database(drill: Drill) -> None:
+def test_a_recovery_that_fails_is_named_in_a_run_whose_record_names_no_database(drill: Drill) -> None:
     _step_9_after_a_loss(drill)
     Chain(drill.stand, ['failure'], [], errored=None).install()
     drill.stores.objects[DB]['metadata']['uid'] = 'the-database'
-    drill.stores.objects[DB]['status'] = {}
-    _gives_up(drill)
+    _recovery_fails(drill)
 
     assert drill.run('9') == cli.STOPPED
 
-    assert any('delete job db-1-full-recovery' in line for line in drill.said)
+    assert any('delete pod db-1' in line for line in drill.said)
 
 
 def test_a_database_is_kept_by_the_name_the_cluster_holds_it_under(drill: Drill) -> None:
@@ -4714,12 +4713,32 @@ def _recovering(
     drill.stand.answer('kubectl', 'get', 'secrets', reply=done(owned))
 
 
-def _gives_up(drill: Drill) -> None:
-    recovery = Ref(DB.namespace, JOB, 'db-1-full-recovery')
-    drill.stores.put(recovery, status={'conditions': FAILED})
-    drill.stores.objects[recovery]['metadata']['ownerReferences'] = [
-        {'kind': DATABASE, 'name': 'db', 'uid': 'the-database'}
+#: A recovery whose try failed: as the next one runs, and between the two.
+RUNS_AGAIN: dict[str, Any] = {'state': {'running': {}}, 'lastState': {'terminated': {'exitCode': 1}}}
+HELD_BACK: dict[str, Any] = {'state': {'waiting': {}}, 'lastState': {'terminated': {'exitCode': 1}}}
+
+
+def _instance(drill: Drill, recovery: dict[str, Any]) -> None:
+    """The database's pod, whose recovery stands at `recovery`."""
+    statuses: list[dict[str, Any]] = [
+        {'name': 'bootstrap-controller', 'ready': True, 'state': {'terminated': {'exitCode': 0}}},
+        {'name': 'plugin-barman-cloud', 'ready': True, 'state': {'running': {}}},
+        {'name': 'bootstrap-instance', 'ready': False, **recovery},
     ]
+    waiting = [{'name': 'postgres', 'ready': False, 'state': {'waiting': {'reason': 'PodInitializing'}}}]
+    pod = Ref(DB.namespace, POD, 'db-1')
+    drill.stores.put(pod, status={'initContainerStatuses': statuses, 'containerStatuses': waiting})
+    drill.stores.objects[pod]['metadata']['ownerReferences'] = [{'kind': DATABASE, 'name': 'db', 'uid': 'the-database'}]
+
+
+def _recovery_fails(drill: Drill, stands: dict[str, Any] = RUNS_AGAIN) -> None:
+    """A try of the recovery failed, and it now `stands` there."""
+    drill.stores.objects[DB]['status'] |= {
+        'conditions': _answers_since(None),
+        'phase': live.UNRECOVERABLE,
+        'phaseReason': 'bootstrap-instance failed.',
+    }
+    _instance(drill, stands)
 
 
 def _waits_for_the_database(drill: Drill, *, then: Callable[[Drill], None], timed_out: bool = False) -> None:
@@ -4732,12 +4751,17 @@ def _waits_for_the_database(drill: Drill, *, then: Callable[[Drill], None], time
     drill.stand.answer('kubectl', 'wait', f'{KINDS[DATABASE]}/db', '--for=condition=Ready', reply=wait)
 
 
-def _goes_on(_: Drill) -> None:
-    """The recovery neither ends nor gives up."""
+def _goes_on(drill: Drill) -> None:
+    """The recovery neither ends nor fails."""
+    drill.stores.objects[DB]['status']['phase'] = 'Setting up primary'
+    _instance(drill, {'state': {'running': {}}})
 
 
 def _comes_to_answer(drill: Drill) -> None:
-    drill.stores.objects[DB]['status']['conditions'] = _answers_since('2026-01-02T04:20:00Z')
+    drill.stores.objects[DB]['status'] |= {
+        'conditions': _answers_since('2026-01-02T04:20:00Z'),
+        'phase': 'Cluster in healthy state',
+    }
 
 
 def test_a_chain_that_outran_a_recovery_is_dispatched_again_once_the_database_answers(drill: Drill) -> None:
@@ -4860,29 +4884,28 @@ def test_an_application_with_its_claim_and_its_database_still_to_come_has_both_w
     assert runs.dispatched() == 1
 
 
-def test_an_application_whose_databases_recovery_gave_up_is_not_waited_for(drill: Drill) -> None:
-    """Nor is the claim it also waited for: the next run would end at its database."""
+def test_a_recovery_that_fails_is_said_once_and_waited_for_until_the_database_answers(drill: Drill) -> None:
     _step_9_estate(drill)
-    _recovering(drill, containers=[])
-    _gives_up(drill)
-    runs = _ledger_waits_for_a_claim(drill, ['failure'])
+    _recovering(drill)
+    turns = iter((_recovery_fails, _recovery_fails, _comes_to_answer))
 
-    assert drill.run('9') == cli.STOPPED
+    def wait(_: tuple[str, ...]) -> Completed:
+        turn = next(turns)
+        turn(drill)
+        return done() if turn is _comes_to_answer else done(exit=1, err='error: timed out waiting for the condition')
 
-    assert drill.record().verdict(steps.STEP_9) is Verdict.FAIL
-    assert any('delete job db-1-full-recovery' in line for line in drill.said)
-    assert drill.stand.ran('kubectl', 'wait', 'pvc/uploads') == []
-    assert runs.dispatched() == 0
+    drill.stand.answer('kubectl', 'wait', f'{KINDS[DATABASE]}/db', '--for=condition=Ready', reply=wait)
+    runs = Chain(drill.stand, ['failure', 'success'], _failed_ledger(), errored=2)
+    runs.install()
+
+    assert drill.run('9') == cli.DONE
+
+    assert len([line for line in drill.said if 'delete pod db-1' in line]) == 1
+    assert runs.dispatched() == 1
 
 
-@pytest.mark.parametrize(
-    ('then', 'turns', 'verdict'),
-    [(_gives_up, 1, Verdict.FAIL), (_goes_on, steps.BOUND_TURNS, Verdict.NO_READING)],
-    ids=['gives up', 'never ends'],
-)
-def test_a_recovery_that_does_not_end_stops_the_step(
-    drill: Drill, then: Callable[[Drill], None], turns: int, verdict: Verdict
-) -> None:
+@pytest.mark.parametrize('then', [_recovery_fails, _goes_on], ids=['fails', 'goes on'])
+def test_a_recovery_that_does_not_end_in_the_hour_is_no_reading(drill: Drill, then: Callable[[Drill], None]) -> None:
     _step_9_estate(drill)
     _recovering(drill)
     _waits_for_the_database(drill, then=then, timed_out=True)
@@ -4891,10 +4914,10 @@ def test_a_recovery_that_does_not_end_stops_the_step(
 
     assert drill.run('9') == cli.STOPPED
 
-    assert drill.record().verdict(steps.STEP_9) is verdict
-    assert len(drill.stand.ran('kubectl', 'wait', f'{KINDS[DATABASE]}/db')) == turns
+    assert drill.record().verdict(steps.STEP_9) is Verdict.NO_READING
+    assert len(drill.stand.ran('kubectl', 'wait', f'{KINDS[DATABASE]}/db')) == steps.BOUND_TURNS
     assert runs.dispatched() == 0
-    assert any('delete job db-1-full-recovery' in line for line in drill.said) == (verdict is Verdict.FAIL)
+    assert any('delete pod db-1' in line for line in drill.said) == (then is _recovery_fails)
 
 
 def _web_restored_from(logs: str) -> Callable[[Drill], None]:
@@ -5372,23 +5395,30 @@ def test_a_run_with_a_kept_database_closes_and_says_what_the_database_lacks(dril
     assert any(line.startswith('| Step |') and lacks in line for line in drill.said)
 
 
-def test_a_recovery_that_gave_up_is_named_where_the_chain_failed(drill: Drill) -> None:
+@pytest.mark.parametrize('stands', [RUNS_AGAIN, HELD_BACK], ids=['runs again', 'held back'])
+def test_a_recovery_that_fails_is_named_with_the_log_of_the_try_that_failed(
+    drill: Drill, stands: dict[str, Any]
+) -> None:
+    """While the next try runs, the container's own log is that one's, and the kubelet has the other as the previous."""
     _step_9_estate(drill)
     Chain(drill.stand, ['failure'], [], errored=None).install()
-    recovery = Ref(DB.namespace, JOB, 'db-1-full-recovery')
     drill.stores.objects[DB]['metadata']['uid'] = 'the-database'
-    drill.stores.objects[DB]['status'] = {}
-    drill.stores.put(recovery, status={'conditions': FAILED})
-    drill.stores.objects[recovery]['metadata']['ownerReferences'] = [
-        {'kind': DATABASE, 'name': 'db', 'uid': 'the-database'}
-    ]
-    drill.stand.answer('kubectl', 'logs', 'job/db-1-full-recovery', reply=done('the store refused the key'))
+    _recovery_fails(drill, stands)
+    recovery = ('kubectl', 'logs', 'pod/db-1', 'bootstrap-instance')
+    failed = done('FATAL: WAL ends before end of online backup')
+    drill.stand.answer(*recovery, reply=done('Starting webserver') if stands is RUNS_AGAIN else failed)
+    drill.stand.answer(
+        *recovery,
+        '--previous',
+        reply=failed if stands is RUNS_AGAIN else done('unable to retrieve container logs'),
+    )
 
     assert drill.run('9') == cli.STOPPED
 
-    (named,) = [line for line in drill.said if 'gave up' in line]
-    assert 'delete job db-1-full-recovery' in named
-    assert 'the store refused the key' in named
+    (named,) = [line for line in drill.said if 'does not come up' in line]
+    assert 'delete pod db-1' in named
+    assert 'FATAL: WAL ends before end of online backup' in named
+    assert 'Starting webserver' not in named
 
 
 # --------------------------------------------------------------------------

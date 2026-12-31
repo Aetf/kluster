@@ -5618,10 +5618,10 @@ With the setup above:
     until the next mover ends, and the step stops at that reading.
 
     The databases are waited for after the claims, for an hour of their
-    own, and are read every two minutes. A recovery that gave up ends
-    the wait, with the end of its log and the command that has it tried
-    again: once that has run, the step run again waits for the recovery
-    that follows. An hour that runs out says nothing of the recovery,
+    own, and are read every two minutes. A recovery that fails is tried
+    again by itself, so it does not end the wait: the drill says once
+    that the database does not come up, with the end of the log of the
+    try that failed and the command that has it tried at once. An hour that runs out says nothing of the recovery,
     which §3.8 reads as long or stuck, and the step run again waits for
     another.
 
@@ -5646,8 +5646,7 @@ With the setup above:
         only once one that runs has ended: a pod that is not placed, or
         whose image is not pulled, waits for something else.
 
-    A database whose recovery gave up is waited for by neither rule, and
-    **a database accounts for one run**. The drill records each one it
+    **A database accounts for one run.** The drill records each one it
     dispatches the chain for, and an object that waited for none but
     those is another failure, also where the step was stopped and run
     again in between. So an application that has a fault of its own
@@ -5656,9 +5655,8 @@ With the setup above:
 
     **After any other failure, the drill says what it was and asks for
     `again`**, as it does for a failed `Up k8s-base`. A database whose
-    recovery gave up is named with the end of its log and the command
-    that has it tried again, which nothing else does: a recovery that
-    started before its writer key was there to read ends so. The word is
+    recovery fails at that moment is named with the end of its log and
+    the command that has it tried at once. The word is
     given once the cause is gone, and the drill then dispatches the chain
     and judges that run. No key, carry or refresh comes before it: the
     cluster holds the keys, and the states are what the last `up` left.
@@ -6958,7 +6956,7 @@ With the setup above:
     | it stopped `SHORT` | The recovery, or one before it, left a timeline ahead of its end, or did not follow it | The question below. The application stays at zero. Nothing where the line ends in `accepted by --keep` |
     | it is `BEHIND` its archive | The archive holds WAL the database never wrote, and what it archives collides with that | "An archive ahead of its database", at once |
     | no reading | A query or a listing failed, and the line says which | The command again, once what failed answers |
-    | its recovery gave up | The recovery's Job has spent its tries | "A recovery that gave up" |
+    | it does not come up, and is tried again by itself | A try of its recovery failed, or its instance keeps ending after one that succeeded. The operator's words beside it say which, and the command goes on waiting | "A recovery that keeps failing". For an instance, what its log names |
     | it waits for it to recover and answer, and the phase it reads does not move | Its pod does not start, or its recovery is long | The events of its pod, `kub -n <namespace> describe pod -l cnpg.io/cluster=<name>`. `failed to find LV` is a lost volume: §3.2 where the node's disk is lost, else the database is given up by its delete, `kub -n <namespace> delete cluster <name> --cascade=foreground`, and the command run again |
     | it is not made again | It starts from another origin, it has no completed base backup, its archive is not read, or a workload that `apps` does not declare runs beside it | For the first two, "A database of another origin". For an archive that is not read, the command again. For the workload, `kub -n <namespace> scale` to zero and the command again |
     | nothing, and a later deploy of `apps` fails with `conflict with "pulumi-kubernetes-…"` | Two runs in a row were killed in their apply, and each wrote the object under a field manager of its own. A claim can have this as well. Until that is put right, a field that `apps` drops stays on the object, and nothing says so | The command below, and then the deploy again |
@@ -7127,16 +7125,30 @@ With the setup above:
         retention removes the base backups from before the fork, so the
         issue is marked as blocking the acceptance (§4).
 
-    **A recovery that gave up** is not lost: the Job
-    `<name>-1-full-recovery` has spent its tries, over about ten minutes
-    where the cause fails at once, and about forty where the store does
-    not answer, and nothing starts another. `make-again` prints the end of
-    its log, which says why. A key the store refuses, or a Secret that is
-    not there, is §9.1 step 5's. For any other, the cause is put right,
-    and the failed Job deleted, which has the operator make it again:
+    **A recovery that keeps failing** is not lost, and `make-again` waits
+    for it. It runs in the pod `<name>-1`, ahead of the instance, in the
+    container `bootstrap-instance`. The kubelet starts it again after each
+    failure, at once at first and at last every five minutes, and a try
+    takes about four minutes where the store does not answer. The command
+    says once that the database does not come up, with the end of the log
+    of the try that failed, which says why. A key the store refuses, or a Secret that is not there, is §9.1
+    step 5's. For any other, the cause is put right, and the next try
+    comes back by itself. Deleting the pod has it tried at once:
 
-        kub -n <namespace> delete job <name>-1-full-recovery
-        mise x uv -- uv run make-again
+        kub -n <namespace> delete pod <name>-1
+
+    A later try is read by the first of these while the next one runs, and
+    by the second between two:
+
+        kub -n <namespace> logs <name>-1 -c bootstrap-instance --previous --tail=30
+        kub -n <namespace> logs <name>-1 -c bootstrap-instance --tail=30
+
+    Where the log ends in `error starting PostgreSQL instance`, each try
+    restored the base backup whole and left it in the claim, as
+    `pgdata_<time>`, so the claim fills. The `Cluster` is then deleted in
+    the pod's place, `kub -n <namespace> delete cluster <name>
+    --cascade=foreground`, which takes the claim with it, and the command
+    is run again. That loses nothing, since nothing was recovered yet.
 
     **A database of another origin** is left alone by the command, since
     making it again would not bring its own data back. Where its archive

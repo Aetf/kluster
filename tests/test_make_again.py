@@ -344,10 +344,10 @@ class _World:
     """What the timeline of the next recovery begins with."""
     at_making: tuple[str, ...] = ()
     """What the archive listed of that timeline when the database was made."""
-    gives_up: bool = False
-    """Whether the next recovery spends its tries."""
+    failures: int = 0
+    """How many waits the next recovery fails for, before a try succeeds."""
     keeps_logs: bool = True
-    """Whether the log of a Job is still to be had."""
+    """Whether the log of a pod is still to be had."""
     copied: str = 'restoring snapshot 5f1e of [/data] at 2026-12-01 03:00 by root@volsync to .'
     """What a restore's log says of the copy."""
     snapshots: list[Snapshot] = field(default_factory=list)
@@ -390,9 +390,9 @@ class _World:
     def history(self, database: Ref, pod: str, timeline: str) -> str:
         return self.history_file
 
-    def log(self, job: Ref) -> str:
+    def log(self, pod: Ref, of: Sequence[live.ContainerLog]) -> str:
         if not self.keeps_logs:
-            raise Refused('a container of the pod never started')
+            raise Refused('the pod is not there')
         return 'the store refused the key'
 
     def archive(self, database: declared.Database) -> Archive:
@@ -476,6 +476,10 @@ class _World:
         for ref, it in list(self.objects.items()):
             if 'ending' in it:
                 del self.objects[ref]
+            elif at(it, 'status', 'phase') == live.UNRECOVERABLE and self.failures:
+                self.failures -= 1
+                if not self.failures:
+                    del it['status']
             elif ref.kind == BACKUP:
                 before = at(it, 'status', 'phase')
                 it['status'] = {'phase': 'running' if before is None else 'completed'}
@@ -523,12 +527,11 @@ class _World:
     def _recover(self) -> bool:
         if DB not in self.objects or 'status' in self.objects[DB]:
             return False
-        job = Ref(LEDGER, JOB, 'db-1-full-recovery')
-        if self.gives_up:
-            owner = [{'kind': DATABASE, 'uid': at(self.objects[DB], 'metadata', 'uid')}]
-            self.put(job, {'metadata': {'ownerReferences': owner}})
-            self.objects[job]['status'] = {'conditions': [{'type': 'Failed', 'status': 'True'}]}
-            self.objects[DB]['status'] = {}
+        if self.failures:
+            owner = {'ownerReferences': [{'kind': DATABASE, 'uid': at(self.objects[DB], 'metadata', 'uid')}]}
+            self.put(INSTANCE, {'metadata': {'labels': {live.DATABASE_LABEL: 'db'}, **owner}})
+            self.put(INSTANCE._replace(kind=POD), {'metadata': owner})
+            self.objects[DB]['status'] = {'phase': live.UNRECOVERABLE, 'phaseReason': 'bootstrap-instance failed.'}
             return True
         # As PostgreSQL numbers it (`findNewestTimeLine`, src/backend/access/transam/timeline.c).
         timeline = f'{int(max(it[:8] for it in self.wal), 16) + 1:08X}'
@@ -821,14 +824,17 @@ def test_a_database_with_nothing_of_its_own_to_start_from_is_left_and_the_rest_i
 
 
 @pytest.mark.parametrize('keeps_logs', [True, False])
-def test_a_recovery_that_gave_up_ends_the_run_with_its_application_at_zero(world: _World, *, keeps_logs: bool) -> None:
-    """The rest of what was lost is made and spoken for, whether its log is read or not."""
+def test_a_recovery_that_fails_is_said_once_and_waited_for_until_a_try_succeeds(
+    world: _World, *, keeps_logs: bool
+) -> None:
+    """It is tried again with no hand on it, and the application comes back behind it, whether its log is read or not."""
     _lose_everything(world)
-    world.gives_up, world.keeps_logs = True, keeps_logs
+    world.failures, world.keeps_logs = 3, keeps_logs
 
-    assert _run(world) == 1
-    assert live.Live(world.objects).count(APP) == 0
-    assert any('delete job db-1-full-recovery' in it for it in world.said)
+    assert _run(world) == 0
+    assert live.Live(world.objects).count(APP) == COUNTS[APP]
+    assert len([it for it in world.said if 'delete pod db-1' in it]) == 1
+    assert any('bootstrap-instance failed.' in it for it in world.said)
     assert ('the store refused the key' in world.said) == keeps_logs
 
 

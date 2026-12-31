@@ -13,32 +13,47 @@ from __future__ import annotations
 
 import json
 import subprocess
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Protocol, cast
+from typing import NamedTuple, Protocol, cast
 
 from kluster.lib import Refused
 
-from .objects import BACKUP, CLAIM, JOB, KINDS, POD, SOURCE, WORKLOADS, Object, Ref, at, items, owners
+from .objects import BACKUP, CLAIM, KINDS, POD, SOURCE, WORKLOADS, Object, Ref, at, items, owners
 from .verdict import Position, lsn
 
 #: The label CloudNativePG puts on the claims and the pods of a database.
 DATABASE_LABEL = 'cnpg.io/cluster'
 
-#: What CloudNativePG says of a database none of whose claims is left
-#: (`PhaseUnrecoverable`, api/v1/cluster_types.go).
+#: What CloudNativePG says (`PhaseUnrecoverable`, api/v1/cluster_types.go) of a
+#: database none of whose claims is left; of one whose recovery has failed and
+#: is tried again, until a try succeeds; and of one whose instance keeps
+#: ending, while the kubelet holds its next start back. The claims of the last
+#: two stand.
 UNRECOVERABLE = 'Cluster is unrecoverable and needs manual intervention'
 
 #: Where the data directory is in a database's pod (`PgData`,
 #: pkg/specs/pods.go).
 PGDATA = '/var/lib/postgresql/data/pgdata'
 
+#: How many of a container's last lines are read for why it ended: after
+#: PostgreSQL's own reason, a recovery that fails writes some twenty more.
+LOG_TAIL = 30
+
 #: What one `kubectl` call is given: a read across the internet of every
 #: object of the kinds above ends well inside it, and a server that does not
 #: answer ends the run, which a run again goes on from.
 KUBECTL_TIMEOUT = 120
+
+
+class ContainerLog(NamedTuple):
+    """One log of a container."""
+
+    container: str
+    previous: bool
+    """Whether it is of the run that ended last, the container running again."""
 
 
 @dataclass(frozen=True)
@@ -93,21 +108,31 @@ class Live:
         conditions = items(self.objects.get(database), 'status', 'conditions')
         return any(at(it, 'type') == 'Ready' and at(it, 'status') == 'True' for it in conditions)
 
-    def gave_up(self, database: Ref) -> Ref | None:
-        """The Job of `database`'s recovery that has spent its tries, or None."""
+    def failing(self, database: Ref) -> Ref | None:
+        """The pod of `database`, where CloudNativePG says that it does not come up; None where it says nothing of the kind, or no pod is there."""
+        if self.get(database, 'status', 'phase') != UNRECOVERABLE:
+            return None
         uid = str(self.get(database, 'metadata', 'uid'))
-        return next(
-            (
-                ref
-                for ref, it in self.of(JOB, database.namespace)
-                if uid in owners(it)
-                and any(
-                    at(held, 'type') == 'Failed' and at(held, 'status') == 'True'
-                    for held in items(it, 'status', 'conditions')
-                )
-            ),
-            None,
-        )
+        return next((ref for ref, it in self.of(POD, database.namespace) if uid in owners(it)), None)
+
+    def why(self, pod: Ref) -> tuple[ContainerLog, ...]:
+        """The logs that say why `pod` does not come up, in the order its containers start in.
+
+        One for each container that has started and not succeeded. A container
+        that ended and runs again has nothing to say of that yet, so there it
+        is the log of the run that ended.
+        """
+        logs: list[ContainerLog] = []
+        for kind in ('initContainerStatuses', 'containerStatuses'):
+            for it in items(self.objects.get(pod), 'status', kind):
+                ended = at(it, 'lastState', 'terminated') is not None
+                if at(it, 'state', 'terminated', 'exitCode') == 0 or (
+                    at(it, 'state', 'waiting') is not None and not ended
+                ):
+                    continue
+                again = ended and at(it, 'state', 'running') is not None and at(it, 'ready') is not True
+                logs.append(ContainerLog(str(at(it, 'name')), again))
+        return tuple(logs)
 
     def count(self, workload: Ref) -> int:
         """The count `workload` is held at; zero where it is not there."""
@@ -188,8 +213,8 @@ class Cluster(Protocol):
         """The history file the timeline began with."""
         ...
 
-    def log(self, job: Ref) -> str:
-        """The last lines of `job`'s log."""
+    def log(self, pod: Ref, of: Sequence[ContainerLog]) -> str:
+        """The last lines of each log in `of`, a log of a container of `pod`."""
         ...
 
 
@@ -265,7 +290,12 @@ class Kubectl:
         path = f'{PGDATA}/pg_wal/{timeline}.history'
         return self._in_pod(database, pod, 'cat', path, what=f'the history of timeline {timeline} of {database}')
 
-    def log(self, job: Ref) -> str:
-        return self._run(
-            'logs', '-n', job.namespace, f'job/{job.name}', '--all-containers', '--tail=8', what=f'the log of {job}'
-        )
+    def log(self, pod: Ref, of: Sequence[ContainerLog]) -> str:
+        return '\n'.join(
+            f'[{container}]\n'
+            + self._run(
+                'logs', '-n', pod.namespace, f'pod/{pod.name}', '-c', container, *(['--previous'] if previous else []),
+                f'--tail={LOG_TAIL}', what=f'the log of {container} in {pod}',
+            )
+            for container, previous in of
+        )  # fmt: skip

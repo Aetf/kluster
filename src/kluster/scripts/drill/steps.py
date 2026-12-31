@@ -2920,10 +2920,11 @@ def _bound(ctx: Context, claims: Sequence[chain.Claim]) -> Verdict:
 
 
 def _recovered(ctx: Context, databases: Sequence[Ref]) -> Verdict:
-    """Wait for each of `databases` to answer, the end of its recovery; FAIL where the recovery of one gave up.
+    """Wait an hour at most for each of `databases` to answer, the end of its recovery.
 
     After each turn that ends with a database not answering, every one still
-    waited for is read.
+    waited for is read, and one that does not come up is said once: it is tried
+    again by itself.
     """
     waiting = list(databases)
     ctx.note(
@@ -2931,6 +2932,7 @@ def _recovered(ctx: Context, databases: Sequence[Ref]) -> Verdict:
         'backup and the WAL after it are large'
     )
     kubectl = ctx.cluster()
+    said: set[Ref] = set()
     for _ in range(BOUND_TURNS):
         database = waiting[0]
         waited = ctx.kubectl(
@@ -2951,10 +2953,9 @@ def _recovered(ctx: Context, databases: Sequence[Ref]) -> Verdict:
         except Refused as exc:
             ctx.note(f'how the recoveries stand is not read: {exc}')
             return NO_READING
-        if any(not live.ready(it) and live.gave_up(it) for it in waiting):
-            _say_recoveries(ctx)
-            ctx.note('Once that Job is deleted, `drill rebuild` waits for the recovery that follows it')
-            return FAIL
+        failing = {it: pod for it in waiting if it not in said and (pod := live.failing(it))}
+        _say_failing(ctx, live, failing)
+        said |= failing.keys()
     ctx.note(
         f'{", ".join(map(str, waiting))} did not answer in the hour: operations.md §3.8 reads whether a recovery is '
         'long or stuck, and `drill rebuild` waits again'
@@ -2973,19 +2974,27 @@ AGAIN = 'again'
 
 
 def _say_recoveries(ctx: Context) -> None:
-    """Each database whose recovery gave up, with the last of its log and what has it tried again."""
-    cluster = ctx.cluster()
+    """Say of each database that does not come up why."""
     try:
-        held = cluster.read()
-        for database in stores.archived(held):
-            if not held.ready(database) and (job := held.gave_up(database)) is not None:
-                ctx.note(
-                    f'the recovery of {stores.key(database)} gave up, and nothing tries it again by itself. Put right '
-                    f'what its log names, then `kubectl -n {job.namespace} delete job {job.name}`. The last of its '
-                    f'log:\n{cluster.log(job)}'
-                )
+        held = ctx.cluster().read()
     except Refused as exc:
         ctx.note(f'how the recoveries stand is not read: {exc}')
+        return
+    _say_failing(ctx, held, {it: pod for it in stores.archived(held) if (pod := held.failing(it))})
+
+
+def _say_failing(ctx: Context, held: Live, failing: Mapping[Ref, Ref]) -> None:
+    """Say of each database in `failing`, which gives its pod, what the operator says of it, why the pod ended, and what has it tried at once."""
+    for database, pod in failing.items():
+        try:
+            log = ctx.cluster().log(pod, held.why(pod))
+        except Refused as exc:
+            log = f'(not read: {exc})'
+        ctx.note(
+            f'the database {stores.key(database)} does not come up, and is tried again by itself. Once what its log names is '
+            f'put right, `kubectl -n {pod.namespace} delete pod {pod.name}` has it tried at once. The operator says: '
+            f'{held.get(database, "status", "phaseReason")} The last of its log:\n{log}'
+        )
 
 
 def _chain(ctx: Context) -> Verdict:

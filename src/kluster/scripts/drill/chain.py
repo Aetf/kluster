@@ -154,7 +154,7 @@ class Held:
     databases: tuple[Ref, ...]
     """Each that explains an object or does not answer yet: a further run is dispatched for it, and it explains no other."""
     coming: tuple[Ref, ...]
-    """Those of `databases` that do not answer yet, their recovery not given up."""
+    """Those of `databases` that do not answer yet."""
 
 
 #: The count `pulumi`'s summary gives of the resources its update failed on.
@@ -186,8 +186,7 @@ def held(
     `spent` are the databases a run was already dispatched for, which explain
     nothing more. Raises `AnotherCause`, saying which, where the step failed on
     anything but objects that each waited for an unbound claim or for a
-    database not among them, or where the recovery of a database one of them
-    reads gave up.
+    database not among them.
     """
     counted = _ERRORED.findall(log)
     if not counted:
@@ -206,8 +205,6 @@ def held(
         unbound = _UNBOUND.search('\n'.join(map(str, cast('list[object]', resource['initErrors']))))
         workloads = _workloads(resource, live)
         databases = [it for workload in workloads for it in _databases(workload, live, owners)]
-        if gave_up := [it for it in databases if not live.ready(it) and live.gave_up(it)]:
-            raise AnotherCause(f'{what}, and the recovery of {gave_up[0]}, which it reads, gave up')
         if unbound is not None:
             claims += [Claim(namespace, name) for name in unbound.group(1).split(',')]
         elif not databases:

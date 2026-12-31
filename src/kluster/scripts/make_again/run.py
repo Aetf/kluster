@@ -149,6 +149,8 @@ class Run:
     _applied: bool = False
     _read: set[str] = field(default_factory=set)
     """The namespaces whose databases have been read."""
+    _failing: set[Ref] = field(default_factory=set)
+    """The databases that have been said not to come up."""
     _due: dict[Ref, _Due] = field(default_factory=dict)
     """The databases with no base backup on their timeline."""
     _filled: set[Ref] = field(default_factory=set)
@@ -282,27 +284,20 @@ class Run:
         for namespace in self._unread:
             databases = [it for it in self.declared.databases if it.ref.namespace == namespace]
             lost = {it.ref for it in databases if it.ref in work.refused}
-            gave_up = {
-                it.ref: job
-                for it in databases
-                if it.ref not in lost and not live.ready(it.ref) and (job := live.gave_up(it.ref))
-            }
-            coming = [
-                it.ref for it in databases if it.ref not in lost and it.ref not in gave_up and not live.ready(it.ref)
-            ]
+            coming = [it.ref for it in databases if it.ref not in lost and not live.ready(it.ref)]
             if coming:
+                for ref in coming:
+                    self._say_failing(ref, live)
                 waiting += [
                     f'{it} to recover and answer (it reads {live.get(it, "status", "phase") or "no phase"!r})'
                     for it in coming
                 ]
                 continue
             self._read.add(namespace)
-            for ref, job in gave_up.items():
-                self._gave_up(ref, job)
             # Each is read, whatever the one before it came to.
-            read = [self._judged(it, live) for it in databases if it.ref not in lost and it.ref not in gave_up]
+            read = [self._judged(it, live) for it in databases if it.ref not in lost]
             back = to_give_back(self.declared, live, namespace)
-            if lost or gave_up or not all(read):
+            if lost or not all(read):
                 if back:
                     self._leave(f'{", ".join(map(str, back))} stays at zero, for what is left of its database')
                 continue
@@ -312,15 +307,22 @@ class Run:
                 gave = True
         return None if gave else waiting
 
-    def _gave_up(self, database: Ref, job: Ref) -> None:
-        self.say(f'the recovery of {database} gave up. The last of its log:')
+    def _say_failing(self, database: Ref, live: Live) -> None:
+        """Say once of a database that does not come up what the operator says of it, and why: it is tried again by itself, so it is waited for."""
+        if database in self._failing or (pod := live.failing(database)) is None:
+            return
+        self._failing.add(database)
+        self.say(
+            f'{database} does not come up, and is tried again by itself. The operator says: '
+            f'{live.get(database, "status", "phaseReason")} The last of its log:'
+        )
         try:
-            self.say(self.cluster.log(job))
+            self.say(self.cluster.log(pod, live.why(pod)))
         except Refused as exc:
             self.say(f'(not read: {exc})')
-        self._leave(
-            f'the recovery of {database} gave up: put right what its log names, then '
-            f'`{KUB} -n {job.namespace} delete job {job.name}`, and run this again'
+        self.say(
+            f'Once what it names is put right, `{KUB} -n {pod.namespace} delete pod {pod.name}` has it tried at once '
+            f'({RUNBOOK}, "A recovery that keeps failing")'
         )
 
     def _judged(self, database: Database, live: Live) -> bool:
