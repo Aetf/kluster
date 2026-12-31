@@ -793,11 +793,12 @@
     },
     {
       // The patches of emailproxy, golinks, seedwatch, the OCI SDK, GitHub
-      // SDK and MCP server runtimes, syncthing, TopoLVM and `actions-runner`,
-      // re-enabled: a release on emailproxy's calendar within a month, a
-      // golinks or seedwatch commit within a month, an `oci`, a PyGithub, a
-      // FastMCP, a syncthing or a TopoLVM patch release, and one of GitHub's
-      // runner, which GitHub obliges its runners to follow. Each is a new
+      // SDK and MCP server runtimes, syncthing, TopoLVM, `actions-runner` and
+      // Grafana's data source for the log store, re-enabled: a release on
+      // emailproxy's calendar within a month, a golinks or seedwatch commit
+      // within a month, an `oci`, a PyGithub, a FastMCP, a syncthing, a
+      // TopoLVM or a data source patch release, and one of GitHub's runner,
+      // which GitHub obliges its runners to follow. Each is a new
       // version, published once its conf's bump merges, and a pin that waited
       // for the next minor would leave that image unrun. The `pg_cron`
       // operand's versions have no patch. etcd's stay under the global `patch:
@@ -813,6 +814,7 @@
         'ghcr.io/aetf/syncthing',
         'ghcr.io/aetf/topolvm',
         'ghcr.io/aetf/actions-runner',
+        'ghcr.io/aetf/victorialogs-datasource',
       ],
       matchUpdateTypes: [
         'patch',
@@ -1538,6 +1540,22 @@
       prBodyNotes: [
         'This has a date to reach the runners by, with its merge and then with the move of the image\'s pin. GitHub refuses a runner that is not updated within 63 days of a newer release being available, a patch included, and right away where that release is a critical security update ([its documents](https://docs.github.com/en/actions/reference/runners/self-hosted-runners#runner-software-updates-on-self-hosted-runners)). A refusal takes every runner down at once, and no job fails to say it: each waits in the queue. docs/framework/ci.md §4 says how to read the day.',
         'Upstream publishes an image for a pre-release too: read on [its releases](https://github.com/actions/runner/releases) that this is none. Read also whether the image is still on Ubuntu 24.04, by `FROM` in `images/Dockerfile` at the new tag. Another one brings another podman, and the settings in `docker/actions-runner.Containerfile` each say what lets them go.',
+      ],
+    },
+    {
+      // Grafana's data source for the log store, the plugin
+      // `docker/victorialogs-datasource.Containerfile` holds. It has to fit two
+      // releases that other pins hold, Grafana's, which the stack chart
+      // brings, and the log store's. The build reads neither, so the pull
+      // request says what to compare.
+      matchFileNames: [
+        'docker/victorialogs-datasource.conf',
+      ],
+      matchDepNames: [
+        'VictoriaMetrics/victorialogs-datasource',
+      ],
+      prBodyNotes: [
+        'Two things to read at the new tag, since no check does. `grafanaDependency` in `src/plugin.json` has to admit the Grafana that runs, whose version is in its help menu. And the table under "VictoriaLogs compatibility" in `README.md` names, for each feature, the oldest VictoriaLogs it works with: none may be newer than `versions:image-logs-store` in `versions/k8s-base.yaml`. A green build says that Grafana\'s signature of the release is good, and nothing of either.',
       ],
     },
     {

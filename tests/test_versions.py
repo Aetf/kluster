@@ -539,7 +539,7 @@ def test_the_runners_pins_wait_on_no_other_pin() -> None:
 #: The images that no pin names yet: an image lands ahead of its first pin,
 #: whose digest is there only once it is published. The change that pins one
 #: takes its name out.
-AWAITING_A_PIN: frozenset[str] = frozenset()
+AWAITING_A_PIN: frozenset[str] = frozenset({'victorialogs-datasource'})
 
 
 @pytest.mark.parametrize('image', sorted(path.stem for path in (ROOT / 'docker').glob('*.Containerfile')))

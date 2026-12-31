@@ -7,7 +7,7 @@ derives. The cases below hold these properties of it (framework/ci.md §4):
 - **What an image is built from is written down whole.** Every base is pinned
   by digest, so a rebuild pulls what the files name rather than what a tag
   upstream points to that day, and every `ADD` names the bytes it fetches, or
-  is listed as a signed fetch, whose publisher's signature the recipe checks.
+  is listed as a signed fetch, whose signature the recipe checks.
 - **A build's tag is never pushed again.** The tag carries a fingerprint of
   those files, so a change to what the image is built from moves the tag and a
   comment edit does not; and a push run whose tag the registry already serves
@@ -302,14 +302,20 @@ SYNCTHING_SOURCE = (
     'syncthing-source-v${SYNCTHING_VERSION}.tar.gz'
 )
 
+DATASOURCE_RELEASE = (
+    'https://github.com/VictoriaMetrics/victorialogs-datasource/releases/download/'
+    'v${VICTORIALOGS_DATASOURCE_VERSION}/victoriametrics-logs-datasource-v${VICTORIALOGS_DATASOURCE_VERSION}.tar.gz'
+)
+
 #: The census of signed fetches: each `ADD` that names no bytes, by its image
-#: and the URL as the recipe writes it. An entry is for a file its publisher
-#: signs, whose signature the recipe checks, before it reads the file, under a
-#: key it holds by checksum or by fingerprint. That is read in the recipe when
-#: an entry is written: no case here checks it.
+#: and the URL as the recipe writes it. An entry is for a file for which the
+#: recipe checks a signature that covers what it builds with, under a key it
+#: holds by checksum or by fingerprint. That is read in the recipe when an
+#: entry is written: no case here checks it.
 SIGNED_FETCHES = {
     ('syncthing', SYNCTHING_SOURCE),
     ('syncthing', f'{SYNCTHING_SOURCE}.asc'),
+    ('victorialogs-datasource', DATASOURCE_RELEASE),
 }
 
 

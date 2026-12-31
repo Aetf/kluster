@@ -327,6 +327,16 @@ Each of these carries its reason, and these are accepted residuals:
     release key, which it fetches by a recorded sha256 and trusts only at
     its fingerprint, so an upload its publisher signs again under the same
     version passes;
+-   Grafana's data source for the log store, the release's archive at the
+    version `docker/victorialogs-datasource.conf` pins and renovate moves by
+    pull request, under the release age. Grafana Labs signs the list of the
+    plugin's files and their checksums, for the publisher whose plugin it
+    is, with the key Grafana itself is compiled with. So the signature
+    proves that the files are the ones Grafana Labs signed as that plugin at
+    that version, and nothing of what they do. The recipe checks it with
+    that key, fetched by a recorded sha256, and holds every file to the
+    list, and the build fails without it, so a release signed again under
+    the same version passes;
 -   what a `RUN` step of this repository's own images (`docker/`)
     fetches as the image is built, but for what a lock in the image's
     pinned source holds: a Python package, a Go module or a `.deb` at

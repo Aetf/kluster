@@ -2325,11 +2325,12 @@ rules hold that, and `tests/test_images.py` holds each:
     every `docker` pin in a `.conf` to that rule and refuses any whose
     tag is no release under its versioning.
     An `ADD` names its bytes by a `--checksum`, or by a commit written
-    whole in the URL a forge serves its archive at. A signed fetch names a release by its version alone, and
-    the recipe checks the publisher's signature over it before it reads the
-    file, under a key it holds by checksum or by fingerprint: today
-    syncthing's source, which `gpgv` checks. The test lists them.
-    What is not pinned is therefore a signed fetch, which its publisher can
+    whole in the URL a forge serves its archive at. A signed fetch names a
+    release by its version alone, and the recipe checks a signature that
+    covers what it builds with, under a key it holds by checksum or by
+    fingerprint: today syncthing's source, signed by its publisher, and
+    Grafana's data source for `VictoriaLogs`, below. The test lists them.
+    What is not pinned is therefore a signed fetch, which its signer can
     sign again under the same version, and what a `RUN` step fetches — an
     `apt-get install`, a `pip install` of the pinned release's
     dependencies — so a rebuild is not bit-for-bit; the next rule is what
@@ -2455,6 +2456,21 @@ of the conf's bump builds and does not deploy.
 
 The image is for the worker, which is amd64, and is built for both architectures
 all the same, because the workflow builds every image for both.
+
+**`victorialogs-datasource` is a volume, and starts nothing itself**: one
+plugin of Grafana's, its data source for the log store, as its publisher
+releases it, and nothing beside it. Grafana runs the plugin's binary out of
+the volume, in its own container. Mounted where Grafana looks for its
+plugins, it spares Grafana a download at each start, so what runs does not
+depend on the day it started, and the plugin has a pin of its own beside
+the chart's Grafana. Grafana loads a plugin from outside its own image only
+where Grafana Labs' signature over the plugin's manifest is good and the
+plugin's files are exactly the manifest's, so the image holds the binaries
+of every platform the release has. The build checks the same, with the key
+Grafana is compiled with, and a release whose signature Grafana would
+refuse is never published. That the plugin fits the Grafana and the
+`VictoriaLogs` that run is read by the person who merges its bump, whose
+pull request says where.
 
 The blog is deliberately **not** an image (workloads.md §4: built
 branch + git-sync).
