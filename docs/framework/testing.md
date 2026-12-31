@@ -1768,8 +1768,8 @@ seed and the domain: replaced alone with no file at its source, the disk
 is kept by the guard's refusal once the seed and the domain are deleted,
 and a plain `up` creates those two again on it; replaced with the image
 whose `path` it is created from, it is deleted only after the image's
-replacement has put the file in place, fetched where it was gone and
-reused where it was not, and the file outlives the image's original;
+replacement has fetched the file again, and the file outlives the image's
+original;
 after the image's path has moved, the guard reads the path the run
 declares rather than the one the disk's state recorded, so the disk
 replaced alone is created from the new file; and the guard refuses the
@@ -1785,8 +1785,17 @@ It runs in the suite, under the bounds every real-engine case carries
     starts** — a `file://` directory and a `PULUMI_HOME` under the case's
     temporary directory, in an environment started from the few variables of
     the test run's own that `scratch_projects.scrubbed` names — as they are
-    for a scratch probe (§5.1), and it reads `pulumi stack ls --all` back as
-    empty before its first `stack init`.
+    for a scratch probe (§5.1), and what makes the backend, the case or a
+    fixture of its module, reads `pulumi stack ls --all` back as empty before
+    its first `stack init`.
+-   **What a case costs is the runs it makes of the CLI**, so it makes as few
+    as its claim needs. A state that several cases start from is made by one
+    `up`, in a fixture of the module, and each case runs over a copy that is
+    its own (`scratch_projects.copied`). Changes that one plan can hold are
+    one case, whose failure names each. And a program whose provider is not
+    the subject registers the engine's own `Stash`, which no plugin serves,
+    since a dynamic provider, or a plugin of the case's own, is a process
+    that every run starts and stops.
 -   **The program runs on the locked SDK and fetches nothing from outside
     the case.** Its virtual environment's `.pth` file reaches the test run's
     own packages. An editable install's own `.pth` is read only in a site
@@ -1800,7 +1809,7 @@ It runs in the suite, under the bounds every real-engine case carries
     runs under `uv` — the project's `toolchain` option set to `uv`, or a
     `uv.lock` in a directory above the project — and under `uv` it asks for
     a lock beside the project, which `uv lock --offline` writes.
--   **Each case is a few commands against a fresh stack**, under the
+-   **Each case is a few commands against a stack of its own**, under the
     real-engine bounds below, and the order the engine ran things in is
     read from a log every stand-in's provider method and hook appends to,
     and the case's own server, rather than from the CLI's output.
@@ -1878,15 +1887,16 @@ command reads each as one an `up` would write, and as nothing once an
 `up` has written it. An unchanged program reads as nothing, and a plan
 that rewrites a secret prints no secret. Those cases run the command as the
 console script the package installs. The operator driver reads the same
-reading, through its second preview, and its own real-engine cases in
-`tests/test_operator_stack.py` plan, show and apply one such change from
-each surface of that preview, a state field and a component's output.
+reading, through its second preview, and a real-engine case of its own in
+`tests/test_operator_stack.py` plans, shows and applies one such change from
+each surface of that preview: a state field, a stack output and a
+component's output.
 The diff `stack-plan` prints from the event log is held to the native
 `--diff` of the pinned CLI, and a log that lost an event, or holds a value
 the CLI drops as it reads it, is refused.
 The module also holds the layer's tripwire, a workaround's in the sense
 of the bullet above, for the command and the driver both: the bare
-preview under `--expect-no-changes` still exits 0 on each of those
+preview under `--expect-no-changes` still exits 0 on those
 changes. And it holds what the command's stop rests on, by asking the
 pinned CLI itself: a preview that waits on a provider call that never
 returns, asked to stop a second time once it has printed that it is
