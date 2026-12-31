@@ -136,9 +136,10 @@ HOMELAB_VOLUMES_DIR = '/var/lib/libvirt/kluster-fast/volumes'
 #: declared size, each backed claim's size once more and its destination's
 #: cache, the runners' scratch, and the thin pool's metadata beside them
 #: (physical/homelab-host.md §1). With every claim of `local` declared on the
-#: worker, the cloud nodes holding none, that comes to 246 GiB:
+#: worker, the cloud nodes holding none, that comes to 257 GiB:
 #:
 #: - 29 for the backed claims, and 12 for the caches of their copies;
+#: - 11 for the caches of the copies of immich's library in the archive bucket;
 #: - 16 for immich's models and 2 for its server's cache, 24 for jellyfin's
 #:   cache;
 #: - 26 for the metrics stores and the log store;

@@ -107,6 +107,8 @@ async def declared(*beside: Callable[[], object]) -> Recorder:
     secrets = {
         f'kluster:{KUBECONFIG_KEY}': 'a-fake-kubeconfig-that-reaches-no-cluster',
         f'kluster:{conventions.CLOUDFLARE_API_TOKEN}': 'a-zones-token-that-reaches-no-account',
+        f'kluster:{conventions.AWS_ACCESS_KEY_ID}': 'a-key-id-that-reaches-no-account',
+        f'kluster:{conventions.AWS_SECRET_ACCESS_KEY}': 'a-key-that-reaches-no-account',
     }
     plain = {f'kluster:{conventions.sealed.CONFIG_KEY}': json.dumps(sealed_values(conventions.STACK_NAMES.apps))}
     pulumi.runtime.set_all_config(secrets | plain, secret_keys=list(secrets))

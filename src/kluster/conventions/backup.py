@@ -136,16 +136,25 @@ BUCKET_BACKUP = 'aetf-kluster-backup'
 #: for the reason `BUCKET_BACKUP`'s is.
 BUCKET_DATABASES = 'aetf-kluster-backup-databases'
 
-#: The archive bucket, for a copy that is written once and read back only after
-#: a loss, and the AWS region it belongs in. It is on `providers.AWS_ACCOUNT`
-#: rather than on the backup buckets' account for the storage class: S3 Glacier
-#: Deep Archive keeps a gigabyte at about a seventh of B2's price, and hands an
-#: object back within 48 hours, which such a copy can wait for and a database's
-#: archive or a restic repository cannot. The name is explicit because an S3
+#: The archive bucket, for the copies of files that are written once and read
+#: back only after a loss, and the AWS region it belongs in. It is on
+#: `providers.AWS_ACCOUNT` rather than on the backup buckets' account for the
+#: storage class: S3 Glacier Deep Archive keeps a gigabyte at about a seventh of
+#: B2's price, and hands an object back within 48 hours, which a restore of such
+#: files can wait for and a database's cannot. The name is explicit because an S3
 #: bucket name is global, and because the keys of the bucket are confined to it
 #: by name (`kluster.scripts.credentials.aws`): a rename is a new mint of both.
 BUCKET_ARCHIVE = 'aetf-kluster-archive'
 BUCKET_ARCHIVE_REGION = 'us-west-2'
+
+#: The size of the packs a repository in the archive bucket is written in, in
+#: MiB, and so what tells them apart there: restic closes a pack once it has
+#: reached this size, so a full one is over it, and the bucket archives what is
+#: over it and nothing under it (storage.md §4). The trees, which every backup
+#: reads, stay under it for as long as one backup writes less of them. A change
+#: is for the packs written after it, and one that raises it leaves those before
+#: archived.
+ARCHIVE_PACK_MIB = 64
 
 #: How long a backup bucket keeps a prior version before its lifecycle rule
 #: removes it. Nothing in automation holds a delete capability, so a restic or

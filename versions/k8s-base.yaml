@@ -127,13 +127,6 @@ versions:image-issue-receiver: ghcr.io/pfnet-research/alertmanager-to-github:v0.
 # index's.
 versions:image-github-sdk: ghcr.io/aetf/github-sdk:2.11.0@sha256:c3fe33e0326854fce15b5bf3ba79e4492396fa181da2bc137de7c7788c081199
 
-# VolSync's own restic mover at the chart's release, which `k8s-base` sets
-# as the image the chart runs every restic mover in, so the movers run an
-# image by digest, and the backup-sizes reader's tripwire runs the script the
-# movers run (`tests/test_backup_sizes.py`). A test holds its tag to the
-# chart's version, and the two move in the in-cluster group's pull request.
-versions:image-volsync-mover: quay.io/backube/volsync:0.17.0@sha256:bbc884d4fa108534260025bf1255a1010ebb6bb8dac9ba4f4a77f437ca7f8fbd
-
 # The charts `k8s-base` installs (declarative/cluster-infra.md §1), one
 # mapping per chart. The key's `<name>` is the chart's name in its
 # repository. Beside where the chart is served and its version, a pin carries

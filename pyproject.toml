@@ -56,6 +56,7 @@ dependencies = [
     "fastmcp-slim[server]>=4.2.6,<5",
     "PyYAML>=6.0.3,<7",
     "pulumi-oci>=5.1.0,<6",
+    "pulumi-aws>=7.58.0,<8",
     "pulumiverse-talos>=0.8.1,<0.9",
     "pykeepass>=4.2.0,<5",
     "keyring>=25.7.0,<26",

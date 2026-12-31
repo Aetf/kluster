@@ -153,7 +153,12 @@ def _refuse_short(found: list[tuple[Resource, object]], claims: list[Claim], dat
     not by its type, so a type that is read wrong cannot hide what names it.
     """
     handed = [(it.ref, at(state, 'inputs')) for it, state in found]
-    sources = [(ref, it) for ref, it in handed if at(it, 'kind') == SOURCE and at(it, 'spec', 'restic') is not None]
+    declared = dict(handed)
+    sources = [
+        (ref, it)
+        for ref, it in handed
+        if at(it, 'kind') == SOURCE and at(it, 'spec', 'restic') is not None and not copies_the_nas(ref, declared)
+    ]
     backed = {_copied(ref, it) for ref, it in sources}
     archived = {
         ref._replace(kind=DATABASE, name=str(at(it, 'spec', 'cluster', 'name')))
@@ -231,6 +236,16 @@ def _may_be_empty(claim: Ref, found: list[tuple[Resource, object]]) -> str | Non
             reason = at(inputs, 'metadata', 'annotations', conventions.MAY_BE_EMPTY)
             return None if reason is None else str(reason)
     return None
+
+
+def copies_the_nas(source: Ref, objects: Mapping[Ref, object]) -> bool:
+    """Whether the `ReplicationSource` `source` copies a claim on the NAS, by `objects`, which hold both, as they are declared or as they stand.
+
+    What such a claim holds is the NAS's, so the claim is no store of the
+    cluster's: nothing makes it again, and a rebuild neither copies nor
+    restores it.
+    """
+    return at(objects.get(_copied(source, objects[source])), 'spec', 'storageClassName') == conventions.SC_NAS
 
 
 def _copied(source: Ref, inputs: object) -> Ref:

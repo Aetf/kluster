@@ -30,6 +30,7 @@ from kluster.scripts.backup_bucket import hide, rclone
 from kluster.scripts.drill.record import Verdict
 from kluster.scripts.drill.tools import Completed
 from kluster.scripts.make_again import live
+from kluster.scripts.make_again.declared import copies_the_nas
 from kluster.scripts.make_again.live import Live, mounts
 from kluster.scripts.make_again.objects import (
     BACKUP,
@@ -173,12 +174,14 @@ def named(kind: str, name: str) -> Ref:
 
 
 def sources(held: Live) -> tuple[Ref, ...]:
-    """The source of every backed claim: what carries its retention class."""
+    """The source of every backed claim of the cluster's: what carries its retention class, and copies no claim on the NAS (`copies_the_nas`)."""
     return tuple(
         sorted(
             ref
             for ref, it in held.objects.items()
-            if ref.kind == SOURCE and at(it, 'metadata', 'labels', conventions.RETENTION_LABEL) is not None
+            if ref.kind == SOURCE
+            and at(it, 'metadata', 'labels', conventions.RETENTION_LABEL) is not None
+            and not copies_the_nas(ref, held.objects)
         )
     )
 

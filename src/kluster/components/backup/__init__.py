@@ -1,12 +1,13 @@
 """A backup bucket, and the keys that may fill it but not empty it.
 
-Every backup bucket lives on Backblaze B2 rather than beside the cluster, and
-that is the whole point: a backup kept at the provider whose loss it insures
-is not a backup, and tenancy termination is an enumerated risk (storage.md §4,
-nodes.md §3.1). Everything the cluster's durability rests on lands in one —
-etcd snapshots, VolSync's restic repositories, CNPG's barman archives, and
-the `vmbackup` copies of the monitoring stack's VictoriaMetrics stores
-(storage.md §5).
+This module is of the buckets on Backblaze B2, and the one on AWS is
+`kluster.components.backup.archive`'s. Every bucket here lives on B2 rather
+than beside the cluster, and that is the whole point: a backup kept at the
+provider whose loss it insures is not a backup, and tenancy termination is an
+enumerated risk (storage.md §4, nodes.md §3.1). Everything the cluster's
+durability rests on lands in one — etcd snapshots, VolSync's restic
+repositories, CNPG's barman archives, and the `vmbackup` copies of the
+monitoring stack's VictoriaMetrics stores (storage.md §5).
 
 **Backups are the HA mechanism, so their deletability is a threat.** A
 compromised app namespace or a runaway CI job must not be able to destroy the

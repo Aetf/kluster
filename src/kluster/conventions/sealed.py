@@ -512,8 +512,8 @@ RUNNER_REGISTRATION = SealedValue(
 )
 
 
-#: The archive bucket's writer key: the IAM access key the copy of immich's
-#: library is written with, and read back with for a restore, which can delete
+#: The archive bucket's writer key: the IAM access key the backups of immich's
+#: library are written with, and read back with for a restore, which can delete
 #: an object and no version of one (credentials.md §3). `credentials derived
 #: aws-archive-writer mint` mints it from the AWS seed and seals it here.
 #: Sealed namespace-wide, as a backed namespace's writer keys are: the Secret
@@ -527,7 +527,6 @@ ARCHIVE_WRITER_KEY = SealedValue(
     stack=STACK_NAMES.apps,
     sealed_by=SealingCommand('aws-archive-writer', 'mint'),
     scope=SealingScope.NAMESPACE_WIDE,
-    unread="immich's component declares neither the archive bucket nor the claim whose copy the key writes",
 )
 
 

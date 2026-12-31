@@ -283,6 +283,14 @@ etcd = "3.7.5"
 # holds this pin equal to theirs, since a workstation a release apart from
 # the cluster reads the same bucket. Its releases are static binaries.
 rclone = "1.76.0"
+# restic is the client a person restores a copy in the archive bucket with,
+# and erases a file from it for good (docs/operations.md §12.6), and the one
+# the suite runs the repositories' settings and their yearly cleaning
+# against. It is the release that VolSync's mover carries,
+# and need not move with it: both read and write repository format 2. It is
+# no release behind the mover's, so that what a person runs knows each thing
+# the mover wrote. Its releases are static binaries.
+restic = "0.19.1"
 # kubeseal is what `credentials` seals the cluster's sealed values with
 # (docs/credentials.md §1 rule 6): the format is a hybrid encryption of the
 # sealed-secrets controller's own, so the tool built for it does the sealing

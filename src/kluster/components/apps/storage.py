@@ -12,7 +12,9 @@ generic ephemeral volume (cluster/storage.md §2):
     a decision on record rather than an omission.
 -   **`nas_claim`** is a static PersistentVolume over a path of the host's one
     export and its claim, for data the cluster does not own, scheduled to the
-    home site alone, since no node elsewhere can reach the export.
+    home site alone, since no node elsewhere can reach the export. A read-only
+    one takes a `retention`, `backed(<class>, <key>)`, which backs up what is
+    at the path.
 -   **`node_volume_claim`** is a static PersistentVolume over the dataset of a
     node volume and its claim, on the node that carries the volume, for data
     that outlives the cluster's record of it. The volume's row says where the
@@ -57,6 +59,14 @@ pod as any volume does (`kluster.lib.k8s.Keeper.VOLUME`), so a pod may mount it
 beside a node volume's claim. It mounts no second `Claim`: it carries one
 claim's label, and runs as the user of one claim's movers.
 
+**A claim on the NAS is backed up by the same means**, a source with the
+restic mover, a protected password and a Secret, to the archive bucket
+(`kluster.components.backup.archive`) in place of the backup bucket. What its
+source does otherwise, and why, is `_COPIES_OF_NAS`. It restores nothing by
+itself, since the bucket hands a file out hours after it is asked for it, so
+a person does (operations.md §12.6). Once a year a job drops from its
+repository what nothing uses any more (`_cleaning`).
+
 **A claim's name carries a generation, and so do the objects that back it up
 and restore it**, while its repository, its password and its Secret are keyed
 by the base name. Raising it makes a claim of a new name in place of the one
@@ -88,9 +98,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -100,6 +110,10 @@ import pulumi_kubernetes as k8s
 import pulumi_random as random
 
 from kluster import conventions
+from kluster.components.monitoring.operator_objects import operator_object
+from kluster.components.monitoring.rules import RuleGroup, rule_group_spec, scheduled_job_rules
+from kluster.conventions.alert import Citation
+from kluster.conventions.schedule import ScheduledJob
 from kluster.conventions.sealed import SealingScope
 from kluster.lib.k8s import (
     HOME_NODE_SELECTOR,
@@ -124,9 +138,12 @@ from kluster.lib.versions import versions
 
 __all__ = (
     'CLAIM_LABEL',
+    'CLEANING',
+    'CLEANING_PLAYBOOK',
     'KUBERNETES_READ',
     'MOVER_LABEL',
     'MOVER_RESOURCES',
+    'NAS_MOVER_RESOURCES',
     'VOLSYNC_READ',
     'AsOf',
     'Backed',
@@ -137,6 +154,7 @@ __all__ = (
     'backed',
     'claim',
     'claim_name',
+    'cleaning_job',
     'nas_claim',
     'node_volume_claim',
     'off',
@@ -182,7 +200,9 @@ CLAIM_LABEL = f'{conventions.LABEL_DOMAIN}/claim'
 #: source is held"), because `paused` only sets the mover's Job to no pods, so
 #: a sync that comes due still makes the clone, and a clone that exists is
 #: used as it is. The step goes once a held source makes no clone, or a
-#: resumed one makes its clone again.
+#: resumed one makes its clone again. The backup of a claim on the NAS leans on
+#: what VolSync makes of a prune's interval and has no layer either
+#: (`_COPIES_OF_NAS`).
 VOLSYNC_READ = ('0.16.0', '0.17.0')
 
 #: The Kubernetes minor versions whose scheduler was read for the layer below,
@@ -207,7 +227,7 @@ KUBERNETES_READ = ('v1.36',)
 #: The window the readings the basis below quotes were taken over.
 _READ_OVER = '2026-12-06 08:17Z to 2026-12-09 08:17Z'
 
-#: What every mover asks for and is held to.
+#: What the movers of a claim of `local` ask for and are held to.
 MOVER_RESOURCES = Resources(
     Memory(request=256, limit=1024),
     Cpu(request=100, limit=500),
@@ -224,6 +244,22 @@ MOVER_RESOURCES = Resources(
         'the second kept what the first had written and completed. Such a kill costs a retry, and no data while the '
         "mover's Job has retries left. restic's memory grows with the repository's index and the claim's files, and "
         'the claims still to land are larger than the ones backed today, so their first backups are the reading'
+    ),
+)
+
+#: What the movers of a claim on the NAS ask for and are held to.
+NAS_MOVER_RESOURCES = Resources(
+    Memory(request=256, limit=2048),
+    Cpu(request=100, limit=500),
+    Estimate(
+        "no copy has been read on this cluster. The limit is over the other movers' because restic holds the packs it "
+        'has yet to send in `/tmp`, which VolSync has in memory, and these are four times as large. Its first copy of '
+        '1.3 GiB of files, by the image of VolSync 0.17.0 at a CPU limit of 500m and over a link held to the 14 MB/s of '
+        'the uplink, held 1,048 MiB that the kernel cannot take back, which a limit of 1 GiB kills. A copy of what '
+        'changed since took 50 to 80 MiB. The index of the whole library adds some 50 MiB. On the worker, the one node '
+        'such a claim is mounted on, two such movers at their limit are 4 GiB of the 27 GiB that are left there with '
+        'immich at its limits and every other peak at once (cluster/nodes.md §4.2). The first copy took 11 CPU-seconds '
+        "a gigabyte, which is a sixth of a core at that rate, so the CPU limit is the other movers'"
     ),
 )
 
@@ -424,25 +460,29 @@ def claim(
     movers: crds.cilium.v2.CiliumNetworkPolicy | None = None
 
     if backing is not None:
-        password = random.RandomPassword(
-            f'{resource_name}-restic-password',
-            length=64,
-            # A Go template carries it in the SealedSecret, so it holds nothing
-            # a template would read as an action.
-            special=False,
-            # The repository's only key, escrowed nowhere (credentials.md §3):
-            # a new one would leave every snapshot taken so far unopened.
-            opts=pulumi.ResourceOptions.merge(opts, pulumi.ResourceOptions(protect=True)),
-        )
+        password = _password(resource_name, opts)
         repository = _repository(
             resource_name,
             name,
+            _COPIES_OF_LOCAL,
             namespace=namespace,
             password=password,
-            writer_key=backing.writer_key,
+            writer_key=backing.writer_key.of(
+                conventions.sealed.writer_key(namespace, conventions.BackupFamily.VOLSYNC)
+            ),
             opts=opts,
         )
-        source = _restic(resource_name, name, generation, backing, namespace=namespace, uid=uid, opts=opts)
+        source = _restic(
+            f'{resource_name}-restic-g{generation}',
+            claim_name(name, generation),
+            claim_name(name, generation),
+            name,
+            _COPIES_OF_LOCAL,
+            backing,
+            namespace=namespace,
+            uid=uid,
+            opts=opts,
+        )
         _restore(
             resource_name,
             name,
@@ -456,7 +496,7 @@ def claim(
             opts=opts,
         )
         _release(resource_name, name, generation, target, namespace=namespace, opts=opts)
-        movers = _movers(resource_name, name, namespace=namespace, opts=opts)
+        movers = _movers(resource_name, name, _COPIES_OF_LOCAL, namespace=namespace, opts=opts)
 
     return Claim(
         name=claim_name(name, generation),
@@ -535,23 +575,104 @@ def _quantity(size: int) -> str:
     return f'{size}Gi'
 
 
-def _repository_url(namespace: str, name: str) -> str:
+@dataclass(frozen=True, kw_only=True)
+class _Copies:
+    """Where a claim's copies are kept and how its source makes them: all that differs by where the claim is."""
+
+    bucket: str
+    endpoint: str
+    """The S3 endpoint the repository's address names."""
+    host: str | None
+    """The host restic speaks to for that address, and the one its movers are let out to."""
+    called: str
+    """What the bucket is called, in the allow's description."""
+    settings: Mapping[str, str] = field(default_factory=dict[str, str])
+    """restic's settings beside the repository and its password."""
+    copy_method: str
+    storage_class: str | None = None
+    """The class of the volume a copy is made of, where one is made."""
+    cache_access_modes: Sequence[str] | None = None
+    """How the mover's cache is mounted, or `None` for as the claim is."""
+    prune_interval_days: int | None = None
+    """How often VolSync prunes, or `None` for its weekly default."""
+    resources: Resources
+
+
+#: A claim of `local`, copied to the backup bucket on B2.
+_COPIES_OF_LOCAL = _Copies(
+    bucket=conventions.BackupFamily.VOLSYNC.bucket,
+    endpoint=conventions.B2_ACCOUNT.s3_endpoint,
+    host=urlsplit(conventions.B2_ACCOUNT.s3_endpoint).hostname,
+    called='the backup bucket',
+    copy_method='Clone',
+    # The clone class's layer (`VOLSYNC_READ`): the clone is of a class that
+    # binds it on the claim's node before its mover is placed.
+    storage_class=conventions.SC_LOCAL_CLONE,
+    resources=MOVER_RESOURCES,
+)
+
+#: A read-only claim on the NAS, copied to the archive bucket on AWS:
+#:
+#: -   **Its packs are of the size the bucket tells them apart by**
+#:     (`kluster.components.backup.archive`).
+#: -   **VolSync's prune never comes due.** It reads whichever packs it wants to
+#:     write anew, and on one that is archived it hangs until it is cut off.
+#:     What is due is counted from the source's making, in hours of a 64-bit
+#:     count of nanoseconds, which holds 106,751 days: a hundred years are
+#:     inside it, and one that is past it would be due at once. `_cleaning`
+#:     prunes in its place.
+#: -   **It is copied as it is**, since a static volume has no clone. Files are
+#:     read while immich may write beside them, so it is for files that are
+#:     written once.
+#: -   **Its cache is mounted for writing**, which VolSync would take from the
+#:     claim, a read-only one.
+#:
+#: restic speaks to the bucket's own name at the region's dual-stack endpoint,
+#: whatever endpoint the address names.
+_COPIES_OF_NAS = _Copies(
+    bucket=conventions.BUCKET_ARCHIVE,
+    endpoint=f'https://s3.{conventions.BUCKET_ARCHIVE_REGION}.amazonaws.com',
+    host=f'{conventions.BUCKET_ARCHIVE}.s3.dualstack.{conventions.BUCKET_ARCHIVE_REGION}.amazonaws.com',
+    called='the archive bucket',
+    settings={'RESTIC_PACK_SIZE': str(conventions.ARCHIVE_PACK_MIB)},
+    copy_method='Direct',
+    cache_access_modes=('ReadWriteOnce',),
+    prune_interval_days=36500,
+    resources=NAS_MOVER_RESOURCES,
+)
+
+
+def _password(resource_name: str, opts: pulumi.ResourceOptions | None) -> random.RandomPassword:
+    """The password of a claim's repository."""
+    return random.RandomPassword(
+        f'{resource_name}-restic-password',
+        length=64,
+        # A Go template carries it in the SealedSecret, so it holds nothing
+        # a template would read as an action.
+        special=False,
+        # The repository's only key, escrowed nowhere (credentials.md §3):
+        # a new one would leave every snapshot taken so far unopened.
+        opts=pulumi.ResourceOptions.merge(opts, pulumi.ResourceOptions(protect=True)),
+    )
+
+
+def _repository_url(copies: _Copies, namespace: str, name: str) -> str:
     """The repository of a claim's base name: the bucket's S3 endpoint, the bucket and the path."""
-    endpoint = conventions.B2_ACCOUNT.s3_endpoint
     path = conventions.repo_path(conventions.BackupFamily.VOLSYNC, namespace, name)
-    return f's3:{endpoint}/{conventions.BackupFamily.VOLSYNC.bucket}/{path}'
+    return f's3:{copies.endpoint}/{copies.bucket}/{path}'
 
 
 def _repository(
     resource_name: str,
     name: str,
+    copies: _Copies,
     *,
     namespace: str,
     password: random.RandomPassword,
-    writer_key: Ciphertext,
+    writer_key: Mapping[str, str],
     opts: pulumi.ResourceOptions | None,
 ) -> crds.bitnami.v1alpha1.SealedSecret:
-    """The repository Secret: the namespace's writer key, sealed, with the repository and its password in the template.
+    """The repository Secret: the bucket's writer key, sealed, with the repository, its password and restic's settings in the template.
 
     Named for the claim rather than for the value's row, so it is declared
     here rather than through `kluster.lib.k8s.sealed_value`; `writer_key` is
@@ -562,11 +683,12 @@ def _repository(
         f'{resource_name}-restic',
         name=name,
         namespace=namespace,
-        encrypted_data=writer_key.of(conventions.sealed.writer_key(namespace, conventions.BackupFamily.VOLSYNC)),
+        encrypted_data=writer_key,
         template=SecretTemplate(
             data={
-                'RESTIC_REPOSITORY': _repository_url(namespace, name),
+                'RESTIC_REPOSITORY': _repository_url(copies, namespace, name),
                 'RESTIC_PASSWORD': password.result,
+                **copies.settings,
             }
         ),
         scope=SealingScope.NAMESPACE_WIDE,
@@ -593,48 +715,53 @@ def _security_context(cls: Any, seccomp: Any, uid: int) -> Any:
     )
 
 
-def _resources(cls: Any) -> Any:
-    return cls(**MOVER_RESOURCES.rendered())
+def _resources(cls: Any, resources: Resources) -> Any:
+    return cls(**resources.rendered())
 
 
 def _restic(
     resource_name: str,
+    source_name: str,
+    claimed: pulumi.Input[str],
     name: str,
-    generation: int,
+    copies: _Copies,
     backing: Backed,
     *,
     namespace: str,
     uid: int,
+    cache: int | None = None,
     opts: pulumi.ResourceOptions | None,
 ) -> crds.volsync.v1alpha1.ReplicationSource:
-    """A claim's restic source, scheduled by its class, to the repository of its base name, and annotated where the claim may be empty.
+    """The restic source `source_name` of the claim `claimed`, scheduled by its class, to the repository `name`, and annotated where the claim may be empty.
 
     Its mover mounts a clone of the claim, made for the sync and removed after
-    it.
+    it, or the claim itself, as `copies` has it.
     """
     v = crds.volsync.v1alpha1
     retention = backing.retention
     return v.ReplicationSource(
-        f'{resource_name}-restic-g{generation}',
+        resource_name,
         metadata=k8s.meta.v1.ObjectMetaArgs(
-            name=claim_name(name, generation),
+            name=source_name,
             namespace=namespace,
             labels={conventions.RETENTION_LABEL: retention.name},
             annotations=None if backing.may_be_empty is None else {conventions.MAY_BE_EMPTY: backing.may_be_empty},
         ),
         spec=v.ReplicationSourceSpecArgs(
-            source_pvc=claim_name(name, generation),
+            source_pvc=claimed,
             trigger=v.ReplicationSourceSpecTriggerArgs(schedule=retention.schedule),
             restic=v.ReplicationSourceSpecResticArgs(
                 repository=name,
-                copy_method='Clone',
-                # The clone class's layer (`VOLSYNC_READ`): the clone is of a
-                # class that binds it on the claim's node before its mover is
-                # placed. The cache names `local`, which binds it beside the
-                # clone, because VolSync gives a cache that names no class the
-                # clone's, which would bind it on a node of its own.
-                storage_class_name=conventions.SC_LOCAL_CLONE,
+                copy_method=copies.copy_method,
+                storage_class_name=copies.storage_class,
+                # `local`, which binds the cache where its mover runs. VolSync
+                # gives one that names no class the clone's, which would bind
+                # it on a node of its own, and where nothing is cloned the
+                # claim's, which provisions nothing.
                 cache_storage_class_name=conventions.SC_LOCAL,
+                cache_capacity=None if cache is None else _quantity(cache),
+                cache_access_modes=None if copies.cache_access_modes is None else list(copies.cache_access_modes),
+                prune_interval_days=copies.prune_interval_days,
                 retain=v.ReplicationSourceSpecResticRetainArgs(
                     hourly=retention.hourly,
                     daily=retention.daily,
@@ -646,7 +773,7 @@ def _restic(
                     v.ReplicationSourceSpecResticMoverSecurityContextSeccompProfileArgs,
                     uid,
                 ),
-                mover_resources=_resources(v.ReplicationSourceSpecResticMoverResourcesArgs),
+                mover_resources=_resources(v.ReplicationSourceSpecResticMoverResourcesArgs, copies.resources),
                 mover_pod_labels={MOVER_LABEL: name},
             ),
         ),
@@ -725,7 +852,7 @@ def _restore(
                     v.ReplicationDestinationSpecResticMoverSecurityContextSeccompProfileArgs,
                     uid,
                 ),
-                mover_resources=_resources(v.ReplicationDestinationSpecResticMoverResourcesArgs),
+                mover_resources=_resources(v.ReplicationDestinationSpecResticMoverResourcesArgs, MOVER_RESOURCES),
                 mover_pod_labels={MOVER_LABEL: name},
                 mover_affinity=v.ReplicationDestinationSpecResticMoverAffinityArgs(
                     pod_affinity=v.ReplicationDestinationSpecResticMoverAffinityPodAffinityArgs(
@@ -931,18 +1058,18 @@ def _release(
 def _movers(
     resource_name: str,
     name: str,
+    copies: _Copies,
     *,
     namespace: str,
     opts: pulumi.ResourceOptions | None,
 ) -> crds.cilium.v2.CiliumNetworkPolicy:
-    """The allow for a claim's movers: inside the namespace, to the cluster's DNS, and to the bucket.
+    """The allow for a claim's movers: inside the namespace, to the cluster's DNS, and to the bucket of its copies.
 
     Its egress rules switch the movers to default-deny on egress, so this is
     all they reach. The DNS rule goes through Cilium's proxy, which is what
     lets the bucket's rule name the endpoint's host rather than its addresses.
     """
     c = crds.cilium.v2
-    host = urlsplit(conventions.B2_ACCOUNT.s3_endpoint).hostname
     egress = [
         c.CiliumNetworkPolicySpecEgressArgs(to_endpoints=[c.CiliumNetworkPolicySpecEgressToEndpointsArgs()]),
         c.CiliumNetworkPolicySpecEgressArgs(
@@ -960,7 +1087,7 @@ def _movers(
             ],
         ),
         c.CiliumNetworkPolicySpecEgressArgs(
-            to_fqdns=[c.CiliumNetworkPolicySpecEgressToFQDNsArgs(match_name=host)],
+            to_fqdns=[c.CiliumNetworkPolicySpecEgressToFQDNsArgs(match_name=copies.host)],
             to_ports=[
                 c.CiliumNetworkPolicySpecEgressToPortsArgs(
                     ports=[c.CiliumNetworkPolicySpecEgressToPortsPortsArgs(port='443', protocol='TCP')]
@@ -972,7 +1099,7 @@ def _movers(
         f'{resource_name}-movers',
         metadata=k8s.meta.v1.ObjectMetaArgs(name=f'{name}-movers', namespace=namespace),
         spec=c.CiliumNetworkPolicySpecArgs(
-            description=f"Let the movers of {name!r} reach the namespace, the cluster's DNS and the backup bucket.",
+            description=f"Let the movers of {name!r} reach the namespace, the cluster's DNS and {copies.called}.",
             endpoint_selector=c.CiliumNetworkPolicySpecEndpointSelectorArgs(match_labels={MOVER_LABEL: name}),
             egress=egress,
         ),
@@ -1093,13 +1220,15 @@ def nas_claim(
     *,
     namespace: str,
     read_only: bool,
+    retention: Backed | None = None,
+    cache: int = 1,
     opts: pulumi.ResourceOptions | None = None,
 ) -> NasClaim:
     """A static PersistentVolume over `path` under the host's one export, and its claim, at the home site alone.
 
-    For data the cluster does not own, so it takes no retention: the source's
-    own regime is its safety net. The export is reachable from the worker and
-    from no other node (physical/homelab-host.md §5), so the volume's node
+    For data the cluster does not own, whose safety net is the source's own
+    regime unless it takes a `retention`. The export is reachable from the worker
+    and from no other node (physical/homelab-host.md §5), so the volume's node
     affinity is the home site's (`kluster.lib.k8s.HOME_NODE_SELECTOR`), and
     the scheduler places every pod that mounts it there. The volume and its
     claim are a static pair (`_static_pair`): removing either never touches
@@ -1117,6 +1246,18 @@ def nas_claim(
     :param path: The path under the export, relative, the empty string for the
         whole export.
     :param read_only: Whether the volume is mounted read-only.
+    :param retention: `backed(<class>, <key>)`, for a read-only claim alone,
+        whose movers read it and write to nothing: what is at `path` is backed
+        up to the archive bucket, as `claim` backs up one on a node, in the
+        repository of `name`. The key is the archive bucket's sealed writer
+        key. `restore_as_of` is refused, since no claim on the NAS is
+        restored by being made. The bucket is the caller's to declare ahead
+        of it, by `opts`, and to have archive that repository
+        (`kluster.components.backup.archive`).
+    :param cache: The size of the volume its mover keeps the repository's
+        index and trees in, in GiB, which a copy fails on once it is full. It
+        has to hold every tree written between two cleanings, and the pool it
+        is of counts it at this size (`conventions.HOMELAB_POOL_DISK_GIB`).
     """
     parts = [part for part in path.split('/') if part]
     if path.startswith('/') or '..' in parts or '.' in parts:
@@ -1135,7 +1276,189 @@ def nas_claim(
         storage_class=conventions.SC_NAS,
         opts=opts,
     )
+    if retention is not None:
+        if not read_only:
+            raise ValueError(f'{resource_name}: a claim on the NAS is backed up through a read-only claim of its own')
+        if retention.restore_as_of is not None:
+            raise ValueError(
+                f'{resource_name}: a claim on the NAS restores nothing when it is made, so it names no copy'
+            )
+        _back_up(resource_name, name, bound.metadata.name, retention, namespace=namespace, cache=cache, opts=opts)
     return NasClaim(volume=volume, claim=bound, read_only=read_only)
+
+
+#: The user of the movers of a claim on the NAS, `nobody`: the export reads
+#: every client's files as its anonymous user (`conventions.NAS_EXPORT`).
+_NAS_MOVER_USER = 65534
+
+
+def _back_up(
+    resource_name: str,
+    name: str,
+    claimed: pulumi.Input[str],
+    backing: Backed,
+    *,
+    namespace: str,
+    cache: int,
+    opts: pulumi.ResourceOptions | None,
+) -> None:
+    """The backup of the claim `claimed` on the NAS: its source, its repository's password and Secret, its movers' allow, and its cleaning."""
+    row = conventions.sealed.ARCHIVE_WRITER_KEY
+    if namespace != row.namespace:
+        raise ValueError(
+            f"{resource_name}: the archive bucket's writer key is sealed to {row.namespace!r}, so no Secret opens it "
+            f'in {namespace!r}'
+        )
+    repository = _repository(
+        resource_name,
+        name,
+        _COPIES_OF_NAS,
+        namespace=namespace,
+        password=_password(resource_name, opts),
+        writer_key=backing.writer_key.of(row),
+        opts=opts,
+    )
+    movers = _movers(resource_name, name, _COPIES_OF_NAS, namespace=namespace, opts=opts)
+    behind = pulumi.ResourceOptions.merge(opts, pulumi.ResourceOptions(depends_on=[repository, movers]))
+    _ = _restic(
+        f'{resource_name}-restic-source',
+        name,
+        claimed,
+        name,
+        _COPIES_OF_NAS,
+        backing,
+        namespace=namespace,
+        uid=_NAS_MOVER_USER,
+        cache=cache,
+        opts=behind,
+    )
+    _cleaning(resource_name, name, namespace=namespace, opts=behind)
+
+
+# -- The yearly cleaning of a repository in the archive bucket -----------------
+
+#: What the cleaning runs. **It drops whole packs alone**, those in which
+#: nothing is used any more, and reads none that is archived. By its defaults
+#: restic writes the packs that are partly used anew, once over 5 % of the
+#: repository is unused, and reads each of them for that:
+#:
+#: -   `--repack-cacheable-only` keeps every pack of files in which anything is
+#:     used, whatever reason there is to write it anew. Those of trees, which
+#:     are read at once, it may write anew.
+#: -   `--max-unused unlimited` takes the 5 % away, so that unused space is no
+#:     reason to begin with.
+#: -   `--pack-size 16`, in MiB, is for the packs of trees it does write anew,
+#:     since it gathers small ones into packs of the size it is given. At the
+#:     repository's own size, a year's trees could fill one, and the bucket
+#:     would archive it. So every prune of such a repository has this option,
+#:     the one a person runs (operations.md §12.6) among them.
+CLEANING = ('restic', 'prune', '--max-unused', 'unlimited', '--repack-cacheable-only', '--pack-size', '16')
+
+#: On January 10th at 15:00 UTC, twelve hours from the copies of every class:
+#: a prune holds the repository alone, and a copy that meets it fails. A run
+#: that its deadline ends takes its lock with it.
+_CLEANING_SCHEDULE = '0 15 10 1 *'
+_CLEANING_PERIOD = timedelta(days=365)
+_CLEANING_DEADLINE = timedelta(hours=1)
+
+#: Where the response to a cleaning's alerts is written.
+CLEANING_PLAYBOOK = Citation('docs/operations.md', '12.6')
+
+#: The cleaning's. It reads the index and the trees.
+_CLEANING_RESOURCES = Resources(
+    Memory(request=256, limit=1024),
+    Cpu(request=100, limit=500),
+    Estimate(
+        'no run has been read on this cluster. The image of VolSync 0.17.0, over a repository with the directories of the '
+        'whole library and one blob for each of its 96,761 files, peaked at 62 MiB and took 2 CPU-seconds. The library '
+        'has some six blobs a file, and the memory grows with them. The limit stops a run that grows without end'
+    ),
+)
+
+
+def cleaning_job(namespace: str, name: str) -> ScheduledJob:
+    """The cleaning of the repository `name` as the scheduled-job family reads it.
+
+    Its *stale* alert is over the last success, or the CronJob's making where
+    it has none, so a CronJob that is made again is given its year and a half
+    anew. Its *failed* alert stands until a run succeeds, which the next one
+    by the schedule is a year away from: one is run by hand.
+    """
+    return ScheduledJob(
+        alert='ArchiveCleaning',
+        does='归档仓库的年度清理',
+        means='已删除照片占的空间没有释放，归档桶会一直为它们付费；照片的备份本身不受影响。',
+        namespace=namespace,
+        cronjob=f'{name}-archive-cleaning',
+        period=_CLEANING_PERIOD,
+        deadline=_CLEANING_DEADLINE,
+        playbook=CLEANING_PLAYBOOK,
+    )
+
+
+def _cleaning(resource_name: str, name: str, *, namespace: str, opts: pulumi.ResourceOptions | None) -> None:
+    """The CronJob that runs `CLEANING` over the repository `name`, as its movers reach it, and the family's rules over it.
+
+    One for each repository, so that one that fails keeps none of the others
+    from being cleaned, and its alert says which it is.
+    """
+    job = cleaning_job(namespace, name)
+    resource = f'{resource_name}-cleaning'
+    metadata = k8s.meta.v1.ObjectMetaArgs(name=job.cronjob, namespace=namespace)
+    pod = k8s.core.v1.PodSpecArgs(
+        automount_service_account_token=False,
+        restart_policy='Never',
+        **UNCONSTRAINED.pod_fields(),
+        security_context=restricted_pod(_NAS_MOVER_USER),
+        containers=[
+            k8s.core.v1.ContainerArgs(
+                name='restic',
+                # The movers' own, so what reads the repository is what wrote it.
+                image=str(versions.image['volsync-mover']),
+                command=list(CLEANING),
+                env=[k8s.core.v1.EnvVarArgs(name='RESTIC_CACHE_DIR', value='/tmp/cache')],
+                env_from=[
+                    k8s.core.v1.EnvFromSourceArgs(secret_ref=k8s.core.v1.SecretEnvSourceArgs(name=name)),
+                ],
+                resources=_CLEANING_RESOURCES.requirements(),
+                security_context=restricted_container(),
+                volume_mounts=[k8s.core.v1.VolumeMountArgs(name='scratch', mount_path='/tmp')],
+            )
+        ],
+        volumes=[
+            # The index, and the trees of every snapshot that is kept: at most
+            # 42, and 22 MB each of the whole library, so under 1 GB.
+            k8s.core.v1.VolumeArgs(name='scratch', empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs(size_limit='4Gi'))
+        ],
+    )
+    _ = k8s.batch.v1.CronJob(
+        resource,
+        metadata=metadata,
+        spec=k8s.batch.v1.CronJobSpecArgs(
+            schedule=_CLEANING_SCHEDULE,
+            concurrency_policy='Forbid',
+            successful_jobs_history_limit=1,
+            failed_jobs_history_limit=1,
+            job_template=k8s.batch.v1.JobTemplateSpecArgs(
+                spec=k8s.batch.v1.JobSpecArgs(
+                    # A failed run is reported, not retried behind the alert.
+                    backoff_limit=0,
+                    active_deadline_seconds=int(job.deadline.total_seconds()),
+                    template=k8s.core.v1.PodTemplateSpecArgs(
+                        metadata=k8s.meta.v1.ObjectMetaArgs(labels={MOVER_LABEL: name}), spec=pod
+                    ),
+                )
+            ),
+        ),
+        opts=opts,
+    )
+    _ = operator_object(
+        resource,
+        kind='VMRule',
+        metadata=metadata,
+        spec={'groups': [rule_group_spec(RuleGroup(job.cronjob, scheduled_job_rules(job)))]},
+        opts=opts,
+    )
 
 
 @dataclass(frozen=True)

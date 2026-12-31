@@ -4,6 +4,7 @@ config:
     - kubernetes
     - cloudflare
     - random
+    - aws
   kluster-py:cloudflareApiToken:
     secure: v1:Da1t3hEqZkSQK3QM:8dDpeQDs9l7j+PtcDpzo0O74dCgCWIXZPVILoYoNQu+NoyJgDOp50VPhAIcGUZ/0q+2hQY99dLtFPU9712ih+soZiO8T
   kluster-py:sealedSecrets:

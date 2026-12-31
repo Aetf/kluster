@@ -198,7 +198,7 @@ jobs:
             age aqua:coreos/butane conda:gawk conda:libxslt conda:zstd etcd
             github:VictoriaMetrics/VictoriaMetrics github:ltex-plus/ltex-ls-plus
             github:mgoltzsche/podman-static helm http:dash jj jq kubectl kubeseal
-            postgres pulumi rclone talosctl uv
+            postgres pulumi rclone restic talosctl uv
       - *uv-cache
       - *dependencies
 

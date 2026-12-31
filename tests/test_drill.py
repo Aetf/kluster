@@ -633,6 +633,17 @@ class Stores:
     def __post_init__(self) -> None:
         for source in self.sources:
             self.source(source)
+        # A claim on the NAS, backed up as the others are, of which a rebuild asks no copy.
+        self.put(Ref('photos', CLAIM, 'masters'), spec={'storageClassName': conventions.SC_NAS})
+        self.put(
+            Ref('photos', SOURCE, 'masters'),
+            labels={conventions.RETENTION_LABEL: conventions.PRECIOUS.name},
+            spec={
+                'sourcePVC': 'masters',
+                'trigger': {'schedule': '0 3 * * *'},
+                'restic': {'repository': 'masters'},
+            },
+        )
         for workload, count in COUNTS.items():
             labels = {'app': workload.name}
             self.put(workload, spec={'replicas': count, 'selector': {'matchLabels': labels}})

@@ -4,14 +4,16 @@ Each app component owns its namespace, workload, storage and backups, its
 exposure (routes, gateways) and its DNS records — the contract in
 docs/declarative/workloads.md. This is the daily driver: most deployments
 touch only this stack, which is why it reaches nothing on the LAN. It reaches
-the cluster, for the applications, and Cloudflare, for the public records that
-are declared beside each of them (dns.md §1); the split-horizon rewrites its
+the cluster, for the applications, Cloudflare, for the public records that
+are declared beside each of them (dns.md §1), and AWS, for the archive bucket
+that immich's component declares; the split-horizon rewrites its
 routes imply are applied by `dns`, from the same plain-data declaration (dns.md
 §3).
 
 What the program builds is the providers every application is declared
-through: the Kubernetes and the Cloudflare ones, each opened with a credential
-in this stack's own configuration, and the random one, which reads none; the
+through: the Kubernetes, the Cloudflare and the AWS ones, each opened with a
+credential in this stack's own configuration, and the random one, which reads
+none; the
 one read across a StackReference its applications are handed; and each
 application's component, wired here as it lands (sources-of-truth.md §3) and
 handed the providers, its sealed values, and, where it is exposed, its
@@ -59,7 +61,8 @@ to carry a secret across `physical`'s own passphrase (rfc-005 §5.1); it is read
 so that anything but a kubeconfig stops the run (rfc-007 §3.1,
 `kluster.lib.k8s.kubeconfig_from`). The Cloudflare provider is opened with the
 zones token, the credential the `dns` stack opens its provider with too
-(credentials.md §3).
+(credentials.md §3), and the AWS one with the archive bucket's management key,
+for that bucket alone (cluster/storage.md §4).
 """
 
 from __future__ import annotations
@@ -67,6 +70,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 import pulumi
+import pulumi_aws as aws
 import pulumi_cloudflare as cloudflare
 import pulumi_kubernetes as k8s
 import pulumi_random as random
@@ -222,7 +226,17 @@ async def main() -> None:
     # stack's file disables every package's default provider it uses. A backed
     # claim draws its repository's password through it.
     generator = random.Provider(f'{conventions.CLUSTER_NAME}-random')
-    opts = pulumi.ResourceOptions(providers=[kubernetes, zones, generator])
+    # Every AWS resource here is of the archive bucket, which a component
+    # declares beside what it holds. A key of another account is refused before
+    # anything is made there.
+    archive = aws.Provider(
+        f'{conventions.CLUSTER_NAME}-aws',
+        region=conventions.BUCKET_ARCHIVE_REGION,
+        access_key=config.require_secret(conventions.AWS_ACCESS_KEY_ID),
+        secret_key=config.require_secret(conventions.AWS_SECRET_ACCESS_KEY),
+        allowed_account_ids=[conventions.AWS_ACCOUNT.account_id],
+    )
+    opts = pulumi.ResourceOptions(providers=[kubernetes, zones, generator, archive])
 
     fronts = internet_pool_members(stacks.reference(conventions.STACK_NAMES.physical))
 
@@ -384,6 +398,7 @@ async def main() -> None:
             redis=sealed_ciphertext(immich.REDIS, sealed),
             config=sealed_ciphertext(immich.CONFIG, sealed),
             writer_key=_writer_key(immich.NAMESPACE, sealed, conventions.BackupFamily.BARMAN),
+            archive_key=sealed_ciphertext(conventions.sealed.ARCHIVE_WRITER_KEY, sealed),
             fronts=fronts,
             opts=opts,
         ),

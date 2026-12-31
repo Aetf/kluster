@@ -226,7 +226,11 @@ async def declare(
     which is why the kubeconfig is also held by value: `physical` publishes it
     here as `PUBLISHED_KUBECONFIG`.
     """
-    secrets: dict[str, str] = {}
+    # The archive bucket's management key, which `apps` alone reads.
+    secrets = {
+        f'kluster:{conventions.AWS_ACCESS_KEY_ID}': 'a-key-id-of-no-account',
+        f'kluster:{conventions.AWS_SECRET_ACCESS_KEY}': 'a-key-of-no-account',
+    }
     if zones_token is not None:
         secrets[f'kluster:{conventions.CLOUDFLARE_API_TOKEN}'] = zones_token
     if kubeconfig is not None:

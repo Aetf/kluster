@@ -53,6 +53,12 @@ REDIS_CIPHERTEXT = Ciphertext(REDIS, REDIS_DATA)
 CONFIG_DATA = {key: f'AgB-ported-{key}' for key in CONFIG.keys}
 CONFIG_CIPHERTEXT = Ciphertext(CONFIG, CONFIG_DATA)
 
+#: The archive bucket's sealed writer key.
+ARCHIVE_KEY = Ciphertext(
+    conventions.sealed.ARCHIVE_WRITER_KEY,
+    {'AWS_ACCESS_KEY_ID': 'archive-id', 'AWS_SECRET_ACCESS_KEY': 'archive-secret'},
+)
+
 
 def writer_key(namespace: str) -> Ciphertext:
     """A namespace's sealed writer key of the barman family, its ciphertext naming the namespace."""
@@ -77,6 +83,7 @@ def arguments(**changed: Any) -> dict[str, Any]:
         'redis': REDIS_CIPHERTEXT,
         'config': CONFIG_CIPHERTEXT,
         'writer_key': writer_key(immich_app.NAMESPACE),
+        'archive_key': ARCHIVE_KEY,
         'fronts': FRONTS,
     } | changed
 

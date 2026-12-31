@@ -1394,11 +1394,13 @@ def test_repository_snapshots_refuses_malformed_lsjson_output(monkeypatch: pytes
 
 
 def test_every_backed_claim_the_program_declares_is_read_with_its_repository(program: Recorder) -> None:
-    """Every backed claim in `apps` carries the repository name its `ReplicationSource` declares."""
+    """Every backed claim in `apps` carries the repository name its `ReplicationSource` declares, but one on the NAS, which is not made again."""
+    claims = _handed(program, CLAIM)
     expected = {
         source._replace(kind=CLAIM, name=str(at(it, 'spec', 'sourcePVC'))): str(at(it, 'spec', 'restic', 'repository'))
         for source, it in _handed(program, SOURCE).items()
-        if at(it, 'spec', 'restic') is not None
+        if at(claims[source._replace(kind=CLAIM, name=str(at(it, 'spec', 'sourcePVC')))], 'spec', 'storageClassName')
+        == conventions.SC_LOCAL
     }
     assert expected and all(expected.values())
 

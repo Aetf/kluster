@@ -39,6 +39,8 @@ successor starts while its predecessor still holds it.
     legacy pod mounted it: every path the database records is under it. The
     server keeps the root it last ran with, and started under another it
     rewrites every recorded path to it;
+-   the directories of it in `COPIED`, backed up daily to the archive bucket,
+    which this component declares (`kluster.components.backup.archive`);
 -   the server's cache, mounted at `CACHE`, in an unbacked `local` claim
     (`storage.off`);
 -   the models, 11 GiB that the service downloads again, in a claim nothing
@@ -93,6 +95,7 @@ immich's defaults:
     client's host, and the mobile app to `MOBILE_REDIRECT`, so a client that
     does not register each of them is refused
     (`kluster.components.apps.sign_in`);
+-   the trash, on, which keeps a deleted photo for `_TRASH_DAYS`;
 -   the job concurrency, the transcoding and the storage template the
     legacy file states, each with its reason beside it in
     `server_configuration`.
@@ -118,6 +121,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Any
 
 import pulumi
@@ -137,6 +141,7 @@ from kluster.components.apps.database import Database, Drill, ExtensionImage, Ma
 from kluster.components.apps.pod import pod
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
 from kluster.components.apps.startup import Store, starts_after
+from kluster.components.backup.archive import ArchiveBucket
 from kluster.components.cilium import InternetPoolMembers
 from kluster.components.gpu import GpuRequest, gpu_request
 from kluster.conventions.routes import Exposure
@@ -231,6 +236,21 @@ USER = 1000
 #: legacy pod mounted it at.
 LIBRARY = 'Immich'
 MEDIA = '/data'
+
+#: The directories of the library that are backed up off site: the originals
+#: with the sidecars beside them, and where an upload lies until it is moved
+#: there. No other is: immich makes `thumbs/` and `encoded-video/` again from the
+#: originals, `backups/` holds its dumps of the database, whose archive is
+#: barman's, and `profile/` the accounts' pictures. A repository is named after
+#: each, in the bucket, so a directory of another name is a repository of its
+#: own. The figure is its mover's cache, in GiB (`storage.nas_claim`): the
+#: originals' trees are 22 MB, which every day of a year written anew make
+#: 8 GB, and those of the 42 snapshots kept from before it 1 GB more.
+COPIED: Mapping[str, int] = MappingProxyType({'library': 10, 'upload': 1})
+
+#: How long immich keeps what is deleted in it before the files go, in days,
+#: its default.
+_TRASH_DAYS = 30
 
 #: Where the server and machine-learning service mount their unbacked local
 #: cache claims (for the service, the image's `MACHINE_LEARNING_CACHE_FOLDER`,
@@ -589,6 +609,9 @@ def server_configuration(served: str, client: Client, *, issuer: str) -> dict[st
         # immich's own dumps are a convenience copy; the database's backups are
         # barman's, and its restore drill proves them.
         'backup': {'database': {'keepLastAmount': 5}},
+        # The first way back from a deletion, ahead of the backup in the archive
+        # bucket, so it is held here and not left to the admin interface.
+        'trash': {'enabled': True, 'days': _TRASH_DAYS},
         'storageTemplate': {'enabled': True, 'template': '{{y}}/{{y}}-{{MM}}/{{filename}}'},
         'oauth': {
             'enabled': True,
@@ -778,10 +801,12 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
     the pins it runs. `redis` and `config` are the ciphertexts
     `kluster.lib.k8s.sealed_ciphertext` reads for the ported Secrets `REDIS`
     and `CONFIG`. `writer_key` is the namespace's sealed writer key of the
-    barman family, which the database's archive is written with. `fronts` is
-    what the program read for `expose`. The providers arrive in `opts`: the
-    Kubernetes provider for the cluster's objects and the Cloudflare one for
-    its record.
+    barman family, which the database's archive is written with, and
+    `archive_key` the archive bucket's sealed writer key, which the backup of
+    the originals is. `fronts` is what the program read for `expose`. The
+    providers arrive in `opts`: the Kubernetes provider for the cluster's
+    objects, the Cloudflare one for its record, and the AWS one for the
+    archive bucket.
     """
 
     namespace: ApplicationNamespace
@@ -789,6 +814,7 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
     config: crds.bitnami.v1alpha1.SealedSecret
     config_map: k8s.core.v1.ConfigMap
     gpu: GpuRequest
+    archive: ArchiveBucket
     library: storage.NasClaim
     server_cache: storage.Claim
     cache: storage.Claim
@@ -817,6 +843,7 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
         redis: Ciphertext,
         config: Ciphertext,
         writer_key: Ciphertext,
+        archive_key: Ciphertext,
         fronts: InternetPoolMembers,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
@@ -844,6 +871,27 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
             data={_CONFIG_KEY: json.dumps(server_configuration(client.served, client, issuer=issuer.url), indent=2)},
             opts=self.child_opts(),
         )
+        self.archive = ArchiveBucket(
+            f'{name}-archive',
+            bucket_name=conventions.BUCKET_ARCHIVE,
+            retention_days=conventions.BACKUP_VERSION_RETENTION_DAYS,
+            repositories=[
+                conventions.repo_path(conventions.BackupFamily.VOLSYNC, NAMESPACE, directory) for directory in COPIED
+            ],
+            opts=self.child_opts(),
+        )
+        for directory, cache in COPIED.items():
+            _ = storage.nas_claim(
+                f'{name}-{directory}-copied',
+                directory,
+                f'{LIBRARY}/{directory}',
+                namespace=NAMESPACE,
+                read_only=True,
+                retention=storage.backed(conventions.PRECIOUS, archive_key),
+                cache=cache,
+                # Ahead of the bucket's versions, what a copy deletes is gone.
+                opts=pulumi.ResourceOptions.merge(behind, pulumi.ResourceOptions(depends_on=[self.archive])),
+            )
         self.library = storage.nas_claim(
             f'{name}-library', 'library', LIBRARY, namespace=NAMESPACE, read_only=False, opts=behind
         )

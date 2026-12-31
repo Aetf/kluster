@@ -286,6 +286,7 @@ from __future__ import annotations
 
 from kluster.conventions import alert, forge, gateway, hosts, overlay, routes, sealed, sso  # noqa: ICN003 -- the package's interface: the modules that it reads qualified
 from kluster.conventions.backup import (
+    ARCHIVE_PACK_MIB,
     BACKED_NAMESPACES,
     BACKUP_VERSION_RETENTION_DAYS,
     BUCKET_ARCHIVE,
@@ -519,6 +520,7 @@ __all__ = (
     'ALL_ZONES',
     'ANCHOR_TTL',
     'API_CLIENT_LABEL',
+    'ARCHIVE_PACK_MIB',
     'AWS_ACCESS_KEY_ID',
     'AWS_ACCOUNT',
     'AWS_SECRET_ACCESS_KEY',

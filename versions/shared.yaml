@@ -8,3 +8,12 @@
 # §3.1), in the claim's namespace, on either architecture. Shared between
 # `k8s-base` and `apps` through `src/kluster/components/apps/storage.py`.
 versions:image-claim-release: docker.io/alpine/k8s:1.37.0@sha256:b421c2e9419edb98db39b6ab641669f4db7bb2acf354f22450c6b7e7176d1ff4
+
+# VolSync's own restic mover at the chart's release. `k8s-base` sets it as the
+# image the chart runs every restic mover in, so the movers run an image by
+# digest, and the backup-sizes reader's tripwire runs the script the movers run
+# (`tests/test_backup_sizes.py`). `apps` runs the yearly cleaning of the
+# repositories in the archive bucket in it, through
+# `src/kluster/components/apps/storage.py`. A test holds its tag to the chart's
+# version, and the two move in the in-cluster group's pull request.
+versions:image-volsync-mover: quay.io/backube/volsync:0.17.0@sha256:bbc884d4fa108534260025bf1255a1010ebb6bb8dac9ba4f4a77f437ca7f8fbd

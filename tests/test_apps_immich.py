@@ -60,11 +60,12 @@ from pinned_image import (
     pulled,
     require_podman,
 )
-from rendered_pods import SecretKey
+from rendered_pods import SecretKey, the_one
 
 from kluster import conventions
 from kluster.components.apps import exim
 from kluster.components.apps import immich as immich_app
+from kluster.components.apps.database import drill_job
 from kluster.components.apps.immich import Immich
 from kluster.components.gpu import GPU_RESOURCE
 from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
@@ -218,7 +219,7 @@ def test_every_pod_runs_as_a_numeric_user_that_is_not_root_and_escalates_nothing
 
 def test_each_workload_runs_the_pin_it_is_handed(declared: Recorder) -> None:
     (cluster,) = in_namespace(declared, CLUSTER)
-    (drill,) = in_namespace(declared, CRONJOB)
+    drill = the_one(declared, CRONJOB, drill_job(immich_app.NAMESPACE, immich_app.DATABASE).cronjob)
     drill_pod = drill['spec']['jobTemplate']['spec']['template']
 
     assert only(server(declared))['image'] == str(SERVER_IMAGE)
@@ -352,7 +353,13 @@ def test_the_namespace_backs_up_by_the_families_its_census_row_names(declared: R
     """A family the row names has its writer key sealed into the namespace, and one it does not name has none to write with."""
     families = conventions.BACKED_NAMESPACES[immich_app.NAMESPACE]
 
-    assert (in_namespace(declared, SOURCE) != []) == (conventions.BackupFamily.VOLSYNC in families)
+    # Each source but those of the archive bucket, which has a key of its own.
+    on_the_nas = [it for it in in_namespace(declared, CLAIM) if it['spec']['storageClassName'] == conventions.SC_NAS]
+    sources = {it['spec']['sourcePVC'] for it in in_namespace(declared, SOURCE)}
+
+    assert (sources - {it['metadata']['name'] for it in on_the_nas} != set()) == (
+        conventions.BackupFamily.VOLSYNC in families
+    )
     assert (in_namespace(declared, CLUSTER) != []) == (conventions.BackupFamily.BARMAN in families)
 
 

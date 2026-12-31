@@ -1479,6 +1479,7 @@ dependencies = [
     { name = "promql-parser" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pulumi" },
+    { name = "pulumi-aws" },
     { name = "pulumi-b2" },
     { name = "pulumi-cloudflare" },
     { name = "pulumi-crds" },
@@ -1543,6 +1544,7 @@ requires-dist = [
     { name = "promql-parser", specifier = ">=0.12.0,<0.13" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.10,<4" },
     { name = "pulumi", specifier = ">=3.279.0,<4" },
+    { name = "pulumi-aws", specifier = ">=7.58.0,<8" },
     { name = "pulumi-b2", editable = "sdks/b2" },
     { name = "pulumi-cloudflare", specifier = ">=6.11.0,<7" },
     { name = "pulumi-crds", editable = "sdks/crds" },
@@ -2574,6 +2576,20 @@ dependencies = [
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/7b/fc/cfeb6f5a56b872263d4adae786f8fccbbbd25fc24651b301fcf0a83ca182/pulumi-3.283.0-py3-none-any.whl", hash = "sha256:82c1adc6d4b9ae90b387939776820a1dc81cbcbd0eccf3edd21ab3b4ad1e8f2e", size = 494040, upload-time = "2026-12-23T03:23:39.034Z" },
+]
+
+[[package]]
+name = "pulumi-aws"
+version = "7.58.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "packaging" },
+    { name = "pulumi" },
+    { name = "semver" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/e5/f4/d379ef667e2811fe16b5240cab45d89bfadbbc31d2a9f05752fb54cbce2a/pulumi_aws-7.58.0.tar.gz", hash = "sha256:c399451864599fee8d6941e6883380633f74493d044a093f8c38af2b0951a287", size = 10308369, upload-time = "2026-12-14T22:49:46.191Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/8d/3c/7c29176981f070eb37f3b5e13ebe5c65c68354589ee939be2afe34064c7b/pulumi_aws-7.58.0-py3-none-any.whl", hash = "sha256:c3a3ba730637818b58c304913f1e2d1bdea6508bffd701de2efca0503d37601d", size = 13569943, upload-time = "2026-12-14T22:49:43.1Z" },
 ]
 
 [[package]]
