@@ -595,3 +595,12 @@ ignored_imports = [
     "kluster.scripts.stack_plan.local -> kluster.scripts.ci_stack",
     "kluster.scripts.stack_plan.local -> kluster.scripts.manual_run",
 ]
+
+# A run imports the program of its own stack and of no other
+# (framework/pulumi.md §3), so one program reaches no other, through whatever
+# lies between them. The pattern is every module of `kluster.stacks`, so a
+# stack added there is under the contract as it stands.
+[[tool.importlinter.contracts]]
+name = "No stack program imports another"
+type = "independence"
+modules = ["kluster.stacks.*"]

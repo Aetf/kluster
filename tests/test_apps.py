@@ -771,7 +771,8 @@ def loaded(graph: grimp.ImportGraph, module: str) -> set[str]:
     """Every module `module`'s imports load: what it imports at any depth, and each package above each of those, whose `__init__` runs first.
 
     The packages above `module` itself are left out: a stack program's is
-    the dispatch table, which loads every program.
+    the dispatch, whose imports the graph holds for every program, where a
+    run makes only the selected one's.
     """
     found: set[str] = set()
     pending = list(graph.find_modules_directly_imported_by(module))

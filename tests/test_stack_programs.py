@@ -137,10 +137,10 @@ READS: dict[str, frozenset[str]] = {
     conventions.STACK_NAMES.apps: POOL_OUTPUTS | {conventions.DNS_OUTPUTS.zone_ids},
 }
 
-#: Stack name → the program it runs, read off the dispatch table, so a case
+#: Stack name → the program it runs, asked of the dispatch, so a case
 #: parametrized over it asks about the program `pulumi up -s <name>` runs.
 PROGRAMS: dict[str, Callable[[], Awaitable[None]]] = {
-    name: stacks.STACKS[name] for name in (conventions.STACK_NAMES.k8s_base, conventions.STACK_NAMES.apps)
+    name: stacks.program(name) for name in (conventions.STACK_NAMES.k8s_base, conventions.STACK_NAMES.apps)
 }
 
 #: A configured kubeconfig that is present and no kubeconfig, and the part of

@@ -43,16 +43,15 @@ class _StackNames(Name):
     A census two programs read, bound as `STACK_NAMES` and read by member
     (`STACK_NAMES.dns`) or whole (`tuple(STACK_NAMES)`, `name in
     STACK_NAMES`). The Pulumi program dispatches on it
-    (`kluster.stacks.STACKS`) and names the stack a StackReference reaches
+    (`kluster.stacks.program`) and names the stack a StackReference reaches
     into by it; the `credentials` command refuses a delivery aimed at a name
     outside it, and derives from it the stacks under the stack passphrase
     (`scripts.credentials.pulumi_config.ON_STACK_PASSPHRASE`). A script may
-    import no stack program, so the dispatch table cannot be the census
-    itself.
+    import no stack program, so the dispatch cannot be the census itself.
 
     One member per stack, and no two share a name: `unique` refuses that at
-    import. A new stack is a member here and a program in the dispatch table,
-    and `test_conventions` holds the two to the same set.
+    import. A new stack is a member here and a case in the dispatch, whose
+    match the type check refuses while a member has none.
     """
 
     physical = PHYSICAL

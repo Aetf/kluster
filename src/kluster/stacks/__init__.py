@@ -21,28 +21,48 @@ import pulumi
 
 from kluster import conventions
 
-from . import apps, dns, github, k8s_base, physical, state_backend
+__all__ = ('program', 'run_selected')
 
-__all__ = ('STACKS', 'run_selected')
 
-#: Stack name → the program that declares it. The names are the Pulumi stack
-#: names, so `pulumi stack select physical` is the whole dispatch mechanism,
-#: and they are read from `conventions.STACK_NAMES` because the `credentials`
-#: command, which may import no program here, names the same stacks.
-STACKS: dict[str, Callable[[], Awaitable[None]]] = {
-    conventions.STACK_NAMES.physical: physical.main,
-    conventions.STACK_NAMES.dns: dns.main,
-    conventions.STACK_NAMES.k8s_base: k8s_base.main,
-    conventions.STACK_NAMES.apps: apps.main,
-    conventions.STACK_NAMES.github: github.main,
-    conventions.STACK_NAMES.state_backend: state_backend.main,
-}
+def program(stack: conventions.STACK_NAMES) -> Callable[[], Awaitable[None]]:
+    """The program that declares `stack`, the only one this imports.
+
+    Each case imports its own program (framework/pulumi.md §3), as a statement
+    rather than by a name put together at run time, because the layering
+    contract (`pyproject.toml`) is checked on the import statements. The match
+    has a case for every member of the census: the type check refuses it
+    otherwise.
+    """
+    match stack:
+        case conventions.STACK_NAMES.physical:
+            from . import physical
+
+            return physical.main
+        case conventions.STACK_NAMES.dns:
+            from . import dns
+
+            return dns.main
+        case conventions.STACK_NAMES.k8s_base:
+            from . import k8s_base
+
+            return k8s_base.main
+        case conventions.STACK_NAMES.apps:
+            from . import apps
+
+            return apps.main
+        case conventions.STACK_NAMES.github:
+            from . import github
+
+            return github.main
+        case conventions.STACK_NAMES.state_backend:
+            from . import state_backend
+
+            return state_backend.main
 
 
 async def run_selected() -> None:
     """Declare the selected stack, or fail loudly on an unknown one."""
     name = pulumi.get_stack()
-    program = STACKS.get(name)
-    if program is None:
-        raise ValueError(f'no program for stack {name!r}; expected one of {", ".join(sorted(STACKS))}')
-    await program()
+    if name not in conventions.STACK_NAMES:
+        raise ValueError(f'no program for stack {name!r}; expected one of {", ".join(sorted(conventions.STACK_NAMES))}')
+    await program(conventions.STACK_NAMES(name))()

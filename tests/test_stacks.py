@@ -1,9 +1,11 @@
 """The stack dispatch is the one place a run's blast radius is decided, so an
 unknown stack must fail rather than silently declare nothing, and a known one
-must run its own program and no other."""
+must run its own program and import no other."""
 
 import importlib
+import sys
 
+import process_sessions
 import pytest
 import pytest_asyncio
 from mock_monitor import Recorder, run_with
@@ -13,6 +15,17 @@ from kluster import conventions, stacks
 #: A stack name the census does not carry, which is what the refusal is about.
 UNKNOWN_STACK = 'dev'
 
+#: The entrypoint's import, as `__main__.py` makes it. It prints every stack
+#: program's module that came with it.
+ENTRYPOINT = """\
+import sys
+
+import kluster.main
+from kluster import stacks
+
+print(' '.join(sorted(name for name in sys.modules if name.startswith(f'{stacks.__name__}.'))))
+"""
+
 
 @pytest_asyncio.fixture
 async def selected_stack_is_unknown() -> Recorder:
@@ -20,20 +33,33 @@ async def selected_stack_is_unknown() -> Recorder:
 
 
 @pytest.mark.parametrize('name', list(conventions.STACK_NAMES))
-def test_each_stack_runs_the_program_named_after_it(name: str) -> None:
+def test_each_stack_runs_the_program_named_after_it(name: conventions.STACK_NAMES) -> None:
     """`pulumi up -s apps` declares the applications, and nothing that belongs to another stack.
 
     Each program is the module the stack is named for, so the dispatch is held
-    to the package's own layout rather than to a second copy of the table: a
-    row wired to a neighbor's program would run that neighbor's resources
+    to the package's own layout rather than to a second copy of itself: a
+    case wired to a neighbor's program would run that neighbor's resources
     under the wrong stack's state.
     """
-    program = importlib.import_module(f'{stacks.__name__}.{name.replace("-", "_")}')
+    own = importlib.import_module(f'{stacks.__name__}.{name.replace("-", "_")}')
 
-    assert stacks.STACKS[name] is program.main
+    assert stacks.program(name) is own.main
+
+
+def test_the_entrypoint_loads_no_program_before_a_stack_is_selected() -> None:
+    """What the entrypoint or the dispatch imports at its head, the run of every stack imports.
+
+    It is asked in a process of its own, because this one holds whichever
+    programs the cases before it imported.
+    """
+    entered = process_sessions.run([sys.executable, '-c', ENTRYPOINT], check=True, text=True, timeout=50)
+
+    assert entered.stdout.split() == []
 
 
 @pytest.mark.asyncio
 async def test_an_unknown_stack_is_refused(selected_stack_is_unknown: Recorder) -> None:
-    with pytest.raises(ValueError, match='no program for stack'):
+    with pytest.raises(ValueError, match='no program for stack') as refused:
         await stacks.run_selected()
+
+    assert all(name in str(refused.value) for name in conventions.STACK_NAMES)

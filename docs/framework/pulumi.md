@@ -315,13 +315,21 @@ by `tests/test_parenting.py`):
 
 A Pulumi *project* holds several *stacks*, and here they all share one
 Python program. `__main__.py` hands `pulumi.run` an async entrypoint,
-which looks `pulumi.get_stack()` up in a stack-name → program table
-(`kluster.stacks`) and awaits exactly that program; an unknown name
-fails by name rather than quietly declaring nothing. Stack selection is
-the whole dispatch mechanism, so a run can only declare what the
-selected program declares, and no configuration flag widens it. Because
-the entrypoint dispatches rather than declares, a program publishes its
-stack outputs with `pulumi.export` instead of returning a mapping.
+which has `kluster.stacks` import the program of the stack that
+`pulumi.get_stack()` names, and awaits exactly that program; an unknown
+name fails by name rather than quietly declaring nothing. Stack
+selection is the whole dispatch mechanism, so a run can only declare
+what the selected program declares, and no configuration flag widens it.
+Because the entrypoint dispatches rather than declares, a program
+publishes its stack outputs with `pulumi.export` instead of returning a
+mapping.
+
+**A run imports the selected program and no other.** A program's import
+can cost seconds, since it brings the SDK of every provider the program
+declares with. So a run pays for its own alone, and a module that
+does not import cannot stop the run of a stack that does not use it. What
+`kluster.main` or `kluster.stacks` itself imports, every stack pays for,
+so neither imports what one stack alone needs.
 
 Which stacks exist, what each one owns, and where the boundaries
 between them fall are design decisions rather than mechanism:

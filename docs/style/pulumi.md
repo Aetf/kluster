@@ -60,6 +60,8 @@ with every other check green. `putils` imports nothing from
 `kluster`. And nothing outside `kluster.stacks` but the entrypoint,
 `kluster.main`, imports a stack program: something another module
 imports for its contents is a component, whatever directory it sits in.
+No stack program imports another, so a run brings in its own alone
+([framework/pulumi.md](../framework/pulumi.md) §3).
 Only `kluster.stacks.apps` imports application packages under
 `kluster.components.apps`, and scripts run by `deploy.yml` import no
 inert workstation scripts, keeping the leaf-node path allowlist of

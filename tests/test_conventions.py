@@ -3333,19 +3333,6 @@ def test_nothing_under_packages_is_a_generated_sdk() -> None:
 # --------------------------------------------------------------------------
 
 
-def test_every_stack_in_the_census_has_a_program_and_nothing_else_does() -> None:
-    """The dispatch table is keyed by the census, both ways.
-
-    A member added to `STACK_NAMES` with no program behind it is a stack the
-    `credentials` command delivers into and `pulumi up` refuses to declare; a
-    program keyed by anything but the census is one the `credentials` command
-    refuses to deliver to.
-    """
-    from kluster import stacks
-
-    assert set(stacks.STACKS) == set(conventions.STACK_NAMES)
-
-
 def test_the_state_backend_stack_keeps_its_state_committed() -> None:
     # rfc-006 §4 declares the appliance in it, the backend every other stack
     # keeps its state in, which must exist before Pulumi can act
