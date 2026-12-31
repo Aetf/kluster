@@ -2187,9 +2187,8 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     it yet, whose token holds Actions write on this repository
     (threat-model.md §2.7). One more is held by the operator's ruling: the
     token the neighboring project's runners are registered with, which
-    such a run reads (threat-model.md §4). What a classic token gives it in
-    this repository is not ruled on (threat-model.md §3.2), so none is
-    sealed before it is. A job whose credential is none of these, and that
+    such a run reads, and which is confined to that project's repository
+    (threat-model.md §4). A job whose credential is none of these, and that
     has no device to run with, runs in the private **`kluster-ops`**
     repository, the reason stated beside it in that
     repository's README. Today's instances are a GitHub credential the

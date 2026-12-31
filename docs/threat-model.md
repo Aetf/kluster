@@ -785,9 +785,8 @@ window alone.
 The first half of the merge boundary holds: for the operator stacks'
 credentials outright, and for `physical`'s on the assumption that the
 earlier generation of the stack passphrase, which their ciphertexts in
-git history are under, has not leaked, and that no classic token of the
-account is in the cluster (§3.1). Of the second half the forge
-enforces the required checks alone, and that is accepted (§3.2).
+git history are under, has not leaked (§3.1). Of the second half the
+forge enforces the required checks alone, and that is accepted (§3.2).
 The workstation is outside the boundary by construction (§3.3).
 
 ### 3.1 The first half: what an unmerged ref's runs hold
@@ -801,14 +800,14 @@ The workstation is outside the boundary by construction (§3.3).
 > `physical`'s credentials, and the operator stacks', never reach it.
 
 That is the half as it holds, for `physical` on the assumption stated
-below, and where the runners' token is no classic one: such a token can
-lift the rule that keeps `physical`'s Environments to protected branches
-(§3.2). `physical`'s configuration is under a passphrase of its own,
-which only `physical-plan` and `physical` receive. Those Environments
-take protected branches only, so a job of a pull request or of a branch
-push that names either is refused before any step of it runs: GitHub
-documents this, and the move's first contact observed it on 2026-11-21,
-when run 44945065946, a branch push whose one job names
+below. It holds while the cluster holds no token that can administer this
+repository, as a classic one of the account can: such a token can lift the
+rule that keeps `physical`'s Environments to protected branches (§3.2).
+`physical`'s configuration is under a passphrase of its own, which only
+`physical-plan` and `physical` receive. Those Environments take protected
+branches only, so a job of a pull request or of a branch push that names
+either is refused before any step of it runs: GitHub documents this, and
+the move's first contact observed it on 2026-11-21, when run 44945065946, a branch push whose one job names
 `physical-plan`, failed with no step run
 ([Aetf/kluster-ops#487](https://github.com/Aetf/kluster-ops/issues/487#issuecomment-7068601533);
 [framework/github.md](framework/github.md) §1, framework/ci.md §3).
@@ -836,8 +835,7 @@ once `credentials derived sync --only kubeconfig` has copied it into
 cluster holds: the alerts App's key among it, whose token reads and
 writes the operations repository's issues, the trigger App's, whose
 token holds Actions write on `kluster` (§2.7), and the runners'
-registration token, each an accepted finding (§4), the last as far as it
-is no classic one (§3.2).
+registration token, each an accepted finding (§4).
 
 Pull requests keep their previews: for `dns`, `k8s-base` and `apps` a
 preview is the only rendered diff anyone reads before the change applies,
@@ -929,25 +927,19 @@ holds the account. The unattended route's own residual, below, would stay
 as it is. [rfc-005](rfc/rfc-005-threat-model.md) §5.2 weighs the check
 with the other options.
 
-**One more would be a classic token of the account in the cluster, and that
-is not accepted.** The neighboring project's runners can be registered with
-one (credentials.md §3), and whatever opens the cluster holds what they are
-registered with, an unmerged ref's run among them (§3.1). A classic token
-does it by the scope `repo`, which writes every repository of the account,
-this one too, and nothing above bounds it here. By GitHub's documents the
-same scope
-
--   [approves a waiting deployment](https://docs.github.com/en/rest/actions/workflow-runs#review-pending-deployments-for-a-workflow-run),
-    so a resource step of `physical` waits for nobody else;
--   [changes an Environment](https://docs.github.com/en/rest/deployments/environments#create-or-update-an-environment),
-    the rule among its settings that `physical-plan` and `physical` take
-    protected branches only, and
-    [starts a workflow at any ref](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event).
-    So an unmerged ref's run could receive `physical`'s passphrase, and
-    the first half of the boundary would not hold (§3.1).
-
-A fine-grained token confined to the neighboring project's repository
-reaches nothing here.
+**No classic token of the account is sealed into the cluster, since it
+would merge here and do more.** Whatever opens the cluster holds what is
+sealed there, an unmerged ref's run among them (§3.1). A classic token of
+the scope `repo` writes every repository of the account, this one too, and
+nothing above bounds it: by GitHub's documents it
+[approves a waiting deployment](https://docs.github.com/en/rest/actions/workflow-runs#review-pending-deployments-for-a-workflow-run),
+one of `physical` among them, and
+[changes an Environment](https://docs.github.com/en/rest/deployments/environments#create-or-update-an-environment),
+the rule that keeps `physical`'s passphrase from an unmerged ref among its
+settings (§3.1). A fine-grained token that administers this repository does
+the second as well. The one that the neighboring project's runners are
+registered with is confined to that project's repository (credentials.md
+§3).
 
 **Two routes merge with nobody present, and both stay**: the
 dispatcher's `dispatch merge` and `dispatch land`, which wait for the
@@ -1109,13 +1101,11 @@ cluster narrows the reach.
 project's runners are registered with is accepted**, by the operator's
 ruling. The token is a sealed value of this repository, as every other
 credential of the cluster is, and an unmerged ref's run opens it with the
-rest (§3.1). The one the legacy cluster registers with is a classic token of
-the operator's account, made by hand, and a classic token registers a
-repository's runners by the scope `repo`, which reads and writes every
-repository of the account (credentials.md §3). A GitHub App would reach one
-repository alone. The token's scopes and its end are not on record. The
-ruling does not cover what a classic token gives in this repository
-(§3.2), so none is sealed before that is ruled on.
+rest (§3.1). It is a fine-grained token, confined to that project's
+repository, where its holder changes the settings, the rules and who has
+access, and can delete the repository (credentials.md §3). The acceptance is
+of that reach and of no other: it covers neither a classic token nor one
+that can administer this repository (§3.2).
 
 **That an application which reads a cookie of its own is handed the
 portal's session is open: the operator's ruling on the third clause is
