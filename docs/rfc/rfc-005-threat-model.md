@@ -215,6 +215,12 @@ is the edge of that authority:
 -   code the operator has not merged holds no credential in CI but those
     of the stacks a pull request previews (§5.1), and runs on the
     workstation only as §5.3 decides;
+
+    > **Updated:** 2026-12-31. What is defended in CI is the run of a pull
+    > request from a fork, which holds no secret. Whoever can write to the
+    > repository is trusted with what its CI holds
+    > ([threat-model.md](../threat-model.md) §2).
+
 -   whatever is reachable from outside the operator's own devices
     authenticates before it acts, or is contained.
 
@@ -343,6 +349,10 @@ wherever its admission takes their head (§5.2). What they write under the
 account is data to every other session outside the shapes the protocol gives
 an instruction (§8).
 
+> **Updated:** 2026-12-31. The first half holds no session: one that pushes a
+> branch is among the repository's writers, who are trusted with what its CI
+> holds ([threat-model.md](../threat-model.md) §2).
+
 > **Updated:** 2026-12-24. Sessions outside the workstation dispatch on this
 > repository. [threat-model.md](../threat-model.md) §2.3 says what one holds,
 > which may be the key of the model gates, and framework/dispatch.md §2.1
@@ -399,6 +409,11 @@ are:
     (§5.1). It does not reach the workstation, where a session that runs a
     branch's dependencies runs them with the operator's credentials
     (§5.3).
+
+    > **Updated:** 2026-12-31. The model does not count the boundary as a
+    > control on a poisoned release. One that gets past its pin and its age
+    > runs with what a branch's runs hold, which is accepted
+    > ([threat-model.md](../threat-model.md) §2.5).
 
 A compromise planted to outlast the waiting period is accepted.
 
@@ -488,6 +503,11 @@ not have, against hosts whose software the operator chose.
     bumps included. Which of them each half holds, today and under each
     option, is §5.1's and §5.2's.
 
+    > **Updated:** 2026-12-31. The boundary holds whoever cannot write to
+    > the repository, and none of its writers, who are trusted by the
+    > operator's ruling. Its first half is that a fork's pull request runs
+    > with no secret. [threat-model.md](../threat-model.md) §2 and §3 say so.
+
     > **Updated:** 2026-12-26. Of the second half the forge enforces the
     > required checks alone, and the dispatch protocol holds the rest, which
     > the operator accepted (§5.2).
@@ -513,6 +533,11 @@ every stack a CI job runs, with the state backend's `ci` bundle, and, for
 branch adds reaches the same secrets with no preview at all, and
 `physical`'s credentials, which can root the gateway, are in that
 configuration too.
+
+> **Updated:** 2026-12-31. What a branch's runs hold is no finding, since the
+> repository's writers are trusted ([threat-model.md](../threat-model.md)
+> §2). `physical`'s partition, option 1 below, stands as built, and the model
+> does not ask for it.
 
 **Pull requests keep their previews.** A reviewer reads a change to a stack
 against the resource diff its preview renders, and for `dns`, `k8s-base` and
@@ -940,6 +965,11 @@ through the second rule of §8. A security finding is worth fixing when it
 passes all three clauses:
 
 1.  **an in-scope actor can reach it;**
+
+    > **Updated:** 2026-12-31. By a way other than a run of a branch of this
+    > repository, which is no finding
+    > ([threat-model.md](../threat-model.md) §4).
+
 2.  **reaching it gives that actor something it does not already hold by a
     path the model accepts;**
 3.  **the fix costs less than what it protects**, counting the cost to
@@ -1059,6 +1089,12 @@ issues to match is §13's first slice.
     **not** tightened: a fork's run receives no secret, so the tighter
     setting protects nothing today, and it would be one more console fact to
     keep.
+
+    > **Updated:** 2026-12-31. It is no finding: whatever can push a branch
+    > here is trusted with what CI holds, whatever code the branch brings
+    > ([threat-model.md](../threat-model.md) §2). What it says of a fork's run
+    > stands.
+
 -   **What in the operations repository needs updating, and by what.**
     *Stays, as a rule.* The repository holds its README and two workflows.
     -   **What it shares with `kluster` comes from `kluster`.** The probe

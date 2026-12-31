@@ -23,9 +23,8 @@ against the owner.** One person owns every account, console and key
 here, and whatever holds that authority is trusted with everything. What
 is defended is the edge of that authority:
 
--   code the operator has not merged holds no credential in CI but those
-    of the stacks a pull request previews (§3.1), and runs on the
-    workstation as §3.3 records;
+-   code from anyone who cannot write to this repository runs in CI with
+    no secret (§3.1);
 -   whatever is reachable from outside the operator's own devices
     authenticates before it acts, or is contained.
 
@@ -57,6 +56,15 @@ stands.
 Each class is defined by what it is, and the instances named are the
 ones that exist today. A new App, platform or kind of session joins the
 class its nature puts it in, without an edit here.
+
+**Whoever can write to this repository is trusted with all that its CI
+holds.** That is the operator (§2.1), the sessions that act as the
+operator's account (§2.3), Renovate (§2.4) and the dispatch App (§2.7).
+What the runs of a branch of this repository read or do is therefore no
+finding, whoever pushed the branch and whatever code it brings, and the
+model asks for no control against it. An outsider's way into CI is a pull request
+from a fork (§2.8), and that is the one kind of run that is defended
+(§3.1).
 
 ### 2.1 The operator
 
@@ -181,8 +189,8 @@ Every release the installation runs and did not write:
 
 **In scope, and the likeliest outside actor.** A reader cannot see a
 poisoned package in a lock diff, so reading is not the control. The
-controls are a pin that cannot move under its name, a release old enough,
-and the merge boundary.
+controls are a pin that cannot move under its name and a release old
+enough.
 
 **A pin that records its bytes.** [operations.md](operations.md) §1 says
 what makes one. A release uploaded again under the version such a pin
@@ -461,10 +469,11 @@ only by the digest a pull request pins, and their deletion, which leaves
 a node that has to pull one without it until the package is restored, or
 the image is built again and its pin moved.
 
-**The merge boundary**, whose first half keeps an unmerged pin in CI away
-from every credential but those of the stacks a pull request previews
-(§3.1). It does not reach the workstation, where a session that runs a branch's
-dependencies runs them with the operator's credentials (§3.3).
+**In CI the model asks for no further control on a release that gets past
+its pin and its age.** Before the merge it runs with the credentials that a
+branch's runs hold (§3.1), and what bounds a merge is §3.2's. On the
+workstation a session that runs a branch's dependencies runs them with the
+operator's credentials (§3.3). Both are accepted.
 
 A compromise planted to outlast the waiting period is accepted.
 
@@ -555,7 +564,7 @@ attacks.** The controls:
     §4.2 rule 8), is that device's to open, and it is held to none of
     the controls above. That is accepted under §2.9's trust of the
     server LAN, on the third clause of §4. The actor is this section's;
--   a fork's run receives no secret (framework/ci.md §3);
+-   a fork's run receives no secret (§3.1);
 -   text an outsider writes on the forge is data to every session
     (framework/dispatch.md §1).
 
@@ -749,18 +758,15 @@ application of the operator's own is, and not as a tenant held apart.**
 ## 3. What is defended
 
 -   **The merge boundary**, in two halves:
-    -   *an unmerged ref runs with no credential but those of the stacks a
-        pull request previews* (§3.1);
+    -   *a pull request from a fork runs with no secret* (§3.1);
     -   *a ref reaches `main` only at a head that the operator or the
         unattended route has passed*: the forge holds that the required
         checks are green, and the dispatch protocol alone holds the rest
         (§3.2).
 
-    The boundary exists to hold every actor other than the operator that
-    can push a branch or hold a token: whatever reads the dispatch App's
-    key, and a poisoned release riding a pin, Renovate's bumps included.
-    What the second half leaves to an actor whose token merges is accepted
-    (§3.2).
+    The boundary exists to hold whoever cannot write to this repository.
+    It holds none of its writers, who are trusted (§2), and what the
+    second half leaves to an actor whose token merges is accepted (§3.2).
 -   **The network boundary.** Every service reachable from the internet or
     from the IoT VLAN authenticates before it acts, or is contained, and
     every one runs a release that is kept current.
@@ -789,14 +795,23 @@ policies dropping each of the two to the resolvers' setup port, ahead of
 the accept and of rule 3 respectively, in two families, guarding this
 window alone.
 
-The first half of the merge boundary holds: for the operator stacks'
-credentials outright, and for `physical`'s on the assumption that the
-earlier generation of the stack passphrase, which their ciphertexts in
-git history are under, has not leaked (§3.1). Of the second half the
+The first half of the merge boundary holds (§3.1). Of the second half the
 forge enforces the required checks alone, and that is accepted (§3.2).
 The workstation is outside the boundary by construction (§3.3).
 
-### 3.1 The first half: what an unmerged ref's runs hold
+### 3.1 The first half: what a pull request's runs hold
+
+**A pull request from a fork runs with no secret.** Every workflow here that
+a pull request starts is on `pull_request` and none on
+`pull_request_target`, and on that event GitHub gives a fork's run no secret
+and a `GITHUB_TOKEN` that only reads. The checks read no secret, so they run
+for a fork as well. The previews and the unattended route's proof need the
+Environments' secrets, and the route refuses a fork's pull request by name
+(framework/ci.md §3).
+
+**A branch of this repository is its writers', who are trusted (§2).** The
+rest of this section says what its runs hold, because whoever places a
+credential reads it here. None of it is a control that the model asks for:
 
 > A ref that has not merged runs, in a preview or in any workflow it
 > adds, with the configuration secrets of `dns`, `k8s-base` and `apps`,
@@ -806,10 +821,12 @@ The workstation is outside the boundary by construction (§3.3).
 > token the neighboring project's runners are registered with (§4);
 > `physical`'s credentials, and the operator stacks', never reach it.
 
-That is the half as it holds, for `physical` on the assumption stated
-below. It holds while the cluster holds no token that can administer this
-repository, as a classic one of the account can: such a token can lift the
-rule that keeps `physical`'s Environments to protected branches (§3.2).
+That is so for `physical` on the assumption stated below, and while the
+cluster holds no token that can administer this repository, as a classic
+one of the account can: such a token can lift the rule that keeps
+`physical`'s Environments to protected branches (§3.2). `physical`'s
+partition is as built, and where a new credential of the cluster may be
+placed is framework/ci.md §3's rule.
 `physical`'s configuration is under a passphrase of its own, which only
 `physical-plan` and `physical` receive. Those Environments take protected
 branches only, so a job of a pull request or of a branch push that names
@@ -828,8 +845,8 @@ passphrase encrypts is on a later generation (`credentials derived
 pulumi-passphrase re-encrypt`), and that later one is what the
 Environments hold (`credentials derived sync --only pulumi-passphrase`,
 credentials.md §4.2). A pull request's runs hold only a generation that
-opens none of those ciphertexts, so this half holds for `physical` on
-the assumption that the earlier generation has not leaked. A leak of it
+opens none of those ciphertexts, so `physical`'s credentials stay out of
+them on the assumption that the earlier generation has not leaked. A leak of it
 is credentials.md §4.2's leaked passphrase, and every config secret it
 held is issued again.
 
@@ -1029,7 +1046,8 @@ already accepts.
 
 A security finding is worth fixing when it passes all three clauses:
 
-1.  **an in-scope actor can reach it;**
+1.  **an in-scope actor can reach it**, by a way other than a run of a
+    branch of this repository, which is no finding (§2);
 2.  **reaching it gives that actor something it does not already hold by
     a path the model accepts;**
 3.  **the fix costs less than what it protects**, counting the cost to
@@ -1068,8 +1086,9 @@ the tenancy, the compute capacity report, reads what room OCI has and
 changes nothing.
 
 **That an unmerged ref's run reads and writes the operations
-repository's issues is accepted** by the operator's ruling on the third
-clause, and it answers to every actor the merge boundary holds (§3). The
+repository's issues is accepted**, and it fails the first clause, since the
+way to it is a run of a branch of this repository (§2). By the operator's
+ruling it fails the third clause as well. The
 alerts App's key is sealed into the cluster and is a repository secret
 of `kluster` (credentials.md §3). Whatever the cluster holds, such a run
 holds too (§3.1), and a same-repository run reads the repository
@@ -1086,8 +1105,9 @@ item's history. Everything the App itself writes is
 authored by `kluster-alerts[bot]`, so the dispatch protocol reads it as
 data (framework/dispatch.md §1).
 
-**That an unmerged ref's run holds the trigger App's token is accepted**
-by the operator's ruling on the third clause. The trigger App's key is
+**That an unmerged ref's run holds the trigger App's token is accepted**,
+on the first clause as the one above is, and by the operator's ruling on
+the third. The trigger App's key is
 sealed for the cluster (credentials.md §3), and a run that opens the
 cluster opens its ciphertext (§2.7), so such a run can mint that token,
 Actions write on `kluster` (§2.7). A run that adds a workflow holds that
@@ -1108,7 +1128,8 @@ cluster narrows the reach.
 project's runners are registered with is accepted**, by the operator's
 ruling. The token is a sealed value of this repository, as every other
 credential of the cluster is, and an unmerged ref's run opens it with the
-rest (§3.1). It is a fine-grained token, confined to that project's
+rest (§3.1). For such a run it fails the first clause (§2), and the ruling
+answers to whatever else opens the cluster. It is a fine-grained token, confined to that project's
 repository, where its holder changes the settings, the rules and who has
 access, and can delete the repository (credentials.md §3). The acceptance is
 of that reach and of no other: it covers neither a classic token nor one
