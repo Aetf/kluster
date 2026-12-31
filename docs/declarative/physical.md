@@ -110,6 +110,18 @@ apply has written yet is [framework/pulumi.md](../framework/pulumi.md)
     what Cilium's datapath answers ahead of it is the declared raw
     TCP/UDP Services, while no Service allocates a `NodePort`
     (cluster-infra.md §2).
+-   **The network offers a node its resolver and no search domain**: the
+    VCN's default DHCP options are declared (`DefaultDhcpOptions`),
+    since OCI puts `<DNS label>.oraclevcn.com` among those of every VCN
+    with a DNS label. A node takes the network at its word: from v1.14
+    on, Talos puts the search domains of its lease into the node's
+    `resolv.conf`, and the kubelet hands them to every pod. Nothing here
+    asks for a name under that domain, and only the VCN's own resolver
+    knows it, while a pod in the cloud is served by the home's replica
+    of `coredns` where the cloud's is away (cluster-infra.md §2). That
+    replica asks public resolvers, which answer `SERVFAIL` under
+    `oraclevcn.com`, and the C library of Alpine's images gives a lookup
+    up at that, whatever the name was.
 -   **Image**: no official Talos OCI image — an `image_factory_schematic`
     (talos provider) pins the schematic (platform `oracle`, arm64, no
     extensions initially), and a custom-image import brings the

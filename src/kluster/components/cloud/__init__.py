@@ -139,6 +139,19 @@ class CloudNetwork(Component, pulumi_type='kluster:cloud:CloudNetwork'):
             opts=self.child_opts(),
         )
 
+        # What a node's DHCP lease names, which the default set gives a subnet
+        # that names no other: the VCN's resolver, and no search domain. OCI
+        # put `<dns_label>.oraclevcn.com` there as it made the VCN, a domain
+        # that nothing here asks for a name under (physical.md §1).
+        self.dhcp_options = oci.core.DefaultDhcpOptions(
+            f'{name}-dhcp',
+            manage_default_resource_id=self.vcn.default_dhcp_options_id,
+            options=[
+                oci.core.DefaultDhcpOptionsOptionArgs(type='DomainNameServer', server_type='VcnLocalPlusInternet'),
+            ],
+            opts=self.child_opts(),
+        )
+
         self.internet_gateway = oci.core.InternetGateway(
             f'{name}-igw',
             compartment_id=compartment_id,
