@@ -627,10 +627,11 @@
       // Grafana's own pin, out of the in-cluster group and in a pull request of
       // its own, whose merge restarts Grafana alone. The pin is there only
       // while the stack chart names an older Grafana
-      // (`components/monitoring/grafana.py`), and this rule goes with it. Its
-      // suffix is the flavour the chart runs, which every release repeats, and
-      // `docker` versioning holds the pin to it. It sits *after* the in-cluster
-      // rule, so its group wins.
+      // (`components/monitoring/grafana.py`), and this rule goes with it, as
+      // does its name in the rules on what answers the internet. Its suffix is
+      // the flavour the chart runs, which every release repeats, and `docker`
+      // versioning holds the pin to it. It sits *after* the in-cluster rule, so
+      // its group wins.
       matchFileNames: [
         'versions/k8s-base.yaml',
       ],
@@ -729,13 +730,13 @@
     {
       // What answers the internet (docs/operations.md §1): the image of every
       // container behind a route or a raw port on its internet side; Cilium's
-      // chart, whose Envoy answers every route; the stack chart, which brings
-      // Grafana; and Talos and Kubernetes (`ghcr.io/siderolabs/kubelet`),
-      // whose APIs answer at the balancer. A security fix here is mostly a
-      // patch, no alert names one, and the global `patch: enabled: false`
-      // would drop it without a word. immich's machine-learning service
-      // answers no route, and is here because it is one release with the
-      // server.
+      // chart, whose Envoy answers every route; the stack chart, which installs
+      // Grafana, and Grafana's image, for as long as it has a pin of its own;
+      // and Talos and Kubernetes (`ghcr.io/siderolabs/kubelet`), whose APIs
+      // answer at the balancer. A security fix here is mostly a patch, no
+      // alert names one, and the global `patch: enabled: false` would drop it
+      // without a word. immich's machine-learning service answers no route,
+      // and is here because it is one release with the server.
       //
       // A test reads the images off the programs' own routes, and is red while
       // the patches of one of these pins are not offered so. The state
@@ -745,6 +746,7 @@
       matchPackageNames: [
         'docker.io/alpine/socat',
         'docker.io/frosty5689/hath',
+        'docker.io/grafana/grafana',
         'docker.io/nginx/nginx-unprivileged',
         'docker.io/qbittorrentofficial/qbittorrent-nox',
         'docker.io/sigoden/dufs',
@@ -778,6 +780,7 @@
       matchPackageNames: [
         'docker.io/alpine/socat',
         'docker.io/frosty5689/hath',
+        'docker.io/grafana/grafana',
         'docker.io/nginx/nginx-unprivileged',
         'docker.io/qbittorrentofficial/qbittorrent-nox',
         'docker.io/sigoden/dufs',

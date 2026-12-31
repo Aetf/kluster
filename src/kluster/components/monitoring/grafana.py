@@ -31,12 +31,15 @@ carry no sign-in and the component reads no sealed value for one.
 names (`image_values`), while the chart's is a release with vulnerabilities a
 newer one fixes. It is a layer: the pin, whose comment in
 `versions/k8s-base.yaml` says which; `image_values` and the component's
-`grafana_image`; the pin's rule and the note on it in `renovate.json5`; the
-chart's Grafana in `update_crds.pins.RECORDED_SUBCHARTS`, with what
-docs/framework/pulumi.md §4 says of it; and in `tests/`, the tripwire
-`test_grafanas_own_pin_is_newer_than_the_one_the_stack_chart_names` and the
-pin's line in `k8s_base_installation`. It goes, whole, once the chart names a
-release as new as the pin, which the tripwire observes.
+`grafana_image`; the pin's rule, the note on it and its name in the two rules
+on what answers the internet, in `renovate.json5`, with what
+docs/operations.md §1 says of it; the chart's Grafana in
+`update_crds.pins.RECORDED_SUBCHARTS`, with what docs/framework/pulumi.md §4
+says of it; and in `tests/`, the tripwire
+`test_grafanas_own_pin_is_newer_than_the_one_the_stack_chart_names`, the
+pin's line in `k8s_base_installation`, and Grafana's row of `OF_A_CHART` in
+`test_renovate_config`, which names the chart again. It goes, whole, once the
+chart names a release as new as the pin, which the tripwire observes.
 
 **Grafana reads the log store through a plugin**, its data source for
 VictoriaLogs, which Grafana does not come with. The plugin is an image of its

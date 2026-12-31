@@ -111,10 +111,12 @@ there a security fix is mostly one; and of the updates that are no major,
 renovate otherwise proposes the newest alone. What answers is the image of
 each container behind a route or a raw port on its internet side, gated or
 not; Cilium's chart, whose Envoy answers every route; the stack chart, which
-brings Grafana; Talos and Kubernetes, whose APIs answer at the balancer; and
-the state backend's pooler. Package rules name them, and `tests/test_renovate_config.py` reads the images off
-what the programs declare, and is red while the patches of one are not
-offered so. Such a patch opens on a branch of its own group's patches,
+installs Grafana, whose image counts by itself while it has a pin of its own;
+Talos and Kubernetes, whose APIs answer at the balancer; and the state
+backend's pooler. Package rules name them, and
+`tests/test_renovate_config.py` reads the images off what the programs
+declare, and is red while the patches of one are not offered so. Such a
+patch opens on a branch of its own group's patches,
 `renovate/patch-<group>`, and waits for none of the group's minors. Renovate
 does not say which patch is a security fix; its release notes do. So the open
 pull requests on `renovate/patch-` branches are read at the monthly reading

@@ -491,8 +491,9 @@ HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 INTERNET = {name: entry for name, entry in conventions.GATEWAYS.items() if entry.audience == 'internet'}
 INTERNET_POOLS = [lb_pool_labels(entry.pool) for entry in INTERNET.values()]
 
-#: The Services behind a route that a chart installs, by namespace and name, each with the pin that brings it.
-OF_A_CHART = {('monitoring', 'monitoring-grafana'): 'versions:chart-victoria-metrics-k8s-stack'}
+#: The Services behind a route that a chart installs, by namespace and name, each with the pin that brings the image
+#: that answers: the image's own where one is laid over the chart's, and the chart's where none is.
+OF_A_CHART = {('monitoring', 'monitoring-grafana'): 'versions:image-grafana'}
 
 #: What answers the internet beside a Service: Cilium's Envoy, and the APIs of the nodes at the balancer.
 BESIDE_A_SERVICE = ('versions:chart-cilium', 'versions:talos', 'versions:kubernetes')
