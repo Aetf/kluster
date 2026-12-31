@@ -27,12 +27,13 @@ The pin is passed as a *parsed key object*. Handing `known_hosts` a bare
 that position as the name of a file to read, and the connection fails with a
 `FileNotFoundError` naming the key.
 
-The surface is deliberately five verbs -- read a file, stat a file, write a file,
-remove a file, run a command. Everything the provider does is one of those, so a
-test double is a dictionary of files and a list of commands rather than a shell
-emulator. The verbs are shell one-liners over an exec channel rather than SFTP:
-UniFi OS is not guaranteed to offer the SFTP subsystem, while a shell is the one
-thing an SSH server on such a device always has.
+The surface is deliberately six verbs -- read a file, stat a path, read a
+regular file with its stat, write a file, remove a file, run a command.
+Everything the provider does is one of those, so a test double is a dictionary
+of files and a list of commands rather than a shell emulator. The verbs are
+shell one-liners over an exec channel rather than SFTP: UniFi OS is not
+guaranteed to offer the SFTP subsystem, while a shell is the one thing an SSH
+server on such a device always has.
 
 **The shell that runs them is the login shell of the session's user.** An SSH
 server hands an exec channel's command to that shell as `<shell> -c <command>`,
@@ -78,8 +79,6 @@ from __future__ import annotations
 
 import asyncio
 import shlex
-from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from enum import IntEnum, unique
 from typing import Annotated, Protocol, cast, final
@@ -100,6 +99,7 @@ __all__ = (
     'CommandResult',
     'Device',
     'FileStat',
+    'HeldFile',
     'ReservedStatus',
     'RewrittenAtPath',
     'Runner',
@@ -217,7 +217,7 @@ class RewrittenAtPath(RuntimeError):
 @final
 @dataclass(frozen=True)
 class Device:
-    """Everything needed to open the one session, and nothing else.
+    """Everything needed to open a session to one device, and nothing else.
 
     `host_key` is the device's public key in `authorized_keys` form
     (`ssh-ed25519 AAAA…`, no host name in front of it) and `private_key` is the
@@ -269,6 +269,15 @@ class FileStat:
 
 @final
 @dataclass(frozen=True)
+class HeldFile:
+    """A regular file as the device holds it: what `stat` says of it, and its bytes."""
+
+    stat: FileStat
+    data: Annotated[bytes, Secret] = field(repr=False, compare=False)
+
+
+@final
+@dataclass(frozen=True)
 class CommandResult:
     """The outcome of one command, whatever its exit status."""
 
@@ -288,8 +297,8 @@ class CommandResult:
 class Transport(Protocol):
     """The device as the provider sees it.
 
-    A transport is opened per operation and closed with it, so an implementation
-    may hold a connection but need not: nothing here is stateful across calls.
+    A transport is one operation's, and nothing here is stateful across calls:
+    what an implementation holds open behind it is its own business.
     """
 
     async def read(self, path: str) -> bytes | None:
@@ -298,6 +307,16 @@ class Transport(Protocol):
 
     async def stat(self, path: str) -> FileStat | None:
         """What the path is and whose it is, or `None` if there is no such path."""
+        ...
+
+    async def file(self, path: str, *, beside: str | None = None) -> HeldFile | None:
+        """The regular file at `path` itself, or `None` where there is none.
+
+        A symbolic link is none, whatever it points at, and so is anything else
+        that is not a regular file. Given `beside`, a directory that has to
+        stand on its own path for the file to mean anything, `None` is the
+        answer too where that path holds no directory or a link to one.
+        """
         ...
 
     async def write(self, path: str, data: bytes, *, mode: str, owner: str | None) -> str:
@@ -386,23 +405,34 @@ class SshTransport:
 
     async def stat(self, path: str) -> FileStat | None:
         quoted = shlex.quote(path)
-        script = (
-            f'if [ ! -e {quoted} ]; then exit {ReservedStatus.ABSENT}; fi; '
-            f"stat -c '%U %G %a %s {IDENTITY_FORMAT} %F' {quoted}"
-        )
-        result = await self._sh(script)
+        result = await self._sh(f'if [ ! -e {quoted} ]; then exit {ReservedStatus.ABSENT}; fi; {_stat_command(path)}')
         if result.exit_status == ReservedStatus.ABSENT:
             return None
         _check(f'stat {path}', result)
-        # The kind is last and is the one field with spaces in it (`regular
-        # empty file`), so it takes whatever remains of the line.
-        fields = result.text.split(None, 6)
-        if len(fields) != 7 or not (fields[4].isdigit() and fields[5].isdigit()):
-            raise RuntimeError(f'`stat {path}` exited {result.exit_status}: unreadable stat output: {result.text!r}')
-        owner, group, mode, size, number, changed, kind = fields
-        return FileStat(
-            owner=owner, group=group, mode=mode, size=int(size), identity=f'{number} {changed}', kind=kind.strip()
-        )
+        return _file_stat(path, result.text)
+
+    async def file(self, path: str, *, beside: str | None = None) -> HeldFile | None:
+        """`stat` and `read` in one command, so that both answers cost what one does.
+
+        The script asks about links and kinds before it touches the content:
+        `cat` follows a link, and would send the bytes of a file nobody
+        declared, or fail on one it may not read.
+        """
+        quoted = shlex.quote(path)
+        script = [
+            f'if [ -L {quoted} ] || [ ! -f {quoted} ]; then exit {ReservedStatus.ABSENT}; fi',
+            f'{_stat_command(path)} && cat {quoted}',
+        ]
+        if beside is not None:
+            directory = shlex.quote(beside)
+            script.insert(0, f'if [ -L {directory} ] || [ ! -d {directory} ]; then exit {ReservedStatus.ABSENT}; fi')
+        result = await self._sh('; '.join(script))
+        if result.exit_status == ReservedStatus.ABSENT:
+            return None
+        _check(f'read {path}', result)
+        # `stat` prints one line, and no field of it can hold a line break.
+        line, _, data = result.stdout.partition(b'\n')
+        return HeldFile(stat=_file_stat(path, line.decode(errors='replace')), data=data)
 
     async def write(self, path: str, data: bytes, *, mode: str, owner: str | None) -> str:
         """The staged write, refusing whatever the declaration did not name.
@@ -491,13 +521,15 @@ class SshTransport:
         )
 
 
-@asynccontextmanager
-async def connect(device: Device, *, timeout: float = DEFAULT_TIMEOUT) -> AsyncGenerator[Transport]:
-    """Open one session to one device, refusing anything but the pinned key."""
+async def connect(device: Device, *, timeout: float = DEFAULT_TIMEOUT) -> asyncssh.SSHClientConnection:
+    """Open one connection to one device, refusing anything but the pinned key.
+
+    The caller closes it.
+    """
     known_hosts = pinned_host_keys(device.host_key)
     client_key = client_credential(device.private_key)
     try:
-        connection = await asyncio.wait_for(
+        return await asyncio.wait_for(
             asyncssh.connect(
                 device.host,
                 port=device.port,
@@ -516,8 +548,6 @@ async def connect(device: Device, *, timeout: float = DEFAULT_TIMEOUT) -> AsyncG
         ) from exc
     except (OSError, asyncssh.Error, TimeoutError) as exc:
         raise RuntimeError(f'could not reach {device.username}@{device.host}:{device.port}: {exc}') from exc
-    async with connection:
-        yield SshTransport(connection, timeout=timeout)
 
 
 def symlink_refusal(path: str) -> str:
@@ -643,3 +673,21 @@ def same_owner(declared: str | None, stat: FileStat) -> bool:
 def _check(what: str, result: CommandResult) -> None:
     if not result.ok:
         raise RuntimeError(command_failure(f'`{what}`', result))
+
+
+def _stat_command(path: str) -> str:
+    """The command whose output `_file_stat` reads."""
+    return f"stat -c '%U %G %a %s {IDENTITY_FORMAT} %F' {shlex.quote(path)}"
+
+
+def _file_stat(path: str, text: str) -> FileStat:
+    """What `_stat_command` printed for `path`, or a refusal where it printed something else."""
+    # The kind is last and is the one field with spaces in it (`regular empty
+    # file`), so it takes whatever remains of the line.
+    fields = text.split(None, 6)
+    if len(fields) != 7 or not (fields[4].isdigit() and fields[5].isdigit()):
+        raise RuntimeError(f'`stat {path}` succeeded with unreadable output: {text!r}')
+    owner, group, mode, size, number, changed, kind = fields
+    return FileStat(
+        owner=owner, group=group, mode=mode, size=int(size), identity=f'{number} {changed}', kind=kind.strip()
+    )

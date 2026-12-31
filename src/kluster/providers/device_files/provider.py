@@ -85,7 +85,7 @@ there, or take it away.
 **Every resource here diffs against the device, not only against state.** A file
 someone edited on the box shows up as a change in `pulumi preview` without a
 refresh, which is what makes this convergence rather than record-keeping. The
-cost is that a preview opens a session per resource and fails if the device is
+cost is that a preview asks the device about every resource and fails if it is
 unreachable -- deliberate, since a preview that silently reports "no changes"
 about a device it never reached is worse than one that says it could not look.
 
@@ -168,21 +168,20 @@ The provider classes carry nothing into state. A dynamic provider is pickled int
 every resource it manages, so what these classes serialize to is what state
 holds: their own module and class name and an empty bag -- inert, identical for
 every resource, and unchanged by a credential rotation. They are revived in a
-separate process where each call arrives on a thread with no event loop, so every
-operation runs its own loop, opens its own session and closes both. The one seam
-a test replaces -- how a session is opened -- is a module-level function looked
-up when it is called rather than an attribute captured at construction, which
-keeps the pickled provider a constant. There is no second seam: the device does
-the pulling, so a test that has replaced the session has replaced everything
-that leaves the runner.
+separate process, where the operations share one session to a device
+(`kluster.providers.device_files.sessions`). The one seam a test replaces --
+where an operation gets its transport -- is a module-level function looked up
+when it is called rather than an attribute captured at construction, which keeps
+the pickled provider a constant. There is no second seam: the device does the
+pulling, so a test that has replaced the transport has replaced everything that
+leaves the runner.
 """
 
 from __future__ import annotations
 
 import abc
-import asyncio
 import shlex
-from collections.abc import Coroutine, Mapping
+from collections.abc import Mapping
 from contextlib import AbstractAsyncContextManager, suppress
 from dataclasses import dataclass
 from typing import Annotated, Any, final
@@ -199,7 +198,8 @@ from kluster.providers.configured import (
     has_unknowns,
     is_unknown,
 )
-from kluster.providers.device_files import paths, ssh
+from kluster.providers.device_files import paths, sessions, ssh
+from kluster.providers.device_files.sessions import run_sync
 
 __all__ = (
     'ADDRESS',
@@ -359,13 +359,13 @@ class Connection:
 
 
 def open_transport(device: ssh.Device) -> AbstractAsyncContextManager[ssh.Transport]:
-    """Open the session an operation runs through.
+    """The transport an operation runs through, over the session this process shares.
 
     The one seam between every provider that dials the device and a real one
     (`DeviceSessionProvider`): a test replaces this module attribute with a
     fake, and everything above it is the code that runs in production.
     """
-    return ssh.connect(device)
+    return sessions.shared(device)
 
 
 def reference(repository: str, digest: str) -> str:
@@ -564,17 +564,6 @@ def endpoint(props: Mapping[str, Any]) -> str:
     return f'{props["username"]}@{props["host"]}:{props["port"]}'
 
 
-def run_sync[T](coroutine: Coroutine[Any, Any, T]) -> T:
-    """Drive one coroutine to completion from a provider's synchronous method.
-
-    Pulumi calls a Python dynamic provider on a gRPC servicer thread that has no
-    event loop of its own, so each operation gets a loop, uses it, and closes it.
-    Sharing one would be wrong as well as unnecessary: those threads run
-    concurrently.
-    """
-    return asyncio.run(coroutine)
-
-
 async def run_hook(transport: ssh.Transport, props: Mapping[str, Any]) -> None:
     """Run the post-apply hook, if the resource declares one.
 
@@ -700,7 +689,7 @@ def gone() -> dynamic.ReadResult:
 
 
 class DeviceSessionProvider(ConfiguredProvider, abc.ABC):
-    """The session to the device, as every provider that dials it opens one.
+    """The session to the device, as every provider that dials it comes by one.
 
     The stateless-provider machinery is `kluster.providers.configured`: the key
     is read in `configure`, nothing is pickled, and `check` stamps the session
@@ -723,7 +712,7 @@ class DeviceSessionProvider(ConfiguredProvider, abc.ABC):
         return endpoint(props)
 
     def _open(self, props: Mapping[str, Any]) -> AbstractAsyncContextManager[ssh.Transport]:
-        """A session to the device a property bag names, opened with the configured credential."""
+        """The transport of one operation on the device a property bag names, with the configured credential."""
         device = ssh.Device(
             host=str(props['host']),
             port=int(props['port']),
@@ -835,38 +824,38 @@ class DeviceFileProvider(DeviceProvider):
     async def _drifted(self, props: Mapping[str, Any]) -> bool:
         path = str(props['path'])
         async with self._open(props) as transport:
-            stat = await transport.stat(path)
-            if stat is None or not stat.is_regular_file:
-                # The kind is asked about before the content, because `read`
-                # resolves a link: a link to a file holding these very bytes
-                # would otherwise report the resource converged onto a path
-                # nobody declared. A directory at the path is the other half --
-                # the write would move the staged file inside it and report
-                # success, so a comparison that missed it would ask for that
-                # write on every preview.
-                return True
-            if not ssh.same_mode(stat.mode, str(props['mode'])) or not ssh.same_owner(_owner(props), stat):
-                return True
-            return await transport.read(path) != str(props['content']).encode()
+            held = await transport.file(path)
+        if held is None:
+            # Nothing, or something that is no regular file. A link to a file
+            # holding these very bytes is one: called converged, the resource
+            # would hold a path nobody declared. A directory is another -- the
+            # write would move the staged file inside it and report success, so
+            # a comparison that missed it would ask for that write on every
+            # preview.
+            return True
+        return (
+            not ssh.same_mode(held.stat.mode, str(props['mode']))
+            or not ssh.same_owner(_owner(props), held.stat)
+            or held.data != str(props['content']).encode()
+        )
 
     async def _read(self, id_: str, props: Mapping[str, Any]) -> dynamic.ReadResult:
         path = str(props['path'])
         async with self._open(props) as transport:
-            stat = await transport.stat(path)
-            content = None if stat is None or not stat.is_regular_file else await transport.read(path)
-            if stat is None or content is None:
-                # Gone from the device is gone: the next up creates it again,
-                # which is how a file someone deleted by hand comes back.
-                # Anything else at the path is the same answer -- the file is
-                # not there, and the next up says so by name rather than
-                # writing through a link or inside a directory.
-                return gone()
-            outs = {
-                **props,
-                'content': content.decode(errors='replace'),
-                'mode': _observed_mode(props['mode'], stat),
-                'owner': _observed_owner(props.get('owner'), stat),
-            }
+            held = await transport.file(path)
+        if held is None:
+            # Gone from the device is gone: the next up creates it again, which
+            # is how a file someone deleted by hand comes back. Anything else
+            # at the path is the same answer -- the file is not there, and the
+            # next up says so by name rather than writing through a link or
+            # inside a directory.
+            return gone()
+        outs = {
+            **props,
+            'content': held.data.decode(errors='replace'),
+            'mode': _observed_mode(props['mode'], held.stat),
+            'owner': _observed_owner(props.get('owner'), held.stat),
+        }
         return dynamic.ReadResult(id_=id_, outs=outs)
 
     async def _delete(self, props: Mapping[str, Any]) -> None:
@@ -968,21 +957,18 @@ class DeviceArtifactProvider(DeviceProvider):
         root = str(props['root'])
         pinned = str(props['digest'])
         async with self._open(props) as transport:
-            return not await _tree_holds(transport, root, pinned)
+            return await _claimed(transport, root) != pinned
 
     async def _read(self, id_: str, props: Mapping[str, Any]) -> dynamic.ReadResult:
         root = str(props['root'])
         async with self._open(props) as transport:
-            stat = await transport.stat(root)
-            marker = None if stat is None or not stat.is_directory else await _marker(transport, root)
-            if marker is None:
-                # A tree with no marker is a tree of unknown provenance, which
-                # is the same situation as no tree at all -- and so is anything
-                # at the path that is not a tree, a symbolic link to one
-                # included.
-                return gone()
-            outs = {**props, 'digest': marker.decode(errors='replace').strip()}
-        return dynamic.ReadResult(id_=id_, outs=outs)
+            claimed = await _claimed(transport, root)
+        if claimed is None:
+            # A tree with no marker is a tree of unknown provenance, which is
+            # the same situation as no tree at all -- and so is anything at the
+            # path that is not a tree, a symbolic link to one included.
+            return gone()
+        return dynamic.ReadResult(id_=id_, outs={**props, 'digest': claimed})
 
     async def _delete(self, props: Mapping[str, Any]) -> None:
         """Take the tree away, then the claim about it, then say so.
@@ -1348,44 +1334,27 @@ async def _mark(transport: ssh.Transport, location: str, digest: str) -> str:
     return await transport.write(marker_path(location), f'{digest}\n'.encode(), mode=MARKER_MODE, owner=None)
 
 
-async def _marker(transport: ssh.Transport, directory: str) -> bytes | None:
-    """What the marker beside `directory` claims, or `None` if there is none.
+async def _claimed(transport: ssh.Transport, directory: str) -> str | None:
+    """The digest the tree at `directory` was unpacked from, as its marker says, or `None` for no such tree.
 
-    The kind is asked about before the bytes are read, because `read` resolves
-    a link and the marker is this provider's own record of where the tree came
-    from. A link there is no marker, exactly as a link at a declared path is no
-    file -- and the write that would replace it refuses too, so a marker read
-    through one would be a claim this provider never made and can never
-    correct.
+    Both halves are asked about, because either can be missing on its own: a
+    firmware update takes the tree and leaves the marker, and a tree somebody
+    put there has none. A file or a symbolic link where the tree is declared is
+    no tree, and a marker beside it says nothing about what a container would
+    boot.
 
-    What the question buys is that the resource stops reporting itself
+    A link where the marker goes is no marker, exactly as a link at a declared
+    path is no file: it is this provider's own record of where the tree came
+    from, and the write that would replace the link refuses too, so a marker
+    read through one would be a claim this provider never made and can never
+    correct. What the question buys is that the resource stops reporting itself
     converged: the apply that follows still pulls, unpacks and swaps before the
     marker's own write refuses. A loud failure on the next run is the trade,
     and it is the better half of it -- the alternative is a resource that
     agrees with a record it does not own, for as long as nobody looks.
     """
-    path = marker_path(directory)
-    stat = await transport.stat(path)
-    if stat is None or not stat.is_regular_file:
-        return None
-    return await transport.read(path)
-
-
-async def _tree_holds(transport: ssh.Transport, directory: str, digest: str) -> bool:
-    """Whether the device has a tree at `directory` unpacked from `digest`.
-
-    Both halves are asked about, because either can be false on its own: a
-    firmware update takes the tree and leaves nothing, and a marker naming
-    another digest is a tree from a pin nobody declares any more.
-    """
-    stat = await transport.stat(directory)
-    if stat is None or not stat.is_directory:
-        # The kind is part of the question: a file or a symbolic link where the
-        # tree is declared is no tree, and a marker beside it says nothing
-        # about what a container would boot.
-        return False
-    marker = await _marker(transport, directory)
-    return marker is not None and marker.decode(errors='replace').strip() == digest
+    marker = await transport.file(marker_path(directory), beside=directory)
+    return None if marker is None else marker.data.decode(errors='replace').strip()
 
 
 def _owner(props: Mapping[str, Any]) -> str | None:

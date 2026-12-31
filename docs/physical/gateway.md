@@ -3673,7 +3673,7 @@ executable form ships with the implementation.
 
 **Standing decision: an unreachable gateway fails the whole `physical`
 preview.** Every device-files resource diffs against the device rather than
-against state, so a preview opens a session per resource; with the UDM
+against state, so a preview asks the device about each of them; with the UDM
 down, its ZeroTier container down, or the overlay itself down, all of them
 fail, and the run produces no plan. That is intended — a
 preview that reports "no changes" about a device it never looked at is

@@ -83,6 +83,10 @@ class Session:
         self.device.asked.append(f'stat {path}')
         raise AssertionError('the read stats nothing')
 
+    async def file(self, path: str, *, beside: str | None = None) -> ssh.HeldFile | None:
+        self.device.asked.append(f'file {path}')
+        raise AssertionError('the read asks for nothing but the bytes')
+
     async def write(self, path: str, data: bytes, *, mode: str, owner: str | None) -> str:
         self.device.asked.append(f'write {path}')
         raise AssertionError('the read writes nothing')

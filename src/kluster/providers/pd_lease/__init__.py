@@ -25,13 +25,13 @@ the ISP moved is a diff a plain preview shows, with no refresh.
     returns the state as stored, so `check` is the one place that observes;
     `delete` does nothing.
 
-**The session is the device's own**, opened by
-`device_files.provider.DeviceSessionProvider` as every device resource's is:
-the address, the user and the pinned host key are declared inputs
-(`Connection`), the client key is read in `configure` (framework/pulumi.md
-§5.2), and the transport is `kluster.providers.device_files.ssh`. The
-resource's identity is the WAN interface the prefix is delegated on: the
-address moving is the same device dialed elsewhere.
+**The session is the one every device resource uses**, reached through
+`device_files.provider.DeviceSessionProvider`: the address, the user and the
+pinned host key are declared inputs (`Connection`), the client key is read
+in `configure` (framework/pulumi.md §5.2), and the transport is
+`kluster.providers.device_files.ssh`. The resource's identity is the WAN
+interface the prefix is delegated on: the address moving is the same device
+dialed elsewhere.
 
 **The lease is internal to UBIOS, so its format is an observation, not a
 contract.** As read on the releases physical/gateway.md §4.2 names, every
@@ -89,8 +89,8 @@ from kluster.providers.device_files.provider import (
     Connection,
     DeviceSessionProvider,
     endpoint,
-    run_sync,
 )
+from kluster.providers.device_files.sessions import run_sync
 
 __all__ = (
     'COMPARED',

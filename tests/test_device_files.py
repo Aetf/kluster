@@ -209,6 +209,21 @@ class Transport:
         entry = self.device.files.get(path)
         if entry is None or self._through(entry) is None:
             return None
+        return self._stat(entry)
+
+    async def file(self, path: str, *, beside: str | None = None) -> ssh.HeldFile | None:
+        # The kind is asked of the path itself, so a link is neither a file nor
+        # a directory here, whatever it resolves to.
+        self.device.log.append(f'file {path}')
+        entry, directory = self.device.files.get(path), self.device.files.get(beside or '')
+        if beside is not None and (directory is None or directory.kind != ssh.DIRECTORY):
+            return None
+        if entry is None or entry.kind not in (ssh.REGULAR_FILE, ssh.REGULAR_EMPTY_FILE):
+            return None
+        return ssh.HeldFile(stat=self._stat(entry), data=entry.data)
+
+    @staticmethod
+    def _stat(entry: Entry) -> ssh.FileStat:
         return ssh.FileStat(
             owner=entry.owner,
             group=entry.group,
@@ -475,7 +490,7 @@ def test_a_created_file_opens_the_session_with_the_configured_credential(device:
 
 
 def test_a_file_edited_on_the_device_is_a_change_without_anyone_asking_for_a_refresh(device: Device) -> None:
-    """This is the whole reason `diff` opens a session instead of reading state."""
+    """This is the whole reason `diff` asks the device instead of reading state."""
     props = file_props()
     converged(device, props)
     device.files[CONFIG_PATH].data = b'router bgp 65001\n'
@@ -952,20 +967,11 @@ def test_a_link_where_a_file_is_declared_is_drift_whatever_it_points_at(device: 
 
 
 def test_a_directory_where_a_file_is_declared_is_drift(device: Device) -> None:
-    """Drift, and answered by the kind alone.
-
-    The verdict is the one a comparison would reach anyway -- `[ ! -f path ]`
-    answers absent for a directory, so the content would not match either. What
-    the kind buys is the round trip that question would cost and one statement
-    of the rule where the rule is decided; the transcript is what shows it.
-    """
     props = file_props()
     converged(device, props)
     device.files[CONFIG_PATH].kind = ssh.DIRECTORY
-    device.log.clear()
 
     assert file_provider().diff('id', props, props).changes is True
-    assert device.log == [f'stat {CONFIG_PATH}']
 
 
 def test_a_file_with_nothing_in_it_is_still_a_regular_file(device: Device) -> None:
@@ -1020,19 +1026,11 @@ def test_a_link_pointing_at_nothing_reads_as_absent_and_is_still_refused(device:
         _ = file_provider().create(file_props())
 
 
-def test_a_refresh_asks_for_no_contents_where_there_is_no_file(device: Device) -> None:
-    """The kind is the whole answer, so nothing tries to read a directory.
-
-    As in the comparison above, the answer itself would be the same without the
-    question -- `read` resolves to absent for a directory. The round trip and
-    the rule stated once are what the kind check is for.
-    """
+def test_a_refresh_of_a_file_a_directory_stands_in_for_reports_it_gone(device: Device) -> None:
     converged(device, file_props())
     device.files[CONFIG_PATH].kind = ssh.DIRECTORY
-    device.log.clear()
 
     assert file_provider().read('id', file_props()).id is None
-    assert device.log == [f'stat {CONFIG_PATH}']
 
 
 def test_a_refresh_reports_a_file_a_link_stands_in_for_as_gone(device: Device) -> None:
@@ -1689,7 +1687,9 @@ def test_a_file_named_to_break_a_shell_is_written_and_removed_as_named(
     written = asyncio.run(
         shell_transport().write(str(path), b'router bgp 65000\n', mode='0644', owner=f'{os.getuid()}:{os.getgid()}')
     )
-    assert path.read_bytes() == b'router bgp 65000\n'
+    held = asyncio.run(shell_transport().file(str(path), beside=str(tmp_path)))
+    assert held is not None
+    assert held.data == path.read_bytes() == b'router bgp 65000\n'
     asyncio.run(shell_transport().remove(str(path), written=written))
 
     assert not ran.exists()
@@ -1762,6 +1762,50 @@ def test_a_link_pointing_at_nothing_is_absent_to_stat_and_still_refused_by_a_wri
     assert not target.exists()
 
 
+def test_a_file_is_answered_with_what_it_is_and_every_byte_of_it(tmp_path: Path) -> None:
+    """One command prints both, so the bytes begin where the line about them ends, whatever they are."""
+    path = tmp_path / 'frr.conf'
+    data = b'\n\xff first line empty, last one open'
+    _ = path.write_bytes(data)
+    path.chmod(0o640)
+
+    held = asyncio.run(shell_transport().file(str(path)))
+
+    assert held is not None
+    assert held.data == data
+    assert held.stat == asyncio.run(shell_transport().stat(str(path)))
+
+
+def test_what_is_no_regular_file_at_the_path_itself_is_no_file(tmp_path: Path) -> None:
+    """A link is refused before what it points at is read, which here would fail."""
+    elsewhere = tmp_path / 'elsewhere'
+    _ = elsewhere.write_text(CONFIG)
+    elsewhere.chmod(0)
+    link, dangling, directory = tmp_path / 'link', tmp_path / 'dangling', tmp_path / 'directory'
+    link.symlink_to(elsewhere)
+    dangling.symlink_to(tmp_path / 'never-made')
+    directory.mkdir()
+
+    held = [asyncio.run(shell_transport().file(str(path))) for path in (link, dangling, directory, tmp_path / 'absent')]
+
+    assert held == [None] * 4
+
+
+def test_a_file_beside_no_directory_is_no_file(tmp_path: Path) -> None:
+    """A marker says nothing where its tree is gone, or is a link to a tree somewhere else."""
+    marker, tree, link, file = (tmp_path / name for name in ('marker', 'tree', 'link', 'file'))
+    _ = marker.write_text(ROOTFS_DIGEST)
+    tree.mkdir()
+    link.symlink_to(tree)
+    _ = file.write_text('')
+
+    def beside(path: Path) -> ssh.HeldFile | None:
+        return asyncio.run(shell_transport().file(str(marker), beside=str(path)))
+
+    assert beside(tree) is not None
+    assert [beside(path) for path in (link, file, tmp_path / 'absent')] == [None] * 3
+
+
 #: An identity no write in these cases returned.
 FOREIGN_WRITE = '1 1'
 
@@ -1823,6 +1867,45 @@ def shell_device(monkeypatch: pytest.MonkeyPatch) -> None:
         yield shell_transport()
 
     monkeypatch.setattr(provider, 'open_transport', session)
+
+
+def asked_of(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Every command the shipped transport sends to a real shell, as the case goes on."""
+    commands: list[str] = []
+    run = Shell.run
+
+    async def noting(self: Shell, command: str, **options: Any) -> asyncssh.SSHCompletedProcess:
+        commands.append(command)
+        return await run(self, command, **options)
+
+    monkeypatch.setattr(Shell, 'run', noting)
+    return commands
+
+
+@pytest.mark.usefixtures('shell_device')
+def test_what_the_device_already_holds_costs_a_diff_one_command_for_each_resource(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A preview of a device that agrees is as long as these commands are many."""
+    path = tmp_path / 'frr.conf'
+    _ = path.write_text(CONFIG)
+    path.chmod(0o644)
+    tree = tmp_path / 'adguard'
+    tree.mkdir(0o755)
+    _ = Path(provider.marker_path(str(tree))).write_text(f'{ROOTFS_DIGEST}\n')
+    file = file_props(path=str(path), mode='0644', owner=None)
+    directory = directory_props(path=str(tree), mode='0755', owner=None)
+    artifact = artifact_props(root=str(tree))
+    asked = asked_of(monkeypatch)
+
+    diffs = [
+        file_provider().diff('id', file, file),
+        directory_provider().diff('id', directory, directory),
+        artifact_provider().diff('id', artifact, artifact),
+    ]
+
+    assert [diff.changes for diff in diffs] == [False] * 3
+    assert len(asked) == 3
 
 
 def owner_of(path: Path) -> str:

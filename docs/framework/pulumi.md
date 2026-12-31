@@ -1749,7 +1749,11 @@ provider here is subject to:
     The host deserializes and configures a provider once per process,
     and serves up to four operations of it at once. So a memo a
     provider keeps in its module lives one phase, is shared by every
-    resource that phase serves, and needs a lock.
+    resource that phase serves, and needs a lock. A connection is kept the
+    same way: the operations of a phase share one SSH session to the
+    gateway, on an event loop in a thread that the module keeps
+    (`kluster.providers.device_files.sessions`). It never enters the
+    pickle, which holds no module's state.
 -   **E13 — a refresh is served with the configuration recorded in
     state.** The `pulumi-python` default provider records the stack's
     configuration in state at every update, failed ones included, and a
