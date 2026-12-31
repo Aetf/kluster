@@ -56,6 +56,8 @@ from kluster.conventions.schedule import ETCD_RESTORE_VERIFY, ETCD_SNAPSHOT
 from kluster.lib import bucket
 from kluster.scripts.credentials import age
 
+pytestmark = pytest.mark.images(image_busybox.pinned('etcd-verify'), image_busybox.pinned('etcd-verify-bucket'))
+
 CRONJOB = 'kubernetes:batch/v1:CronJob'
 CONFIGMAP = 'kubernetes:core/v1:ConfigMap'
 SEALED_SECRET = 'crds:bitnami.com/v1alpha1:SealedSecret'

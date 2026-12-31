@@ -95,6 +95,8 @@ from kluster.scripts.make_again.objects import (
 from kluster.scripts.perf import cluster
 from kluster.stacks import physical
 
+pytestmark = pytest.mark.images(image_busybox.pinned('metrics-restore'))
+
 ROOT = Path(__file__).parent.parent
 RUNBOOK = ROOT / 'docs' / 'operations.md'
 

@@ -58,6 +58,8 @@ from kluster.conventions.routes import Exposure
 from kluster.lib.k8s import Ciphertext
 from kluster.lib.versions import set_pins
 
+pytestmark = pytest.mark.images(pinned('splitpro'), pinned('splitpro-database'))
+
 NAMESPACE_TYPE = 'kubernetes:core/v1:Namespace'
 SERVICE = 'kubernetes:core/v1:Service'
 CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'

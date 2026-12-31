@@ -70,6 +70,10 @@ from kluster.components.gpu import GPU_RESOURCE
 from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
 from kluster.lib.versions import set_pins
 
+pytestmark = pytest.mark.images(
+    pinned('immich-server'), pinned('immich-redis'), pinned('immich-database'), pinned('immich-vchord')
+)
+
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 SERVICE = 'kubernetes:core/v1:Service'
 DEPLOYMENT = 'kubernetes:apps/v1:Deployment'

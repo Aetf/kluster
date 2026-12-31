@@ -70,8 +70,8 @@ the tripwire alone runs beside the server. Today that is:
     `running`'s `controllers`, `ApiServer.alongside`, and the docstring
     paragraph that names them, all of which no other suite uses (a suite
     that comes to use them keeps them, and the pin with them);
--   in `tests/pinned_image.py`, the operator's pin, its place in the census,
-    and the sentence of the docstring that names it;
+-   in `tests/pinned_image.py`, the operator's pin, and the sentence of the
+    docstring that names it;
 -   the controller manager in the Kubernetes-version row of
     docs/operations.md and in the Talos rule's note in `renovate.json5`;
 -   the operator's pin in the k8s-base charts row of docs/operations.md, in

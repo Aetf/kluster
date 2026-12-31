@@ -37,6 +37,8 @@ from kluster.lib.state_backend import committed, settings
 from kluster.lib.versions import ImagePin
 from kluster.scripts.credentials import age, derived
 
+pytestmark = pytest.mark.images(image_busybox.pinned('etcd-verify'))
+
 CRONJOB = 'kubernetes:batch/v1:CronJob'
 NAMESPACE = 'kubernetes:core/v1:Namespace'
 SEALED_SECRET = 'crds:bitnami.com/v1alpha1:SealedSecret'

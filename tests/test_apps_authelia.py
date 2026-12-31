@@ -108,6 +108,8 @@ from kluster.lib.monitoring.jobs import CILIUM_ENVOY_JOB
 from kluster.lib.versions import set_pins
 from kluster.scripts.dispatch.paths import sections
 
+pytestmark = pytest.mark.images(pinned('authelia'), pinned('authelia-redis'), pinned('auth-canary'))
+
 ROOT = Path(__file__).resolve().parents[1]
 
 NAMESPACE_TYPE = 'kubernetes:core/v1:Namespace'

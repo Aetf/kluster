@@ -447,11 +447,11 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     shortens the longest by less than the one before it did, and it takes
     one of the twenty jobs the account runs at once, which every open pull
     request and `main` share. How many there are is `PARTS` in
-    `checks.yml`, with a `tests-<n>` job for each. The parts are even
-    because a module goes to one by how long it takes, out of a record in
-    the checkout ([testing.md](testing.md) §1). Each part's log prints what
-    its modules took and its slowest cases, which is what the number is
-    read again from.
+    `checks.yml`, with a `tests-<n>` job for each. The modules go to the
+    parts in turn, by name ([testing.md](testing.md) §1), and no record of
+    how long each takes is kept: it would be out of date with the next
+    change to a case. Each part's log prints its slowest cases, and its
+    `Tests` step has the time, which is what the number is read again from.
 -   **The prose gate checks the markdown that an event changed, and the
     whole tree where the event has no base commit or changes the gate's
     machinery; one run of the checker reads all of it.**
@@ -494,45 +494,29 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     `tests/test_prose_step.py` holds the annotation, and that a finding
     fails the step, against the pinned checker.
 
--   **The images the appliance's roles are tested in are on the runner
-    before the tests start.** `tests/test_state_roles.py` runs the
-    appliance's Postgres and the pooler in front of it in the images
-    the box runs, and skips where no copy of either is local rather than
-    fetch one in the middle of a run. A runner starts with an empty image
-    store, so without a pull every one of its cases skips. So the
-    `Images` step of every part pulls both, whatever the record of the
-    modules says (`APPLIANCE_SERVERS` in `tests/pinned_image.py`): by the
-    digest the box runs, so CI tests the images a box is running, and then
-    tagged with the repository and tag of the pin, which is what lets the
-    pinned reference resolve to it locally. The cost is small beside what
-    it buys: the pull takes seconds, and the module a small share of the
-    suite's time. Those cases are the only ones that hold the box's roles,
-    its client authentication and its dump script to a real server. A pull
-    that fails fails the step rather than leaving the module to skip, since
-    a green run that skipped it would read as one that proved it.
 -   **Every image a case runs is pulled in a step of its own, `Images`,
     before `Tests`.** A runner's image store starts empty, and a pull
     inside the suite competes with the four workers' containers: such pulls
     have run past their 45-second bound at an eighth of the rate the same
     runner pulls at with nothing else running, and the cases waiting on
-    them failed. What the step pulls is out of the census in
-    `tests/pinned_image.py`, every image a case runs, and `pulled`, through
-    which a case pulls, refuses an image the census does not hold, so a new
-    image cannot reach the suite without reaching the step. Each comes from
-    its own registry by its digest, which serves the pinned image or
-    nothing, but for Docker Hub's, which come from `mirror.gcr.io`,
-    Google's mirror of it: Docker Hub limits anonymous pulls per address,
-    and a runner's address is shared, so a pull from Docker Hub itself
-    fails at random.
+    them failed. Each comes from its own registry by its digest, which
+    serves the pinned image or nothing, but for Docker Hub's, which come
+    from `mirror.gcr.io`, Google's mirror of it: Docker Hub limits
+    anonymous pulls per address, and a runner's address is shared, so a
+    pull from Docker Hub itself fails at random. The box's own servers,
+    whose roles, client authentication and dump script
+    `tests/test_state_roles.py` alone holds to a real server, are among
+    them, at the digests the box runs.
 
-    A part pulls what its own modules run, by the record that the parts are
-    made from ([testing.md](testing.md) §1), because unpacking an image
-    takes a core of the runner's for as long as it lasts, and the whole
-    census would take longer than the rest of a part's preparation. The
-    step runs `pytest --pull-images`, an option `tests/conftest.py`
-    registers, which pulls and exits before collecting anything: the census
-    is part of the suite, which a console script under `src/` cannot
-    import.
+    A part pulls what its own modules name ([testing.md](testing.md) §1),
+    because unpacking an image takes a core of the runner's for as long as
+    it lasts, and all of them would take longer than the rest of a part's
+    preparation. The step runs `pytest --pull-images`, an option
+    `tests/conftest.py` registers, because the modules are what `pytest`
+    collects. **The same collection leaves the byte code of all it
+    imports**, `pytest`'s own rewrite of the test modules included: the four
+    workers of `Tests` import the same files at once, and none of them has
+    to compile one.
 
     It pulls side by side into several image stores, one for each of the
     runner's cores: the `Podman` step names them in `storage.conf`, as

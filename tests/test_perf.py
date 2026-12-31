@@ -90,6 +90,8 @@ from kluster.lib.versions import Versions, read_versions
 from kluster.scripts import manual_run
 from kluster.scripts.perf import cli, cluster, exposition, gate, history, procfs, record
 
+pytestmark = pytest.mark.images(image_busybox.pinned('metrics-history'))
+
 #: How long the store may take to listen and answer `/health`: a stop-loss.
 STORE_TIMEOUT = 30.0
 #: The bound of each `kubectl` call the import makes: a stop-loss.

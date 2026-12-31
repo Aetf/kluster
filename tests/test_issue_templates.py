@@ -64,6 +64,8 @@ from rendered_pods import container_of, pod_of
 from kluster.components.monitoring import commenter, issues, memory
 from kluster.components.monitoring.operator_objects import type_token
 
+pytestmark = pytest.mark.images(pinned('issue-receiver'))
+
 VM_RULE = type_token('VMRule')
 
 #: Why the cases need podman.

@@ -79,6 +79,8 @@ from kluster.lib.versions import NAMESPACE as PIN_NAMESPACE
 from kluster.lib.versions import ChartPin, ImagePin, Versions, read_versions
 from kluster.scripts.update_crds import record, sources
 
+pytestmark = pytest.mark.images(pinned_image.VICTORIA_METRICS_OPERATOR, *CONTROL_PLANE_PINS.values())
+
 ROOT = Path(__file__).resolve().parents[1]
 #: The version the tripwire's kinds, `VMAgent` and `VMAlertmanager`, are served at.
 TRIPWIRE_VERSION = f'{GROUP}/v1beta1'

@@ -34,6 +34,8 @@ from pinned_image import APPLIANCE_RCLONE, COMMAND_TIMEOUT, CONTAINER_TIMEOUT, P
 from kluster.scripts.dispatch import products
 from kluster.scripts.dispatch.products import NotRemoved, Products
 
+pytestmark = pytest.mark.images(APPLIANCE_RCLONE)
+
 #: The label a container started here carries (framework/testing.md §1.2).
 LABEL = f'kluster-test={Path(__file__).stem}'
 #: A user of a container that is not its root: PostgreSQL's in its own image.

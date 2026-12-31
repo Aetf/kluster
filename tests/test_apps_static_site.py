@@ -48,6 +48,8 @@ from kluster import conventions
 from kluster.components.apps.static_site import GitSource, NasSource, StaticSite
 from kluster.conventions.routes import PROXIED, Apex, Balancer, Device, Direct, Exposure, Held, Passthrough, Port, Route
 
+pytestmark = pytest.mark.images(pinned('static-site'), pinned('static-site-git-sync'))
+
 VOLUME = 'kubernetes:core/v1:PersistentVolume'
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 

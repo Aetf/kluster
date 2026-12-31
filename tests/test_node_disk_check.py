@@ -39,6 +39,8 @@ from kluster.components.monitoring import logs
 from kluster.components.monitoring.node_disk_check import QUOTED, SILENCE
 from kluster.conventions.schedule import NODE_DISK_CHECK
 
+pytestmark = pytest.mark.images(pinned('oci-sdk'), pinned('logs-store'), pinned('logs-agent'))
+
 CRONJOB = 'kubernetes:batch/v1:CronJob'
 CONFIGMAP = 'kubernetes:core/v1:ConfigMap'
 

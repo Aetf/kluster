@@ -37,11 +37,13 @@ import pytest
 import pytest_asyncio
 import waiting
 import yaml
-from control_plane import CASE_TIMEOUT, READY_TIMEOUT, ApiServer, running, typed
+from control_plane import CASE_TIMEOUT, READY_TIMEOUT, SERVER_PINS, ApiServer, running, typed
 from k8s_base_installation import Run, applied
 
 from kluster import conventions
 from kluster.components.apps import storage
+
+pytestmark = pytest.mark.images(*SERVER_PINS)
 
 CHART = 'kubernetes:helm.sh/v4:Chart'
 NAMESPACE = 'kubernetes:core/v1:Namespace'

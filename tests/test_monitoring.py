@@ -132,6 +132,14 @@ from kluster.lib.state_backend import settings as backend_settings
 from kluster.lib.versions import ImagePin
 from putils import Component
 
+pytestmark = pytest.mark.images(
+    image_busybox.pinned('metrics-history'),
+    image_busybox.pinned('metrics-bucket'),
+    image_busybox.pinned('metrics-snapshot'),
+    image_busybox.pinned('metrics-restore'),
+    image_busybox.pinned('metrics-backup'),
+)
+
 ROOT = Path(__file__).resolve().parents[1]
 
 CHART = 'kubernetes:helm.sh/v4:Chart'

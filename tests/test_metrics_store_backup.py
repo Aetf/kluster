@@ -26,13 +26,20 @@ import pinned_image
 import process_sessions
 import pytest
 import pytest_asyncio
-from control_plane import CASE_TIMEOUT, ApiServer, running, typed
+from control_plane import CASE_TIMEOUT, SERVER_PINS, ApiServer, running, typed
 from k8s_base_installation import VERSIONS_CONFIG, Run, applied
 
 from kluster import conventions
 from kluster.components.monitoring import stores
 from kluster.conventions import schedule
 from kluster.lib.versions import ImagePin
+
+pytestmark = pytest.mark.images(
+    pinned_image.pinned('metrics-history'),
+    pinned_image.pinned('metrics-backup'),
+    pinned_image.pinned('metrics-restore'),
+    *SERVER_PINS,
+)
 
 CRONJOB = 'kubernetes:batch/v1:CronJob'
 VM_SINGLE = 'kubernetes:operator.victoriametrics.com/v1beta1:VMSingle'

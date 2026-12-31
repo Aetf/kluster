@@ -42,6 +42,8 @@ from control_plane import CONTROL_PLANE_PINS
 from kluster import conventions
 from kluster.components import talos
 
+pytestmark = pytest.mark.images(CONTROL_PLANE_PINS['etcd'])
+
 #: Where the etcd image keeps the binary, and Talos runs it from
 #: (`internal/app/machined/pkg/system/services/etcd.go` at v1.13.9).
 BINARY = '/usr/local/bin/etcd'

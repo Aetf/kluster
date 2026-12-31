@@ -34,6 +34,8 @@ from pod_containers import ALONE, attached, joining, lay_in, podman
 from kluster import conventions
 from kluster.components.gateway import container
 
+pytestmark = pytest.mark.images(pinned('static-site'), pinned('gateway-caddy'), EMULATOR)
+
 WHY = "the gateway's proxy is run from the image it is pinned to"
 
 #: Where the emulator's image is mounted in the proxy's container.

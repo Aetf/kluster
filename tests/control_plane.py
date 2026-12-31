@@ -118,6 +118,8 @@ CONTROL_PLANE_PINS = {
 #: The images every server runs; the controller manager runs only where a
 #: suite names controllers.
 _SERVER_IMAGES = ('kube-apiserver', 'etcd')
+#: The pins of those images, which a module that runs the server names (`pytest.mark.images`).
+SERVER_PINS = tuple(CONTROL_PLANE_PINS[name] for name in _SERVER_IMAGES)
 #: The server's port, inside the network namespace the containers share.
 SERVER_PORT = 6443
 #: The host's address the server's port is published on.

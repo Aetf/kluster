@@ -46,6 +46,8 @@ from kluster.components.apps.storage import claim_name
 from kluster.conventions.routes import Exposure
 from kluster.lib.versions import set_pins
 
+pytestmark = pytest.mark.images(pinned('matrix'), pinned('static-site'))
+
 NAMESPACE_TYPE = 'kubernetes:core/v1:Namespace'
 SERVICE = 'kubernetes:core/v1:Service'
 CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'

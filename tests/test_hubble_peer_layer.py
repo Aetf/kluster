@@ -67,6 +67,7 @@ COMMAND_TIMEOUT = 120
 CASE_TIMEOUT = control_plane.CASE_TIMEOUT + PLUGIN_TIMEOUT + 2 * COMMAND_TIMEOUT
 
 pytestmark = [
+    pytest.mark.images(*control_plane.SERVER_PINS),
     pytest.mark.skipif(
         shutil.which('pulumi') is None or shutil.which('uv') is None,
         reason='the pinned pulumi CLI or uv is not on PATH',

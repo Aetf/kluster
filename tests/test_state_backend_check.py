@@ -66,6 +66,10 @@ from kluster.lib.state_backend import settings, state
 from kluster.scripts.credentials import b2, derived, pki
 from kluster.scripts.dispatch.paths import sections
 
+pytestmark = pytest.mark.images(
+    pinned_image.pinned('state-backend-dumps'), pinned_image.pinned('oci-sdk'), pinned_image.APPLIANCE_RCLONE
+)
+
 ROOT = Path(__file__).resolve().parents[1]
 UTC = dt.UTC
 NOW = dt.datetime(2026, 11, 19, 6, 23, tzinfo=UTC)

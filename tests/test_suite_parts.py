@@ -1,10 +1,8 @@
-"""A case that ends its worker fails once, and the cases after it in its module still run.
+"""The parts of a suite run each of its modules once, by the split `pytest_collect_file` of `tests/conftest.py` makes.
 
-`xdist` hands a unit of cases that a lost worker leaves to another one, the
-case that it was lost in included. `suite_parts.LongestFirst` leaves that one
-out, or it would end one worker after another. The scheduler is `xdist`'s to
-call, so it is held in a child run, under this directory's `conftest`, on one
-worker, which has the module whole.
+CI runs one part in each of several jobs, and a module that fell to none of
+them would go unrun with every job green. The hook is pytest's to call, so it
+is held in child runs, under this directory's `conftest`.
 """
 
 from __future__ import annotations
@@ -17,38 +15,33 @@ import process_sessions
 
 ROOT = Path(__file__).parent.parent
 
-CHILD = """
-import os
+#: A suite of a few modules, one directory among them, whose count the parts do not divide.
+MODULES = ('test_a', 'test_b', 'test_c', 'inner/test_d', 'inner/test_e', 'test_f', 'test_g')
+PARTS = 3
+
+#: A stop-loss on each child run, which nothing asserts on; the three stay below the per-case bound.
+TIMEOUT = 18
 
 
-def test_before() -> None: ...
-
-
-def test_that_ends_its_worker() -> None:
-    os._exit(1)
-
-
-def test_after() -> None: ...
-
-
-def test_last() -> None: ...
-"""
-
-#: A stop-loss on the child run, below the per-case bound.
-TIMEOUT = 50
-
-
-def test_a_case_that_ends_its_worker_fails_once_and_the_others_run(tmp_path: Path) -> None:
-    (tmp_path / 'test_child.py').write_text(CHILD)
+def test_the_parts_together_run_every_module_once(tmp_path: Path) -> None:
+    (tmp_path / 'inner').mkdir()
     (tmp_path / 'pytest.ini').write_text('[pytest]\n')
+    for module in MODULES:
+        (tmp_path / f'{module}.py').write_text('def test_it() -> None: ...\n')
 
-    run = process_sessions.run(
-        [sys.executable, '-m', 'pytest', '-c', 'pytest.ini', '-p', 'conftest', '-n', '1', '-q', 'test_child.py'],
-        cwd=tmp_path,
-        env={**os.environ, 'PYTHONPATH': str(ROOT / 'tests')},
-        text=True,
-        timeout=TIMEOUT,
-    )
+    ran: list[str] = []
+    for part in range(PARTS):
+        run = process_sessions.run(
+            [
+                *(sys.executable, '-m', 'pytest', '-c', 'pytest.ini', '-p', 'conftest', '-p', 'no:cacheprovider'),
+                *('-q', '--collect-only', f'--part={part}/{PARTS}'),
+            ],
+            cwd=tmp_path,
+            env={**os.environ, 'PYTHONPATH': str(ROOT / 'tests')},
+            text=True,
+            timeout=TIMEOUT,
+        )
+        assert run.returncode == 0, run.stdout + run.stderr
+        ran += [line for line in run.stdout.splitlines() if '::' in line]
 
-    assert '1 failed, 3 passed' in run.stdout, run.stdout + run.stderr
-    assert 'test_that_ends_its_worker' in run.stdout
+    assert sorted(ran) == sorted(f'{module}.py::test_it' for module in MODULES)

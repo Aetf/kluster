@@ -30,6 +30,8 @@ from rendered_pods import config_files, container_of, mount_path, mounts, pod_of
 from kluster.components.apps.doors import directories, doors
 from kluster.conventions.routes import PROXIED, Apex, Exposure, Route
 
+pytestmark = pytest.mark.images(pinned('static-site'))
+
 VOLUME = 'kubernetes:core/v1:PersistentVolume'
 CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'
 SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'

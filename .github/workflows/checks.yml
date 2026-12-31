@@ -162,8 +162,9 @@ jobs:
           JAVA_HOME: ''
         run: mise x uv -- uv run prose "$BASE"
 
-  # The suite, in parts side by side: a job for each, which runs the modules
-  # that fall to its `PART` of the `PARTS` (`--part`, framework/testing.md §1).
+  # The suite, in parts side by side: a job for each, which runs every
+  # `PARTS`th module by name, from the `PART`th on (`--part`,
+  # framework/testing.md §1).
   # `tests/test_workflow_shape.py` holds the parts to the whole suite. Why it
   # is this many is framework/ci.md §3.
   #
@@ -288,24 +289,22 @@ jobs:
             exit 1
           fi
 
-      # Every image a case of this part runs, pulled ahead of the cases that run
-      # it: those of the census in `tests/pinned_image.py`, which `pulled` holds
-      # every pull of the suite to, that the record names for the part's modules
-      # or for none (`images_of` in `tests/suite_parts.py`). A pull inside the
-      # suite competes with the workers' containers, and with the other workers
-      # pulling the same image, and has been seen at a fraction of the idle
-      # rate, past its bound; here the pulls have the runner to themselves.
-      # They run side by side, each into a store of its own of those the
-      # `Podman` step configures, since two podman processes writing layers into
-      # one store at once can fail a pull with ENOENT (`Store` in that file says
-      # how), and a registry's "too many requests" is retried after a wait. Each
-      # line of the log names an image, the seconds its pull took and its size
-      # on disk, which is what this bound is next read from. A failed pull fails
-      # the step, naming the image (framework/ci.md §3).
+      # The images this part's modules name, pulled ahead of the cases that run
+      # them: pytest collects the part in one process, and the marker `images`
+      # of each module it collected says which (`tests/pinned_image.py`). A pull
+      # inside the suite competes with the workers' containers, and with the
+      # other workers pulling the same image, and has been seen at a fraction
+      # of the idle rate, past its bound; here the pulls have the runner to
+      # themselves. They run side by side, each into a store of its own of
+      # those the `Podman` step configures, since two podman processes writing
+      # layers into one store at once can fail a pull with ENOENT (`Store` in
+      # that file says how), and a registry's "too many requests" is retried
+      # after a wait. Each line of the log names an image, its size on disk and
+      # the seconds its pull took, which is what this bound is next read from.
+      # A failed pull fails the step, naming the image (framework/ci.md §3).
       #
-      # The images of the state-backend box's servers are among them in every
-      # part, for `tests/test_state_roles.py`, which skips where they are not
-      # local (`APPLIANCE_SERVERS` in that file).
+      # The collection leaves the byte code of all it imported, so the four
+      # workers of the next step, which import the same at once, compile none.
       #
       # The outer `timeout` sits under the step's bound, so the hang it
       # catches is reported by it.

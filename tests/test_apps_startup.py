@@ -35,6 +35,8 @@ from kluster.components.apps.startup import Need, Store, starts_after
 from kluster.conventions.sso import Issuer
 from kluster.lib.versions import ImagePin, set_pins
 
+pytestmark = pytest.mark.images(pinned('start-wait'))
+
 #: The `sleep` between two attempts: it opens the port, whose bound socket is
 #: the command's standard input, and returns at once.
 SLEEP = f"""#!{sys.executable}

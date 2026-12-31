@@ -26,9 +26,8 @@ summary.
 `tests/`, a `.py` file or a node id, a drill's `tests/live` (testing.md §5)
 among them, and it carries its own `<N>`. So does a launch that passes
 `--part`, which runs one of the parts CI splits the suite into, and one that
-passes `--pull-images` or `--record-modules`, which runs no case: the first
-pulls the images the suite runs and exits (`pinned_image.PULL_IMAGES`), the
-second writes the record its parts go by (`tests/suite_parts.py`). Every other launch is **the gate**, and
+passes `--pull-images`, which runs no case: it pulls the images the modules
+name and exits (`pinned_image.PULL_IMAGES`). Every other launch is **the gate**, and
 every gate launch carries one `<N>`.
 
 **Where CI launches it** is held as well: only in a job that reads no secret
@@ -63,7 +62,7 @@ FORM = re.compile(r'(?:[A-Z_][A-Z0-9_]*=\S* )*timeout (\d+) mise x (?:uv )?-- uv
 #: Options whose value is the next word, which is therefore not a test path.
 TAKES_A_VALUE = {'-k', '-m', '-p', '-c', '-o', '-n', '--ignore', '--deselect', '--rootdir', '--confcutdir'}
 #: Options that leave a launch with less than the suite to run.
-LESS_THAN_THE_SUITE = {pinned_image.PULL_IMAGES, '--part', '--record-modules'}
+LESS_THAN_THE_SUITE = {pinned_image.PULL_IMAGES, '--part'}
 PART_OF_THE_SUITE = re.compile(r'tests/.|.*\.py\b|.*::')
 #: A double-backtick span may quote a single backtick (CommonMark §6.1).
 SPAN = re.compile(r'(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)', re.DOTALL)
@@ -86,7 +85,7 @@ def _the_gate(arguments: str) -> bool:
     for word in words:
         if any(operator in word for operator in '|;&<>'):
             break
-        if word.partition('=')[0] in LESS_THAN_THE_SUITE:
+        if word in LESS_THAN_THE_SUITE:
             return False
         if word in TAKES_A_VALUE:
             next(words, None)
@@ -212,7 +211,6 @@ def every_launch() -> list[Launch]:
         # suite's images and runs no case.
         ('timeout 900 mise x -- uv run pytest -q --part "$PART/$PARTS"', True, '900', False),
         ('timeout 540 mise x -- uv run pytest --pull-images', True, '540', False),
-        ('timeout 60 mise x -- uv run pytest --record-modules=.claude/parts.log', True, '60', False),
         ('timeout 3600 mise x -- uv run pytest -q && echo --pull-images', True, '3600', True),
         # Prose launches only through `run`; it names the script and its path
         # without running them.

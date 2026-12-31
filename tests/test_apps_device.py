@@ -42,6 +42,8 @@ from kluster import conventions
 from kluster.components.apps.device import DeviceRelay, dialed
 from kluster.conventions.routes import REWRITE, Device, Exposure, Route
 
+pytestmark = pytest.mark.images(pinned('device-relay'))
+
 SERVICE = 'kubernetes:core/v1:Service'
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 POLICY = 'crds:cilium.io/v2:CiliumNetworkPolicy'

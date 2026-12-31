@@ -56,12 +56,9 @@ pooler starts only once the serving Postgres answers, and `upkeep` reads and
 deletes rows of the state table and can do nothing more to it, on a table the backend
 created and on one a restore created again.
 
-**Skipped where the images cannot be run without fetching them.** A test that
-pulls an image needs the network. This one runs where both pinned images are
-already local -- a workstation has them once it has pulled
-`settings.POSTGRES_IMAGE` and `settings.PGBOUNCER_IMAGE`, the tags and
-digests the box runs, and again after each move of a pin -- and is skipped
-elsewhere with the reason named.
+**The images are the ones the box runs, by the reference it runs them by**,
+its tag and digest (`pinned_image.as_pinned`), pulled where they are not local.
+The cases run where podman is on `PATH`, as `pinned_image` has it.
 """
 
 from __future__ import annotations
@@ -97,6 +94,7 @@ from urllib import parse as urllib_parse
 
 import dormant_timer
 import held_ports
+import pinned_image
 import process_sessions
 import psutil
 import psycopg
@@ -118,8 +116,8 @@ from kluster.scripts.operator_stack import driver
 from kluster.scripts.state_backend import census, cli, config, locks
 
 ADDRESS = '127.0.0.1'
-IMAGE = settings.POSTGRES_IMAGE
-POOLER_IMAGE = settings.PGBOUNCER_IMAGE
+IMAGE = str(pinned_image.APPLIANCE_POSTGRES)
+POOLER_IMAGE = str(pinned_image.APPLIANCE_PGBOUNCER)
 CLIENT_ROLES = (settings.CI_ROLE, settings.OPERATOR_ROLE)
 
 #: The bound on each command a case starts, and on each one the code under
@@ -202,6 +200,7 @@ TIMED_OUT = 124
 
 
 pytestmark = [
+    pytest.mark.images(pinned_image.APPLIANCE_POSTGRES, pinned_image.APPLIANCE_PGBOUNCER),
     pytest.mark.skipif(shutil.which('butane') is None, reason='butane is not on PATH (mise x -- ...)'),
     pytest.mark.skipif(shutil.which('pulumi') is None, reason='pulumi is not on PATH (mise x -- ...)'),
     *(
@@ -213,18 +212,11 @@ pytestmark = [
 
 
 @pytest.fixture(scope='module', autouse=True)
-def image_is_local() -> None:
-    """Skip the module where the image cannot be run without fetching it.
-
-    Asked here rather than at import, so that collecting the suite never
-    waits on `podman`.
-    """
-    if shutil.which('podman') is None:
-        pytest.skip('podman is not on PATH')
-    for image in (IMAGE, POOLER_IMAGE):
-        found = process_sessions.run(['podman', 'image', 'exists', image], timeout=COMMAND_TIMEOUT)
-        if found.returncode != 0:
-            pytest.skip(f'there is no local copy of {image}')
+def images_are_local() -> None:
+    """The two images, local under the references the box runs them by."""
+    pinned_image.require_podman("the box's roles are held against the servers of its own images")
+    for image in (pinned_image.APPLIANCE_POSTGRES, pinned_image.APPLIANCE_PGBOUNCER):
+        _ = pinned_image.as_pinned(image)
 
 
 def _podman(*args: str, stdin: bytes | None = None) -> bytes:

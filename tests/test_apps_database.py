@@ -102,6 +102,8 @@ EXT_IMAGE = ImagePin('registry.example.invalid/vchord', '18-1.1.1', f'sha256:{"b
 EXT_IMAGE_2 = ImagePin('registry.example.invalid/pg-cron', '18-1.6.7', f'sha256:{"c" * 64}')
 #: The pin of the drill's image, whose `python3` runs its script.
 DRILL_IMAGE = pinned_image.pinned('database-restore-drill')
+
+pytestmark = pytest.mark.images(DRILL_IMAGE, pinned_image.BARMAN_CLOUD_SIDECAR, *control_plane.SERVER_PINS)
 #: The pin each image the drill is declared with stands for.
 PINS = {str(DRILL_IMAGE): 'database-restore-drill'}
 

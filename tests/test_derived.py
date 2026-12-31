@@ -91,6 +91,8 @@ from kluster.scripts.credentials import slots as slot_map
 from kluster.scripts.credentials.kdbx import KdbxStore
 from kluster.scripts.operator_stack import cli as operator_stack_cli
 
+pytestmark = pytest.mark.images(pinned('authelia'))
+
 
 @pytest.fixture
 def pinned_age() -> None:

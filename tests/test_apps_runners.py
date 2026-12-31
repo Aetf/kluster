@@ -35,6 +35,8 @@ from kluster.components.actions_runners.admission import POLICY, runner_pods
 from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL
 from kluster.scripts.update_crds.values import ValuePaths
 
+pytestmark = pytest.mark.images(pinned_image.pinned('oci-sdk'), *control_plane.SERVER_PINS)
+
 LABEL = 'kluster-test=test_apps_runners'
 
 CHART = 'kubernetes:helm.sh/v4:Chart'

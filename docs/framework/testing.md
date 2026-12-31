@@ -58,15 +58,12 @@ only state that is its own: its `tmp_path`, its backend and its
 `PULUMI_HOME`, a container named for the case. A run aimed at one case
 passes `-n 0`, which runs it in the `pytest` process itself.
 
-**A worker takes a module whole, and the longest one left is next**
-(`LongestFirst` in `tests/suite_parts.py`). So a module's fixtures are set
-up on one worker, and the run ends on short modules rather than with one
-worker in a long one and the others idle. A module longer than a worker's
-whole share is dealt out in pieces, case by case in turn, and each worker that
-takes one sets the module's fixtures up for itself. A module with no entry in
-the record (below) comes before all others, since it can be a long one under a
-new name. `addopts` also passes `-rfEs`: the summary `pytest` gives by default, failures and errors, with
-every skipped case and its reason added.
+`addopts` also passes `--dist worksteal`, under which a worker with nothing
+left takes half of the longest queue. In the default order of
+`pytest-xdist`, a worker is handed a run of neighboring cases, so a module
+of slow ones runs on one worker while the others end. And it passes `-rfEs`:
+the summary `pytest` gives by default, failures and errors, with every
+skipped case and its reason added.
 
 **The type check and a run of `pytest` with workers wait for room on the
 machine, by themselves**, because whole suites and type checks on top of each
@@ -98,36 +95,18 @@ CI's gate runs the suite in parts side by side, one job each, and
 timeout 900 mise x uv -- uv run pytest --part 0/5
 ```
 
-What each module takes on a hosted runner, its seconds and the images it runs,
-is recorded in `tests/module-record.json`, with the seconds each image's pull
-takes. The modules are given out by it, the longest first, each to the part
-that then has the least (`falls_to` in `tests/suite_parts.py`), an image
-counting once in each part that has to pull it. The split is a function of the
-checkout alone, so every part of a run makes the same one. **The record
-decides how the work is shared out, and never what runs**: the modules are
-those the checkout has, one with no entry counts as the short modules do at
-the mean, and one that is gone counts for nothing. So a new module is in
-exactly one part from the day it is written. A module goes whole, so what its
-cases share is set up in one part only, and a part that collects nothing fails,
-`pytest`'s own exit 5. How many parts there are, and why, is [ci.md](ci.md) §3.
+**A part is every `N`th module by name**, from the `I`th on
+(`pytest_collect_file` in `tests/conftest.py`). The modules are the ones
+`pytest` finds, counted as it hands them over, so each has one number and is
+in exactly one part, a new one from the day it is written
+(`tests/test_suite_parts.py`). A module goes whole, so what its cases share is
+set up in one part only, and a part that collects nothing fails, `pytest`'s
+own exit 5. Nothing is known of how long a module takes: a part is as long as
+its modules are heavy, and the cure for a long one is a lighter case. How many
+parts there are, and why, is [ci.md](ci.md) §3.
 
-**The record is written again after a change that adds or takes away minutes
-of cases, that renames or splits a long module, or that has a module run an
-image it did not**, once the change has
-run in `checks.yml`. Each part prints what its modules took on a line of its
-log, and this reads every such line of a file. The logs of a few green runs,
-one after another in it, even out the two speeds of runner (below):
-
-    gh run view <run> --repo Aetf/kluster --log >> .claude/parts.log
-    timeout 60 mise x uv -- uv run pytest --record-modules=.claude/parts.log
-
-Where two branches wrote it and conflict, either side will do.
-
-`tests/test_state_roles.py` skips where the Postgres image it runs is
-not local, and runs on CI as it does on a workstation, because
-`checks.yml` pulls that image before the tests ([ci.md](ci.md) §3), apart from the
-tripwire on each of its workarounds, whose verdict is the runner's:
-where the podman or pasta it runs on no longer has the defect a
+The tripwire on each workaround of `tests/test_state_roles.py` has the runner's
+verdict: where the podman or pasta it runs on no longer has the defect a
 workaround answers, that tripwire fails on CI and skips anywhere else.
 The cases of `tests/test_monitoring.py` that run the backup and restore
 scripts skip where podman is not on `PATH`, because the `/bin/busybox`
@@ -135,40 +114,43 @@ each script runs under is read out of its pinned image with podman
 (`tests/image_busybox.py`); on CI's runner, which has podman, they fail
 instead.
 
-Every image a case pulls is in the census of `tests/pinned_image.py`, and
-`pulled`, through which every case pulls one, refuses an image the census
-does not hold, naming it. On CI the `Images` step of each part pulls the
-images its modules run before the run, with `pytest --pull-images --part`,
-which pulls and exits without collecting a case, so each case finds its images
-local rather than pulling them beside the workers' containers
-([ci.md](ci.md) §3). Which those are is in the record as well: a case that
-asks for an image has it on its module's entry. An image no module is recorded
-with, as a new one is, is pulled in every part. **Where a module runs an image
-its entry lacks, the case pulls it in the middle of the run**: one such pull at
-a time, beside the workers' containers. That can run past the pull's bound, or
-past the case's while it waits for its turn, and the case then fails with a
-note that says to write the record again. On a
-workstation, a case pulls an image that is not local itself, under
-`pulled`'s bound.
+**A module names the images it runs**, by a marker whose arguments are their
+pins:
+
+```python
+pytestmark = pytest.mark.images(pinned('jellyfin'), pinned('auth-canary'))
+```
+
+On CI the `Images` step of each part runs `pytest --pull-images --part`, which
+collects the part, pulls what the modules it collected name, and runs no case.
+So each case finds its images local rather than pulling them beside the
+workers' containers ([ci.md](ci.md) §3). **An image that a module runs and
+does not name is pulled by the case**: one such pull at a time, beside the
+workers' containers. No case is skipped for it. The summary of CI's job, on
+the page of the run, then says where the name belongs. It can run past its
+bound, or past the case's while it waits for its turn, and the case then fails
+with a note that says the same. A name whose image no case of the module runs
+any more costs its pull in one part, and nothing says so. On a workstation, a
+case pulls an image that is not local itself, under the bound of `pulled`, and
+`pytest --pull-images` pulls every one ahead of a run.
 
 `tests/test_operator_updates.py` holds the tripwire of the layer in
-`components.monitoring.operator_updates`. It runs the VictoriaMetrics
-operator image the cluster runs against the control plane's API server in
-containers (`tests/control_plane.py`), with the `kube-controller-manager`
-of the same Kubernetes release running the workload controllers beside
-it, and skips and fails as the cases above do. It pulls the server's
-images, the controller manager's and the operator's, each by its digest
-(§7, item 4), the operator's pinned in `tests/pinned_image.py` beside
-the census. No case judges by elapsed time: one pass takes every case's
-resource through its two generations and waits, each time, until the
-operator reports each generation reconciled,
-`status.observedGeneration` at the generation with
-`status.updateStatus` at `operational`, which the operator writes once
-the workload is ready, and the harness's `READY_TIMEOUT` is a
-stop-loss on that wait. Its case of the defect is a workaround's tripwire in
-the sense of §8, "What one release does and the next stops doing is not
-held": it holds the operator leaving a removed field on the workload, and it
-turns red on the release that stops doing so, which is when the layer goes.
+`components.monitoring.operator_updates`. It runs the VictoriaMetrics operator
+image the cluster runs against the control plane's API server in containers
+(`tests/control_plane.py`), with the `kube-controller-manager` of the same
+Kubernetes release running the workload controllers beside it, and skips and
+fails as the cases above do. It pulls the server's images, the controller
+manager's and the operator's, each by its digest (§7, item 4), the operator's
+pinned in `tests/pinned_image.py`. No case judges by elapsed time: one pass
+takes every case's resource through its two generations and waits, each time,
+until the operator reports each generation reconciled,
+`status.observedGeneration` at the generation with `status.updateStatus` at
+`operational`, which the operator writes once the workload is ready, and the
+harness's `READY_TIMEOUT` is a stop-loss on that wait. Its case of the defect
+is a workaround's tripwire in the sense of §8, "What one release does and the
+next stops doing is not held": it holds the operator leaving a removed field
+on the workload, and it turns red on the release that stops doing so, which is
+when the layer goes.
 
 A coroutine that never resolves its futures hangs forever instead of failing,
 and the run is bounded twice against that, at two scales:
@@ -233,9 +215,8 @@ named set of documents, each read whole — AGENTS.md, README.md and this
 one, the ones that write the command out. Any other document points at
 one of those rather than writing its own. A run aimed at part of the
 suite, such as a drill's (§5) or one of CI's parts, is not the gate and carries its own number,
-and so do the launches that run no case:
-`pytest --pull-images`, whose number is its step's, and
-`pytest --record-modules`.
+and so does the launch that runs no case,
+`pytest --pull-images`, whose number is its step's.
 
 ### 1.1 A test process reaches none of the operator's credentials
 

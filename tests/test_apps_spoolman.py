@@ -35,6 +35,8 @@ from kluster.components.apps.spoolman import Spoolman
 from kluster.conventions.routes import Gate
 from kluster.lib.versions import set_pins
 
+pytestmark = pytest.mark.images(image_busybox.pinned('spoolman'))
+
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 SERVICE = 'kubernetes:core/v1:Service'
 CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'

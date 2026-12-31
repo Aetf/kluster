@@ -29,6 +29,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import image_busybox
+import pinned_image
 import process_sessions
 import pytest
 from state_dump_box import (
@@ -59,6 +60,8 @@ from state_dump_box import (
 
 from kluster.lib import bucket as lib_bucket
 from kluster.lib.state_backend import render, settings, state, table
+
+pytestmark = pytest.mark.images(pinned_image.APPLIANCE_RCLONE)
 
 TEXT = SCRIPT.read_text()
 

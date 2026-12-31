@@ -15,8 +15,8 @@ command connects as is the image's superuser. How the appliance's own roles
 and pooler carry the lock release's `psycopg` statements is
 `tests/test_state_roles.py`'s.
 
-Skipped where the image is not local, or `pulumi` or `podman` is not on
-`PATH`, with the reason named.
+Skipped where `pulumi` is not on `PATH`, with the reason named, and where podman
+is not, as `pinned_image` has it. The image is pulled where it is not local.
 """
 
 from __future__ import annotations
@@ -34,6 +34,7 @@ from pathlib import Path
 
 import dormant_timer
 import held_ports
+import pinned_image
 import process_sessions
 import psycopg
 import pytest
@@ -45,7 +46,7 @@ from kluster.lib.state_backend import settings, state, table
 from kluster.scripts import stack_up
 from kluster.scripts.state_backend import locks
 
-IMAGE = settings.POSTGRES_IMAGE
+IMAGE = pinned_image.APPLIANCE_POSTGRES
 ADDRESS = '127.0.0.1'
 
 #: The role a case's `pulumi` writes the state as, which may not delete.
@@ -68,6 +69,7 @@ LABEL = f'kluster-test={Path(__file__).stem}'
 UNLOCK_FAILED = 'there was a problem deleting the lock'
 
 pytestmark = [
+    pytest.mark.images(IMAGE),
     pytest.mark.skipif(shutil.which('pulumi') is None, reason='pulumi is not on PATH (mise x -- ...)'),
     pytest.mark.timeout(CASE_TIMEOUT),
 ]
@@ -132,10 +134,7 @@ def box() -> Iterator[Box]:
     port is one `held_ports` holds, never one podman picks
     (framework/testing.md §1.2).
     """
-    if shutil.which('podman') is None:
-        pytest.skip('podman is not on PATH')
-    if process_sessions.run(['podman', 'image', 'exists', IMAGE], timeout=COMMAND_TIMEOUT).returncode != 0:
-        pytest.skip(f'there is no local copy of {IMAGE}')
+    pinned_image.require_podman('the locks are left in a Postgres of the image the appliance pins')
     name = f'kluster-test-release-lock-{uuid.uuid4().hex[:12]}'
     with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
         with held_ports.held() as port:
@@ -159,7 +158,7 @@ def box() -> Iterator[Box]:
                 f'POSTGRES_DB={settings.DATABASE}',
                 '--env',
                 'POSTGRES_HOST_AUTH_METHOD=trust',
-                IMAGE,
+                pinned_image.as_pinned(IMAGE),
             )
         found = Box(name=name, port=port)
         # The entrypoint's initialization runs a server that listens on its

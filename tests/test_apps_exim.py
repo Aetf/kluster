@@ -51,6 +51,8 @@ from kluster.components.dns import base as dns_base
 from kluster.components.dns.record import zone_records
 from kluster.lib.k8s import sealed_ciphertext
 
+pytestmark = pytest.mark.images(pinned('exim'))
+
 NAMESPACE_TYPE = 'kubernetes:core/v1:Namespace'
 SERVICE = 'kubernetes:core/v1:Service'
 SEALED_SECRET = 'crds:bitnami.com/v1alpha1:SealedSecret'

@@ -80,6 +80,8 @@ from kluster.components.apps.syncthing.webdav import WebDav
 from kluster.conventions.routes import Balancer, Exposure, Gate, Host, Port, Route
 from kluster.lib.versions import ImagePin, set_pins
 
+pytestmark = pytest.mark.images(pinned('syncthing'), MERGE_IMAGE)
+
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 SERVICE = 'kubernetes:core/v1:Service'
 CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'

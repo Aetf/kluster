@@ -68,6 +68,8 @@ from kluster.components.apps.hath import Hath
 from kluster.components.monitoring.operator_objects import type_token
 from kluster.conventions.routes import REWRITE, Balancer, Exposure, Host, Port, Route, SiteForward, Vip
 
+pytestmark = pytest.mark.images(pinned('hath'), pinned('hath-exporter'))
+
 SERVICE = 'kubernetes:core/v1:Service'
 CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'
 SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'

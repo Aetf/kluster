@@ -1,4 +1,4 @@
-"""What `pinned_image` does with a pull before podman's answer reaches a case: the census, the record and the turn of a pull in the run, and the `Images` step's retries.
+"""What `pinned_image` does with a pull before podman's answer reaches a case: the turn of a pull in the run, and the `Images` step's retries.
 
 The step's pulls run against a stand-in for `podman` first on `PATH`, which
 has its primary store alone and no image in it, answers each `pull` with the
@@ -12,11 +12,9 @@ import fcntl
 import json
 import os
 import sys
-from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import image_busybox
 import pinned_image
 import pytest
 
@@ -75,7 +73,7 @@ def test_a_pull_the_registry_refuses_for_too_many_requests_is_tried_again_after_
     assert pinned_image.pull_images([IMAGE], wait=waits.append) == 0
     assert waits == [pinned_image.RATE_LIMIT_FIRST_WAIT, 2 * pinned_image.RATE_LIMIT_FIRST_WAIT]
     assert json.loads(state.read_text()) == []
-    assert f'{IMAGE}, 98 MB on disk' in capsys.readouterr().out
+    assert f'pulled {IMAGE}: 98 MB on disk' in capsys.readouterr().out
 
 
 def test_a_registry_that_keeps_refusing_fails_the_pull_by_the_images_name_at_the_last_attempt(
@@ -101,32 +99,6 @@ def test_any_other_failure_fails_the_pull_by_the_images_name_without_a_retry(
     assert f'failed to pull {IMAGE}: Error: manifest unknown' in capsys.readouterr().out
 
 
-def test_a_case_that_pulls_an_image_the_census_does_not_hold_fails_naming_it() -> None:
-    with pytest.raises(
-        pytest.fail.Exception, match=r'registry\.example\.invalid/app:1\.0@sha256:a+ is not in the census'
-    ):
-        _ = pinned_image.pulled(IMAGE)
-
-
-def test_a_module_that_finds_an_images_files_in_the_cache_is_recorded_with_the_image(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Another module filled the cache here; in the next run it may be this one, whose part has to pull the image then."""
-    _ = _podman(tmp_path, monkeypatch, [])
-    monkeypatch.setattr(pinned_image, 'asked_for', asked_for := set[str]())
-    image, other = pinned_image.pinned('metrics-restore'), pinned_image.pinned('metrics-history')
-
-    def filled(cache: Path, key: str, fill: Callable[[Path], None]) -> Path:
-        return cache / key
-
-    monkeypatch.setattr(image_busybox, 'cached', filled)
-
-    _ = image_busybox.extracted(image, tmp_path)
-    _ = image_busybox.copied(other, '/a/file', tmp_path)
-
-    assert asked_for == {image.repository, other.repository}
-
-
 #: A stand-in for `podman` that says on the pipe it is given that it was asked
 #: for an image, which is local once a file is there, and notes each pull.
 WATCHED = f"""#!{sys.executable}
@@ -148,8 +120,7 @@ def test_a_pull_that_waited_for_its_turn_does_not_fetch_what_another_worker_has(
     _ = _podman(tmp_path, monkeypatch, [])
     (tmp_path / 'bin' / 'podman').write_text(WATCHED)
     monkeypatch.setenv('STAND_IN_STATE', str(tmp_path))
-    monkeypatch.setattr(pinned_image, 'census', lambda: {IMAGE})
-    monkeypatch.setattr(pinned_image, 'asked_for', set[str]())
+    monkeypatch.delenv('GITHUB_STEP_SUMMARY', raising=False)
     monkeypatch.setattr(pinned_image, 'PULL_LOCK', tmp_path / 'lock')
     os.mkfifo(tmp_path / 'asked')
 
@@ -181,8 +152,7 @@ def test_a_pull_in_the_run_holds_the_turn(tmp_path: Path, monkeypatch: pytest.Mo
     _ = _podman(tmp_path, monkeypatch, [])
     (tmp_path / 'bin' / 'podman').write_text(PULLS_IN_TURN)
     monkeypatch.setenv('STAND_IN_STATE', str(tmp_path / 'lock'))
-    monkeypatch.setattr(pinned_image, 'census', lambda: {IMAGE})
-    monkeypatch.setattr(pinned_image, 'asked_for', set[str]())
+    monkeypatch.delenv('GITHUB_STEP_SUMMARY', raising=False)
     monkeypatch.setattr(pinned_image, 'PULL_LOCK', tmp_path / 'lock')
 
     assert pinned_image.pulled(IMAGE) == pinned_image.source(IMAGE)

@@ -92,6 +92,8 @@ from kluster.conventions.routes import (
 from kluster.lib.versions import set_pins
 from kluster.scripts.credentials import devices
 
+pytestmark = pytest.mark.images(pinned('qbittorrent'), pinned('auth-canary'), pinned('seedwatch'))
+
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 SERVICE = 'kubernetes:core/v1:Service'
 CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'

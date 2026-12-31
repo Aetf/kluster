@@ -63,6 +63,8 @@ from kluster.components.apps import stdiscosrv, syncthing
 from kluster.components.apps.exposure import dialed_names
 from kluster.lib.versions import set_pins
 
+pytestmark = pytest.mark.images(pinned('stdiscosrv'), pinned('syncthing'))
+
 #: The label of a container the case starts, and so the census of what a run
 #: has left: `podman ps --all --filter label=kluster-test=test_syncthing_announcement`.
 LABEL = f'kluster-test={Path(__file__).stem}'

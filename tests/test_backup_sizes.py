@@ -47,6 +47,8 @@ from kluster.components.monitoring import backup_size_reader, backup_sizes
 from kluster.components.monitoring.backup_size_reader import Cluster
 from kluster.lib.versions import Versions, read_versions
 
+pytestmark = pytest.mark.images(pinned('volsync-mover'))
+
 ROOT = Path(__file__).resolve().parents[1]
 
 #: The label every container a case starts carries, which the census of what a
