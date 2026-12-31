@@ -1936,6 +1936,9 @@
       groupName: 'gateway container root filesystems',
       groupSlug: 'gateway-rootfs',
       dependencyDashboardApproval: true,
+      prBodyNotes: [
+        'The tag is the number of a publication, and says nothing of what the images hold: that is in the history of `homelab-containers` between the two. Where AdGuard Home moves, take one resolver\'s pin a day ahead of the other\'s, and copy that resolver\'s configuration file before the merge, by the playbook "A resolver\'s release taken back" in docs/physical/gateway.md §3: a newer release may rewrite the file so that the older one no longer starts on it.',
+      ],
     },
   ],
   customManagers: [

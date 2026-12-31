@@ -373,6 +373,16 @@ declarative/physical.md §4.
     bump, because its state directory is bind-mounted from the device
     and outlives the tree.
 
+    **An older release does not start on the file of a newer one.** At
+    its first start, a release whose configuration schema is later than
+    the file's rewrites the file, and an older release refuses it from
+    then on: the program ends and the image's supervisor starts it
+    again, every second, while the machine stays active. So neither the
+    push that takes such a pin back nor `machine-rollback` brings the
+    resolver back by itself, and the push does not fail (§1.1). The
+    file of before is put back with the tree: "A resolver's release
+    taken back" (§3), whose copy is made before the pin moves.
+
     **Which resolver a container asks is a fact about this site, not
     about the image**, so where it differs from the image's own default
     it arrives as a mounted file. The reverse proxy is the case that
@@ -4108,6 +4118,67 @@ down, or the gateway, fail the job at the join.
     list cache across the reset. The other correct form resets both
     resolvers and runs step 4 once, at the cost of the LAN having no
     resolver for that run.
+-   **A resolver's release taken back** — trigger: a pin of AdGuard Home
+    moved, and the resolver answers wrongly or not at all while its
+    machine is active. AdGuard Home's release notes do not always say
+    that the configuration's schema moved. The number is
+    `LastSchemaVersion` in `internal/configmigrate/configmigrate.go` of
+    each release's source, and the last line of the file.
+
+    Before a pin moves, the file is copied beside itself, where neither
+    the machine nor the push looks at it:
+
+        ssh gw 'cd /data/custom/machines/<name>/state && cp -p AdGuardHome.yaml AdGuardHome.yaml.before && tail -n 1 AdGuardHome.yaml.before'
+
+    The way back depends on whether the device still has the tree that
+    the push displaced, which it has until the next push of this
+    machine's root filesystem. The other resolver serves throughout.
+
+    1.  Hold `main`, on the issue that the pin moved under, opened again
+        if the merge closed it:
+
+            mise x uv -- uv run dispatch hold <issue> '<name> went back by hand, and its pin goes back next'
+
+        The hold stops no run that is made already. Until the pin is
+        back, every plan of `physical` names this machine's root
+        filesystem, and its apply lands the newer release again, on the
+        file that has just gone back. So none is approved but that of the
+        revert.
+    2.  Ask for the release in the tree beside the running one:
+
+            ssh gw '/data/custom/machines/<name>/rootfs.kluster-superseded/opt/AdGuardHome/AdGuardHome --version'
+
+        -   **The old release**: the next step puts it back.
+        -   **The new one**: the swap has been made. It is not made
+            again, since a second one goes forward and rewrites the file.
+        -   **No such file**: the tree is gone. Step 4 comes first, and
+            then step 5.
+    3.  Put the file and the tree back. The command is sent once, and
+        where the connection broke off, step 2 says whether it was made.
+        It asks for the copy and the tree before it stops the machine,
+        which nothing else would start again:
+
+            ssh gw 'cd /data/custom/machines/<name>/state && test -f AdGuardHome.yaml.before && test -d ../rootfs.kluster-superseded && systemctl stop systemd-nspawn@<name>.service && cp -p AdGuardHome.yaml.before AdGuardHome.yaml && /data/custom/bin/machine-rollback <name>'
+
+    4.  Revert the pin on `main`, by a pull request that names the held
+        issue, and let `physical` apply it. It lands the old tree again
+        and restarts the machine once more.
+    5.  Where step 3 was not made, the old release now ends and starts
+        again every second. Put the file back under it, with the machine
+        stopped, so that it never reads a half of it:
+
+            ssh gw 'cd /data/custom/machines/<name>/state && test -f AdGuardHome.yaml.before && systemctl stop systemd-nspawn@<name>.service && cp -p AdGuardHome.yaml.before AdGuardHome.yaml && systemctl start systemd-nspawn@<name>.service'
+
+    6.  Once `dig @<address> cloudflare.com +short` prints an address,
+        run `mise x uv -- uv run ci-stack dns up --refresh`, which writes
+        what the declaration gained since the copy, and lift the hold
+        with `mise x uv -- uv run dispatch hold <issue> --lift`.
+
+    The query log and the statistics are in `data/`, which both releases
+    read. With no copy, the resolver is reset and set up again as step 2
+    and step 3 of the playbook above have it. The copy goes once the
+    release stays:
+    `ssh gw 'rm /data/custom/machines/<name>/state/AdGuardHome.yaml.before'`.
 
 An entry below whose trigger is a finding of §1.6's readings —
 `gateway-health`'s, one `check-gateway` raises of its own, or its
@@ -4121,7 +4192,8 @@ unless the entry says otherwise.
     restarts a machine every five seconds (§1.1), so one that stays down
     is one that cannot start: `journalctl -u systemd-nspawn@<name>.service`
     says why. A push that just displaced its tree is undone by
-    `machine-rollback <name>` (§1.1); a machine whose settings file or
+    `machine-rollback <name>` (§1.1), and a resolver's by "A resolver's
+    release taken back" above; a machine whose settings file or
     link is gone is put back by running
     `/data/on_boot.d/30-nspawn-units.sh` and then
     `/data/on_boot.d/40-machines.sh` by hand (§1.1). The overlay member down is also "ZeroTier container
