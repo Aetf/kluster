@@ -17,8 +17,8 @@ margin (`EXPIRY_ALERT_MARGIN`) in the certificate check's settings file, the
 dump prefix and the dump age (`DUMP_MAX_AGE`) in the dump-age check's
 environment, and the address and the grace (`CHECKPOINT_GRACE`) in the
 checkpoint reading's settings file. A change to one of them reaches those
-jobs through `up-k8s-base`, the deploy's apply of that stack on the merge, and
-not through a replacement of the box.
+jobs through the deploy's apply of `k8s-base` on the merge, and not through a
+replacement of the box.
 """
 
 from __future__ import annotations

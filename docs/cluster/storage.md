@@ -485,7 +485,7 @@ Three related lessons, folded into policy:
     equivalent of removing a safety catch, visible in preview both
     times. A revert that deletes the declaration itself, such as the
     revert of an application's land, leaves no declaration to
-    unprotect, and its `up-apps` fails at each protected resource it
+    unprotect, and its apply of `apps` fails at each protected resource it
     would delete. So the rollback releases them in state first, one URN
     at a time, from the checkout root:
     `mise x uv -- uv run ci-stack apps state unprotect --yes '<urn>'`,

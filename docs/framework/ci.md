@@ -387,7 +387,7 @@ merge   deploy.yml:         detect ─→ plan-physical ──no resource step�
                               │              └── resource step ───────→ up-physical [gate]
                               │                  or Kubernetes behind its pin
                               ├──→ up-dns
-                              └──→ up-k8s-base ──→ up-apps
+                              └──→ up-cluster: Up k8s-base, then Up apps
                             (each stack runs only when detect selects it;
                              workflow_dispatch and unproven changes select every deployed stack)
                             Kubernetes behind its pin ──→ kubernetes-issue
@@ -639,8 +639,9 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     action, the state-backend action, the wait for that join (§2), and
     then its own steps: the `pulumi` command it runs (`plan-physical`
     runs its plan and, where that has no resource step, the guarded
-    apply, and `up-physical` runs two, the refresh before its update and the
-    apply); in `plan-physical` and `up-physical`, the Kubernetes reading
+    apply, `up-physical` the refresh before its update and the apply, and
+    `up-cluster` the applies of two stacks); in `plan-physical` and
+    `up-physical`, the Kubernetes reading
     (the Kubernetes bullet below); and, in a job that joined, the join's
     reading again on failure. The composite holds what every such job
     needs on the runner before the program runs, in one place: mise at
@@ -966,8 +967,7 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     state-only` with every resource as it was. Workflow mechanics on
     record: downstream jobs need skip-tolerant conditions — `always()`,
     `needs.detect.result == 'success'`, their own `detect` output set to
-    `'true'`, and the result of each upstream stack job (`plan-physical`,
-    `up-physical`, and for `up-apps` also `up-k8s-base`) either
+    `'true'`, and the result of `plan-physical` and of `up-physical` either
     `success` or `skipped` — because `detect` skips unaffected stacks and
     the verdict skips `up-physical` when no resource step or Kubernetes
     upgrade is planned, and a skipped job must not cascade-skip the
@@ -1094,33 +1094,49 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     summary and the address filter over recorded `kubectl` and
     `talosctl` output, and `tests/test_workflow_shape.py` runs the plan's
     preview and its reading as written.
--   **`up-dns` runs in parallel with `up-k8s-base` → `up-apps`, directly
-    behind `detect` and the physical gate.** Both `up-dns` and
-    `up-k8s-base` list `detect`, `plan-physical` and `up-physical` in
-    `needs` under the skip-tolerant gate condition and neither waits on
-    the other; `up-apps` lists those same jobs plus `up-k8s-base` in
-    `needs`, skip-tolerating unaffected upstream stacks while stopping if
-    any of them fails, cancels, or is abandoned. `src/kluster/components/dns/legacy.py` holds only the
+-   **One job, `up-cluster`, applies `k8s-base` and then `apps`**, each in
+    an `Up` step of its own that runs where `detect` selected the stack. The
+    two share every secret: the Environments `k8s-base` and `apps` hold the
+    same ones with the same values, each filled from one row of the slot map
+    ([credentials.md](../credentials.md) §3), and both take any branch and no
+    reviewer. So two jobs would part no credential, and would set up the
+    same runner twice. The job runs in the Environment `k8s-base`; `apps` is
+    the one its previews, its proofs and its drift check run in. `apps` comes
+    second because it needs the definitions, the classes and the Gateways
+    that `k8s-base` installs, and one push may bring both. It does not run
+    behind a `k8s-base` that failed, since a step does not run behind a
+    failed one.
+
+    **An `up` with nothing to write is its stack's plan**, so nothing is
+    planned ahead of it but `physical`, whose plan a person reads.
+-   **`up-dns` and `up-cluster` run in parallel, directly behind `detect`
+    and the physical gate.** Both list `detect`, `plan-physical` and
+    `up-physical` in `needs` under the skip-tolerant gate condition, and
+    neither waits on the other. `up-dns` stays a job of its own because its
+    Environment holds a ZeroTier identity, which that of `up-cluster` does
+    not.
+    `src/kluster/components/dns/legacy.py` holds only the
     legacy VPS anchor (`archvps.hosts`, Wave F) and no application
     names, so `k8s-base` and `apps` do not wait on `up-dns` to delete a
     name first, and a slow or failing `dns` job (the stack that reaches
     the LAN and queues on `zt-dns`, §2) neither delays nor stops the
     cluster applies (keeping the separation
     [declarative/dns.md](../declarative/dns.md) §3 puts there).
-    `tests/test_workflow_shape.py` holds `plan-physical`, `up-dns`,
-    `up-k8s-base` and `up-apps` to their exact `detect` and upstream
+    `tests/test_workflow_shape.py` holds `plan-physical`, `up-dns` and
+    `up-cluster` to their exact `detect` and upstream
     gate conditions, evaluated over every result the jobs up each chain
     can end in and every output `detect` can write, through a model of
-    how GitHub reads a job's `if:`.
--   **`up-k8s-base` and `up-apps` apply at a bounded parallelism.**
-    Each one's `Up` step passes `--parallel` from
+    how GitHub reads a job's `if:`, and the steps of `up-cluster` to the
+    stacks `detect` selected.
+-   **`Up k8s-base` and `Up apps` apply at a bounded parallelism.**
+    Each step passes `--parallel` from
     `CLUSTER_APPLY_PARALLEL`, a variable of the workflow's own `env`,
     which is the one place the bound is held; `up-physical` and `up-dns`
     keep the CLI's default, four times the runner's CPUs. The bound is
     the control planes': the objects of these two stacks start pods
     there, and the number of workloads starting together sets what a
-    from-scratch apply writes beside etcd on each boot volume. Why the variable holds the
-    value it does, and what the flag bounds in the pinned CLI, are
+    from-scratch apply writes beside etcd on each boot volume. Why the
+    variable holds the value it does, and what the flag bounds in the pinned CLI, are
     [cluster/nodes.md](../cluster/nodes.md) §1.2. A test in `checks`
     runs each `Up` step against stand-ins for `mise` and `uv`, with the
     variable set to a value the workflow does not hold, and holds the
@@ -1129,7 +1145,7 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
 -   **PR previews run in parallel** (previews don't mutate state). When
     an upstream layer has a diff, downstream previews are computed
     against the *current* StackReference outputs and may be off — accepted
-    and annotated on the PR; the `needs` order of the up jobs (`physical`
+    and annotated on the PR; the order of the applies (`physical`
     before `dns` and `k8s-base`, and `k8s-base` before `apps`) is what
     guarantees correctness at apply time. Each prints a left-over
     old copy's delete too, with `--show-replacement-steps`: these stacks
@@ -1378,7 +1394,7 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     had started pending in the state, and can leave the stack's lock
     behind; undoing that is a hand procedure (§3.3). A long bound costs
     only the time a genuinely hung apply holds its runner and its group.
-    So the `Up` step of every `up` job in `deploy.yml` is bounded far
+    So every `Up` step of an `up` job in `deploy.yml` is bounded far
     above a slow but healthy apply, one that waits on workloads to
     become ready or creates a node, and its job's bound sits above that
     and the rest of its steps. A plan or a preview writes nothing, and
@@ -1509,9 +1525,8 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
 -   Ported from kluster-code: rebase-merge (not squash — committer
     identity) and the zero-diff **noop-automerge**. A failed deploy
     alerts as every workflow's failure on `main` does, through the
-    `alert` job (the next bullet): each apply of the chain is a job of
-    its own, and `alert` needs every one of them, so one job fires when
-    any of them failed or found no runner.
+    `alert` job (the next bullet), which needs every job that applies a
+    stack, so one job fires when any apply failed or found no runner.
 -   **Every workflow that runs on `main` ends in the alert job, and
     the job is one reusable workflow, `alert.yml`.** The rule is a
     definition rather than a list: a workflow with any trigger other
@@ -1745,7 +1760,7 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
 -   **§3.3 An apply that timed out, was cancelled or crashed.** A
     timed-out apply is its `Up` step exceeding its own bound: the
     annotation, on the run summary above the job's steps, reads `The
-    action 'Up' has timed out after N minutes.`, the step and the job are
+    action '<step>' has timed out after N minutes.`, the step and the job are
     failed, and the `alert` job fires (the step-bound bullet above). A
     deploy an actor cancels mid-apply ends `cancelled` and raises no
     alert, and needs the same procedure. GitHub stops a timed-out step the way it
@@ -1762,7 +1777,8 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     names — because re-running into the same hang repeats it.
 
     Everything below runs from the root of the checkout that holds
-    `.credentials/`, on the stack the job names. **Every `pulumi`
+    `.credentials/`, on the stack that the job names, or in `up-cluster`
+    the step: `Up k8s-base` or `Up apps`. **Every `pulumi`
     command goes through `ci-stack`** ([pulumi.md](pulumi.md) §3.4),
     which does not look at the stack's lock, so the cancel and the
     export run while it is held. It refuses every command, those two
@@ -1928,8 +1944,8 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     `always()` does even then. A forced cancel bypasses the `if`
     (docs.github.com: "Workflow cancellation reference"; `always` in
     "Evaluate expressions in workflows and actions"; "Force cancel a
-    workflow run" in the REST reference). `up-dns`, `up-k8s-base` and
-    `up-apps` name `always()` in theirs, so once `physical` is applied
+    workflow run" in the REST reference). `up-dns` and `up-cluster`
+    name `always()` in theirs, so once `physical` is applied
     or skipped they may still apply their stacks after a plain cancel.
     The REST reference asks for a plain cancel first, which is not done
     here, since it can let an apply start. No `up-…` job runs behind an
@@ -1976,7 +1992,7 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     that PID and the runner's hostname, taken no earlier than that time,
     is that process's: a hosted runner runs one job, the commands of a
     deploy job that take a lock run one after another, each started by
-    the command that releases its lock — the `up`, and in `up-physical`
+    the command that releases its lock — each `up`, and in `up-physical`
     the refresh ahead of it, which `refresh-before-update` releases the
     same way — and a lock an earlier run left on a machine that happened
     to share both names was taken before this run started.
@@ -2000,8 +2016,8 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     finding where is the first thing this procedure does.
 -   **§3.4 `kluster/deploy`: the merge chain failed.** A run of the
     chain failed in one of its jobs, so `main` is not what is deployed:
-    the stacks the failed job and every job after it would have applied
-    still run the code of the last chain that reached them. A repeat is
+    the stacks that the failed step, and every step and job after it, would
+    have applied still run the code of the last chain that reached them. A repeat is
     a comment on the open issue, so several failed runs are one issue.
     **While it is open, `dispatch land` lands nothing but its
     repair** ([dispatch.md](dispatch.md) §2.1), a pull request whose
@@ -2016,8 +2032,9 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     concerns nothing else that lands, whoever finds that out closes the
     issue with the reason. `dispatch claim` takes the issue as it is,
     without the labels other issues need. Read the
-    run: the failed job names the stack, and its failed step what
-    stopped it.
+    run: the failed job names the stack, or in `up-cluster` the failed step
+    does, and the failed step says what stopped it. Where that is a step of
+    `up-cluster` ahead of `Up k8s-base`, the job applied nothing.
     -   **A step that timed out**, an `Up` or `Apply state-only` among
         them, is §3.3, which also covers an apply whose `pulumi` crashed
         and a lock a step left.

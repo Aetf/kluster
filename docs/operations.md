@@ -31,7 +31,7 @@ a run of the `state-backend` stack, `operator-stack state-backend up --issue N`.
 The rows whose apply path is the CI chain apply through a merge, as far
 as a stack's program reads their pin: the Cilium and k8s-base charts,
 the definitions `k8s-base` applies from files and the images of the
-platform through `up-k8s-base`. **A pin no wired component reads waits
+platform through the apply of `k8s-base`. **A pin no wired component reads waits
 for its application to land in `apps`** — an application's image, until
 the land that wires the component reading it (cluster/migration.md §2). The UDM
 firmware row waits on nothing, a person at the console being its apply
@@ -723,7 +723,7 @@ branch on `main`, which drops every commit renovate did not write.
     forfeit-leadership` has moved the lead off it and that step's
     `etcd status` names another.
 
-    **The roll.** `up-k8s-base` updates the agent's DaemonSet, Envoy's
+    **The roll.** `Up k8s-base` updates the agent's DaemonSet, Envoy's
     and the operator's Deployment beside each other. Each DaemonSet
     replaces the pod of one node at a time and goes on once the new pod
     is ready (cluster/nodes.md §1.2), in an order that is the
@@ -787,7 +787,7 @@ branch on `main`, which drops every commit renovate did not write.
     provider's default (`provider/pkg/await/daemonset.go` in
     `pulumi-kubernetes` v4.35.2), well inside the `Up` step's own bound
     of two hours. A roll that takes longer, at more than 150 s a node,
-    fails `up-k8s-base`, and `up-apps` is skipped, while the roll itself
+    fails `Up k8s-base`, and `Up apps` is skipped, while the roll itself
     goes on in the cluster. `WorkloadShort` (§13.3) can fire past ten
     minutes too. Once the commands above return, the chain is dispatched
     from `main`, and the failed run is not run again (framework/ci.md
@@ -928,7 +928,7 @@ branch on `main`, which drops every commit renovate did not write.
     `credentials derived sync --only kubeconfig`. If it writes `Pulumi.k8s-base.yaml` and
     `Pulumi.apps.yaml`, merge a pull request that commits both. The merge
     is the `up` of both stacks, whose Environments take no reviewer, and
-    `up-k8s-base` moves the rule's threshold a year on, which resolves
+    that of `k8s-base` moves the rule's threshold a year on, which resolves
     the alert. If it writes neither, `physical` has not issued a new
     certificate: approve the `up-physical` a chain run is waiting on, or
     start one with `mise x -- gh workflow run deploy.yml --repo
@@ -2939,7 +2939,7 @@ With the setup above:
 
     **The deploy chain follows the `up`, dispatched as at the end of
     §3.4**: `plan-physical` finds no diff, `up-physical` is skipped, and
-    `up-k8s-base` and `up-apps` run. OCI picks a re-created instance's
+    `up-cluster` runs. OCI picks a re-created instance's
     addresses again, so the node's entries in the
     `node_private_ips` and `node_guas` outputs move (§3.5).
     `k8s-base` reads them for the `internet` pool's blocks and the
@@ -3038,7 +3038,7 @@ With the setup above:
             kub -n <namespace> get cluster <name> -o jsonpath='{.status.conditions[?(@.type=="ContinuousArchiving")].status}{"\n"}'
     4.  *On the dedicated VIP's node*, the outage is accepted for the
         sitting: the reserved address answers nothing and hath is
-        offline until the chain's `up-apps`, where hath's Service asks
+        offline until the chain's `Up apps`, where hath's Service asks
         for the address.
 
     **A database on the node moves off it first.** Each claim
@@ -3102,7 +3102,7 @@ With the setup above:
     declarative/physical.md §6 reads the new boot volume's figures, which
     are recorded on the issue beside their baseline as a diagnostic and
     hold nothing up. The deploy chain of the lost node's path has run to
-    the end of `up-apps`, and the `internet` pool holds the new node's two
+    the end of `Up apps`, and the `internet` pool holds the new node's two
     addresses, which this prints, one line each:
 
         G=$(mise x uv -- uv run ci-stack physical stack output node_guas --json | mise x -- jq -r --arg n <node> '.[$n]')
@@ -3750,9 +3750,9 @@ With the setup above:
     list`, and every node `Ready` and none `SchedulingDisabled` in
     `kub get nodes`. No other change merges until it closes. The gate
     passes on a worker held this way, so a chain that another merge
-    started would run, and its `up-apps` would wait on pods the taint
+    started would run, and its `Up apps` would wait on pods the taint
     keeps pending. Where the chain makes the window's own run, its
-    `up-apps` meets the same pods, so the closing readings are taken as
+    `Up apps` meets the same pods, so the closing readings are taken as
     soon as `up-physical` ends.
 
     **Where the chain makes the run, the worker is emptied once
@@ -4401,7 +4401,7 @@ With the setup above:
     itself can still hold up the rebuild**, as it can a third bootstrap
     of a deliberate run within the week. A set with nothing left has no
     certificate until Let's Encrypt issues the next one. Where that is
-    the primary zone's pair or a raw port's, `up-apps` does not converge
+    the primary zone's pair or a raw port's, `Up apps` does not converge
     before then: Matrix waits for the portal's discovery document over
     TLS, and a raw port's pod mounts the Secret its certificate goes
     into. Step 9 then stops at the chain and asks for `again`, which
@@ -5368,7 +5368,7 @@ With the setup above:
     **A run that names no legacy cluster carries nothing, and goes on.**
     Until the decommission has sealed the ported ciphertexts again
     (cluster/migration.md §4), the rebuilt cluster opens none of them,
-    the applications that read one do not start, and `up-apps` fails on
+    the applications that read one do not start, and `Up apps` fails on
     them at step 9. The step prints the opening's list of them once
     more. Where the legacy cluster still answers, `drill rebuild 8
     --legacy-context <context>` puts it right for as long as the run's
@@ -5420,15 +5420,15 @@ With the setup above:
 
     The chain starts by a dispatch, since `deploy.yml` takes
     `workflow_dispatch`, and no pull request precedes it. A dispatched
-    run checks out `main`, so `up-k8s-base` and `up-apps` read the
+    run checks out `main`, so `Up k8s-base` and `Up apps` read the
     kubeconfig copies `main` holds, and those open the rebuilt cluster
     as well: step 5 issued the `Kubeconfig` again under the kept PKI and
     for the kept endpoint, and §2.5 names what ends a stale copy, its
     certificate's expiry, its authority's distrust and the endpoint's
     move, none of which a rebuild under the kept roots and endpoint
     brings. So this step syncs no copy and needs no pull request. The
-    chain runs: `plan-physical` finds no diff, and `up-k8s-base` and
-    `up-apps` are both stacks' first `up` on an empty cluster.
+    chain runs: `plan-physical` finds no diff, and `Up k8s-base` and
+    `Up apps` are both stacks' first `up` on an empty cluster.
 
     **The chain deploys the commit `physical` was read at.** The
     dispatched run takes `main` as it stands then, so the drill reads
@@ -5477,7 +5477,8 @@ With the setup above:
     `drill rebuild` then goes on from the reading it stopped at.
 
     **The dispatched chain is read to its end.** It has converged where
-    `up-k8s-base` and `up-apps` each did, in one attempt. `up-apps`
+    the steps `Up k8s-base` and `Up apps` of its job `up-cluster` each did,
+    in one attempt. `Up apps`
     waits for a workload for ten minutes and ends non-zero where the
     restore of its claim takes longer, with nothing to undo
     (cluster/storage.md §3.1), or where the recovery of its database
@@ -5510,11 +5511,11 @@ With the setup above:
     which §3.8 reads as long or stuck, and the step run again waits for
     another.
 
-    **An `up-apps` that failed on anything else is not passed over.**
+    **An `Up apps` that failed on anything else is not passed over.**
     The drill reads what it failed on: each object `apps`'s state holds
     as made and not come up, with the provider's reasons. Each must have
     waited for a claim or for a database, and they must be as many as
-    the failed resources the job's log counts, since an object the API
+    the failed resources the step's log counts, since an object the API
     refused leaves nothing in the state.
 
     -   One that waited for a claim is a workload the provider names an
@@ -5540,7 +5541,7 @@ With the setup above:
     found by the further run. The word `again` empties that record.
 
     **After any other failure, the drill says what it was and asks for
-    `again`**, as it does for a failed `up-k8s-base`. A database whose
+    `again`**, as it does for a failed `Up k8s-base`. A database whose
     recovery gave up is named with the end of its log and the command
     that has it tried again, which nothing else does: a recovery that
     started before its writer key was there to read ends so. The word is
@@ -5786,7 +5787,7 @@ With the setup above:
         node's `ids` hold alone.
     3.  Step 9's gate holds on the rebuilt cluster, whose controller
         serves the committed certificate; in the chain dispatched last,
-        `up-k8s-base` and `up-apps` converged in one run; and no node
+        `Up k8s-base` and `Up apps` converged in one run; and no node
         reports `DiskPressure` through it.
     4.  **Nothing outside changed:**
         -   `gateway-health --state` is clean at step 0, after step 3
@@ -5870,7 +5871,7 @@ With the setup above:
     fails leaves what its jobs applied, which the stacks' states record.
     It is fixed forward in a pull request, or the cause is outside the
     repository, and step 9 dispatches the chain again on the word. A
-    chain that fails before `up-k8s-base` has installed the controller
+    chain that fails before `Up k8s-base` has installed the controller
     leaves step 9's wait to run to its bound, and the step runs again
     behind the next chain's run: the merge's own, or that of `drill
     rebuild 8` where nothing is merged. The DNS-01 token's certificate
@@ -6036,9 +6037,10 @@ With the setup above:
         `--force`. That includes a run that waits at `up-physical`'s
         approval, which is not given. A run with `plan-physical` or an
         `up-…` job is let end while steps 1 and 2 are taken: each `Up`
-        or `Apply state-only` step is bounded at two hours, and the
-        upgrade and the refresh ahead of it in `up-physical` at an hour
-        and a quarter together, though the next `up-…` job may begin
+        or `Apply state-only` step is bounded at two hours, and
+        `up-cluster` runs `Up k8s-base` and then `Up apps`; the upgrade
+        and the refresh ahead of the `Up` in `up-physical` are bounded at
+        an hour and a quarter together. The next `up-…` job may begin
         behind it. Where the recovery cannot wait that long, it is
         cancelled:
 
@@ -6664,7 +6666,7 @@ With the setup above:
         before the chain is enabled. Then
         `mise x -- gh workflow enable deploy.yml --repo Aetf/kluster`,
         and `mise x -- gh workflow run deploy.yml --repo Aetf/kluster`
-        dispatches the chain, whose `up-k8s-base` and `up-apps` write
+        dispatches the chain, whose `Up k8s-base` and `Up apps` write
         those objects again. Then the orphans:
         `mise x -- gh run list --workflow deploy.yml --repo Aetf/kluster`
         lists the runs that finished after step 2's stamp, the one just
@@ -7411,7 +7413,7 @@ With the setup above:
 
     Once it prints `true` and `NEW`'s endpoint for each of the three
     control planes, Cilium's pods are made again, whose old tokens are
-    refused and which the move of its frontends in `up-k8s-base` needs:
+    refused and which the move of its frontends in `Up k8s-base` needs:
 
         kub -n kube-system rollout restart daemonset/cilium deployment/cilium-operator
         kub -n kube-system rollout status daemonset/cilium
@@ -7440,8 +7442,8 @@ With the setup above:
     The pull request is then merged, the hold is released, and
     `deploy.yml` is dispatched, as §3.8 writes both. The run finds
     `physical` without a diff; `up-dns` moves the records of `kluster.front`
-    and the apexes of the web origins; `up-k8s-base` moves Cilium's
-    frontends for the balancer's two addresses; and `up-apps` follows. A
+    and the apexes of the web origins; `Up k8s-base` moves Cilium's
+    frontends for the balancer's two addresses; and `Up apps` follows. A
     job that fails on a controller whose token is still refused is run
     again once that controller has a new one ("What stops answering",
     below).

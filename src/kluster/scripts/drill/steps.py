@@ -2825,21 +2825,23 @@ def _dispatched_for(ctx: Context) -> list[Ref]:
     return [stores.named(DATABASE, it) for it in cast('list[str]', ctx.record.fact(DISPATCHED_FOR) or [])]
 
 
-def _held(ctx: Context, run: chain.Run, view: dict[str, Any]) -> chain.Held | Verdict:
-    """What `run`'s failed `up-apps` waited for, each claim restoring itself and each database recovering; FAIL, said, for any other cause."""
-    log = ctx.gh('run', 'view', str(run.id), '--repo', chain.REPOSITORY, '--log-failed', quiet=True)
+def _held(ctx: Context, view: dict[str, Any]) -> chain.Held | Verdict:
+    """What the failed `Up apps` of a viewed run waited for, each claim restoring itself and each database recovering; FAIL, said, for any other cause."""
+    # The job's log alone: the run's holds that of every job that failed, and
+    # `up-dns` can fail beside this one.
+    log = ctx.gh('run', 'view', '--job', chain.job_id(view), '--repo', chain.REPOSITORY, '--log-failed', quiet=True)
     state = ctx.pulumi(APPS, 'stack', 'export', quiet=True)
     listing = ctx.kubectl('get', 'persistentvolumeclaims', '-A', '-o', 'json', quiet=True)
     resources = scope.resources(state.out)
     claims = _items(ctx, listing, 'the claims')
     if not (log.ok and state.ok) or resources is None or claims is None:
-        ctx.note(f'what {chain.APPS_JOB} failed on is not read; `drill rebuild` reads it again')
+        ctx.note(f'what {chain.APPS_STEP} failed on is not read; `drill rebuild` reads it again')
         return NO_READING
     kubectl = ctx.cluster()
     try:
         live, owners = kubectl.read(), kubectl.secret_owners()
     except Refused as exc:
-        ctx.note(f'what {chain.APPS_JOB} waited for is not read: {exc}; `drill rebuild` reads it again')
+        ctx.note(f'what {chain.APPS_STEP} waited for is not read: {exc}; `drill rebuild` reads it again')
         return NO_READING
     restoring = {
         chain.Claim(str(claim['metadata']['namespace']), _name(claim))
@@ -2851,19 +2853,19 @@ def _held(ctx: Context, run: chain.Run, view: dict[str, Any]) -> chain.Held | Ve
     }
     try:
         held = chain.held(
-            log.out, resources, live, owners, since=chain.started(view, chain.APPS_JOB), spent=_dispatched_for(ctx)
+            log.out, resources, live, owners, since=chain.started(view, chain.APPS_STEP), spent=_dispatched_for(ctx)
         )
     except chain.AnotherCause as exc:
-        ctx.note(f'{chain.APPS_JOB}: {exc}')
+        ctx.note(f'{chain.APPS_STEP}: {exc}')
         return FAIL
     if strangers := [str(claim) for claim in held.claims if claim not in restoring]:
         ctx.note(
-            f'{chain.APPS_JOB} waited for a claim that is not restoring: {", ".join(strangers)}. It has no restore to '
+            f'{chain.APPS_STEP} waited for a claim that is not restoring: {", ".join(strangers)}. It has no restore to '
             'wait for, or no pod of it is placed (operations.md §12.2)'
         )
         return FAIL
     if not held.claims and not held.coming:
-        ctx.note(f'{chain.APPS_JOB} waited for databases alone, and each answers by now')
+        ctx.note(f'{chain.APPS_STEP} waited for databases alone, and each answers by now')
     return held
 
 
@@ -3009,11 +3011,11 @@ def _chain(ctx: Context) -> Verdict:
         view = cast('dict[str, Any]', parsed)
         failing = chain.unconverged(view)
         if not failing:
-            ctx.note(f'{run.url}: {" and ".join(chain.APPLYING_JOBS)} converged in one run')
+            ctx.note(f'{run.url}: {" and ".join(chain.APPLYING_STEPS)} converged in one run')
             return PASS
-        ctx.note(f'{run.url}: {"; ".join(f"{job} {ended}" for job, ended in failing.items())}')
+        ctx.note(f'{run.url}: {"; ".join(f"{step} {ended}" for step, ended in failing.items())}')
         dispatched_for: list[Ref] = []
-        held = _held(ctx, run, view) if failing == {chain.APPS_JOB: 'failure'} else FAIL
+        held = _held(ctx, view) if failing == {chain.APPS_STEP: 'failure'} else FAIL
         if held is FAIL:
             _say_recoveries(ctx)
             if ctx.answer(f'Once the cause is gone, type `{AGAIN}` to dispatch the chain again:') != AGAIN:

@@ -741,7 +741,7 @@ oraclecloud`, x86_64), the qcow2 imports as a custom image
         same function — the census, the delete, and the ceiling over the
         table as the delete left it (below). The program and the values
         it reads, the database, the lengths above and the ceiling, reach
-        the cluster in the `up-k8s-base` that carries a change to them,
+        the cluster in the apply of `k8s-base` that carries a change to them,
         so the job runs the commit a workstation runs. It is a row of the
         scheduled-job family (operations.md §4), whose rules report a run
         that failed or a job gone stale, into §7.6. A workstation runs the
@@ -1237,7 +1237,7 @@ shell on it:
     the prefix are rendered from `settings`, into the certificate
     check's settings file, the dumps check's environment and the
     checkpoint reading's settings file, so a change to one reaches the
-    cluster with `up-k8s-base`.
+    cluster with the apply of `k8s-base`.
     -   **Certificate.** `openssl s_client -connect <ADDRESS>:5432
         -starttls postgres -showcerts` — the same handshake the
         stack's readiness wait makes, credential-free because the
@@ -2802,8 +2802,8 @@ came to:
     With no merge gone on since, `state-backend restore <file> --force`
     puts the file in the place of all the backend holds.
 -   **What it lacks was never made**: the list of step 1 lacks it too or,
-    for a lost box, which has no such list, each `up-<stack>` job there has
-    been, if any, ended in `no stack named`. `github` has no such job, and
+    for a lost box, which has no such list, each apply of it that the chain
+    has made, if any, ended in `no stack named`. `github` has no such job, and
     counts as made on a site that has had its bring-up. Where that leaves a
     doubt, as a stack applied by hand does, it was made, and an older dump
     was restored. For one never made no restore is owed, so go on as after
@@ -2959,7 +2959,7 @@ cause.
     pooler's cap was not derived for a row that large. Read the census,
     and set R again by §2's rule (`LARGEST_ROW_BYTES`); a cap that moves
     with it replaces the box (§7.5, "Changing it"), and the new R
-    reaches the job in that change's `up-k8s-base`.
+    reaches the job in that change's apply of `k8s-base`.
 3.  **`kept` rows alone** (`were not deleted`). Each is a row written
     again, or a record back among the newest, since the listing, or one
     already gone. The next run settles them, and a run started now
@@ -2972,7 +2972,7 @@ cause.
     `pki.LEAF_VALIDITY`, or it was sealed under a CA that is not the
     box's (§7.5, "Under a new CA"). `credentials derived
     state-backend-upkeep seal` seals a fresh one, whose commit the next
-    `up-k8s-base` declares (credentials.md §4).
+    apply of `k8s-base` declares (credentials.md §4).
 5.  **A pod that never started.** It waits on what it mounts: the
     program's `ConfigMap`, or the bundle's Secret, `state-backend-upkeep`,
     which a SealedSecret the controller cannot open never creates.

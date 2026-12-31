@@ -10,8 +10,8 @@ description: >
   uses it after its checkout and the start of its join, where it joins, and
   then adds the state-backend action, the wait for that join, and then its own
   steps: the `pulumi` command it runs (`plan-physical` runs its plan and, on
-  state-only, the guarded apply, and `up-physical` runs two, the refresh
-  before its update and the apply); in `plan-physical` and `up-physical`, the
+  state-only, the guarded apply, `up-physical` the refresh before its update
+  and the apply, and `up-cluster` the applies of two stacks); in `plan-physical` and `up-physical`, the
   Kubernetes reading; and, in a job that joined, the join's reading again on
   failure (framework/ci.md §3). The steps here carry no bound of their own:
   they run under the bound of the step that uses this action.

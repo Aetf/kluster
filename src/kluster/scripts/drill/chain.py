@@ -7,7 +7,7 @@ dispatched runs of `deploy.yml` before the dispatch, and the run it created is
 the one listed afterwards that was not listed before (`created`). Run ids
 only grow, so a run that was listed before is never mistaken for the new one.
 
-**A failed `up-apps` is read for what it waited for** (`held`). The apply
+**A failed `Up apps` is read for what it waited for** (`held`). The apply
 gives a workload ten minutes, and a claim that restores itself or a database
 that recovers may take longer (cluster/storage.md §3.1, §5), so a chain over an
 empty cluster can end there with nothing wrong. What the apply records tells
@@ -31,9 +31,9 @@ Service as long as a pod it selects has an address and is not ready. A pod that
 waits for its claim has no address yet, and one that waits for its database has.
 
 An object the API refused leaves nothing in the state, so the failures the
-state explains are held to the number the job's own summary counts. An object
+state explains are held to the number the step's own summary counts. An object
 this apply never came to keeps the reasons of an earlier one, and its last
-write, which the state dates, is before the job's start.
+write, which the state dates, is before the step's start.
 """
 
 from __future__ import annotations
@@ -51,9 +51,11 @@ from kluster.scripts.make_again.objects import DATABASE, WORKLOADS, Ref, at, ite
 REPOSITORY = f'{forge.ACCOUNT.login}/{forge.DEPLOYMENT.name}'
 #: The deploy chain's workflow, `.github/workflows/deploy.yml`.
 WORKFLOW = 'deploy.yml'
-#: The jobs of the chain that apply the two stacks a rebuild brings back.
-K8S_BASE_JOB, APPS_JOB = 'up-k8s-base', 'up-apps'
-APPLYING_JOBS = (K8S_BASE_JOB, APPS_JOB)
+#: The job of the chain that applies the two stacks a rebuild brings back, and
+#: its step for each, in their order.
+CLUSTER_JOB = 'up-cluster'
+K8S_BASE_STEP, APPS_STEP = 'Up k8s-base', 'Up apps'
+APPLYING_STEPS = (K8S_BASE_STEP, APPS_STEP)
 
 #: The `gh run list` of `deploy.yml`'s dispatched runs on `main`, its limit
 #: far more runs than a rebuild dispatches.
@@ -93,23 +95,38 @@ def created(before: Collection[int], after: Sequence[Run]) -> Run | None:
 
 
 def unconverged(view: Mapping[str, Any]) -> dict[str, str]:
-    """Each applying job a viewed run did not converge, with how it ended; empty where the run converged both.
+    """Each applying step a viewed run did not converge, with how it ended; empty where the run converged both.
 
-    A run of more than one attempt converged neither: its jobs' conclusions
-    are its last attempt's, and the stacks are to converge in one.
+    A job that ran no step, skipped or taken by no runner, lists none, and
+    each of its steps is `absent`. A run of more than one attempt converged
+    neither: its steps' conclusions are its last attempt's, and the stacks are
+    to converge in one.
     """
     if (attempt := int(view.get('attempt', 1))) != 1:
-        return dict.fromkeys(APPLYING_JOBS, f'attempt {attempt}')
-    jobs = {
-        str(job.get('name')): str(job.get('conclusion')) for job in cast('list[dict[str, Any]]', view.get('jobs') or [])
-    }
-    return {name: jobs.get(name, 'absent') for name in APPLYING_JOBS if jobs.get(name) != 'success'}
+        return dict.fromkeys(APPLYING_STEPS, f'attempt {attempt}')
+    ended = {str(step.get('name')): str(step.get('conclusion')) for step in _steps(view)}
+    return {name: ended.get(name, 'absent') for name in APPLYING_STEPS if ended.get(name) != 'success'}
 
 
-def started(view: Mapping[str, Any], job: str) -> dt.datetime:
-    """When `job` of a viewed run started."""
-    (at,) = [each['startedAt'] for each in cast('list[dict[str, Any]]', view['jobs']) if each['name'] == job]
+def started(view: Mapping[str, Any], step: str) -> dt.datetime:
+    """When the applying step `step` of a viewed run started."""
+    (at,) = [each['startedAt'] for each in _steps(view) if each['name'] == step]
     return dt.datetime.fromisoformat(str(at))
+
+
+def job_id(view: Mapping[str, Any]) -> str:
+    """The id of `CLUSTER_JOB` in a viewed run, by which its log is read apart from that of another job that failed."""
+    (job,) = _cluster_job(view)
+    return str(job['databaseId'])
+
+
+def _steps(view: Mapping[str, Any]) -> list[dict[str, Any]]:
+    return [step for job in _cluster_job(view) for step in cast('list[dict[str, Any]]', job.get('steps') or [])]
+
+
+def _cluster_job(view: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """`CLUSTER_JOB` in a viewed run, or nothing where the run has none."""
+    return [job for job in cast('list[dict[str, Any]]', view.get('jobs') or []) if job.get('name') == CLUSTER_JOB]
 
 
 #: The uids of what owns each Secret, by the Secret's namespace and name.
@@ -117,7 +134,7 @@ type Owners = Mapping[tuple[str, str], Collection[str]]
 
 
 class AnotherCause(ValueError):
-    """An `up-apps` failed on something else than a claim that had not bound or a database that had not recovered."""
+    """An `Up apps` failed on something else than a claim that had not bound or a database that had not recovered."""
 
 
 @dataclass(frozen=True)
@@ -131,7 +148,7 @@ class Claim:
 
 @dataclass(frozen=True)
 class Held:
-    """What a failed `up-apps` waited for."""
+    """What a failed `Up apps` waited for."""
 
     claims: tuple[Claim, ...]
     databases: tuple[Ref, ...]
@@ -164,10 +181,10 @@ def held(
     since: dt.datetime,
     spent: Collection[Ref],
 ) -> Held:
-    """What a failed `up-apps` waited for: from the job's log, its start, `apps`'s resources in the state after it, the cluster, and what owns each Secret.
+    """What a failed `Up apps` waited for: from the log of its job's failed steps, its start, `apps`'s resources in the state after it, the cluster, and what owns each Secret.
 
     `spent` are the databases a run was already dispatched for, which explain
-    nothing more. Raises `AnotherCause`, saying which, where the job failed on
+    nothing more. Raises `AnotherCause`, saying which, where the step failed on
     anything but objects that each waited for an unbound claim or for a
     database not among them, or where the recovery of a database one of them
     reads gave up.

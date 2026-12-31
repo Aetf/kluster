@@ -93,7 +93,7 @@ request to the portal's authorization endpoint.
 ### 2.2 Merge it, and wait for the deploy
 
 Commit `Pulumi.apps.yaml` to a branch, open a pull request and merge it.
-The portal knows the new secret once the `up-apps` job of the merge's
+The portal knows the new secret once the `up-cluster` job of the merge's
 `deploy` run is green and the portal's pod has restarted, which follows
 by itself. The first command gives the run's id, the second its jobs,
 and the third the pod's age:

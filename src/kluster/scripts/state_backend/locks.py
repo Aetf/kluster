@@ -22,7 +22,7 @@ runs as and a time no later than its start (`Start`). A lock that names this
 machine's hostname and that pid, taken no earlier than that time, is that
 process's: a hosted runner runs one job, the commands of a deploy job that
 take a lock run one after another, each started by the command that releases
-its lock -- the `up`, and in `up-physical` the refresh ahead of it, which
+its lock -- each `up`, and in `up-physical` the refresh ahead of it, which
 `refresh-before-update` releases the same way -- and a lock an earlier run
 left on a machine that happened to share both names was taken before this
 run started.

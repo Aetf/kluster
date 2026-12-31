@@ -3919,17 +3919,24 @@ def _run_row(run_id: int) -> dict[str, Any]:
 
 #: What the carry's question holds, and no other.
 
-#: When every run's `up-apps` started, and a time before and one after it.
+#: When every run's `Up apps` started, and a time before and one after it.
 EARLIER, STARTED, LATER = '2026-01-02T03:00:00Z', '2026-01-02T04:00:00Z', '2026-01-02T04:15:00.123456789Z'
 
 
+#: The ids of two jobs of every run.
+CLUSTER_ID, DNS_ID = 71, 72
+
+
 def _viewed(**conclusions: str) -> Completed:
-    """A run's view: the applying jobs `conclusions` name, with `_` for the hyphen, and success for the rest."""
-    ended = dict.fromkeys(chain.APPLYING_JOBS, 'success') | {
-        job.replace('_', '-'): conclusion for job, conclusion in conclusions.items()
+    """A run's view: how the applying step of `k8s_base` and that of `apps` ended, success where neither names it."""
+    ended = {chain.K8S_BASE_STEP: 'success', chain.APPS_STEP: 'success'} | {
+        {'k8s_base': chain.K8S_BASE_STEP, 'apps': chain.APPS_STEP}[stack]: conclusion
+        for stack, conclusion in conclusions.items()
     }
-    jobs = [{'name': job, 'conclusion': conclusion, 'startedAt': STARTED} for job, conclusion in ended.items()]
-    return done(json.dumps({'attempt': 1, 'conclusion': 'failure' if conclusions else 'success', 'jobs': jobs}))
+    steps = [{'name': step, 'conclusion': conclusion, 'startedAt': STARTED} for step, conclusion in ended.items()]
+    overall = 'failure' if conclusions else 'success'
+    jobs = [{'name': chain.CLUSTER_JOB, 'databaseId': CLUSTER_ID, 'conclusion': overall, 'steps': steps}]
+    return done(json.dumps({'attempt': 1, 'conclusion': overall, 'jobs': jobs}))
 
 
 #: The last copies of a rebuild whose step 9 the estate meets.
@@ -4449,19 +4456,20 @@ class Chain:
     """The forge's dispatched runs and `apps`'s state: each dispatch lists the next run, which ends as `ends` says."""
 
     stand: Estate
-    #: How each dispatched run's `up-apps` ends, the first one's from step 8.
+    #: How each dispatched run's `Up apps` ends, the first one's from step 8.
     ends: list[str]
     #: What `apps`'s state holds once a failed run has ended, and how many resources its log counts as failed.
     resources: list[dict[str, Any]]
     errored: int | None = 1
+    #: How many resources `up-dns` failed on in the same runs, where it failed.
+    dns_errored: int | None = None
     #: The node the scheduler chose for the pod of `one`, the claim that restores itself.
     node: str | None = 'cp1'
 
     def install(self) -> None:
         self.stand.answer('gh', 'run', 'list', reply=lambda _: done(json.dumps(self._listed())))
         self.stand.answer('gh', 'run', 'view', reply=self._view)
-        summary = '' if self.errored is None else f'up-apps Up 2026 <{{%fg 1%}}>{self.errored} errored<{{%reset%}}>\n'
-        self.stand.answer('gh', 'run', 'view', '--log-failed', reply=done(f'45 unchanged\n{summary}'))
+        self.stand.answer('gh', 'run', 'view', '--log-failed', reply=self._log)
         self.stand.answer(
             *('pulumi', 'stack', 'export', '--stack', steps.APPS),
             reply=done(json.dumps({'deployment': {'resources': self.resources}})),
@@ -4480,8 +4488,21 @@ class Chain:
     def _listed(self) -> list[dict[str, Any]]:
         return [_run_row(run) for run in range(1, self.dispatched() + 3)]
 
+    def _log(self, argv: tuple[str, ...]) -> Completed:
+        """The failed steps' log of the job `argv` names, or of each job that failed where it names none, as `gh` prints it."""
+        logs = {
+            job: f'{name} 2026 45 unchanged\n'
+            + ('' if errored is None else f'{name} 2026 <{{%fg 1%}}>{errored} errored<{{%reset%}}>\n')
+            for job, name, errored in (
+                (CLUSTER_ID, 'up-cluster Up apps', self.errored),
+                (DNS_ID, 'up-dns Up', self.dns_errored),
+            )
+            if job == CLUSTER_ID or errored is not None
+        }
+        return done(logs[int(argv[argv.index('--job') + 1])] if '--job' in argv else ''.join(logs.values()))
+
     def _view(self, argv: tuple[str, ...]) -> Completed:
-        return _viewed(up_apps=end) if (end := self.ends[int(argv[3]) - 2]) != 'success' else _viewed()
+        return _viewed(apps=end) if (end := self.ends[int(argv[3]) - 2]) != 'success' else _viewed()
 
 
 def test_a_chain_that_outran_a_restore_is_dispatched_again_once_the_claim_is_bound(drill: Drill) -> None:
@@ -4500,6 +4521,17 @@ def test_a_chain_that_outran_a_restore_is_dispatched_again_once_the_claim_is_bou
     assert all(before < after for before, after in zip(bound, again, strict=True))
     assert drill.stand.ran('credentials') == []
     assert drill.stand.ran('pulumi', 'refresh') == []
+
+
+def test_a_dns_that_failed_beside_the_applications_is_not_read_as_their_failure(drill: Drill) -> None:
+    """The two jobs run side by side, so both can fail in one run, and the count of the one says nothing of the other."""
+    _step_9_estate(drill)
+    runs = Chain(drill.stand, ['failure', 'success'], [_failed_on('web', _unbound('one'))], dns_errored=3)
+    runs.install()
+
+    assert drill.run('9') == cli.DONE
+
+    assert _watched(drill) == ['2', '3']
 
 
 OTHER_CAUSES: dict[str, tuple[list[dict[str, Any]], int | None]] = {
@@ -4583,7 +4615,7 @@ def test_a_chain_whose_platform_stack_failed_is_not_dispatched_again(drill: Dril
     _step_9_estate(drill)
     runs = Chain(drill.stand, ['failure'], [_failed_on('web', _unbound('one'))])
     runs.install()
-    drill.stand.answer('gh', 'run', 'view', '--json', reply=_viewed(up_k8s_base='failure', up_apps='skipped'))
+    drill.stand.answer('gh', 'run', 'view', '--json', reply=_viewed(k8s_base='failure', apps='skipped'))
 
     assert drill.run('9') == cli.STOPPED
 

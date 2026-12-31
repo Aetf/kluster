@@ -415,21 +415,26 @@ jobs:
         timeout-minutes: 1
         run: timeout 30 python3 -I -S "$GITHUB_WORKSPACE/src/kluster/scripts/zt_reading.py" again "$ZT_READING_KEPT" || true
 
-  up-k8s-base:
-    # Directly behind `detect` and the physical gate, in parallel with `up-dns`:
-    # `dns`'s legacy component holds no application names, so `k8s-base` and
-    # `apps` do not wait on `up-dns` (framework/ci.md §3).
+  up-cluster:
+    # The two stacks of the cluster in one job, `apps` behind the `k8s-base`
+    # that installs what its objects are instances of. They share every secret,
+    # so a second job would set up the same runner again and part nothing.
+    # Beside `up-dns`: a failing or slow `dns` stops no apply of the cluster
+    # (framework/ci.md §3).
     needs: [detect, plan-physical, up-physical]
+    # Each step below asks again for its own stack.
     if: >-
       always() && needs.detect.result == 'success'
-      && needs.detect.outputs.k8s-base == 'true'
+      && (needs.detect.outputs.k8s-base == 'true' || needs.detect.outputs.apps == 'true')
       && (needs.plan-physical.result == 'success' || needs.plan-physical.result == 'skipped')
       && (needs.up-physical.result == 'success' || needs.up-physical.result == 'skipped')
     runs-on: ubuntu-26.04
     # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
-    # for the runner's own phases: a backstop, since the `Up` step's bound
-    # fires first and fails the job (framework/ci.md §3).
-    timeout-minutes: 185
+    # for the runner's own phases: a backstop, since the bound of an `Up`
+    # step fires first and fails the job (framework/ci.md §3).
+    timeout-minutes: 305
+    # `apps` holds the same secrets under the same names, which one row each
+    # of the slot map fills (credentials.md §3).
     environment: k8s-base
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -443,45 +448,18 @@ jobs:
           ca: ${{ secrets.PULUMI_BACKEND_CA }}
           certificate: ${{ secrets.PULUMI_BACKEND_CERT }}
           key: ${{ secrets.PULUMI_BACKEND_KEY }}
-      - name: Up
+      - name: Up k8s-base
         # As `up-physical`'s `Up` step, which says why the bound is what it is
         # and how the lock is released. `--skip-preview` avoids a duplicate
         # program run on a downstream stack that has no approval gate.
+        if: needs.detect.outputs.k8s-base == 'true'
         timeout-minutes: 120
         env:
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
         run: mise x -- uv run stack-up --stack k8s-base --yes --skip-preview --diff --show-replacement-steps --parallel "$CLUSTER_APPLY_PARALLEL"
-
-  up-apps:
-    needs: [detect, plan-physical, up-physical, up-k8s-base]
-    if: >-
-      always() && needs.detect.result == 'success'
-      && needs.detect.outputs.apps == 'true'
-      && (needs.plan-physical.result == 'success' || needs.plan-physical.result == 'skipped')
-      && (needs.up-physical.result == 'success' || needs.up-physical.result == 'skipped')
-      && (needs.up-k8s-base.result == 'success' || needs.up-k8s-base.result == 'skipped')
-    runs-on: ubuntu-26.04
-    # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
-    # for the runner's own phases: a backstop, since the `Up` step's bound
-    # fires first and fails the job (framework/ci.md §3).
-    timeout-minutes: 185
-    environment: apps
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        timeout-minutes: 5
-      - uses: ./.github/actions/stack-tools
-        timeout-minutes: 20
-      - uses: ./.github/actions/state-backend
-        timeout-minutes: 5
-        with:
-          url: ${{ secrets.PULUMI_BACKEND_URL }}
-          ca: ${{ secrets.PULUMI_BACKEND_CA }}
-          certificate: ${{ secrets.PULUMI_BACKEND_CERT }}
-          key: ${{ secrets.PULUMI_BACKEND_KEY }}
-      - name: Up
-        # As `up-physical`'s `Up` step, which says why the bound is what it is
-        # and how the lock is released. `--skip-preview` avoids a duplicate
-        # program run on a downstream stack that has no approval gate.
+      - name: Up apps
+        # As the step above. It does not run behind one that failed.
+        if: needs.detect.outputs.apps == 'true'
         timeout-minutes: 120
         env:
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
@@ -530,7 +508,7 @@ jobs:
     # that failed, or whose result reads `abandoned`, as that of a job no runner
     # took does, raises one `routine` alert, keyed by this workflow, whose
     # playbook is framework/ci.md §3.4.
-    needs: [detect, plan-physical, up-physical, up-dns, up-k8s-base, up-apps, kubernetes-issue, kubernetes-report]
+    needs: [detect, plan-physical, up-physical, up-dns, up-cluster, kubernetes-issue, kubernetes-report]
     if: >-
       always() && github.event_name != 'pull_request'
       && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'abandoned'))

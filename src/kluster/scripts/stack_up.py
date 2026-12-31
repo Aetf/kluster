@@ -2,7 +2,7 @@
 
     stack-up --stack physical --yes --diff
 
-Every `up` job of `deploy.yml` runs it as its `Up` step. Its arguments are
+Every step of `deploy.yml` that applies a stack runs it. Its arguments are
 `pulumi up`'s, `--stack` among them, and `pulumi up` runs with them in the
 current directory, under the environment the command was started with and
 the variable that has the CLI know `--event-log`, which the command adds.

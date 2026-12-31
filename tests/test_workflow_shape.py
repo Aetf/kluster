@@ -27,10 +27,10 @@ group declares `queue: max`; and no job a pull request runs both runs
 
 And the merge chain applies in the order that section gives it: `detect`
 decides which stacks a push affects, `plan-physical` runs when `physical` is
-selected, `up-dns` and `up-k8s-base` both run directly behind `detect` and the
-physical gate independently of each other, and `up-apps` runs behind `detect`,
-the physical gate, and `up-k8s-base` without waiting on `up-dns`. The
-conditions are read by `workflow_files.Condition`, a model of how GitHub
+selected, and `up-dns` and `up-cluster` both run directly behind `detect` and
+the physical gate independently of each other. `up-cluster` applies `k8s-base`
+and then `apps`, each where it is selected, and `apps` behind no `k8s-base`
+that failed. The conditions are read by `workflow_files.Condition`, a model of how GitHub
 evaluates a job's `if:`, and evaluated over every result the jobs up the
 chain can end in and every output `detect` can write, so a condition written
 another way is held to what it does rather than to how it is spelled.
@@ -1284,89 +1284,79 @@ def test_plan_physical_runs_only_when_detect_selects_physical() -> None:
     assert (
         _runs_exactly_on(
             'plan-physical',
-            'physical',
-            lambda results, selected: results['detect'] == 'success' and selected == 'true',
+            ('physical',),
+            lambda results, selected: results['detect'] == 'success' and selected == ('true',),
         )
         == []
     )
 
 
-def test_up_dns_and_up_k8s_base_run_in_parallel_behind_the_physical_gate() -> None:
-    """`up-dns` and `up-k8s-base` both run directly behind `detect` and the physical gate, independent of each other.
+def test_up_dns_and_up_cluster_run_in_parallel_behind_the_physical_gate() -> None:
+    """`up-dns` and `up-cluster` both run directly behind `detect` and the physical gate, independent of each other.
 
-    `dns`'s legacy component holds no application names, so `up-k8s-base`
-    runs in parallel with `up-dns` behind the physical gate rather than
-    waiting on `up-dns` (framework/ci.md §3). Both jobs' conditions are
-    evaluated over every combination of results up their chains and every
-    `detect` output: a failed, timed-out, refused, cancelled or abandoned
-    `detect` or `physical` job stops each, while a skipped `physical` job
-    stops neither when `detect` selected the stack.
+    So a `dns` that fails or waits holds up no apply of the cluster
+    (framework/ci.md §3). Both conditions are evaluated over every combination
+    of results up their chains and every `detect` output: a failed, timed-out,
+    refused, cancelled or abandoned `detect` or `physical` job stops each,
+    while a skipped `physical` job stops neither where `detect` selected a
+    stack of theirs.
     """
-    dns_needs, dns_chain, _ = _deploy_job('up-dns')
-    k8s_needs, k8s_chain, _ = _deploy_job('up-k8s-base')
-
-    assert 'up-dns' not in k8s_needs and 'up-dns' not in k8s_chain, (k8s_needs, k8s_chain)
-    assert 'up-k8s-base' not in dns_needs and 'up-k8s-base' not in dns_chain, (dns_needs, dns_chain)
-    assert (
-        _runs_exactly_on(
-            'up-dns',
-            'dns',
-            lambda results, selected: (
-                results['detect'] == 'success' and selected == 'true' and _physical_gate_passed(results)
-            ),
+    for name, stacks in {'up-dns': ('dns',), 'up-cluster': CLUSTER_STACKS}.items():
+        _, chain, _ = _deploy_job(name)
+        assert not {'up-dns', 'up-cluster'} & set(chain), (name, chain)
+        assert (
+            _runs_exactly_on(
+                name,
+                stacks,
+                lambda results, selected: (
+                    results['detect'] == 'success' and 'true' in selected and _physical_gate_passed(results)
+                ),
+            )
+            == []
         )
-        == []
-    )
-    assert (
-        _runs_exactly_on(
-            'up-k8s-base',
-            'k8s-base',
-            lambda results, selected: (
-                results['detect'] == 'success' and selected == 'true' and _physical_gate_passed(results)
-            ),
-        )
-        == []
-    )
 
 
-def test_up_apps_runs_behind_detect_physical_and_k8s_base_without_waiting_on_dns() -> None:
-    """`up-apps` gates on `detect`, `physical`, and `up-k8s-base`, skip-tolerating unaffected upstream stacks (framework/ci.md §3)."""
-    apps_needs, apps_chain, _ = _deploy_job('up-apps')
-
-    assert set(apps_needs) == {'detect', 'plan-physical', 'up-physical', 'up-k8s-base'}, apps_needs
-    assert 'up-dns' not in apps_chain, apps_chain
-    assert (
-        _runs_exactly_on(
-            'up-apps',
-            'apps',
-            lambda results, selected: (
-                results['detect'] == 'success'
-                and selected == 'true'
-                and _physical_gate_passed(results)
-                and results['up-k8s-base'] in {'success', 'skipped'}
-            ),
-        )
-        == []
-    )
+#: The stacks `up-cluster` applies, in the order it applies them.
+CLUSTER_STACKS = (conventions.STACK_NAMES.k8s_base, conventions.STACK_NAMES.apps)
 
 
-def _runs_exactly_on(name: str, stack: str, gate: Callable[[Mapping[str, str], str], bool]) -> list[str]:
-    """Each combination of results up `name`'s chain and `detect`'s output under which its condition and `gate` disagree."""
+@pytest.mark.parametrize('selected', list(product(DETECT_OUTPUTS, repeat=len(CLUSTER_STACKS))))
+def test_up_cluster_applies_each_selected_stack_and_none_behind_one_that_failed(selected: tuple[str, ...]) -> None:
+    """A stack `detect` did not select is not applied, and `apps` never runs over a `k8s-base` that did not converge."""
+    asked = {f'needs.detect.outputs.{stack}': output for stack, output in zip(CLUSTER_STACKS, selected, strict=True)}
+    steps = [(command.stack, step) for name, command, step in _up_steps() if name == 'up-cluster']
+    assert [stack for stack, _ in steps] == list(CLUSTER_STACKS)
+
+    for ended in (True, False):
+        applied = [
+            stack
+            for stack, step in steps
+            if Condition(str(step.get('if', '')), f'up-cluster {stack}').runs(asked, succeeded=ended)
+        ]
+
+        assert applied == [
+            stack for stack, output in zip(CLUSTER_STACKS, selected, strict=True) if ended and output == 'true'
+        ]
+
+
+def _runs_exactly_on(
+    name: str, stacks: Sequence[str], gate: Callable[[Mapping[str, str], Sequence[str]], bool]
+) -> list[str]:
+    """Each combination of results up `name`'s chain and `detect`'s outputs for `stacks` under which its condition and `gate` disagree."""
     needs, chain, condition = _deploy_job(name)
-    output_path = f'needs.detect.outputs.{stack}'
     findings: list[str] = []
     for combination in product(JOB_RESULTS, repeat=len(chain)):
         results = dict(zip(chain, combination, strict=True))
         succeeded = all(result == 'success' for result in results.values())
-        # A condition reads the result of a job it needs, and `detect`'s stack output.
+        # A condition reads the result of a job it needs, and `detect`'s stack outputs.
         base_read = {f'needs.{job}.result': results[job] for job in needs}
-        for selected in DETECT_OUTPUTS:
-            read = base_read | {output_path: selected}
+        for selected in product(DETECT_OUTPUTS, repeat=len(stacks)):
+            read = base_read | {
+                f'needs.detect.outputs.{stack}': output for stack, output in zip(stacks, selected, strict=True)
+            }
             runs = condition.runs(read, succeeded=succeeded)
             if runs != gate(results, selected):
-                findings.append(
-                    f'{name} under {results} ({stack}={selected!r}): runs={runs}, its gate={gate(results, selected)}'
-                )
+                findings.append(f'{name} under {results} ({stacks}={selected}): runs={runs}, not as its gate')
     return findings
 
 
@@ -2311,17 +2301,20 @@ printf 'uv %s\\n' "$*" >> "$STAND_IN_LOG"
 UP_STEP_TIMEOUT = 20
 
 
-def _up_steps() -> dict[str, dict[str, object]]:
-    """Every step of `deploy.yml` that runs `pulumi up`, by its job's name."""
+def _up_steps() -> list[tuple[str, PulumiCommand, dict[str, object]]]:
+    """Every step of `deploy.yml` that runs `pulumi up`, with its job's name and that command, in the order they are written."""
     where = github_name(DEPLOY)
-    found: dict[str, dict[str, object]] = {}
+    found: list[tuple[str, PulumiCommand, dict[str, object]]] = []
     for name, job in workflow_jobs(read_workflow(DEPLOY), where).items():
         for entry in cast('list[object]', job.get('steps') or []):
             step = mapping(entry, f'{where}: {name} step')
-            if any(command.subcommand == 'up' for command in _step_pulumi_commands(step, f'{where}: {name}')):
-                found[name] = step
+            found.extend(
+                (name, command, step)
+                for command in _step_pulumi_commands(step, f'{where}: {name}')
+                if command.subcommand == 'up'
+            )
     # A read that stopped finding the applies would pass on nothing.
-    assert 'up-physical' in found, found
+    assert 'up-physical' in {name for name, _, _ in found}, found
     return found
 
 
@@ -2377,14 +2370,14 @@ def test_every_up_of_a_stack_that_starts_pods_runs_at_the_workflows_apply_parall
     stand_in = str(int(held[APPLY_PARALLEL]) + 1)
     jobs = workflow_jobs(workflow, where)
     applied: set[str] = set()
-    for job, step in _up_steps().items():
+    for index, (job, _, step) in enumerate(_up_steps()):
         env = {
             **held,
             APPLY_PARALLEL: stand_in,
             **_written_env(jobs[job].get('env'), f'{where}: {job} env:'),
             **_written_env(step.get('env'), f'{where}: {job} Up env:'),
         }
-        command = _run_up_step(tmp_path / job, step, env, f'{where}: {job}')
+        command = _run_up_step(tmp_path / str(index), step, env, f'{where}: {job}')
 
         assert command.subcommand == 'up', f'{job}: {command.arguments}'
         if command.stack in CLUSTER_OBJECT_STACKS:

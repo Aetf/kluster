@@ -148,8 +148,8 @@ application runs and is verified at the cluster's front door while its
 name still resolves to the legacy side; the cut deletes its `legacy.py` block and
 takes the wrapper off its rows. `legacy.py` holds only the legacy VPS
 anchor (`archvps.hosts`, Wave F) and no application names, so
-`deploy.yml` runs `up-dns` in parallel with `up-k8s-base` → `up-apps`
-behind the physical gate (framework/ci.md §3).
+`deploy.yml` runs `up-dns` in parallel with `up-cluster`, the job of
+`k8s-base` and `apps`, behind the physical gate (framework/ci.md §3).
 
 ## 3. What keeps an unapplied stack unapplied
 

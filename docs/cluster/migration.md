@@ -114,8 +114,8 @@ owns sequencing, data movement, and teardown.
     — or `k8s-base`, for the name the monitoring component serves — at
     the same name. Neither stack can adopt the other's record, and
     Cloudflare refuses a CNAME beside another record of the same name.
-    `deploy.yml` runs `up-dns` in parallel with `up-k8s-base` → `up-apps`
-    behind the physical gate ([framework/ci.md](../framework/ci.md) §3),
+    `deploy.yml` runs `up-dns` in parallel with `up-cluster`, which applies
+    `k8s-base` and then `apps`, behind the physical gate ([framework/ci.md](../framework/ci.md) §3),
     since `src/kluster/components/dns/legacy.py` holds only the legacy
     VPS anchor (`archvps.hosts`, Wave F) and no application names. Where
     a cut or reverted cut swaps a name between `dns` and `k8s-base` or
