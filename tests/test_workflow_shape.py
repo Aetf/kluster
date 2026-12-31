@@ -1834,8 +1834,9 @@ def _recorded_cluster(directory: Path, *, behind: bool) -> None:
 
     Each `kubectl` listing carries the fields of a `Node` and a `Pod` the
     reading reads, as Kubernetes v1.36 serves them; `tests/test_kubernetes_upgrade.py`
-    says where each recording's form comes from. The pinned Talos release
-    defaults to the pin itself, so a cluster at it is at the pin.
+    says where each recording's form comes from. The pin trails the pinned
+    Talos release's default by deferred minors alone, if by any, so a cluster
+    at it is at the pin.
     """
     pinned = versions.Versions(versions.read_versions(ROOT / 'versions'))
     pin = kubernetes_upgrade.Release.parse(pinned.kubernetes)

@@ -3,8 +3,8 @@
 `talosctl` reads the listing off the release's own constants, with no
 network. Its `etcd` is the one the cluster runs. The tag of its
 `kube-apiserver` is the Kubernetes release that Talos release defaults to,
-and the cluster runs the one `versions:kubernetes` pins, which may be on the
-minor before it. The binary is the one `mise.toml` pins, found on `PATH`
+and the cluster runs the one `versions:kubernetes` pins, which may be on an
+earlier minor. The binary is the one `mise.toml` pins, found on `PATH`
 (`pinned_tools.located`).
 """
 

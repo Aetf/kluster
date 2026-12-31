@@ -42,7 +42,9 @@ removed when the command ends. Neither is printed.
 - `apply` runs `upgrade-k8s` where the finding calls for it, after its
   refusals, and writes `report`, the outcome for the issue, whenever it found
   anything but nothing to do.
-- `drift` exits 0 at the pin and 1 on every other finding, naming it.
+- `drift` exits 0 at the pin and 1 on every other finding, naming it. A pin
+  that trails the fleet by minors `DEFERRED` names is at the pin, and each
+  command says what each of them waits for.
 
 Exit status: 0 done; 1 a finding the command refuses, a refusal, or an
 `upgrade-k8s` that failed; 2 a usage error.
@@ -109,6 +111,17 @@ CPU_WEIGHTS: Mapping[str, int] = {
     'kubepods': 39,
 }
 
+#: The Kubernetes minors the pin does not move onto yet, each with what it
+#: waits for, as the commands print it (operations.md §2.9). The minors a Cilium
+#: line is tested on are its compatibility page's
+#: (https://docs.cilium.io/en/v1.20/network/kubernetes/compatibility/). An entry
+#: goes in the pull request that moves the pin onto its minor, which
+#: `tests/test_kubernetes_pin.py` holds red until it has.
+DEFERRED: Mapping[str, str] = {
+    'v1.37': 'it waits for Cilium 1.21, the first line tested on it',
+    'v1.38': 'it waits for v1.37, and for a Cilium line tested on it',
+}
+
 #: What a Talos node reports as its `osImage`.
 TALOS_IMAGE = re.compile(r'^Talos \((v\d+\.\d+\.\d+)\)$')
 #: A Kubernetes release as an image tag or a kubelet version spells it.
@@ -150,8 +163,8 @@ class Finding(StrEnum):
     AHEAD = 'ahead'
     #: The API server does not answer.
     UNREAD = 'unread'
-    #: Every node runs `versions:talos`, every component the pin, and the pin
-    #: is on the minor before that release's default.
+    #: Every node runs `versions:talos`, every component the pin, and a minor
+    #: after the pin's, up to that release's default, is not deferred.
     TRAILS = 'trails'
 
 
@@ -235,6 +248,19 @@ class Pins:
     def moved(self) -> bool:
         """Whether the pin differs from what `physical`'s configurations name as last applied."""
         return self.applied != self.kubernetes
+
+    @property
+    def trail(self) -> list[str]:
+        """Each minor after the pin's, up to the Talos default's, as `v<major>.<minor>`."""
+        return [
+            f'v{self.talos_default.major}.{minor}'
+            for minor in range(self.kubernetes.minor + 1, self.talos_default.minor + 1)
+        ]
+
+    @property
+    def undeferred(self) -> list[str]:
+        """The minors of the trail that `DEFERRED` does not name."""
+        return [minor for minor in self.trail if minor not in DEFERRED]
 
 
 def _items(text: str, what: str) -> list[dict[str, object]]:
@@ -329,9 +355,7 @@ def finding(live: Live | None, pins: Pins) -> Finding:
     if any(release < pins.kubernetes for release in releases):
         return Finding.BEHIND
     on_the_fleets = all(node.talos == pins.talos for node in live.nodes)
-    default = pins.talos_default
-    a_minor_back = (pins.kubernetes.major, pins.kubernetes.minor + 1) == (default.major, default.minor)
-    return Finding.TRAILS if on_the_fleets and a_minor_back else Finding.AT_THE_PIN
+    return Finding.TRAILS if on_the_fleets and pins.undeferred else Finding.AT_THE_PIN
 
 
 #: The verdicts of the chain's plan (framework/ci.md §3).
@@ -339,11 +363,12 @@ PREVIEW_VERDICTS = ('nothing', 'step', 'state-only')
 
 
 def described(found: Finding, pins: Pins) -> str:
-    """The finding as one whole sentence for an operator, naming the pin and, where it trails, the release it moves to."""
+    """The finding in whole sentences for an operator, naming the pin and each minor it trails by."""
     pin = pins.kubernetes
     match found:
         case Finding.AT_THE_PIN:
-            return f'Kubernetes is at the pin {pin}: every component runs it.'
+            deferred = [f' {minor} is deferred: {DEFERRED[minor]}.' for minor in pins.trail if minor in DEFERRED]
+            return f'Kubernetes is at the pin {pin}: every component runs it.{"".join(deferred)}'
         case Finding.BEHIND:
             return f'Kubernetes is behind the pin {pin}: a component runs an earlier release.'
         case Finding.AHEAD:
@@ -359,7 +384,8 @@ def described(found: Finding, pins: Pins) -> str:
         case Finding.TRAILS:
             return (
                 f'The pin {pin} trails the fleet: every node runs Talos {pins.talos}, whose default is '
-                f'{pins.talos_default}, so a pull request moves the pin to {pins.talos_default}.'
+                f'{pins.talos_default}, and nothing defers {", ".join(pins.undeferred)}. So a pull request moves the '
+                'pin, a minor at a time, or defers what waits by name.'
             )
 
 
@@ -368,7 +394,8 @@ def chain_verdict(preview: str, found: Finding, pins: Pins) -> str:
 
     `behind` is `step` whatever the preview found, as is `unread` with the pin
     moved, since the `Up` would move Kubernetes. `ahead` is refused: the `Up`
-    would write older images, and `upgrade-k8s` takes no downward path.
+    would write older images with none of `upgrade-k8s`'s checks, and
+    `upgrade-k8s` takes no path onto an earlier minor.
     """
     if preview not in PREVIEW_VERDICTS:
         raise Refused(f'{preview!r} is no verdict of the preview: one of {", ".join(PREVIEW_VERDICTS)}')

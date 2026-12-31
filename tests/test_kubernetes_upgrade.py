@@ -60,8 +60,12 @@ registry.k8s.io/kube-proxy:v1.36.3
 ghcr.io/siderolabs/kubelet:v1.36.3
 registry.k8s.io/networking/kube-network-policies:v1.1.0
 """
-#: The same listing for a Talos release that defaults to the next minor.
+#: The same listing for a Talos release that defaults to the next minor, and
+#: for one that defaults to the minor after it.
 IMAGES_DEFAULT_NEXT_MINOR = IMAGES_DEFAULT.replace('v1.36.3', 'v1.37.1')
+IMAGES_DEFAULT_TWO_MINORS_ON = IMAGES_DEFAULT.replace('v1.36.3', 'v1.38.0')
+#: The deferral the cases judge a trail by: the next minor, and not the one after.
+DEFERRED = {'v1.37': 'it waits for a network driver tested on it'}
 
 #: The nodes, each with its addresses as the API lists them.
 ADDRESSES: Mapping[str, tuple[str, ...]] = {
@@ -550,13 +554,13 @@ ROWS = [
     pytest.param(
         cluster(PIN),
         PIN,
-        IMAGES_DEFAULT_NEXT_MINOR,
+        IMAGES_DEFAULT_TWO_MINORS_ON,
         Finding.TRAILS,
         None,
         False,
         False,
         'nothing',
-        id='the pin trails the fleet',
+        id='the pin trails the fleet by a minor nothing defers',
     ),
     pytest.param(
         cluster(PIN, moved={'kubelet@cp-1': LATER, 'kube-scheduler@cp-2': EARLIER}),
@@ -572,24 +576,24 @@ ROWS = [
     pytest.param(
         cluster(PIN, talos={'worker-1': 'v1.13.8'}),
         PIN,
+        IMAGES_DEFAULT_TWO_MINORS_ON,
+        Finding.AT_THE_PIN,
+        None,
+        False,
+        True,
+        'nothing',
+        id='the default on a minor nothing defers, a node on an earlier Talos',
+    ),
+    pytest.param(
+        cluster(PIN),
+        PIN,
         IMAGES_DEFAULT_NEXT_MINOR,
         Finding.AT_THE_PIN,
         None,
         False,
         True,
         'nothing',
-        id='the default a minor on, a node on an earlier Talos',
-    ),
-    pytest.param(
-        cluster(PIN),
-        PIN,
-        IMAGES_DEFAULT.replace('v1.36.3', 'v1.38.0'),
-        Finding.AT_THE_PIN,
-        None,
-        False,
-        True,
-        'nothing',
-        id='the default two minors on',
+        id='the pin trails the fleet by a deferred minor alone',
     ),
 ]
 
@@ -598,6 +602,7 @@ ROWS = [
 @pytest.mark.parametrize(('recorded', 'applied', 'images', 'expected', 'verdict', 'issue', 'drift', 'action'), ROWS)
 def test_each_row_of_the_table_gives_its_verdict(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     recorded: Recorded,
     applied: str,
     images: str,
@@ -614,6 +619,7 @@ def test_each_row_of_the_table_gives_its_verdict(
     here), `step` where it calls for the reviewer, and no verdict at all,
     with the job failed, for `ahead`.
     """
+    monkeypatch.setattr(kubernetes_upgrade, 'DEFERRED', DEFERRED)
     recorded.images = images
     w = world(tmp_path, recorded, applied=applied)
     outputs = w.outputs()
@@ -678,15 +684,21 @@ def test_unread_with_no_release_applied_in_state_refuses_the_up(tmp_path: Path) 
 @pytest.mark.parametrize(
     ('recorded', 'applied', 'named'),
     [
-        pytest.param(cluster(PIN), PIN, f'moves the pin to {Release.parse("v1.37.1")}', id='the pin trails the fleet'),
+        pytest.param(cluster(PIN), PIN, 'nothing defers v1.38.', id='the pin trails the fleet'),
         pytest.param(cluster(PIN, answers=False), PIN, f'not read against the pin {PIN}', id='unread'),
     ],
 )
 def test_a_drift_check_that_fails_names_its_finding_and_what_follows(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], recorded: Recorded, applied: str, named: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    recorded: Recorded,
+    applied: str,
+    named: str,
 ) -> None:
-    """The drift alert's run says which row it read and, for a pin that trails, the release the pin moves to."""
-    recorded.images = IMAGES_DEFAULT_NEXT_MINOR
+    """The drift alert's run says which row it read and, for a pin that trails, the minors nothing defers."""
+    monkeypatch.setattr(kubernetes_upgrade, 'DEFERRED', DEFERRED)
+    recorded.images = IMAGES_DEFAULT_TWO_MINORS_ON
 
     status, _ = run_command(tmp_path, recorded, 'drift', applied=applied)
 
@@ -695,6 +707,19 @@ def test_a_drift_check_that_fails_names_its_finding_and_what_follows(
     assert status == 1
     assert named in error
     assert '' not in printed.splitlines()
+
+
+def test_a_drift_check_that_passes_a_deferred_minor_says_what_it_waits_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(kubernetes_upgrade, 'DEFERRED', DEFERRED)
+    recorded = cluster(PIN)
+    recorded.images = IMAGES_DEFAULT_NEXT_MINOR
+
+    status, _ = run_command(tmp_path, recorded, 'drift')
+
+    assert status == 0
+    assert DEFERRED['v1.37'] in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
