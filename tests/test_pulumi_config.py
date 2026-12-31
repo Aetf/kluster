@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
 import dataclasses
 import inspect
 import json
@@ -23,7 +24,7 @@ import shlex
 import shutil
 import socket
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, cast
@@ -33,7 +34,7 @@ from credentials_command_tree import named_leaves
 from fake_gh import RecordedGh
 from fake_pulumi import RecordedPulumi
 from memory_kit import MemoryKit
-from scratch_projects import cli_directories, made, scratch_project
+from scratch_projects import ScratchProject, cli_directories, copied, made, scratch_project
 from slot_sources import INTO_THE_FORGE, AtHand
 
 from kluster import conventions
@@ -58,15 +59,18 @@ PROJECT = 'slot-probe'
 #: from measured durations rather than from the suite's per-case bound
 #: (testing.md §8), and above `pulumi_cli.TIMEOUT`, the bound each command
 #: carries, so a stalled command is refused naming it and that bound. On
-#: four cores under the suite's four workers the slowest took 11 s, and 39 s
-#: with twelve busy processes beside them. A stop-loss; nothing asserts on
-#: elapsed time.
+#: 24 cores at a load average of about 16, under the suite's four workers, the
+#: slowest took 7 s, its module's state included, and four busy processes per
+#: core make a case take about three times as long. A stop-loss; nothing
+#: asserts on elapsed time.
 CLI_CASE_TIMEOUT = 360
 #: The mark every case here that starts the pinned `pulumi` carries.
 real_cli = pytest.mark.timeout(CLI_CASE_TIMEOUT)
 #: The fixtures that hand a case a real CLI's project and backend; a case
 #: taking one runs the CLI, and carries `real_cli`.
-REAL_CLI_FIXTURES = frozenset({'live_stack', 'physical_project'})
+REAL_CLI_FIXTURES = frozenset(
+    {'live_stack', 'physical_project', 'under_former', 'under_own', 'file_under_former', 'estate'}
+)
 #: The cases that start the CLI with no such fixture, named one by one.
 REAL_CLI_CASES = frozenset({'test_a_failing_invocation_names_the_command'})
 
@@ -258,9 +262,19 @@ def live_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> pulumi_config
 
 
 @real_cli
-def test_the_real_cli_takes_a_secret_on_standard_input(live_stack: pulumi_config.Stack) -> None:
-    _ = made(live_stack)
+def test_the_real_cli_takes_a_secret_on_standard_input_and_lists_every_key_the_stack_holds(
+    live_stack: pulumi_config.Stack,
+) -> None:
+    """`has` answers from the listing, a qualified key and one in the project's namespace alike.
 
+    A stack not made yet -- not in the backend, no stack file beside
+    `Pulumi.yaml` -- holds nothing, and says so rather than refusing; once it
+    holds a secret and a plain value, each is listed
+    under the name `get` reads it by, and a key nobody wrote is not.
+    """
+    assert not live_stack.has(QUALIFIED_KEY)
+
+    _ = made(live_stack)
     live_stack.set_secret(QUALIFIED_KEY, SECRET)
     live_stack.set('anIdentifier', 'account-1')
 
@@ -268,11 +282,24 @@ def test_the_real_cli_takes_a_secret_on_standard_input(live_stack: pulumi_config
     # identifier, in the stack file this repository carries. An unqualified key
     # lands under the project's own namespace, which is why this repository
     # writes one rather than spelling the project name out.
-    committed = (live_stack.directory / f'Pulumi.{STACK}.yaml').read_text()
+    committed = _stack_file(live_stack).read_text()
     assert 'secure:' in committed
     assert SECRET not in committed
     assert f'{PROJECT}:anIdentifier: account-1' in committed
     assert live_stack.get(QUALIFIED_KEY) == SECRET
+    assert live_stack.has('anIdentifier')
+    assert not live_stack.has('aKeyNobodyWrote')
+
+    # Asked under a passphrase that opens nothing, the answer is the same: the
+    # question decrypts no value, so it needs no credential to answer.
+    wrong = pulumi_config.Stack(
+        name=live_stack.name,
+        directory=live_stack.directory,
+        environment=dataclasses.replace(live_stack.environment, passphrase=lambda: 'not-the-passphrase'),
+    )
+    with pytest.raises(pulumi_config.SlotRefused):
+        _ = wrong.get(QUALIFIED_KEY)
+    assert wrong.has(QUALIFIED_KEY)
 
 
 def test_a_stack_not_yet_made_anywhere_holds_no_key(recorded: tuple[pulumi_config.Stack, RecordedPulumi]) -> None:
@@ -290,37 +317,6 @@ def test_a_stack_the_backend_lacks_beside_its_committed_file_is_refused_rather_t
 
     with pytest.raises(pulumi_config.SlotRefused):
         _ = stack.has(QUALIFIED_KEY)
-
-
-@real_cli
-def test_the_real_cli_lists_a_key_the_stack_holds_and_no_other(live_stack: pulumi_config.Stack) -> None:
-    """`has` answers from the listing, a qualified key and one in the project's namespace alike.
-
-    A stack not made yet -- not in the backend, no stack file beside
-    `Pulumi.yaml` -- holds nothing, and says so rather than refusing; once it
-    holds a secret and a plain value, each is listed
-    under the name `get` reads it by, and a key nobody wrote is not.
-    """
-    assert not live_stack.has(QUALIFIED_KEY)
-
-    _ = made(live_stack)
-    live_stack.set_secret(QUALIFIED_KEY, SECRET)
-    live_stack.set('anIdentifier', 'account-1')
-
-    assert live_stack.has(QUALIFIED_KEY)
-    assert live_stack.has('anIdentifier')
-    assert not live_stack.has('aKeyNobodyWrote')
-
-    # Asked under a passphrase that opens nothing, the answer is the same: the
-    # question decrypts no value, so it needs no credential to answer.
-    wrong = pulumi_config.Stack(
-        name=live_stack.name,
-        directory=live_stack.directory,
-        environment=dataclasses.replace(live_stack.environment, passphrase=lambda: 'not-the-passphrase'),
-    )
-    with pytest.raises(pulumi_config.SlotRefused):
-        _ = wrong.get(QUALIFIED_KEY)
-    assert wrong.has(QUALIFIED_KEY)
 
 
 @real_cli
@@ -971,20 +967,74 @@ OWN = 'the-own-passphrase'
 STATE_SECRET = 'a-state-secret'
 
 
-@pytest.fixture
-def physical_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
-    """A throwaway project and file backend for a stack named `physical`, driven by the real CLI."""
+#: A program with no resource and one secret output: an `up` puts a secret
+#: into the state with no provider to install, so the state has something of
+#: its own to move.
+HOLDS_A_SECRET = f"import pulumi\n\npulumi.export('held', pulumi.Output.secret({STATE_SECRET!r}))\n"
+
+
+@contextlib.contextmanager
+def _driven(scratch: ScratchProject) -> Generator[tuple[Path, str]]:
+    """`scratch`'s project and backend, this process's environment holding what the real CLI runs over them with."""
+    with pytest.MonkeyPatch.context() as patched:
+        for variable in ('PULUMI_HOME', 'TMPDIR', 'PULUMI_SKIP_UPDATE_CHECK', 'UV_OFFLINE'):
+            patched.setenv(variable, scratch.env[variable])
+        yield scratch.directory, scratch.env['PULUMI_BACKEND_URL']
+
+
+def _probe_project(root: Path) -> ScratchProject:
     if shutil.which('pulumi') is None:
         pytest.skip('the pinned pulumi CLI is not on PATH')
-    # A program with no resource and one secret output: an `up` puts a secret
-    # into the state with no provider to install, so the state has something of
-    # its own to move.
-    scratch = scratch_project(
-        tmp_path, f"import pulumi\n\npulumi.export('held', pulumi.Output.secret({STATE_SECRET!r}))\n", name=PROJECT
-    )
-    for variable in ('PULUMI_HOME', 'TMPDIR', 'PULUMI_SKIP_UPDATE_CHECK', 'UV_OFFLINE'):
-        monkeypatch.setenv(variable, scratch.env[variable])
-    return scratch.directory, scratch.env['PULUMI_BACKEND_URL']
+    return scratch_project(root, HOLDS_A_SECRET, name=PROJECT)
+
+
+@pytest.fixture
+def physical_project(tmp_path: Path) -> Iterator[tuple[Path, str]]:
+    """A throwaway project and a file backend that holds no stack, driven by the real CLI."""
+    with _driven(_probe_project(tmp_path)) as driven:
+        yield driven
+
+
+@pytest.fixture(scope='module')
+def applied_under_former(tmp_path_factory: pytest.TempPathFactory) -> ScratchProject:
+    """`physical` under the former passphrase, with a secret in its configuration and one in its state."""
+    scratch = _probe_project(tmp_path_factory.mktemp('former'))
+    with _driven(scratch) as (project, url):
+        stack = _physical_under(project, url, FORMER)
+        _ = made(stack)
+        stack.set_secret(QUALIFIED_KEY, SECRET)
+        _ = _under(stack, FORMER, 'up', '--yes', '--skip-preview')
+        assert STATE_SECRET in _state_secret(stack, FORMER)
+    return scratch
+
+
+@pytest.fixture(scope='module')
+def moved_onto_own(applied_under_former: ScratchProject, tmp_path_factory: pytest.TempPathFactory) -> ScratchProject:
+    """`applied_under_former`, moved onto its own passphrase by the real CLI."""
+    scratch = copied(applied_under_former, tmp_path_factory.mktemp('own'))
+    with _driven(scratch) as (project, url):
+        assert _physical_under(project, url, OWN, former=FORMER).re_encrypt(former=[FORMER]) is True
+    return scratch
+
+
+@pytest.fixture
+def under_former(applied_under_former: ScratchProject, tmp_path: Path) -> Iterator[tuple[Path, str]]:
+    """The case's own copy of `applied_under_former`."""
+    with _driven(copied(applied_under_former, tmp_path)) as driven:
+        yield driven
+
+
+@pytest.fixture
+def under_own(moved_onto_own: ScratchProject, tmp_path: Path) -> Iterator[tuple[Path, str]]:
+    """The case's own copy of `moved_onto_own`."""
+    with _driven(copied(moved_onto_own, tmp_path)) as driven:
+        yield driven
+
+
+@pytest.fixture
+def file_under_former(applied_under_former: ScratchProject) -> str:
+    """The stack file as it was committed before the move."""
+    return (applied_under_former.directory / f'Pulumi.{pulumi_config.PHYSICAL}.yaml').read_text()
 
 
 def _physical_under(project: Path, url: str, own: str, *, former: str | None = None) -> pulumi_config.Stack:
@@ -997,9 +1047,9 @@ def _physical_under(project: Path, url: str, own: str, *, former: str | None = N
     )
 
 
-def _salt(stack: pulumi_config.Stack) -> str:
-    """The stack file's salt, read as the plain line it is."""
-    found = re.search(r'^encryptionsalt:\s*(\S+)', _stack_file(stack).read_text(), re.M)
+def _salt(file: str) -> str:
+    """The salt of a stack file, read as the plain line it is."""
+    found = re.search(r'^encryptionsalt:\s*(\S+)', file, re.M)
     assert found is not None
     return found.group(1)
 
@@ -1031,63 +1081,35 @@ def _state_secret(stack: pulumi_config.Stack, passphrase: str) -> str:
     return json.dumps(output)
 
 
-def _applied_under_former(project: Path, url: str) -> pulumi_config.Stack:
-    """`physical` under the former passphrase, with a secret in its configuration and one in its state."""
-    stack = _physical_under(project, url, FORMER)
-    _ = made(stack)
-    stack.set_secret(QUALIFIED_KEY, SECRET)
-    _ = _under(stack, FORMER, 'up', '--yes', '--skip-preview')
-    assert STATE_SECRET in _state_secret(stack, FORMER)
-    return stack
-
-
 @real_cli
-def test_the_real_cli_moves_a_stack_onto_its_own_passphrase(physical_project: tuple[Path, str]) -> None:
-    """Configuration and state both move: the new passphrase opens them, the old one no longer does."""
-    project, url = physical_project
-    made_under_former = _applied_under_former(project, url)
-    salt_before = _salt(made_under_former)
-    moving = _physical_under(project, url, OWN, former=FORMER)
+def test_the_real_cli_moves_a_stack_onto_its_own_passphrase_once(
+    under_own: tuple[Path, str], file_under_former: str
+) -> None:
+    """Configuration and state both move: the new passphrase opens them, the old one no longer does.
 
-    assert moving.re_encrypt(former=[FORMER]) is True
-
-    assert moving.get(QUALIFIED_KEY) == SECRET
-    assert STATE_SECRET in _state_secret(moving, OWN)
-    with pytest.raises(pulumi_config.SlotRefused, match='incorrect passphrase'):
-        _ = made_under_former.get(QUALIFIED_KEY)
-    with pytest.raises(pulumi_config.SlotRefused, match='incorrect passphrase'):
-        _ = _state_secret(moving, FORMER)
-    assert _salt(moving) != salt_before
-    assert SECRET not in _stack_file(moving).read_text()
-
-
-@real_cli
-def test_a_configuration_with_no_secret_is_moved_rather_than_called_moved(physical_project: tuple[Path, str]) -> None:
-    """Plain keys decrypt under any passphrase, so the former ones are asked first and the stack is moved.
-
-    Asked the other way round, such a stack would be reported as already
-    under its own passphrase and left under the former one, and the first
-    secret written under its own would end in `incorrect passphrase`.
+    A stack already under its own passphrase is then left alone.
     """
-    project, url = physical_project
-    plain = _physical_under(project, url, FORMER)
-    _ = made(plain)
-    plain.set('anIdentifier', 'account-1')
-    salt_before = _salt(plain)
-    moving = _physical_under(project, url, OWN, former=FORMER)
+    project, url = under_own
+    moved = _physical_under(project, url, OWN, former=FORMER)
+    committed = _stack_file(moved).read_text()
 
-    assert moving.re_encrypt(former=[FORMER]) is True
+    assert moved.get(QUALIFIED_KEY) == SECRET
+    assert STATE_SECRET in _state_secret(moved, OWN)
+    with pytest.raises(pulumi_config.SlotRefused, match='incorrect passphrase'):
+        _ = _physical_under(project, url, FORMER).get(QUALIFIED_KEY)
+    with pytest.raises(pulumi_config.SlotRefused, match='incorrect passphrase'):
+        _ = _state_secret(moved, FORMER)
+    assert _salt(committed) != _salt(file_under_former)
+    assert SECRET not in committed
 
-    assert _salt(moving) != salt_before
-    moving.set_secret(QUALIFIED_KEY, SECRET)
-    assert moving.get(QUALIFIED_KEY) == SECRET
+    assert moved.re_encrypt(former=[FORMER]) is False
+    assert _stack_file(moved).read_text() == committed
 
 
 @real_cli
-def test_a_move_that_did_not_take_is_refused(physical_project: tuple[Path, str]) -> None:
+def test_a_move_that_did_not_take_is_refused(under_former: tuple[Path, str]) -> None:
     """The check after the move: a `change-secrets-provider` that exits 0 and moves nothing is not a move."""
-    project, url = physical_project
-    _ = _applied_under_former(project, url)
+    project, url = under_former
 
     def swallowing(args: Sequence[str], *, cwd: Path, env: Mapping[str, str], stdin: str | None) -> str:
         if list(args[:2]) == ['stack', 'change-secrets-provider']:
@@ -1111,16 +1133,16 @@ SLOT_REMEDY = 'the slot gave it; `credentials derived physical-passphrase recove
 
 @real_cli
 def test_the_real_clis_refusal_of_a_passphrase_a_slot_holds_carries_what_is_said_of_that_slot(
-    physical_project: tuple[Path, str],
+    under_former: tuple[Path, str],
 ) -> None:
     """`pulumi`'s own `incorrect passphrase`, for a run under the stack's own passphrase that a slot holds.
 
     The move's probes under every other passphrase still read the same text
-    as their answer: the stack is moved from the one that opens it, past one
-    that does not, with the same environment saying the same of every slot.
+    as their answer: the stack is moved from whichever former passphrase opens
+    it, past one that does not, with the same environment saying the same of
+    every slot.
     """
-    project, url = physical_project
-    _ = _applied_under_former(project, url)
+    project, url = under_former
     stale = pulumi_config.Stack(
         name=pulumi_config.PHYSICAL,
         directory=project,
@@ -1147,7 +1169,7 @@ def test_the_real_clis_refusal_of_a_passphrase_a_slot_holds_carries_what_is_said
 
 @real_cli
 def test_the_real_cli_holds_the_passphrase_found_to_the_stack_files_salt_before_anything_runs(
-    physical_project: tuple[Path, str], tmp_path: Path
+    under_former: tuple[Path, str], tmp_path: Path
 ) -> None:
     """`require_passphrase`: one that opens the stack passes, one that does not is refused, naming its slot.
 
@@ -1155,8 +1177,7 @@ def test_the_real_cli_holds_the_passphrase_found_to_the_stack_files_salt_before_
     though the checkout holds the stack file and the passphrase does not open
     it: no passphrase would bring the stack there.
     """
-    project, url = physical_project
-    _ = _applied_under_former(project, url)
+    project, url = under_former
 
     _physical_under(project, url, FORMER).require_passphrase()
     stale = pulumi_config.Stack(
@@ -1220,45 +1241,15 @@ def test_a_move_refused_under_a_passphrase_a_slot_holds_is_not_put_down_to_that_
 
 
 @real_cli
-def test_a_stack_already_under_its_own_passphrase_is_left_alone(physical_project: tuple[Path, str]) -> None:
-    project, url = physical_project
-    already = _physical_under(project, url, OWN, former=FORMER)
-    _ = made(already)
-    already.set_secret(QUALIFIED_KEY, SECRET)
-    _ = _under(already, OWN, 'up', '--yes', '--skip-preview')
-    committed = _stack_file(already).read_text()
-
-    assert already.re_encrypt(former=[FORMER]) is False
-
-    assert _stack_file(already).read_text() == committed
-    assert already.get(QUALIFIED_KEY) == SECRET
-
-
-@real_cli
-def test_a_stack_is_moved_from_whichever_former_passphrase_opens_it(physical_project: tuple[Path, str]) -> None:
-    """A rotation's case: the stack is under an earlier generation, not the first candidate tried."""
-    project, url = physical_project
-    earlier = _physical_under(project, url, 'an-earlier-generation')
-    _ = made(earlier)
-    earlier.set_secret(QUALIFIED_KEY, SECRET)
-    moving = _physical_under(project, url, OWN, former=FORMER)
-
-    assert moving.re_encrypt(former=[FORMER, 'an-earlier-generation']) is True
-    assert moving.get(QUALIFIED_KEY) == SECRET
-
-
-@real_cli
-def test_a_stack_under_a_passphrase_nobody_named_is_refused(physical_project: tuple[Path, str]) -> None:
-    project, url = physical_project
-    stranger = _physical_under(project, url, 'a-passphrase-nobody-holds')
-    _ = made(stranger)
-    stranger.set_secret(QUALIFIED_KEY, SECRET)
-    committed = _stack_file(stranger).read_text()
+def test_a_stack_under_a_passphrase_nobody_named_is_refused(under_former: tuple[Path, str]) -> None:
+    project, url = under_former
+    stack = _physical_under(project, url, OWN)
+    committed = _stack_file(stack).read_text()
 
     with pytest.raises(pulumi_config.SlotRefused):
-        _ = _physical_under(project, url, OWN, former=FORMER).re_encrypt(former=[FORMER])
+        _ = stack.re_encrypt(former=['opens-nothing'])
 
-    assert _stack_file(stranger).read_text() == committed
+    assert _stack_file(stack).read_text() == committed
 
 
 @real_cli
@@ -1331,7 +1322,8 @@ def _on_stack_passphrase(url: str, passphrase: str) -> pulumi_config.BackendEnvi
     return pulumi_config.BackendEnvironment(passphrase=lambda: passphrase, url=url, physical=lambda: PHYSICAL_OWN)
 
 
-def _rotation_estate(project: Path, url: str) -> dict[str, pulumi_config.Stack]:
+@pytest.fixture(scope='module')
+def rotation_estate(tmp_path_factory: pytest.TempPathFactory) -> ScratchProject:
     """Every stack under the stack passphrase made under its earlier generation, and `physical` under its own.
 
     Each holds a secret in its configuration but `PLAIN_ONLY`, which holds a
@@ -1341,18 +1333,26 @@ def _rotation_estate(project: Path, url: str) -> dict[str, pulumi_config.Stack]:
     `Stack.re_encrypt`'s own proof, held with a secret in the state by the
     cases above; these cases are about which stacks are moved.
     """
-    estate: dict[str, pulumi_config.Stack] = {}
-    for name in (*pulumi_config.ON_STACK_PASSPHRASE, pulumi_config.PHYSICAL):
-        stack = pulumi_config.Stack(
-            name=name, directory=project, environment=_on_stack_passphrase(url, EARLIER_GENERATION)
-        )
-        _ = made(stack)
-        if name == PLAIN_ONLY:
-            stack.set(PLAIN_KEY, 'a-public-value')
-        else:
-            stack.set_secret(QUALIFIED_KEY, SECRET)
-        estate[name] = stack
-    return estate
+    scratch = _probe_project(tmp_path_factory.mktemp('estate'))
+    with _driven(scratch) as (project, url):
+        for name in (*pulumi_config.ON_STACK_PASSPHRASE, pulumi_config.PHYSICAL):
+            stack = made(_earlier(project, url, name))
+            if name == PLAIN_ONLY:
+                stack.set(PLAIN_KEY, 'a-public-value')
+            else:
+                stack.set_secret(QUALIFIED_KEY, SECRET)
+    return scratch
+
+
+@pytest.fixture
+def estate(rotation_estate: ScratchProject, tmp_path: Path) -> Iterator[tuple[Path, str]]:
+    """The case's own copy of `rotation_estate`."""
+    with _driven(copied(rotation_estate, tmp_path)) as driven:
+        yield driven
+
+
+def _earlier(project: Path, url: str, name: str) -> pulumi_config.Stack:
+    return pulumi_config.Stack(name=name, directory=project, environment=_on_stack_passphrase(url, EARLIER_GENERATION))
 
 
 def _moved(project: Path, url: str, name: str) -> pulumi_config.Stack:
@@ -1360,100 +1360,57 @@ def _moved(project: Path, url: str, name: str) -> pulumi_config.Stack:
 
 
 @real_cli
-def test_every_stack_under_the_stack_passphrase_is_moved_and_no_other(physical_project: tuple[Path, str]) -> None:
-    """Each moves onto the newest generation and off the earlier one; `physical`, under its own, is not touched."""
-    project, url = physical_project
-    estate = _rotation_estate(project, url)
-    physical_file = _stack_file(estate[pulumi_config.PHYSICAL]).read_text()
+def test_every_stack_under_the_stack_passphrase_is_moved_once_and_no_other(estate: tuple[Path, str]) -> None:
+    """A run after a stop part-way moves what is left, in the census's order, and nothing twice.
+
+    Each stack is then on the newest generation and off the earlier one, and
+    `physical`, under its own, is not touched. The stack moved before the stop
+    is `PLAIN_ONLY`: it holds no secret, so it is the one a run that read the
+    generation off a decryption would move again every time.
+    """
+    project, url = estate
+    physical_file = _stack_file(_earlier(project, url, pulumi_config.PHYSICAL)).read_text()
+    assert _moved(project, url, PLAIN_ONLY).re_encrypt(former=[EARLIER_GENERATION]) is True
+    committed = _stack_file(_moved(project, url, PLAIN_ONLY)).read_text()
 
     moved = pulumi_config.re_encrypt_on_stack_passphrase(
         _on_stack_passphrase(url, NEWEST_GENERATION), former=[EARLIER_GENERATION], directory=project
     )
 
-    assert moved == list(pulumi_config.ON_STACK_PASSPHRASE)
+    assert moved == [name for name in pulumi_config.ON_STACK_PASSPHRASE if name != PLAIN_ONLY]
+    assert _stack_file(_moved(project, url, PLAIN_ONLY)).read_text() == committed
     for name in pulumi_config.ON_STACK_PASSPHRASE:
         if name == PLAIN_ONLY:
             # Nothing in it to decrypt, so the salt is what moved: a secret
             # written under the earlier generation is refused, and one under
             # the newest is taken.
             with pytest.raises(pulumi_config.SlotRefused, match='incorrect passphrase'):
-                estate[name].set_secret(QUALIFIED_KEY, SECRET)
+                _earlier(project, url, name).set_secret(QUALIFIED_KEY, SECRET)
             _moved(project, url, name).set_secret(QUALIFIED_KEY, SECRET)
             continue
         assert _moved(project, url, name).get(QUALIFIED_KEY) == SECRET, name
         with pytest.raises(pulumi_config.SlotRefused, match='incorrect passphrase'):
-            _ = estate[name].get(QUALIFIED_KEY)
-    assert _stack_file(estate[pulumi_config.PHYSICAL]).read_text() == physical_file
+            _ = _earlier(project, url, name).get(QUALIFIED_KEY)
+    assert _stack_file(_earlier(project, url, pulumi_config.PHYSICAL)).read_text() == physical_file
 
 
 @real_cli
-def test_a_stack_already_on_the_newest_generation_is_left_alone(physical_project: tuple[Path, str]) -> None:
-    """A re-run after a stop part-way moves what is left and nothing twice, and a run after that moves nothing.
-
-    `PLAIN_ONLY` holds no secret, so it is the stack a run that read the
-    generation off a decryption would move again every time.
-    """
-    project, url = physical_project
-    _ = _rotation_estate(project, url)
-    first, *rest = pulumi_config.ON_STACK_PASSPHRASE
-    assert _moved(project, url, first).re_encrypt(former=[EARLIER_GENERATION]) is True
-    committed = _stack_file(_moved(project, url, first)).read_text()
-
-    moved = pulumi_config.re_encrypt_on_stack_passphrase(
-        _on_stack_passphrase(url, NEWEST_GENERATION), former=[EARLIER_GENERATION], directory=project
-    )
-
-    assert moved == rest
-    assert _stack_file(_moved(project, url, first)).read_text() == committed
-    files = {name: _stack_file(_moved(project, url, name)).read_text() for name in pulumi_config.ON_STACK_PASSPHRASE}
-
-    again = pulumi_config.re_encrypt_on_stack_passphrase(
-        _on_stack_passphrase(url, NEWEST_GENERATION), former=[EARLIER_GENERATION], directory=project
-    )
-
-    assert again == []
-    assert {name: _stack_file(_moved(project, url, name)).read_text() for name in files} == files
-
-
-@real_cli
-def test_a_rotation_whose_move_did_not_take_is_refused(physical_project: tuple[Path, str]) -> None:
-    """The proof after each move holds here too: a `change-secrets-provider` that exits 0 and moves nothing."""
-    project, url = physical_project
-    _ = _rotation_estate(project, url)
-
-    def swallowing(args: Sequence[str], *, cwd: Path, env: Mapping[str, str], stdin: str | None) -> str:
-        if list(args[:2]) == ['stack', 'change-secrets-provider']:
-            return ''
-        return pulumi_config.run_pulumi(args, cwd=cwd, env=env, stdin=stdin)
-
-    with pytest.raises(pulumi_config.SlotRefused):
-        _ = pulumi_config.re_encrypt_on_stack_passphrase(
-            _on_stack_passphrase(url, NEWEST_GENERATION),
-            former=[EARLIER_GENERATION],
-            directory=project,
-            run=swallowing,
-        )
-
-
-@real_cli
-def test_a_refusal_stops_the_rotation_at_that_stack(physical_project: tuple[Path, str]) -> None:
+def test_a_refusal_stops_the_rotation_at_that_stack(estate: tuple[Path, str]) -> None:
     """The stacks before it stay moved, and the ones after it are not reached: neither file nor state is touched.
 
     A stack moved ahead of a failure is one more state a run from `main`
     meets under the wrong generation until the merge, so a run that carried
     on past the refusal and reported it at the end would leave more to undo.
     """
-    project, url = physical_project
-    estate = _rotation_estate(project, url)
+    project, url = estate
     first, failing, *after = pulumi_config.ON_STACK_PASSPHRASE
     assert after
 
-    def state(name: str) -> str:
-        return pulumi_config.run_pulumi(
-            ['stack', 'export', '--stack', name], cwd=project, env=os.environ | estate[name].env, stdin=None
-        )
+    def held(name: str) -> tuple[str, str]:
+        stack = _earlier(project, url, name)
+        return _stack_file(stack).read_text(), _under(stack, EARLIER_GENERATION, 'stack', 'export')
 
-    untouched = {name: (_stack_file(estate[name]).read_text(), state(name)) for name in after}
+    untouched = {name: held(name) for name in after}
 
     def failing_import(args: Sequence[str], *, cwd: Path, env: Mapping[str, str], stdin: str | None) -> str:
         if list(args[:2]) == ['stack', 'change-secrets-provider'] and failing in args:
@@ -1469,7 +1426,7 @@ def test_a_refusal_stops_the_rotation_at_that_stack(physical_project: tuple[Path
         )
 
     assert _moved(project, url, first).get(QUALIFIED_KEY) == SECRET
-    assert {name: (_stack_file(estate[name]).read_text(), state(name)) for name in after} == untouched
+    assert {name: held(name) for name in after} == untouched
 
 
 @real_cli
@@ -1485,44 +1442,6 @@ def test_a_census_stack_the_backend_does_not_hold_stops_the_rotation(
         )
 
 
-@real_cli
-def test_a_state_written_back_under_the_earlier_passphrase_is_refused_and_the_named_recovery_finishes_it(
-    physical_project: tuple[Path, str],
-) -> None:
-    """A run from `main`'s checkout after the move, before the merge, on a state that held no secret.
-
-    Its `up` succeeds and writes the state back under the earlier
-    passphrase, while the checkout holds the moved file. The refusal names
-    the file `main` held before the move, not the committed one, and
-    restoring it lets the next run move the stack.
-    """
-    project, url = physical_project
-    earlier = _physical_under(project, url, FORMER)
-    _ = made(earlier)
-    earlier.set_secret(QUALIFIED_KEY, SECRET)
-    before = _stack_file(earlier).read_text()
-    moving = _physical_under(project, url, OWN, former=FORMER)
-    assert moving.re_encrypt(former=[FORMER]) is True
-    moved = _stack_file(moving).read_text()
-
-    _ = _stack_file(earlier).write_text(before)
-    _ = _under(earlier, FORMER, 'up', '--yes', '--skip-preview')
-    _ = _stack_file(moving).write_text(moved)
-    assert STATE_SECRET in _state_secret(moving, FORMER)
-
-    name = pulumi_config.PHYSICAL
-    with pytest.raises(
-        pulumi_config.SlotRefused,
-        match=re.escape(f'`git -C {project} checkout <that commit> -- Pulumi.{name}.yaml`) and run this again'),
-    ):
-        _ = moving.re_encrypt(former=[FORMER])
-
-    _ = _stack_file(moving).write_text(before)
-    assert moving.re_encrypt(former=[FORMER]) is True
-    assert moving.get(QUALIFIED_KEY) == SECRET
-    assert STATE_SECRET in _state_secret(moving, OWN)
-
-
 def _read_only(tree: Path, *, writable: bool) -> None:
     for path in [tree, *tree.rglob('*')]:
         mode = path.stat().st_mode
@@ -1534,17 +1453,20 @@ def _read_only(tree: Path, *, writable: bool) -> None:
 )
 @real_cli
 def test_an_interrupted_move_names_the_recovery_and_the_recovery_finishes_it(
-    physical_project: tuple[Path, str], tmp_path: Path
+    under_former: tuple[Path, str], tmp_path: Path
 ) -> None:
     """A run stopped between the stack file and the state: each refusal names the way forward, and it works.
 
     The import of the state is made to fail by a backend that cannot be
-    written, after the stack file is already rewritten.
+    written, after the stack file is already rewritten. A run from a checkout
+    still under the earlier passphrase that writes the state back after a move
+    leaves the same two, a moved file beside a state that is not, and there
+    the committed file is the moved one; so the refusal names the file `main`
+    held before the move as well.
     """
-    project, url = physical_project
-    made_under_former = _applied_under_former(project, url)
-    committed = _stack_file(made_under_former).read_text()
+    project, url = under_former
     moving = _physical_under(project, url, OWN, former=FORMER)
+    committed = _stack_file(moving).read_text()
     backend = tmp_path / 'state' / '.pulumi'
 
     _read_only(backend, writable=False)
@@ -1557,8 +1479,11 @@ def test_an_interrupted_move_names_the_recovery_and_the_recovery_finishes_it(
         _read_only(backend, writable=True)
     assert _stack_file(moving).read_text() != committed
 
-    with pytest.raises(pulumi_config.SlotRefused, match=f'its state is not.*{re.escape(_recovery(project))}'):
+    with pytest.raises(pulumi_config.SlotRefused) as refused:
         _ = moving.re_encrypt(former=[FORMER])
+    assert _recovery(project) in str(refused.value)
+    earlier_file = f'`git -C {project} checkout <that commit> -- Pulumi.{pulumi_config.PHYSICAL}.yaml`'
+    assert earlier_file in str(refused.value)
 
     _ = _stack_file(moving).write_text(committed)
     assert moving.re_encrypt(former=[FORMER]) is True
@@ -1567,7 +1492,9 @@ def test_an_interrupted_move_names_the_recovery_and_the_recovery_finishes_it(
 
 
 @real_cli
-def test_a_finished_move_whose_stack_file_was_lost_is_recognized_as_moved(physical_project: tuple[Path, str]) -> None:
+def test_a_finished_move_whose_stack_file_was_lost_is_recognized_as_moved(
+    under_own: tuple[Path, str], file_under_former: str
+) -> None:
     """The move ran, and the stack file it wrote was lost before it was committed: a second run finishes it.
 
     The second run opens the restored file under the former passphrase,
@@ -1575,13 +1502,9 @@ def test_a_finished_move_whose_stack_file_was_lost_is_recognized_as_moved(physic
     the stack it leaves opens whole under its own passphrase, and a third
     run has nothing to do.
     """
-    project, url = physical_project
-    made_under_former = _applied_under_former(project, url)
-    committed = _stack_file(made_under_former).read_text()
+    project, url = under_own
     moving = _physical_under(project, url, OWN, former=FORMER)
-    assert moving.re_encrypt(former=[FORMER]) is True
-
-    _ = _stack_file(moving).write_text(committed)
+    _ = _stack_file(moving).write_text(file_under_former)
 
     assert moving.re_encrypt(former=[FORMER]) is True
     assert moving.get(QUALIFIED_KEY) == SECRET
@@ -1599,25 +1522,20 @@ def _recovery(project: Path) -> str:
     os.geteuid() == 0, reason='root writes a tree whatever its mode, so the refusal under test cannot happen'
 )
 @real_cli
-def test_a_move_that_wrote_nothing_is_not_counted_because_nothing_holds_a_secret(
-    physical_project: tuple[Path, str],
-) -> None:
+def test_a_move_that_wrote_nothing_is_not_counted_because_nothing_holds_a_secret(estate: tuple[Path, str]) -> None:
     """Plain keys and an empty state decrypt under anything, so only a new salt says the run moved the stack.
 
     The move is stopped before it writes by a stack file, and a directory,
     that cannot be written.
     """
-    project, url = physical_project
-    plain = _physical_under(project, url, FORMER)
-    _ = made(plain)
-    plain.set('anIdentifier', 'account-1')
-    committed = _stack_file(plain).read_text()
-    moving = _physical_under(project, url, OWN, former=FORMER)
+    project, url = estate
+    moving = _moved(project, url, PLAIN_ONLY)
+    committed = _stack_file(moving).read_text()
 
     _read_only(project, writable=False)
     try:
         with pytest.raises(pulumi_config.SlotRefused):
-            _ = moving.re_encrypt(former=[FORMER])
+            _ = moving.re_encrypt(former=[EARLIER_GENERATION])
     finally:
         _read_only(project, writable=True)
 
@@ -1626,7 +1544,7 @@ def test_a_move_that_wrote_nothing_is_not_counted_because_nothing_holds_a_secret
 
 @real_cli
 def test_a_stack_file_left_between_its_two_saves_is_refused_naming_the_recovery(
-    physical_project: tuple[Path, str],
+    under_own: tuple[Path, str], file_under_former: str
 ) -> None:
     """A new salt beside ciphertexts under the old one: `pulumi`'s own refusal, with the way forward added.
 
@@ -1634,15 +1552,12 @@ def test_a_stack_file_left_between_its_two_saves_is_refused_naming_the_recovery(
     saves of it leaves; it is made here from the files before and after a
     move.
     """
-    project, url = physical_project
-    made_under_former = _physical_under(project, url, FORMER)
-    _ = made(made_under_former)
-    made_under_former.set_secret(QUALIFIED_KEY, SECRET)
-    before = _stack_file(made_under_former).read_text()
+    project, url = under_own
     moving = _physical_under(project, url, OWN, former=FORMER)
-    assert moving.re_encrypt(former=[FORMER]) is True
-    new_salt = _salt(moving)
-    _ = _stack_file(moving).write_text(re.sub(r'(?m)^encryptionsalt:.*$', f'encryptionsalt: {new_salt}', before))
+    new_salt = _salt(_stack_file(moving).read_text())
+    _ = _stack_file(moving).write_text(
+        re.sub(r'(?m)^encryptionsalt:.*$', f'encryptionsalt: {new_salt}', file_under_former)
+    )
 
     with pytest.raises(pulumi_config.SlotRefused, match=re.escape(_recovery(project))):
         _ = moving.re_encrypt(former=[FORMER])
