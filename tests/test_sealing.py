@@ -2075,7 +2075,7 @@ def test_the_session_passwords_record_writes_both_ends_of_the_session(
             'derived',
             devices.BGP,
             'record',
-            '--password',
+            '--password-file',
             str(password),
             '--bundle-dir',
             str(bundle_dir),

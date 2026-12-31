@@ -102,7 +102,6 @@ import secrets
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import ClassVar, cast
 
 from cryptography.exceptions import UnsupportedAlgorithm
@@ -110,6 +109,7 @@ from cryptography.hazmat.primitives import serialization
 
 from ... import conventions
 from . import derived, pulumi_config, sealing
+from .command_line import read_named_file
 from .kdbx import KdbxError
 
 log = logging.getLogger(__name__)
@@ -233,7 +233,7 @@ class Field:
         elif given == STDIN:
             value = sys.stdin.read().strip()
         else:
-            value = Path(given).expanduser().read_text().strip()
+            value = read_named_file(given, named_by=f'{title}: {self.flag}').strip()
         if not value:
             raise KdbxError(f'{title}: {self.describes} came through empty, so there is nothing to deliver')
         return value

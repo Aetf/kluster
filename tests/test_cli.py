@@ -439,7 +439,7 @@ def test_a_row_has_no_flag_that_would_aim_it_elsewhere(
         _ = cli.build_parser().parse_args(argv)
 
     assert refusal.value.code == 2
-    assert f'unrecognized arguments: {flag}' in capsys.readouterr().err
+    assert f'{flag} is no option here' in capsys.readouterr().err
 
 
 def test_the_fixed_rows_are_pushed_into_the_stack_their_slot_map_row_names(dispatch: Dispatch) -> None:

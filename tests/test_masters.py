@@ -20,6 +20,7 @@ from credentials_command_tree import named_commands
 from keyring.backends import fail as fail_keyring
 from memory_keyring import MemoryKeyring, installed
 
+from kluster.lib import Refused
 from kluster.scripts.credentials import devices, kdbx, masters, workstation
 
 
@@ -286,6 +287,16 @@ def test_a_file_field_is_read_from_the_path_it_is_given(
     assert credential[masters.OCI_PRIVATE_KEY].startswith('-----BEGIN')
     assert credential[masters.OCI_TENANCY] == 'ocid1.tenancy.oc1..aaa'
     assert credential[masters.OCI_USER] == 'ocid1.user.oc1..bbb'
+
+
+def test_a_key_pasted_where_its_path_is_asked_for_is_not_repeated() -> None:
+    pasted = '-----BEGIN PRIVATE KEY----- MIIEvQIBADANBg'
+
+    with pytest.raises(Refused) as refused:
+        _ = _field(masters.OCI, masters.OCI_PRIVATE_KEY).ask(_answers(pasted), 'the root')
+
+    assert _field(masters.OCI, masters.OCI_PRIVATE_KEY).describes in str(refused.value)
+    assert 'MIIEvQIBADANBg' not in str(refused.value)
 
 
 def test_stored_reports_the_layer_of_each_field_without_disclosing_it(

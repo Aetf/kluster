@@ -50,7 +50,10 @@ def _fill(parser: argparse.ArgumentParser, into: list[str]) -> None:
     for action in parser._actions:
         if isinstance(action, argparse._SubParsersAction | argparse._HelpAction):  # pyright: ignore[reportPrivateUsage]
             continue
-        placeholder = 'placeholder.kdbx' if action.type is Path else 'placeholder'
+        if action.choices is not None:
+            placeholder = str(next(iter(action.choices)))
+        else:
+            placeholder = 'placeholder.kdbx' if action.type is Path else 'placeholder'
         if action.option_strings:
             if action.required:
                 into.extend((action.option_strings[0], placeholder))
@@ -156,11 +159,8 @@ def parse(argv: list[str], parser: argparse.ArgumentParser | None = None) -> Nam
     So does a command the parser exits on without an error (a `--help`), which
     runs nothing. `parser` is built here when the caller has none.
 
-    An option is read only as spelled whole: abbreviation is turned off on
-    every parser of the tree before it reads, so a message quoting `--onl`
-    for `--only` fails here. The CLI itself accepts such a prefix, until a
-    sibling option makes it ambiguous and a message that named it stops
-    working.
+    An option is read only as spelled whole, by the CLI's own rule, so a
+    message quoting `--onl` for `--only` fails here.
 
     The leaf's words are the ones `tree` reaches its parser by, set as a
     default on every parser of the tree: a subcommand's defaults replace its
@@ -168,7 +168,6 @@ def parse(argv: list[str], parser: argparse.ArgumentParser | None = None) -> Nam
     """
     parser = parser or cli.build_parser()
     for words, node in tree(parser):
-        node.allow_abbrev = False
         node.set_defaults(**{_WORDS: words})
     complaint = io.StringIO()
     try:

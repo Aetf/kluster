@@ -1759,6 +1759,18 @@ standard input. The console steps live beside the row (`devices.py`) for
 the reason §2's live beside theirs: a runbook would be a second place
 for them to be wrong.
 
+**A command line that `credentials` cannot read is refused without being
+repeated** (`command_line.py`). An option is taken only as spelled
+whole, so `--token <value>` is refused rather than read as
+`--token-file` with the value for a path. The refusal names the option,
+or, where the option's value was read as a row or a verb, says that an
+option ahead of it may be misspelled, and it withholds the rest of the
+command line. A file that a `-file` option or a prompt names, and that
+cannot be read, is refused in one line that says why and leaves its path
+out, since what stands there may be the secret itself. A secret given as
+an argument has been in the shell's history and the process list all the
+same, so it is replaced.
+
 **A value the cluster consumes is sealed by the command that obtains it,
 in the same run, or by its row's `seal` from where the value is already
 held, the configuration or the escrow** (`sealing.py`), and is never
@@ -2777,7 +2789,7 @@ there physical/gateway-cutover.md §8.1's setup writes the file out of
 **The talosconfig is at `~/.talos/kluster`**
 (`kluster.lib.workstation.talosconfig`), beside `talosctl`'s own
 `config`. `perf` and `drill` read it unless told otherwise, and a
-`talosctl` command names it by `--talosconfig`. It carries the `os:admin`
+`talosctl` command names it with `--talosconfig`. It carries the `os:admin`
 role on every node, so it has the kubeconfig's modes. It names no node, so
 each command names its own by `-n` (declarative/physical.md §2). `credentials
 derived sync --only talos` writes it out of `physical`'s state as the

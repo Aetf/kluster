@@ -56,6 +56,7 @@ from . import (
     slots,
     workstation,
 )
+from .command_line import CommandParser, read_named_file
 from .escrow import EscrowError
 from .kdbx import PATH_ENV, KdbxError, KdbxStore, ask_password, kit_stands_at, locate
 
@@ -294,7 +295,7 @@ def build_parser() -> argparse.ArgumentParser:
     """
     # The tree says what exists; which command to run when, and why in that
     # order, is the register's bring-up section, which the epilog points at.
-    parser = argparse.ArgumentParser(
+    parser = CommandParser(
         prog='credentials',
         description=__doc__,
         epilog=_see_also('§4.1'),
@@ -1938,10 +1939,12 @@ def build_parser() -> argparse.ArgumentParser:
             'back. Then commit the config. A connector added again has another address, and is recorded again.'
         ),
     )
+    redirected = [connector.name for connector in connectors.sealed_redirects()]
     _ = connector_redirect.add_argument(
         'connector',
+        choices=redirected,
         metavar='<connector>',
-        help=f'whose address it is: {", ".join(connector.name for connector in connectors.sealed_redirects())}',
+        help=f'whose address it is: {", ".join(redirected)}',
     )
     _ = connector_redirect.add_argument(
         connectors.REDIRECT.flag,
@@ -2593,10 +2596,7 @@ def _recorded(args: argparse.Namespace, context: _Context) -> str:
     source: Path | None = args.from_file
     if source is None:
         return _piped_in(args.label)
-    try:
-        value = source.read_text().strip()
-    except OSError as exc:
-        raise EscrowError(f'{source} could not be read for {args.label}: {exc.strerror}') from None
+    value = read_named_file(source, named_by=f'{args.label}: --from-file').strip()
     if not value:
         raise EscrowError(f'{source} is empty, so there is nothing to escrow as {args.label}')
     return value

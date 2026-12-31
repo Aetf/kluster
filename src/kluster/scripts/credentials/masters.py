@@ -58,13 +58,13 @@ import getpass
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Annotated, Literal
 
 from kluster.lib import Refused, acquisition
 from kluster.lib.secret import Secret
 
 from . import kdbx, workstation
+from .command_line import read_named_file
 from .kdbx import KdbxError
 
 log = logging.getLogger(__name__)
@@ -132,7 +132,7 @@ class Field:
                 raw = prompt(f'{title} — path to {self.describes}: ').strip()
                 if not raw:
                     raise KdbxError(f'{title}: {self.describes} is required')
-                return Path(raw).expanduser().read_text()
+                return read_named_file(raw, named_by=f'{title}: the prompt for {self.describes}')
             case 'secret':
                 value = getpass.getpass(f'{title} — {self.describes}: ').strip()
             case 'identifier':
