@@ -54,7 +54,7 @@ import process_sessions
 import pytest
 import pytest_asyncio
 from fleet_registrations import fleet_options
-from scratch_projects import scratch_project
+from scratch_projects import ScratchProject, copied, scratch_project
 
 from kluster import conventions
 
@@ -535,24 +535,34 @@ def _ran(result: sp.CompletedProcess[str]) -> str:
     return result.stdout + result.stderr
 
 
-@pytest_asyncio.fixture
+@pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def options() -> str:
     """The fleet's registered options, as the program reads them."""
     return json.dumps(await fleet_options())
 
 
-@pytest.fixture
-def launched(tmp_path: Path, options: str) -> Engine:
+def _engine(scratch: ScratchProject, options: str) -> Engine:
+    log_file = scratch.directory.parent / 'engine.log'
+    env = scratch.env | {'PULUMI_STACK': STACK, 'PROBE_LOG': str(log_file), 'PROBE_OPTIONS': options}
+    return Engine(project=scratch.directory, env=env, log_file=log_file)
+
+
+@pytest.fixture(scope='module')
+def applied(tmp_path_factory: pytest.TempPathFactory, options: str) -> ScratchProject:
     """The fleet, applied whole."""
-    log_file = tmp_path / 'engine.log'
-    scratch = scratch_project(tmp_path, PROGRAM, name=PROJECT, providers={'oci': PROVIDER})
-    env = scratch.env | {'PROBE_LOG': str(log_file), 'PROBE_OPTIONS': options}
-    engine = Engine(project=scratch.directory, env=env, log_file=log_file)
+    scratch = scratch_project(tmp_path_factory.mktemp('applied'), PROGRAM, name=PROJECT, providers={'oci': PROVIDER})
+    engine = _engine(scratch, options)
     initialized = engine.pulumi('stack', 'init', STACK)
     assert initialized.returncode == 0, initialized.stderr
-    applied = engine.pulumi('up', '--yes', '--skip-preview')
-    assert applied.returncode == 0, _ran(applied)
-    return engine
+    first = engine.pulumi('up', '--yes', '--skip-preview')
+    assert first.returncode == 0, _ran(first)
+    return scratch
+
+
+@pytest.fixture
+def launched(tmp_path: Path, applied: ScratchProject, options: str) -> Engine:
+    """The case's own copy of `applied`."""
+    return _engine(copied(applied, tmp_path), options)
 
 
 def lost(engine: Engine, node: str) -> list[str]:
@@ -569,29 +579,26 @@ def lost(engine: Engine, node: str) -> list[str]:
     return [instance, state['outputs']['private_ip_id'], *attached]
 
 
-@pytest.fixture(params=['cp1', 'cp2'])
-def refreshed(launched: Engine, request: pytest.FixtureRequest) -> tuple[Engine, str]:
-    """The fleet after `node` was terminated and the runbook's gated refresh ran: `node` is the dedicated VIP's or not."""
-    node: str = request.param
-    gone = lost(launched, node)
-    launched.env['PROBE_GONE'] = json.dumps(gone)
-    gate, _ = recovery(node, RUNBOOK.read_text())
+@pytest.mark.parametrize('node', ['cp1', 'cp2'])
+def test_the_gated_refresh_drops_what_the_cloud_lost_and_the_up_after_it_writes_that_node_alone(
+    launched: Engine, node: str
+) -> None:
+    """The runbook's block over the fleet once `node` was terminated, the dedicated VIP's node or another.
 
-    ran = launched.shell(gate)
+    The refresh drops what went with the instance and keeps the reserved IP
+    and every backend; the `up` writes the lost node and nothing else.
+    """
+    engine = launched
+    gone = lost(engine, node)
+    engine.env['PROBE_GONE'] = json.dumps(gone)
+    gate, rest = recovery(node, RUNBOOK.read_text())
+
+    ran = engine.shell(gate)
 
     assert ran.returncode == 0, _ran(ran)
-    return launched, node
-
-
-def test_the_gated_refresh_drops_what_the_cloud_lost_and_keeps_the_reserved_ip_and_the_backends(
-    refreshed: tuple[Engine, str],
-) -> None:
-    engine, node = refreshed
-    gone = json.loads(engine.env['PROBE_GONE'])
     resources = engine.resources()
     held = {resource.get('id') for resource in resources}
     names = {(resource['type'], resource['urn'].rsplit('::', 1)[1]) for resource in resources}
-
     assert not held & set(gone)
     assert (INSTANCE, f'kluster-{node}') not in names
     if node == conventions.DEDICATED_VIP_NODE:
@@ -600,12 +607,7 @@ def test_the_gated_refresh_drops_what_the_cloud_lost_and_keeps_the_reserved_ip_a
     assert {(RESERVED_IP, 'kluster-vip1'), (VOLUME, 'kluster-hath-cache-volume')} <= names
     assert [resource['urn'] for resource in resources if resource.get('delete')] == []
 
-
-def test_the_up_after_it_writes_the_lost_node_and_nothing_else(refreshed: tuple[Engine, str]) -> None:
-    engine, node = refreshed
-    _, rest = recovery(node, RUNBOOK.read_text())
     before = len(engine.log())
-
     recovered = engine.shell(rest)
 
     assert recovered.returncode == 0, _ran(recovered)

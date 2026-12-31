@@ -6,11 +6,13 @@ What decides a rebuild is the program's own: the guard on the disk's delete
 `mise.toml` pins over a `file://` backend and a `PULUMI_HOME` of the case's
 own, against a program (`PROGRAM`) that declares the worker's image, its disk,
 and the seed and domain that hang off the disk, with the options
-`components.homelab` gives them.
+`components.homelab` gives them. The state they start from is made once
+(`applied`), and each case runs over a copy of it.
 
-The image is the real `FactoryImage`, fetching from a server of the case's
-own into a cache under the case's directory; the server appends
-`fetch image` to the log when it is asked for the artifact. The disk is a
+The image is the real `FactoryImage`, fetching from a server of the module's
+own into a cache under the case's project, at a path relative to it, so a copy
+of the project has a cache of its own; the server appends
+`fetch image` to the running case's log when it is asked for the artifact. The disk is a
 stand-in that opens its `source` at its create and nowhere before, as the
 pinned libvirt provider does: its volume schema gives `source` no validation
 and the resource no `CustomizeDiff`, and its create opens the file to probe
@@ -37,7 +39,7 @@ import re
 import shutil
 import subprocess as sp
 import threading
-from collections.abc import Iterator
+from collections.abc import Generator
 from dataclasses import dataclass
 from http import server as http_server
 from pathlib import Path
@@ -45,14 +47,14 @@ from typing import Any, cast
 
 import process_sessions
 import pytest
-from scratch_projects import scratch_project
+from scratch_projects import ScratchProject, copied, scratch_project
 
 import kluster
 
 #: How long one case may take: its project's set-up and every command it runs
-#: against the engine. On four cores the slowest case here took 5 s idle and
-#: 9 s with four times as many busy processes as cores. Twice
-#: `COMMAND_TIMEOUT`, so a stalled command fails naming itself before this
+#: against the engine. On 24 cores at a load average of about 16, under the
+#: suite's four workers, the slowest case took 4 s, its module's state
+#: included. Twice `COMMAND_TIMEOUT`, so a stalled command fails naming itself before this
 #: fires; a stop-loss, which nothing asserts on.
 CASE_TIMEOUT = 240
 
@@ -120,11 +122,9 @@ from pulumi.dynamic import CreateResult, DiffResult, Resource, ResourceProvider
 from kluster.components.homelab.rebuild import SourceGuard
 from kluster.providers.talos_factory import FactoryImage
 
-LOG = pathlib.Path(os.environ['PROBE_LOG'])
-
-
 def log(line):
-    with LOG.open('a') as handle:
+    # Read as it runs: state carries the provider, and with it the values it was made with.
+    with open(os.environ['PROBE_LOG'], 'a') as handle:
         handle.write(line + '\\n')
 
 
@@ -199,78 +199,103 @@ Stand(
 ARTIFACT = b'talos'
 
 
-@dataclass
-class Rebuild:
-    """The worker's image and disk after their first `up`, with the log read empty."""
+class Factory:
+    """An Image Factory on the loopback: it serves the artifact, and logs every request where `log_file` says."""
 
-    engine: Engine
-    #: The file the image caches the artifact in, on the machine running the program.
-    cached: Path
+    log_file: Path
+
+    def __init__(self) -> None:
+        compressed = lzma.compress(ARTIFACT)
+        factory = self
+
+        class Serving(http_server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                with factory.log_file.open('a') as handle:
+                    _ = handle.write('fetch image\n')
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(compressed)))
+                self.end_headers()
+                _ = self.wfile.write(compressed)
+
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A002 -- the base class's own name
+                pass
+
+        # The standard library's server on its own thread, the way its own
+        # documentation runs one beside a client.
+        self.server = http_server.ThreadingHTTPServer(('127.0.0.1', 0), Serving)
+        self.serving = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.serving.start()
+
+    @property
+    def url(self) -> str:
+        return f'http://127.0.0.1:{self.server.server_port}/nocloud-amd64.raw.xz'
+
+    def stop(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.serving.join()
 
 
-@pytest.fixture
-def factory(tmp_path: Path) -> Iterator[str]:
-    """A factory of the case's own, serving the artifact at the URL it yields and logging every request."""
-    log_file = tmp_path / 'engine.log'
-    compressed = lzma.compress(ARTIFACT)
-
-    class Serving(http_server.BaseHTTPRequestHandler):
-        def do_GET(self) -> None:
-            with log_file.open('a') as handle:
-                _ = handle.write('fetch image\n')
-            self.send_response(200)
-            self.send_header('Content-Length', str(len(compressed)))
-            self.end_headers()
-            _ = self.wfile.write(compressed)
-
-        def log_message(self, format: str, *args: object) -> None:  # noqa: A002 -- the base class's own name
-            pass
-
-    # The standard library's server on its own thread, the way its own
-    # documentation runs one beside a client.
-    server = http_server.ThreadingHTTPServer(('127.0.0.1', 0), Serving)
-    serving = threading.Thread(target=server.serve_forever, daemon=True)
-    serving.start()
+@pytest.fixture(scope='module')
+def factory() -> Generator[Factory]:
+    serving = Factory()
     try:
-        yield f'http://127.0.0.1:{server.server_port}/nocloud-amd64.raw.xz'
+        yield serving
     finally:
-        server.shutdown()
-        server.server_close()
-        serving.join()
+        serving.stop()
 
 
-@pytest.fixture
-def rebuild(tmp_path: Path, factory: str) -> Rebuild:
-    log_file = tmp_path / 'engine.log'
-    cached = tmp_path / 'cache' / 'talos.raw'
-    scratch = scratch_project(tmp_path, PROGRAM)
-    # The test run's packages reach the program through the paths of its
-    # site directories, and an editable install's own `.pth` there is not
-    # read through a path, so the provider's tree is named for the program.
-    (site_packages,) = (tmp_path / 'venv').glob('lib/python*/site-packages')
-    _ = (site_packages / 'kluster.pth').write_text(f'{Path(kluster.__file__).parent.parent}\n')
-    engine = Engine(
+#: The file the image caches the artifact in, in the project.
+CACHED = 'cache/talos.raw'
+
+
+def _engine(scratch: ScratchProject, factory: Factory) -> Engine:
+    factory.log_file = scratch.directory.parent / 'engine.log'
+    return Engine(
         project=scratch.directory,
         env=scratch.env
         | {
-            'PROBE_LOG': str(log_file),
-            'PROBE_URL': factory,
-            'PROBE_IMAGE': str(cached),
+            'PULUMI_STACK': STACK,
+            'PROBE_LOG': str(factory.log_file),
+            'PROBE_URL': factory.url,
+            'PROBE_IMAGE': CACHED,
             # The factory is on the loopback, and a proxy the test run's
             # environment names would not reach it. Both spellings, since
             # `requests` reads the lowercase one first.
             'no_proxy': '127.0.0.1',
             'NO_PROXY': '127.0.0.1',
         },
-        log_file=log_file,
+        log_file=factory.log_file,
     )
-    # The backend in hand is the case's own, and holds nothing yet
+
+
+@pytest.fixture(scope='module')
+def applied(tmp_path_factory: pytest.TempPathFactory, factory: Factory) -> ScratchProject:
+    """The worker's image, disk, seed and domain, the disk created before its guard and guarded by a plain `up` since.
+
+    A delete runs the hooks state recorded with the resource, so a disk whose
+    state names none is deleted without the guard, whatever the run deleting
+    it registers. Any plain `up` records the program's binding, which is what
+    puts the guard in force on a disk created before it
+    (`components.homelab.rebuild`), and so on every case's here.
+    """
+    root = tmp_path_factory.mktemp('applied')
+    scratch = scratch_project(root, PROGRAM)
+    # The test run's packages reach the program through the paths of its
+    # site directories, and an editable install's own `.pth` there is not
+    # read through a path, so the provider's tree is named for the program.
+    (site_packages,) = (root / 'venv').glob('lib/python*/site-packages')
+    _ = (site_packages / 'kluster.pth').write_text(f'{Path(kluster.__file__).parent.parent}\n')
+    engine = _engine(scratch, factory)
+    # The backend in hand is the module's own, and holds nothing yet
     # (framework/testing.md §5.1).
     listed = engine.pulumi('stack', 'ls', '--all', '--json')
     assert listed.returncode == 0, listed.stderr
     assert json.loads(listed.stdout) == []
     initialized = engine.pulumi('stack', 'init', STACK)
     assert initialized.returncode == 0, initialized.stderr
+
+    engine.env['PROBE_UNGUARDED'] = '1'
     first = engine.up()
     assert first.returncode == 0, _ran(first)
     created = _ids_elided(engine.log())
@@ -278,7 +303,19 @@ def rebuild(tmp_path: Path, factory: str) -> Rebuild:
     # engine's to choose.
     assert sorted(created) == sorted([*CREATED, 'create seed source=r1'])
     assert [line for line in created if line.split()[1] != 'seed'] == CREATED
-    return Rebuild(engine=engine, cached=cached)
+    assert not engine.resources()['disk'].get('resourceHooks')
+
+    del engine.env['PROBE_UNGUARDED']
+    recorded = engine.up()
+    assert recorded.returncode == 0, _ran(recorded)
+    assert engine.log() == []
+    return scratch
+
+
+@pytest.fixture
+def engine(tmp_path: Path, applied: ScratchProject, factory: Factory) -> Engine:
+    """The case's own copy of `applied`, with the log empty."""
+    return _engine(copied(applied, tmp_path), factory)
 
 
 #: What the first `up` runs, besides the seed's create: the image fetches, the
@@ -298,7 +335,7 @@ def _unprotected(engine: Engine) -> str:
     return disk
 
 
-def test_a_rebuild_naming_the_disk_alone_is_refused_with_no_image_and_keeps_the_disk(rebuild: Rebuild) -> None:
+def test_a_rebuild_naming_the_disk_alone_is_refused_with_no_image_and_keeps_the_disk(engine: Engine) -> None:
     """The guard on the disk's delete (`components.homelab.rebuild`, operations.md §3.2).
 
     The image's resource has nothing to do in a run that replaces only the
@@ -309,8 +346,7 @@ def test_a_rebuild_naming_the_disk_alone_is_refused_with_no_image_and_keeps_the_
     replaces the image too. A plain `up` then creates those two again on the
     kept disk.
     """
-    rebuild.cached.unlink()
-    engine = rebuild.engine
+    (engine.project / CACHED).unlink()
     disk = _unprotected(engine)
 
     refused = engine.up('--replace', disk)
@@ -329,79 +365,47 @@ def test_a_rebuild_naming_the_disk_alone_is_refused_with_no_image_and_keeps_the_
     assert engine.resources()['disk'].get('protect') is True
 
 
-@pytest.mark.parametrize('cache', ['cleaned', 'kept'])
-def test_a_rebuild_naming_the_image_too_has_the_image_in_place_before_it_deletes_the_disk(
-    rebuild: Rebuild, cache: str
-) -> None:
+def test_a_rebuild_naming_the_image_too_has_the_image_in_place_before_it_deletes_the_disk(engine: Engine) -> None:
     """The rebuild's `up`, replacing the image and the disk (operations.md §3.2).
 
     The image's replacement is created before the disk's delete-first
-    replacement begins: it fetches the artifact where the cache has lost it
-    and reuses it where it has not, so the disk's guard finds the file and
-    lets the delete run. The image's original is deleted last, and finds the
-    replacement's write at the path, so the file stands.
+    replacement begins: it fetches the artifact the cache has lost, so the
+    disk's guard finds the file and lets the delete run. The image's original
+    is deleted last, and finds the replacement's write at the path, so the
+    file stands. Where the cache still holds the artifact, the replacement
+    reuses it, by the provider's own code (`tests/test_image.py`).
     """
-    if cache == 'cleaned':
-        rebuild.cached.unlink()
-    engine = rebuild.engine
+    cached = engine.project / CACHED
+    cached.unlink()
     disk = _unprotected(engine)
 
     result = engine.up('--replace', engine.urn('image'), '--replace', disk)
 
     assert result.returncode == 0, _ran(result)
     log = _ids_elided(engine.log())
-    fetched = ['fetch image'] if cache == 'cleaned' else []
     on_the_disk = [line for line in log if line.split()[1] in {'image', 'disk'}]
-    assert on_the_disk == [*fetched, 'delete disk', f'create disk from {ARTIFACT.decode()}']
+    assert on_the_disk == ['fetch image', 'delete disk', f'create disk from {ARTIFACT.decode()}']
     # The disk goes after its dependents and before anything is created again.
     assert log.index('delete disk') > max(log.index('delete seed'), log.index('delete domain'))
-    assert rebuild.cached.read_bytes() == ARTIFACT
+    assert cached.read_bytes() == ARTIFACT
 
 
-def test_a_disk_whose_state_records_no_guard_is_guarded_once_a_plain_up_records_it(rebuild: Rebuild) -> None:
-    """What puts the guard in force on a disk created before it (`components.homelab.rebuild`).
-
-    A delete runs the hooks state recorded with the resource, so a disk whose
-    state names none is deleted without the guard, whatever the run deleting
-    it registers. Any plain `up` records the program's binding, after which
-    the disk is guarded.
-    """
-    engine = rebuild.engine
-    engine.env['PROBE_UNGUARDED'] = '1'
-    unguarded = engine.up()
-    assert unguarded.returncode == 0, _ran(unguarded)
-    # From here the disk's state records no hook.
-    assert not engine.resources()['disk'].get('resourceHooks')
-    del engine.env['PROBE_UNGUARDED']
-
-    recorded = engine.up()
-
-    assert recorded.returncode == 0, _ran(recorded)
-    assert engine.log() == []
-    rebuild.cached.unlink()
-    disk = _unprotected(engine)
-    refused = engine.up('--replace', disk)
-    assert refused.returncode != 0
-    assert "--replace '<image URN>'" in _ran(refused)
-    assert f"--replace '{disk}'" in _ran(refused)
-    assert 'delete disk' not in engine.log()
-
-
-def test_a_disk_replaced_after_its_image_moved_is_guarded_on_the_path_this_run_declares(
-    rebuild: Rebuild, tmp_path: Path
-) -> None:
+def test_a_disk_replaced_after_its_image_moved_is_guarded_on_the_path_this_run_declares(engine: Engine) -> None:
     """The guard reads the path this run declares, not the one the disk was created from (`components.homelab.rebuild`).
 
     A new Talos release moves the image's path: a plain `up` replaces the
-    image, which fetches the new file and removes the old one, and plans
-    nothing on the disk, whose state keeps the old `source`.
+    image, which fetches the new file, and plans nothing on the disk, whose
+    state keeps the old `source`, where no file is left.
     """
-    engine = rebuild.engine
-    engine.env['PROBE_IMAGE'] = str(tmp_path / 'cache' / 'next.raw')
+    # As the replaced image's own delete leaves it on the machine that wrote
+    # the file. In a copy it leaves the file, which is not the one the image
+    # recorded (`scratch_projects.copied`), and a file at the old path would
+    # have the guard pass whichever path it read.
+    (engine.project / CACHED).unlink()
+    engine.env['PROBE_IMAGE'] = 'cache/next.raw'
     moved = engine.up()
     assert moved.returncode == 0, _ran(moved)
     assert engine.log() == ['fetch image']
-    assert not rebuild.cached.exists()
     disk = _unprotected(engine)
 
     result = engine.up('--replace', disk)

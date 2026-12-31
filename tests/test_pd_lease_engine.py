@@ -249,20 +249,16 @@ def fresh(tmp_path: Path, device: Device) -> Engine:
     return engine
 
 
-@pytest.fixture
-def launched(fresh: Engine) -> Engine:
-    """A fresh stack after its first `up`, under the recorded lease."""
-    first = fresh.pulumi('up', '--yes', '--skip-preview')
-    assert first.returncode == 0, _ran(first)
-    assert fresh.checked() == ['check 2001:db8:83:1710::/60']
-    return fresh
+def test_a_plain_preview_knows_the_prefix_and_plans_a_moved_one(fresh: Engine) -> None:
+    """The read's place in a preview that refreshes nothing, on a stack that gains it and on one that has it.
 
-
-def test_the_first_preview_already_knows_the_prefix(fresh: Engine) -> None:
-    """The read is a create in the first preview, and what is built from it is handed the prefix it read, known.
-
-    So the first preview of a stack that gains the read renders the
-    addresses derived from the prefix, rather than placeholders.
+    In the first preview the read is a create, and what is built from it is
+    handed the prefix it read, known: so the first preview of a stack that
+    gains the read renders the addresses derived from the prefix, rather than
+    placeholders. Once the stack is applied, the ISP moving the prefix is an
+    update of the read and of its consumer, whose `check` is handed the new
+    prefix as a known value in that preview too, since the read put it in its
+    checked inputs.
     """
     preview = fresh.plain_preview()
 
@@ -270,19 +266,14 @@ def test_the_first_preview_already_knows_the_prefix(fresh: Engine) -> None:
     assert (ops['lease'], ops['consumer']) == ('create', 'create'), ops
     assert fresh.checked() == ['check 2001:db8:83:1710::/60']
 
+    first = fresh.pulumi('up', '--yes', '--skip-preview')
+    assert first.returncode == 0, _ran(first)
+    assert fresh.checked() == ['check 2001:db8:83:1710::/60']
+    _ = fresh.device.lease.write_text(MOVED)
 
-def test_a_moved_prefix_is_planned_by_a_plain_preview_and_moves_what_is_built_from_it(launched: Engine) -> None:
-    """The ISP moving the prefix is an update of the read and of its consumer, in a preview that refreshes nothing.
-
-    The consumer's `check` is handed the new prefix as a known value in that
-    preview, since the read put it in its checked inputs, so a preview
-    renders what a dependent's input becomes, not a placeholder.
-    """
-    _ = launched.device.lease.write_text(MOVED)
-
-    preview = launched.plain_preview()
+    preview = fresh.plain_preview()
 
     ops = _ops(preview)
     assert (ops['lease'], ops['consumer']) == ('update', 'update'), ops
-    assert launched.checked() == ['check 2001:db8:84:20::/60']
+    assert fresh.checked() == ['check 2001:db8:84:20::/60']
     assert rpc.UNKNOWN not in json.dumps(preview)

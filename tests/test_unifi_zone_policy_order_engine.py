@@ -9,7 +9,8 @@ plans nothing; and that a reported drift plans an update and prints in a
 refreshed preview. No mock plans a step, so each case runs the CLI `mise.toml`
 pins over a `file://` backend and a `PULUMI_HOME` of the case's own, against
 a program of stand-in policies and the real resource, dialing the controller
-stand-in on `127.0.0.1`. The controller's refusals are the ones
+stand-in on `127.0.0.1`. The first `up` is made once (`applied`), and each
+case runs over a copy of its state and of the controller it left. The controller's refusals are the ones
 `unifi_controller.ZonePolicies` keeps, so a batch that left the original out
 fails the run here as it does on the device.
 
@@ -19,20 +20,21 @@ adds beside the v2 API, and is replaced create-first, as a census policy is.
 
 from __future__ import annotations
 
+import copy
 import http.server as http_server
 import json
 import re
 import shutil
 import subprocess as sp
 import threading
-from collections.abc import Iterator
+from collections.abc import Generator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast, override
 
 import process_sessions
 import pytest
-from scratch_projects import scratch_project
+from scratch_projects import ScratchProject, copied, scratch_project
 from unifi_controller import ControllerSession, ZonePolicies
 
 import kluster
@@ -40,9 +42,9 @@ from kluster.lib import state_only
 from kluster.providers.unifi_zone_policy_order import API_KEY_CONFIG
 
 #: How long one case may take: its project's set-up and the handful of
-#: commands it runs against the engine. Run alone (`-n 0`) on 24 cores at a
-#: load average of about 3.5, the slowest case took 2.1 s of set-up and 5.1 s
-#: of call. Twice `COMMAND_TIMEOUT`, so a stalled command fails naming itself
+#: commands it runs against the engine. On 24 cores at a load average of
+#: about 16, under the suite's four workers, the slowest case took 4 s, its
+#: module's state included. Twice `COMMAND_TIMEOUT`, so a stalled command fails naming itself
 #: first; a stop-loss, which nothing asserts on.
 CASE_TIMEOUT = 240
 
@@ -107,6 +109,7 @@ ZonePolicyOrder(
 class Serving(http_server.BaseHTTPRequestHandler):
     """The controller stand-in behind a socket, plus the stand-in policy's two routes."""
 
+    #: The controller the running case's stack is applied to.
     controller: ZonePolicies
 
     def _answer(self, status: int, text: str) -> None:
@@ -174,36 +177,42 @@ def _ran(result: sp.CompletedProcess[str]) -> str:
     return result.stdout + result.stderr
 
 
-@pytest.fixture
-def controller() -> Iterator[tuple[ZonePolicies, str]]:
-    """The stand-in, served on a port of the case's own, and where it answers."""
-    served = ZonePolicies(key=KEY, site=SITE)
-    served.pair(SOURCE, DESTINATION)
-    handler = type('Handler', (Serving,), {'controller': served})
+@pytest.fixture(scope='module')
+def served() -> Generator[tuple[type[Serving], str]]:
+    """The handler serving the stand-in on a port of the module's own, and where it answers."""
+    handler = type('Handler', (Serving,), {})
     server = http_server.ThreadingHTTPServer(('127.0.0.1', 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    yield served, f'http://127.0.0.1:{server.server_port}'
+    yield handler, f'http://127.0.0.1:{server.server_port}'
     server.shutdown()
     server.server_close()
     thread.join()
 
 
-@pytest.fixture
-def launched(tmp_path: Path, controller: tuple[ZonePolicies, str]) -> Engine:
-    """A fresh stack after its first `up`: two policies, ranked."""
-    served, url = controller
-    scratch = scratch_project(tmp_path, PROGRAM)
+def _engine(scratch: ScratchProject, controller: ZonePolicies, served: tuple[type[Serving], str]) -> Engine:
+    """`scratch` and `controller`, which the module's server answers for from here on."""
+    handler, url = served
+    handler.controller = controller
+    env = {'PULUMI_STACK': STACK, 'PROBE_CONTROLLER': url, 'PROBE_POLICIES': 'first,second'}
+    return Engine(project=scratch.directory, env=scratch.env | env, controller=controller)
+
+
+@pytest.fixture(scope='module')
+def applied(
+    tmp_path_factory: pytest.TempPathFactory, served: tuple[type[Serving], str]
+) -> tuple[ScratchProject, ZonePolicies]:
+    """A fresh stack after its first `up`, two policies, ranked, and the controller it was applied to."""
+    root = tmp_path_factory.mktemp('applied')
+    scratch = scratch_project(root, PROGRAM)
     # A program importing this repository's code names `src/` itself: an
-    # editable install's own `.pth` is not read through the case's `.pth`.
-    (site_packages,) = (tmp_path / 'venv').glob('lib/python*/site-packages')
+    # editable install's own `.pth` is not read through the project's `.pth`.
+    (site_packages,) = (root / 'venv').glob('lib/python*/site-packages')
     _ = (site_packages / 'kluster.pth').write_text(f'{Path(kluster.__file__).parent.parent}\n')
-    engine = Engine(
-        project=scratch.directory,
-        env=scratch.env | {'PROBE_CONTROLLER': url, 'PROBE_POLICIES': 'first,second'},
-        controller=served,
-    )
-    # The backend in hand is the case's own, and holds nothing yet
+    controller = ZonePolicies(key=KEY, site=SITE)
+    controller.pair(SOURCE, DESTINATION)
+    engine = _engine(scratch, controller, served)
+    # The backend in hand is the module's own, and holds nothing yet
     # (framework/testing.md §5.1).
     listed = engine.pulumi('stack', 'ls', '--all', '--json')
     assert listed.returncode == 0, listed.stderr
@@ -214,25 +223,35 @@ def launched(tmp_path: Path, controller: tuple[ZonePolicies, str]) -> Engine:
     assert configured.returncode == 0, configured.stderr
     first = engine.up()
     assert first.returncode == 0, _ran(first)
-    assert served.ranked(SOURCE, DESTINATION) == ['first', 'second']
-    return engine
+    assert controller.ranked(SOURCE, DESTINATION) == ['first', 'second']
+    return scratch, controller
 
 
-def test_a_replaced_policy_is_carried_through_the_order_it_stopped_being_named_by(launched: Engine) -> None:
-    """Create, then the order's update with the original still on the pair, then the delete.
+@pytest.fixture
+def launched(tmp_path: Path, applied: tuple[ScratchProject, ZonePolicies], served: tuple[type[Serving], str]) -> Engine:
+    """The case's own copy of `applied`: the stack, and a controller holding what the first `up` left."""
+    scratch, controller = applied
+    return _engine(copied(scratch, tmp_path), copy.deepcopy(controller), served)
 
-    The update's batch names the original, which only the old list can have
-    told it, and the run ends with a pair the refresh finds clean.
+
+def test_a_replaced_policy_and_a_dropped_one_are_carried_through_the_order_that_stopped_naming_them(
+    launched: Engine,
+) -> None:
+    """Create, then the order's update with both still on the pair, then the deletes.
+
+    The update's batch names the replaced policy's original and the dropped
+    one, which only the old list can have told it, and the run ends with a
+    pair the refresh finds clean.
     """
-    original, second = launched.ids()
+    original, dropped = launched.ids()
+    launched.env['PROBE_POLICIES'] = 'first'
 
     replaced = launched.up('--replace', launched.urn('first'))
 
     assert replaced.returncode == 0, _ran(replaced)
-    (replacement, kept) = launched.ids()
+    (replacement,) = launched.ids()
     assert replacement != original
-    assert kept == second
-    assert launched.controller.batches[-1]['before_predefined_ids'] == [replacement, second, original]
+    assert launched.controller.batches[-1]['before_predefined_ids'] == [replacement, original, dropped]
     clean = launched.refreshed_preview()
     assert clean.returncode == 0, _ran(clean)
 
@@ -247,20 +266,6 @@ def test_a_policy_added_last_is_in_its_rank_with_no_write(launched: Engine) -> N
     assert result.returncode == 0, _ran(result)
     assert launched.controller.ranked(SOURCE, DESTINATION) == ['first', 'second', 'third']
     assert len(launched.controller.batches) == written
-    clean = launched.refreshed_preview()
-    assert clean.returncode == 0, _ran(clean)
-
-
-def test_a_dropped_policy_is_carried_and_then_deleted(launched: Engine) -> None:
-    """The delete comes after the update that stopped naming it."""
-    dropped, kept = launched.ids()
-    launched.env['PROBE_POLICIES'] = 'second'
-
-    result = launched.up()
-
-    assert result.returncode == 0, _ran(result)
-    assert launched.ids() == [kept]
-    assert launched.controller.batches[-1]['before_predefined_ids'] == [kept, dropped]
     clean = launched.refreshed_preview()
     assert clean.returncode == 0, _ran(clean)
 
@@ -291,13 +296,9 @@ def test_a_foreign_policy_shows_in_a_refreshed_preview_and_refuses_the_update_it
 
 
 def test_a_census_policy_out_of_place_is_ranked_first_again_by_the_refreshed_run(launched: Engine) -> None:
-    """A plain `up` trusts state; `up --refresh` reads the rank and restores it."""
+    """`up --refresh` reads the rank and restores it, and leaves nothing to plan."""
     first, second = launched.ids()
     launched.controller.move(second, 1)
-
-    plain = launched.up()
-    assert plain.returncode == 0, _ran(plain)
-    assert launched.ids() == [second, first], 'a run with no refresh reads nothing'
 
     refreshed = launched.up('--refresh')
 

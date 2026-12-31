@@ -39,13 +39,14 @@ from typing import cast
 
 import process_sessions
 import pytest
-from scratch_projects import scratch_project
+from scratch_projects import ScratchProject, copied, scratch_project
 
 from kluster.scripts import refresh_before_update
 
 #: How long one case may take: its project's set-up and every command it runs
-#: against the engine. On 24 cores at a load average under 10, the slowest
-#: case took 5 s. Twice `COMMAND_TIMEOUT`, so a stalled command fails
+#: against the engine. On 24 cores at a load average of about 16, under the
+#: suite's four workers, the slowest case took 3 s, its module's state
+#: included. Twice `COMMAND_TIMEOUT`, so a stalled command fails
 #: naming itself before this fires; a stop-loss, which nothing asserts on.
 CASE_TIMEOUT = 240
 
@@ -207,45 +208,61 @@ class Engine:
         Those are what a provider's read answers. The rest of a record is the
         engine's, and a run of the program registers it again.
         """
-        exported = self.pulumi('stack', 'export')
-        assert exported.returncode == 0, _ran(exported)
-        resources = cast('list[dict[str, object]]', json.loads(exported.stdout)['deployment']['resources'])
         return {
             str(resource['urn']).rsplit('::', 1)[1]: (resource.get('inputs'), resource.get('outputs'))
-            for resource in resources
+            for resource in self._resources()
             if resource.get('custom')
         }
+
+    def urns(self) -> list[str]:
+        return [str(resource['urn']) for resource in self._resources()]
+
+    def _resources(self) -> list[dict[str, object]]:
+        exported = self.pulumi('stack', 'export')
+        assert exported.returncode == 0, _ran(exported)
+        return cast('list[dict[str, object]]', json.loads(exported.stdout)['deployment']['resources'])
 
 
 def _ran(result: sp.CompletedProcess[str]) -> str:
     return result.stdout + result.stderr
 
 
-def _launched(tmp_path: Path, program: dict[str, str]) -> Engine:
-    """The program's stack after a first `up` under `program`, the provider holding `HELD` for `set` from then on."""
+def _engine(scratch: ScratchProject) -> Engine:
+    log_file = scratch.directory.parent / 'engine.log'
+    return Engine(project=scratch.directory, env=scratch.env | {'PROBE_LOG': str(log_file)}, log_file=log_file)
+
+
+@pytest.fixture(scope='module')
+def applied(tmp_path_factory: pytest.TempPathFactory) -> ScratchProject:
+    """The program's stack after a first `up`."""
     assert UNSELECTED not in refresh_before_update.BY_TOKEN
-    log_file = tmp_path / 'engine.log'
     scratch = scratch_project(
-        tmp_path,
+        tmp_path_factory.mktemp('applied'),
         PROGRAM.format(selected=SELECTED, unselected=UNSELECTED),
         providers={PACKAGE: PROVIDER.format(selected=SELECTED)},
     )
-    engine = Engine(project=scratch.directory, env=scratch.env | {'PROBE_LOG': str(log_file)}, log_file=log_file)
-    # The backend in hand is the case's own, and holds nothing yet
+    engine = _engine(scratch)
+    # The backend in hand is the module's own, and holds nothing yet
     # (framework/testing.md §5.1).
     listed = engine.run(['pulumi', '--non-interactive', 'stack', 'ls', '--all', '--json'], {})
     assert listed.returncode == 0, _ran(listed)
     assert json.loads(listed.stdout) == []
     initialized = engine.run(['pulumi', '--non-interactive', 'stack', 'init', STACK], {})
     assert initialized.returncode == 0, _ran(initialized)
-    applied = engine.pulumi('up', '--yes', '--skip-preview', program=program)
-    assert applied.returncode == 0, _ran(applied)
-    # From here on, the provider holds backends the state does not record.
+    first = engine.pulumi('up', '--yes', '--skip-preview')
+    assert first.returncode == 0, _ran(first)
+    return scratch
+
+
+@pytest.fixture
+def launched(tmp_path: Path, applied: ScratchProject) -> Engine:
+    """The case's own copy of `applied`, the provider holding `HELD` for `set`, which the state does not record."""
+    engine = _engine(copied(applied, tmp_path))
     engine.env['PROBE_HELD'] = HELD
     return engine
 
 
-def test_the_up_after_the_command_hands_the_update_what_the_refresh_read(tmp_path: Path) -> None:
+def test_the_up_after_the_command_hands_the_update_what_the_refresh_read(launched: Engine) -> None:
     """The set's update is sent from what the provider holds, and the other type keeps its inputs and outputs.
 
     `set` was created with no backends, so the state records none, and the
@@ -257,7 +274,7 @@ def test_the_up_after_the_command_hands_the_update_what_the_refresh_read(tmp_pat
     and is updated by that `up`, which a record the refresh had rewritten to
     the declared input would plan nothing for.
     """
-    engine = _launched(tmp_path, {})
+    engine = launched
     other = engine.state()['other']
     merged = {'PROBE_POLICY': 'second', 'PROBE_OTHER_POLICY': 'changed'}
 
@@ -276,9 +293,12 @@ def test_the_up_after_the_command_hands_the_update_what_the_refresh_read(tmp_pat
     assert [line for line in applied if line.startswith('update other ')], applied
 
 
-def test_a_state_with_no_resource_of_the_census_is_not_refreshed(tmp_path: Path) -> None:
+def test_a_state_with_no_resource_of_the_census_is_not_refreshed(launched: Engine) -> None:
     """A refresh with no target acts on the whole stack, so with nothing selected none runs, and the command passes."""
-    engine = _launched(tmp_path, {'PROBE_DECLARE_SET': 'false'})
+    engine = launched
+    (selected,) = [urn for urn in engine.urns() if f'::{SELECTED}::' in urn]
+    dropped = engine.pulumi('state', 'delete', selected, '--yes')
+    assert dropped.returncode == 0, _ran(dropped)
     other = engine.state()['other']
     before = len(engine.log())
 
@@ -289,13 +309,13 @@ def test_a_state_with_no_resource_of_the_census_is_not_refreshed(tmp_path: Path)
     assert engine.state()['other'] == other
 
 
-def test_a_selected_resource_the_program_no_longer_declares_stays_in_the_state(tmp_path: Path) -> None:
+def test_a_selected_resource_the_program_no_longer_declares_stays_in_the_state(launched: Engine) -> None:
     """A refresh that runs the program keeps a targeted resource the program dropped: its delete is the `up`'s to plan.
 
     A set whose port left the census is this case: the step runs ahead of
     the `up` that deletes it.
     """
-    engine = _launched(tmp_path, {})
+    engine = launched
 
     ran = engine.command({'PROBE_DECLARE_SET': 'false'})
 

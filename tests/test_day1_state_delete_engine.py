@@ -16,7 +16,8 @@ declaration outside the chain that comes to depend on it fails here, in the
 refusal that would meet the drill.
 
 The steps themselves are what runs, as `drill rebuild` runs them, over a `file://`
-backend and a `PULUMI_HOME` of the case's own (`scratch_projects`). Only
+backend and a `PULUMI_HOME` of the case's own (`scratch_projects`), a copy of
+one import of that state. Only
 `pulumi` is real: every other command the run starts answers with success.
 The project's program writes a file if anything runs it.
 """
@@ -38,7 +39,7 @@ import yaml
 from engine_urns import PROJECT, engine_urns
 from mock_monitor import declaring
 from physical_installation import install
-from scratch_projects import PASSPHRASE, scratch_project
+from scratch_projects import PASSPHRASE, ScratchProject, copied, scratch_project
 
 from kluster.scripts.drill import cli, readings, record, scope, steps, tools
 from kluster.scripts.drill.record import Verdict
@@ -166,6 +167,11 @@ class Estate:
         assert exported.ok, exported.err
         return cast('list[Resource]', json.loads(exported.out)['deployment']['resources'])
 
+    def stored(self) -> bytes:
+        """The state as the backend's file holds it, which a command that takes nothing leaves byte for byte."""
+        (held,) = (self.checkout.parent / 'state' / '.pulumi' / 'stacks').rglob(f'{steps.PHYSICAL}.json')
+        return held.read_bytes()
+
     def opened_over(self, resources: Sequence[Resource]) -> None:
         """The stack's state replaced by `resources`, and step 0 of a rebuild passed over it."""
         imported = self.checkout / 'imported.json'
@@ -232,58 +238,55 @@ class _Recorder:
         return None
 
 
-@pytest.fixture
-def estate(tmp_path: Path, declared: list[Resource]) -> Estate:
-    """`physical` as the program declares it, with step 0 of a rebuild passed."""
-    scratch = scratch_project(tmp_path, PROGRAM, name=PROJECT)
+@pytest.fixture(scope='module')
+def opened(tmp_path_factory: pytest.TempPathFactory, declared: list[Resource]) -> tuple[ScratchProject, str]:
+    """`physical` as the program declares it, with step 0 of a rebuild passed, and its state as JSON."""
+    scratch = scratch_project(tmp_path_factory.mktemp('opened'), PROGRAM, name=PROJECT)
     estate = Estate(scratch.directory, scratch.env)
     initialized = estate.pulumi('stack', 'init', steps.PHYSICAL)
     assert initialized.ok, initialized.err
     estate.opened_over(declared)
-    return estate
+    return scratch, json.dumps(estate.state())
+
+
+@pytest.fixture
+def estate(tmp_path: Path, opened: tuple[ScratchProject, str]) -> Estate:
+    """The case's own copy of `opened`."""
+    scratch = copied(opened[0], tmp_path)
+    return Estate(scratch.directory, scratch.env)
+
+
+@pytest.fixture
+def before(opened: tuple[ScratchProject, str]) -> list[Resource]:
+    """Every resource of the state `estate` starts from, its secrets readable."""
+    return json.loads(opened[1])
 
 
 def _chain(resources: Sequence[Resource]) -> list[str]:
     return scope.DAY1.of([each['urn'] for each in resources])
 
 
-def test_the_chain_leaves_the_state_the_program_declares_and_nothing_else_does(estate: Estate) -> None:
-    before = estate.state()
-    chain = _chain(before)
-
-    assert estate.step('1') == cli.DONE, estate.said
-
-    assert estate.state() == [each for each in before if each['urn'] not in chain]
-    assert len(chain) == scope.DAY1.count
-    # The hook whose delete the engine refuses to run without the program, and the program that did not run.
-    assert [each['urn'] for each in before if each.get('resourceHooks')] == [
-        each['urn'] for each in before if each['urn'].endswith(f'::{scope.WORKER_DISK}')
-    ]
-    assert not (estate.checkout / RAN).exists()
-
-
 @pytest.mark.parametrize('case', ['a seventh depends on one', 'one is protected', 'one is gone by then'])
-def test_a_delete_that_cannot_take_the_six_takes_none(estate: Estate, case: str) -> None:
-    resources = estate.state()
-    chain = _chain(resources)
+def test_a_delete_that_cannot_take_the_six_takes_none(estate: Estate, before: list[Resource], case: str) -> None:
+    chain = _chain(before)
     match case:
         case 'a seventh depends on one':
             seventh = {'urn': f'{DYNAMIC.rpartition("::")[0]}::seventh', 'custom': True, 'id': 'seventh-id'}
             estate.opened_over(
-                [*resources, seventh | {'type': 'pulumi:providers:pulumi-python', 'dependencies': [chain[0]]}]
+                [*before, seventh | {'type': 'pulumi:providers:pulumi-python', 'dependencies': [chain[0]]}]
             )
         case 'one is protected':
-            estate.opened_over([each | {'protect': True} if each['urn'] == chain[-1] else each for each in resources])
+            estate.opened_over([each | {'protect': True} if each['urn'] == chain[-1] else each for each in before])
         case _:
             pass
-    found: list[list[Resource]] = []
+    found: list[bytes] = []
 
     def delete(real: Callable[[], Completed]) -> Completed:
         if case == 'one is gone by then':
             # The one no other depends on, taken by somebody else once the drill has listed the six.
             (last,) = [urn for urn in chain if ':Kubeconfig::' in urn]
             assert estate.pulumi('state', 'delete', last, '--yes', '--stack', steps.PHYSICAL).ok
-        found.append(estate.state())
+        found.append(estate.stored())
         return real()
 
     estate.edit = delete
@@ -291,12 +294,17 @@ def test_a_delete_that_cannot_take_the_six_takes_none(estate: Estate, case: str)
     assert estate.step('1') == cli.STOPPED
 
     assert len(estate.edits) == 1
-    assert [estate.state()] == found
+    assert [estate.stored()] == found
 
 
-def test_each_step_goes_on_from_a_stop_behind_its_command(estate: Estate) -> None:
-    """The drill ends once the command has made its edit, ahead of its reading of the state that left."""
-    before = estate.state()
+def test_the_chain_leaves_the_state_the_program_declares_and_nothing_else_does(
+    estate: Estate, before: list[Resource]
+) -> None:
+    """Steps 1 and 2, each going on from a stop behind its command.
+
+    The drill ends once the command has made its edit, ahead of its reading of
+    the state that left, and the step run again passes over it.
+    """
     chain, disks = _chain(before), scope.DISKS.of([each['urn'] for each in before])
 
     def ended(real: Callable[[], Completed]) -> Completed:
@@ -314,11 +322,15 @@ def test_each_step_goes_on_from_a_stop_behind_its_command(estate: Estate) -> Non
         for each in before
         if each['urn'] not in chain
     ]
+    assert len(chain) == scope.DAY1.count
+    # The hook whose delete the engine refuses to run without the program, and the program that did not run.
+    assert [each['urn'] for each in before if each.get('resourceHooks')] == [
+        each['urn'] for each in before if each['urn'].endswith(f'::{scope.WORKER_DISK}')
+    ]
+    assert not (estate.checkout / RAN).exists()
 
 
-def test_a_stand_down_puts_the_chain_back_as_it_was(estate: Estate) -> None:
-    before = estate.state()
-
+def test_a_stand_down_puts_the_chain_back_as_it_was(estate: Estate, before: list[Resource]) -> None:
     def failed(real: Callable[[], Completed]) -> Completed:
         done = real()
         assert done.ok

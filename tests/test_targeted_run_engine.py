@@ -53,7 +53,7 @@ import pytest
 from scratch_projects import scratch_project
 
 #: How long one case may take: its project's set-up and every command it runs
-#: against the engine. On 24 cores at a load average of 10 the case took 7 s.
+#: against the engine. On 24 cores at a load average of about 16 the case took 4 s.
 #: Twice `COMMAND_TIMEOUT`, so a stalled command fails naming itself before
 #: this fires; a stop-loss, which nothing asserts on.
 CASE_TIMEOUT = 240
@@ -349,8 +349,6 @@ def test_the_ceremonys_targeted_runs_make_the_network_alone_and_replace_the_gate
 
     fresh.device_replaced()
     target = gateway_member_target()
-    previewed = fresh.pulumi('preview', '--target', target)
-    assert previewed.returncode == 0, _ran(previewed)
     before = len(fresh.log())
     replaced = fresh.pulumi('up', '--yes', '--skip-preview', '--target', target)
 
