@@ -1108,31 +1108,15 @@ of that reach and of no other: it covers neither a classic token nor one
 that can administer this repository (§3.2).
 
 **That an application which reads a cookie of its own is handed the
-portal's session is open: the operator's ruling on the third clause is
-owed.** It answers to the code the installation runs (§2.5), and for a
-name that a device at home answers, Home Assistant's among them, to §2.9.
-The session is one cookie for the whole zone, which is what makes one
-sign-in serve every name, so the browser of whoever is signed in sends it
-to each of them. It opens all that the person's account opens behind the
-gate, and whatever they sign in to through the portal, until it ends: a
-day after the sign-in, or a year for whoever asked to be remembered.
-
-The routes of a gated row take every cookie off a request, and two rows
-keep theirs, each saying why (declarative/dns.md §5): syncthing's and the
-torrent server's. Neither is handed a password that the gate read. An
-application whose route has no gate is sent its cookies as well.
-
-A route takes a header off whole. What could take one cookie out is the
-gate's answer, since a `Cookie` that it carries takes the place of the
-request's: a stock proxy between the Gateways and the portal, which every
-check of the gate crosses and no other request does, would answer with
-the others. It would guard syncthing and the torrent server. Every gated
-name would rest on one more thing, whose fault is a `403` on each of
-them. And the session would still reach each application that has no gate
-and keeps a cookie, Grafana among them. Until the ruling, what stands
-against a poisoned release is what §2.5 says of every image. An
-application with no gate that keeps no cookie is no part of the question:
-its routes can take the header off as a gated row's do.
+portal's session is as intended, and accepted** by the operator's ruling:
+one cookie for the whole zone is what makes one sign-in serve every name.
+It answers to the code the installation runs (§2.5), and for a name that a
+device at home answers to §2.9, and it fails the third clause. The session
+reaches syncthing and the torrent server behind the gate
+(declarative/dns.md §5), and each application whose route has no gate, and
+until it ends it opens all that the person's account opens at the portal.
+Taking that one cookie out would put a proxy between the Gateways and the
+portal, on which every gated name would rest, so nothing does.
 
 The kube-apiserver's public port fails the second clause. Every
 application namespace's egress block denies its pods the API's port at a
