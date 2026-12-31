@@ -136,15 +136,16 @@ HOMELAB_VOLUMES_DIR = '/var/lib/libvirt/kluster-fast/volumes'
 #: declared size, each backed claim's size once more and its destination's
 #: cache, the runners' scratch, and the thin pool's metadata beside them
 #: (physical/homelab-host.md §1). With every claim of `local` declared on the
-#: worker, the cloud nodes holding none, that comes to 251 GiB:
+#: worker, the cloud nodes holding none, that comes to 246 GiB:
 #:
 #: - 29 for the backed claims, and 12 for the caches of their copies;
-#: - 16 for immich's models, 24 for jellyfin's cache;
-#: - 34 for the metrics stores and the log store;
+#: - 16 for immich's models and 2 for its server's cache, 24 for jellyfin's
+#:   cache;
+#: - 26 for the metrics stores and the log store;
 #: - 7 for the databases, and 7 for the ones their drills restore;
 #: - 29 for the backed claims once more, and 12 for the caches of the restores;
-#: - 80 for the scratch of four CI runners at once, 20 each;
-#: - 1 for the thin pool's metadata.
+#: - 80 for the scratch of two CI runners at once, 40 each;
+#: - 1.5 for the thin pool's metadata, its spare and the room it grows into.
 #:
 #: The file is sparse, and the dataset's reservation
 #: is what makes this length a promise the host keeps: it covers the whole

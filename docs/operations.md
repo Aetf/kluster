@@ -13374,7 +13374,7 @@ resolves as soon as a runner has its job, and some minutes after the last
 runner is gone.
 
 **What it does not see**: a runner that cannot start beside others that
-run jobs. The alert comes some 20 minutes after the others have ended. Four
+run jobs. The alert comes some 20 minutes after the others have ended. Two
 long jobs with another waiting behind them raise nothing.
 
 **Gist**:

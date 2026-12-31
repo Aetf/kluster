@@ -21,7 +21,8 @@ trusted as threat-model.md §2.11 says.
 user namespace. A pod so held takes the held priority elsewhere, and a runner
 takes none: with it, a job could evict an application from the worker, and
 without it a runner that finds no room waits, and a held application that needs
-the room takes a runner's.
+the room takes a runner's. For CPU it yields to them by its request, which is
+a fraction of what a job uses (`_RUNNER`).
 
 **Everything a job writes in bulk is on one volume**, made with the pod and
 deleted with it, of the class `local`: the checkout, `podman`'s images, both
@@ -112,27 +113,38 @@ REPOSITORY = 'https://github.com/Aetf/teahouse'
 #: 0.15.1), and the first to delete its own set takes it from both.
 SCALE_SET = 'kluster-runner-set'
 
-#: The most jobs at once: four runners at their limits are the worker's 16
-#: CPUs and 24 of its GiB, and their scratch is 80 GiB of its pool.
-MAX_RUNNERS = 4
+#: The most jobs at once, which is what the worker's pool has room for beside
+#: the household: its size counts each claim, each backed claim once more for a
+#: backup or a restore, and the scratch of this many runners
+#: (`conventions.HOMELAB_POOL_DISK_GIB`, cluster/storage.md §3.4). A third
+#: would take the room a backup or a restore waits for until the job ended. At
+#: their limits the two are half of the worker's CPUs and 12 of its GiB.
+MAX_RUNNERS = 2
 
-#: A runner's scratch, in GiB. The build of the project's image left 6.3 on
-#: it, the largest job that was read on the worker.
-SCRATCH_GIB = 20
+#: A runner's scratch, in GiB, which the volume holds a job to, uncompressed.
+#: The project's integration job, the largest read, had filled its 20 GiB before
+#: its build was done. This is twice that, and no reading of a whole job.
+SCRATCH_GIB = 40
 
 #: The longest a job of the deploy chain waits for a set to go: the jobs that
 #: run on it end first. Under the two hours the chain gives one `up`
 #: (`deploy.yml`), so that it is the resource that fails and not the run.
 _DELETION = '90m'
 
+#: The CPU request is a job's weight against the household's pods where the
+#: worker is full, and not what a job uses, which is all of its limit: two
+#: together weigh about a third of what the household's pods do, so those come
+#: first and a job takes what they leave (cluster/nodes.md §4.2). It bounds no
+#: job while the worker has CPU idle, and it does not bound how many run, which
+#: `MAX_RUNNERS` does.
 _RUNNER = Resources(
     Memory(request=2048, limit=6144),
-    Cpu(request=2000, limit=4000),
+    Cpu(request=500, limit=4000),
     Estimate(
-        "the runners' figures on the legacy cluster, kept because the project's own time limits were read under "
-        'them. Over the seven days to 2026-12-25 07:55Z one runner there peaked at 2.4 GiB of its own memory, 5.7 '
-        'GiB with its page cache, and at all of its 4 CPUs, and no reading says how much of its time was throttled. '
-        "On the worker one build of the project's image peaked at 5.6 GiB, page cache included"
+        "but for the CPU request, the runners' figures on the legacy cluster, kept because the project's own time "
+        'limits were read under them. Over the seven days to 2026-12-25 07:55Z one runner there peaked at 2.4 GiB of '
+        'its own memory, 5.7 GiB with its page cache, and at all of its 4 CPUs, and no reading says how much of its '
+        "time was throttled. On the worker one build of the project's image peaked at 5.6 GiB, page cache included"
     ),
 )
 

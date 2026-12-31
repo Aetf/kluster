@@ -124,6 +124,15 @@ ONE_NODE_AT_A_TIME = {'rollingUpdate': {'maxUnavailable': 1}}
 #: handler takes in Envoy's place, and why the pod has no limit.
 ENVOY_MEMORY_REQUEST = '128Mi'
 
+#: What each node's Envoy requests of CPU: its share of a node whose pods want
+#: more than there is, since the kernel divides a full node by their requests
+#: and gives a pod with none the least weight there is. It is no limit, so
+#: Envoy still takes what the others leave idle. It fits every control plane,
+#: whose room bounds it, and on the worker it is enough because the CI runners
+#: request little (`components.apps.runners`). cluster-infra.md §2 has the
+#: shares and the readings.
+ENVOY_CPU_REQUEST = '60m'
+
 #: Where Talos mounts the control-group hierarchy, which the agent reuses
 #: rather than mounting its own.
 CGROUP_ROOT = '/sys/fs/cgroup'
@@ -237,7 +246,7 @@ def chart_values() -> dict[str, Any]:
             'rollOutPods': True,
             'updateStrategy': ONE_NODE_AT_A_TIME,
             'prometheus': {'enabled': True},
-            'resources': {'requests': {'memory': ENVOY_MEMORY_REQUEST}},
+            'resources': {'requests': {'cpu': ENVOY_CPU_REQUEST, 'memory': ENVOY_MEMORY_REQUEST}},
             'securityContext': {'capabilities': {'envoy': list(ENVOY_CAPABILITIES)}},
             # The chart's default, stated so that a moved default cannot pass
             # a backend's timeouts held above it (cluster-infra.md §2).

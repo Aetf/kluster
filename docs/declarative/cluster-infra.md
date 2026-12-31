@@ -1453,6 +1453,32 @@ All decided behavior from architecture.md §3, expressed as config:
     §1.1), until a reading under traffic replaces it. A limit would have
     the kernel all but stop the front door at the threshold under it
     (physical.md §2).
+-   **Envoy requests 60m of CPU on every node**, and has no CPU limit. A
+    request is a share of a node that is full, and what one pod leaves idle
+    the others use. A pod that requests none gets the least weight there is,
+    and Envoy is what every request to an application goes through.
+    -   **On a control plane** the figure is bounded by the room. Of the 1
+        CPU allocatable (cluster/nodes.md §1.1) the pods left 110m, 165m and
+        155m on 2026-12-31. Envoy's class is the highest there is, so where
+        its pod does not fit it preempts another. At 60m it fits on each,
+        with 50m, 105m and 95m left, and one of the three still takes the
+        cloud's replica of the cluster's DNS, 100m, which has to run at that
+        site, when that replica's node is lost. On a full control plane 60m
+        is a share of 0.04 CPU even while etcd's group takes the whole of its
+        own, against at most 0.036 used. etcd keeps its share whatever Envoy
+        requests, since the weight of the pods' group follows the node's
+        allocatable and not their requests.
+    -   **On the worker** it is enough because the CI runners request
+        little: what each pod is left on a full worker is cluster/nodes.md
+        §4.2.
+    -   **Nothing else a request waits for goes without.** The agent's pod
+        weighs 100m, the request of the chart's `install-cni-binaries`, since
+        the kubelet weighs a pod by its largest initialization container
+        where that is more than its containers request. A request at a
+        Gateway does not wait for the agent all the same: the datapath is the
+        kernel's, and Envoy holds its routes and policies itself. The
+        cluster's DNS requests 100m in Talos' manifest. Cilium's operator
+        requests nothing, and no request waits for it.
 -   **Envoy's container adds `NET_ADMIN` and `BPF`**, where the chart's
     default is `NET_ADMIN` and `SYS_ADMIN`. The image starts a small
     parent, the starter, which forks the Envoy that serves with no

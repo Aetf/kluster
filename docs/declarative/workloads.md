@@ -864,7 +864,7 @@ per-app number:
     (`kluster.components.apps.runners`): a scale set of GitHub's, by
     GitHub's chart, on the worker. Its controller and the definitions are
     `k8s-base`'s (cluster-infra.md §1, item 15).
-    -   **Each job gets a pod, which takes the one job and ends.** Four
+    -   **Each job gets a pod, which takes the one job and ends.** Two
         run at most, and none stands while no job waits. A pod of the
         controller's namespace, the listener, waits at GitHub for jobs, so
         where none runs, no job is served: each waits in GitHub's queue,
@@ -880,10 +880,17 @@ per-app number:
         [threat-model.md](../threat-model.md) §2.11.
     -   **It runs on the worker and takes no priority**, so that a job
         evicts no application from it. A runner that finds no room waits.
+        Its CPU request is a fraction of what a job uses, so that on a full
+        worker the applications come first (cluster/nodes.md §4.2).
     -   **What a job writes in bulk is on an ephemeral volume of `local`**,
-        20 GiB a runner, which goes with the pod. With every runner at
-        work that is 80 GiB of the worker's pool
-        (`conventions.HOMELAB_POOL_DISK_GIB`).
+        40 GiB a runner, which goes with the pod. The volume holds a job to
+        that, uncompressed, and a job that writes more fails. With both
+        runners at work it is 80 GiB of the worker's pool, which fits there
+        beside the claims and what a backup and a restore of them hold
+        (`conventions.HOMELAB_POOL_DISK_GIB`; cluster/storage.md §3.4). A
+        third runner's would not. `ClaimFilling` says nothing of a
+        volume that fills, since it waits 15 minutes and the volume goes
+        with its job: the job's own error does.
     -   **The set is registered by a token** (credentials.md §3) at
         that project's repository, under a name that is the label its
         workflows run on. GitHub holds one registration for a name, so two

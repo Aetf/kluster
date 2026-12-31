@@ -235,6 +235,17 @@ def test_the_front_door_is_not_what_a_node_short_of_memory_loses_first(applied: 
     assert 'limits' not in resources
 
 
+def test_the_front_door_has_a_share_of_a_full_node(applied: Run) -> None:
+    """Envoy's pod weighs more than one that requests no CPU, which is weighed least on a node that is full.
+
+    A weight moves in steps, and up to 28m is the step of no request at all
+    (`getCPUWeight`, `pkg/kubelet/cm/cgroup_manager_linux.go` at v1.36.3).
+    """
+    requests = applied.values('cilium')['envoy']['resources']['requests']
+
+    assert quantity(requests['cpu']) >= quantity('29m')
+
+
 def test_both_families_are_on_where_a_pool_hands_out_both(applied: Run) -> None:
     """A single-stack agent under a dual-stack pool and class leaves the v6 addresses unserved."""
     families = {

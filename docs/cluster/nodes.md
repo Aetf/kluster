@@ -1019,12 +1019,40 @@ uses, and no memory the guest frees returns to the host.
     legacy server at a limit of 4 GiB, so the server's limit is 12 GiB,
     and no reading shows where the growth of qbittorrent's memory ends.
     With both at their limits, every peak at once comes to about 25 GiB.
-    Four runners at their limits come to 24 GiB more, which leaves about
-    15 GiB to spare. The 16 vCPU are two thirds of the host's 24
+    Two runners at their limits come to 12 GiB more, which leaves about
+    27 GiB to spare. The 16 vCPU are two thirds of the host's 24
     hardware threads, and unpinned: they are host threads like any
-    other, so what the worker leaves idle the host's own work uses. Four
-    runners at their limits would take all 16, and what holds the
-    applications then is the weight of their requests.
+    other, so what the worker leaves idle the host's own work uses. Two
+    runners at their limits take half of them.
+
+    **On a full worker the household comes first, and the CI runners take
+    what it leaves**, by the weight of each pod's CPU request, which is how
+    the kernel divides a node whose pods want more than there is. A runner
+    requests 500m, an eighth of the 4 CPUs a job uses, so two weigh 40
+    where the other pods of the worker weigh 116 together (their requests on
+    2026-12-31; the kubelet's formula, `getCPUWeight` in
+    `pkg/kubelet/cm/cgroup_manager_linux.go`, v1.36.3). A weight is a whole
+    number and moves in steps: a request up to 28m weighs 1, as none at all
+    does, from 29m 2, and from 54m to 79m 3. What each has when every pod
+    there takes its whole share:
+
+    | Pod | Request | Weight | Its share of the 16 CPUs |
+    | --- | --- | --- | --- |
+    | Envoy, the front door | 60m | 3 | 0.31 |
+    | Authelia, the portal | 60m | 3 | 0.31 |
+    | jellyfin | 85m | 4 | 0.41 |
+    | A runner | 500m | 20 | 2.1 |
+
+    -   **Envoy** has used up to 0.22 CPU there, its highest two-minute rate
+        over the seven days to that date.
+    -   **The portal** needs its share for the password it verifies, about
+        0.23 s of a CPU at most where one comes alone, which is then done in
+        0.75 s, within the second a sign-in is owed
+        (declarative/workloads.md §1). At a request of 10m it would take
+        over 2 s.
+    -   **A runner** still takes all it can use while CPU is idle, since a
+        weight divides only what is short. How many run at once is held by
+        the scale set's maximum, and by no request.
 
     **The host keeps 61 GiB beside it.** Home Assistant's machine and the
     host's services take about 10, and the ZFS cache gives way to a floor

@@ -618,11 +618,25 @@ once, at the component's declaration:
 3.  **Its memory and CPU beside the others'.** The runners' limits come
     to 24 GiB, inside the worker's 64 (§4.9), and the worker's CPU count
     is set with them in mind.
+
+    > **Updated:** 2026-12-31. Two runners run at once, whose limits come to
+    > 12 GiB, because the pool has no room for the scratch of a third (item
+    > 4). Each requests 500m of CPU in place of 2, so that on a full worker
+    > the household's pods come first.
+    > [cluster/nodes.md](../cluster/nodes.md) §4.2 has the shares.
+
 4.  **Scratch.** A job's bulk writes go to an ephemeral volume of the
     pool disk's class, in place of `local-path-scratch`: 20 GiB a
     runner, 80 GiB with every runner at work. The pool counts such a
     volume at its declared size and admits no more than it holds
     (storage.md §2, §3.4), so the pool disk grows by that much (§4.9).
+
+    > **Updated:** 2026-12-31. A runner has 40 GiB, because the project's
+    > integration job filled 20 before its build was done: the legacy
+    > class held no job to its size, and stood on a compressed dataset. Two
+    > run at once, so it is 80 GiB still, which the pool was grown for.
+    > [declarative/workloads.md](../declarative/workloads.md) §4 states it.
+
 5.  **The image and the credential.** The runner's image is built by
     this repository's image workflow, and the registration credential
     is a row of `conventions.sealed`.
@@ -803,6 +817,9 @@ the runners to 24 GiB at theirs, which leaves 15 GiB to spare. Beyond it
 each row takes from the operator's own work on the host and gives the
 worker memory that no workload has asked for, and migration.md §0 rule 7
 sizes a workload from evidence.
+
+> **Updated:** 2026-12-31. Two runners run at once and come to 12 GiB, which
+> leaves 27 to spare (§4.5, [cluster/nodes.md](../cluster/nodes.md) §4.2).
 
 **The system disk moves to `fast`, in the same window.** It becomes a second volume of the
 pool disk's libvirt pool, in the same dataset, whose reservation grows

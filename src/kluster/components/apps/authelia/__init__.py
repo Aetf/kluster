@@ -1023,9 +1023,14 @@ def _server(
         # MiB, from which the kernel all but stops the server
         # (`Memory.threshold`), since the runtime can overshoot its soft limit
         # while a burst's buffers are all live.
+        # The CPU request is above what the server runs at, for a verification
+        # on a worker that is full: one that comes alone costs up to 0.23 s of a
+        # CPU, and the request leaves the server 0.31 CPU there
+        # (cluster/nodes.md §4.2), so a sign-in or a Basic check still answers
+        # within the second its users are owed (workloads.md §1).
         resources=Resources(
             Memory(request=96, limit=848),
-            Cpu(request=10, limit=2000),
+            Cpu(request=60, limit=2000),
             Measured(
                 working_set=221.7,
                 memory_limit=848,
