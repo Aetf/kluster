@@ -210,8 +210,8 @@ def build_parser() -> argparse.ArgumentParser:
         '--land',
         action='store_true',
         help=(
-            'go on until the pull request is deployed, left out, or held: usually twenty minutes a train, and ten '
-            'for its deploy'
+            'go on until the pull request is deployed, left out, or held, which takes the runs of the train and then '
+            'the run of its deploy'
         ),
     )
     _ = merging.add_argument(

@@ -127,7 +127,9 @@ class Chain:
 
     def rest(self) -> None:
         """Wait until the chain is not `busy`. Raises `Stopped` where a run waits at the approval."""
-        log.info('waiting for the deploy chain to end what it runs (usually ten minutes a run)')
+        log.info(
+            'waiting for the deploy chain to end what it runs: a few minutes a run, and more where it has much to write'
+        )
         while True:
             runs = self.patient(self._runs)
             self._report(runs)
@@ -169,7 +171,7 @@ class Chain:
                 )
             if not waited:
                 log.info(
-                    'waiting for %s (usually ten minutes)',
+                    'waiting for %s: a few minutes, and more where it has much to write',
                     f'the deploy that carries {commit[:12]}' if commit is not None else f'the deploy {runs[0].url}',
                 )
             waited = True
