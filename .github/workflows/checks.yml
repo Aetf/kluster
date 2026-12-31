@@ -24,6 +24,9 @@ permissions:
 # omitted tools from `mise.toml` (framework/ci.md §3).
 env:
   MISE_EXEC_AUTO_INSTALL: 'false'
+  # How many parts the suite is in, a `tests-<n>` job for each: a job more or
+  # fewer changes this, and the `needs` and the results of `checks` and `alert`.
+  PARTS: 5
 
 # A push cancels what is left of the run before it job by job: each job of the
 # gate is in a group of its own, and `checks` is in none. A cancelled run still
@@ -160,7 +163,7 @@ jobs:
         run: mise x uv -- uv run prose "$BASE"
 
   # The suite, in parts side by side: a job for each, which runs the modules
-  # whose path falls to its `PART` (`--part`, framework/testing.md §1).
+  # that fall to its `PART` of the `PARTS` (`--part`, framework/testing.md §1).
   # `tests/test_workflow_shape.py` holds the parts to the whole suite. Why it
   # is this many is framework/ci.md §3.
   #
@@ -173,13 +176,13 @@ jobs:
       cancel-in-progress: true
     runs-on: ubuntu-26.04
     # The sum of its steps' bounds and the runner's phases, as `static`'s.
-    timeout-minutes: 85
+    timeout-minutes: 75
     # Every mise command in the job reads `mise.ci.toml` beside `mise.toml`,
     # so the install puts the pinned podman in, and every `mise x` puts it on
     # the path ahead of the runner image's (framework/ci.md §3).
     env:
       MISE_ENV: ci
-      PART: 0/3
+      PART: 0
     steps: &part
       - *checkout
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -198,22 +201,6 @@ jobs:
       - *uv-cache
       - *dependencies
 
-      # `tests/test_state_roles.py` runs the appliance's Postgres roles in the
-      # images the box runs, Postgres and the PgBouncer in front of it, and
-      # skips where no copy of either is local rather than fetch one mid-run;
-      # this step makes both local, so those cases run on every event
-      # (framework/ci.md §3). The images are the ones `settings.POSTGRES_IMAGE`
-      # and `settings.PGBOUNCER_IMAGE` pin, by their tags and digests.
-      #
-      # Docker Hub limits anonymous pulls per address, and a runner's address
-      # is shared, so the Postgres image is pulled from Google's mirror of
-      # Docker Hub instead, by the pinned digest: the mirror serves exactly
-      # the pinned image or the pull fails. PgBouncer's is pulled from its own
-      # registry, GitHub's, by its digest. Each is then tagged with the
-      # repository and tag of its pin, which is what lets the pinned
-      # reference -- tag and digest -- resolve to it locally, as the cases
-      # run it. `appliance-image` prints each pin's three parts.
-      #
       # The podman every case runs containers on is `mise.ci.toml`'s pin, not
       # the runner image's (framework/ci.md §3). Its archive's binaries are
       # taken and its configuration is not. Two files in the runner user's
@@ -224,10 +211,12 @@ jobs:
       # default search paths, and a `storage.conf` keeps the store in the user's
       # home, where without one this podman takes the `graphroot` of the
       # runner's `/usr/share/containers/storage.conf`, which only root can
-      # write. The step fails unless podman reports the pinned version, and
-      # the log names what it runs with -- the buildah it carries and every
-      # runtime piece, by path and version -- which is what a case that fails
-      # in this run ran on.
+      # write. It names more stores beside it, one for each of the runner's
+      # cores, whose images podman finds as it does those of its own, so that
+      # the `Images` step has as many to pull into at once. The step fails
+      # unless podman reports the pinned version, and the log names what it
+      # runs with -- the buildah it carries and every runtime piece, by path
+      # and version -- which is what a case that fails in this run ran on.
       - name: Podman
         timeout-minutes: 5
         run: |
@@ -281,11 +270,16 @@ jobs:
           crun = ["$build/bin/crun"]
           runc = ["$build/bin/runc"]
           EOF
+          stores="$HOME/.local/share/containers"
+          mkdir -p "$stores"/pulled-{1,2,3,4}
           cat >~/.config/containers/storage.conf <<EOF
           [storage]
           driver = "overlay"
-          graphroot = "$HOME/.local/share/containers/storage"
+          graphroot = "$stores/storage"
           runroot = "$XDG_RUNTIME_DIR/containers"
+
+          [storage.options]
+          additionalimagestores = ["$stores/pulled-1", "$stores/pulled-2", "$stores/pulled-3", "$stores/pulled-4"]
           EOF
           mise x -- podman info --format json | mise x -- jq '{podman: .version.Version, buildah: .host.buildahVersion, conmon: .host.conmon, ociRuntime: (.host.ociRuntime | {name, path, version}), network: .host.networkBackendInfo, pasta: .host.pasta, rootlessNetworkCmd: .host.rootlessNetworkCmd, cgroupManager: .host.cgroupManager, eventLogger: .host.eventLogger, graphDriver: .store.graphDriverName}'
           found=$(mise x -- podman info --format '{{.Version.Version}}')
@@ -293,39 +287,31 @@ jobs:
             echo "::error::podman is $found, and mise.ci.toml pins $expected"
             exit 1
           fi
-          pin=$(mise x uv -- uv run appliance-image postgres)
-          read -r repository tag digest <<<"$pin"
-          echo "pulling $repository:$tag@$digest from mirror.gcr.io"
-          id=$(mise x -- podman pull --quiet "mirror.gcr.io/${repository#docker.io/}@$digest")
-          mise x -- podman tag "$id" "$repository:$tag"
-          pin=$(mise x uv -- uv run appliance-image pgbouncer)
-          read -r repository tag digest <<<"$pin"
-          echo "pulling $repository:$tag@$digest"
-          id=$(mise x -- podman pull --quiet "$repository@$digest")
-          mise x -- podman tag "$id" "$repository:$tag"
 
-      # Every image a case runs, pulled ahead of the cases that run it: the
-      # census in `tests/pinned_image.py`, which `pulled` holds every pull of
-      # the suite to. A pull inside the suite competes with the workers'
-      # containers, and with the other workers pulling the same image, and
-      # has been seen at a fraction of the idle rate, past its bound; here
-      # the pulls run one at a time with nothing else on the runner, since
-      # two podman processes writing layers into one store at once can fail
-      # a pull with ENOENT (`PULLS_AT_ONCE` in that file says how, and when
-      # the step goes back to four at a time), and a registry's "too many
-      # requests" is retried after a wait. Each line
-      # of the log names an image, its size on disk and the seconds its
-      # pull took, which is what this bound is next read from. A failed pull
-      # fails the step, naming the image (framework/ci.md §3).
+      # Every image a case of this part runs, pulled ahead of the cases that run
+      # it: those of the census in `tests/pinned_image.py`, which `pulled` holds
+      # every pull of the suite to, that the record names for the part's modules
+      # or for none (`images_of` in `tests/suite_parts.py`). A pull inside the
+      # suite competes with the workers' containers, and with the other workers
+      # pulling the same image, and has been seen at a fraction of the idle
+      # rate, past its bound; here the pulls have the runner to themselves.
+      # They run side by side, each into a store of its own of those the
+      # `Podman` step configures, since two podman processes writing layers into
+      # one store at once can fail a pull with ENOENT (`Store` in that file says
+      # how), and a registry's "too many requests" is retried after a wait. Each
+      # line of the log names an image, the seconds its pull took and its size
+      # on disk, which is what this bound is next read from. A failed pull fails
+      # the step, naming the image (framework/ci.md §3).
       #
-      # The bound is derived from what the step does until it has green runs
-      # to read it from: the census is about 4 GB to download, which the
-      # slowest idle rate measured here, 161 MB in 12 s, pulls in about five
-      # minutes one at a time. The outer `timeout` sits under the step's
-      # bound, so the hang it catches is reported by it.
+      # The images of the state-backend box's servers are among them in every
+      # part, for `tests/test_state_roles.py`, which skips where they are not
+      # local (`APPLIANCE_SERVERS` in that file).
+      #
+      # The outer `timeout` sits under the step's bound, so the hang it
+      # catches is reported by it.
       - name: Images
-        timeout-minutes: 15
-        run: timeout 840 mise x -- uv run pytest --pull-images
+        timeout-minutes: 10
+        run: timeout 540 mise x -- uv run pytest --pull-images --part "$PART/$PARTS"
 
       # A hung case fails by name under the per-case bound `pyproject.toml`
       # configures; the outer `timeout` is the hang guard for what that
@@ -337,21 +323,21 @@ jobs:
       # log, which is what the bound is next read from. A part that runs no
       # case is red: `pytest` exits 5.
       - name: Tests
-        timeout-minutes: 25
+        timeout-minutes: 20
         run: |
           set -euo pipefail
           grep -m1 '^model name' /proc/cpuinfo || echo 'model name: not in /proc/cpuinfo'
-          timeout 1200 mise x -- uv run pytest -q --durations=30 --part "$PART"
+          timeout 900 mise x -- uv run pytest -q --durations=30 --part "$PART/$PARTS"
 
   tests-1:
     concurrency:
       group: checks-tests-1-${{ github.ref }}
       cancel-in-progress: true
     runs-on: ubuntu-26.04
-    timeout-minutes: 85
+    timeout-minutes: 75
     env:
       MISE_ENV: ci
-      PART: 1/3
+      PART: 1
     steps: *part
 
   tests-2:
@@ -359,10 +345,32 @@ jobs:
       group: checks-tests-2-${{ github.ref }}
       cancel-in-progress: true
     runs-on: ubuntu-26.04
-    timeout-minutes: 85
+    timeout-minutes: 75
     env:
       MISE_ENV: ci
-      PART: 2/3
+      PART: 2
+    steps: *part
+
+  tests-3:
+    concurrency:
+      group: checks-tests-3-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-26.04
+    timeout-minutes: 75
+    env:
+      MISE_ENV: ci
+      PART: 3
+    steps: *part
+
+  tests-4:
+    concurrency:
+      group: checks-tests-4-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-26.04
+    timeout-minutes: 75
+    env:
+      MISE_ENV: ci
+      PART: 4
     steps: *part
 
   # The one context of this workflow that branch protection requires
@@ -377,7 +385,7 @@ jobs:
   # cancels the run of the one before it, whose cancelled jobs raise no
   # alert, and a red verdict on them would (framework/ci.md §3).
   checks:
-    needs: [static, prose, tests-0, tests-1, tests-2]
+    needs: [static, prose, tests-0, tests-1, tests-2, tests-3, tests-4]
     if: always() && github.event_name == 'pull_request'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -391,6 +399,8 @@ jobs:
             tests-0 ${{ needs.tests-0.result }}
             tests-1 ${{ needs.tests-1.result }}
             tests-2 ${{ needs.tests-2.result }}
+            tests-3 ${{ needs.tests-3.result }}
+            tests-4 ${{ needs.tests-4.result }}
         run: |
           echo "$RESULTS"
           while read -r job result; do
@@ -399,7 +409,7 @@ jobs:
 
   # The alert job (framework/ci.md §3); its playbook is §3.1 there.
   alert:
-    needs: [static, prose, tests-0, tests-1, tests-2, checks]
+    needs: [static, prose, tests-0, tests-1, tests-2, tests-3, tests-4, checks]
     if: >-
       always() && github.event_name != 'pull_request'
       && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'abandoned'))

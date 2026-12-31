@@ -723,15 +723,15 @@ def test_stack_tools_and_its_callers_omit_postgres_and_declare_known_tools() -> 
 
 def test_the_parts_of_the_suite_are_the_whole_of_it() -> None:
     """A module whose part no job runs is a module CI never runs, and nothing else says so."""
-    jobs = workflow_jobs(read_workflow(CHECKS), 'checks.yml')
+    workflow = read_workflow(CHECKS)
     parts = [
-        str(mapping(job.get('env'), f'{name} env:')['PART'])
-        for name, job in jobs.items()
-        if any('--part "$PART"' in str(step.get('run')) for step in _steps(job, name))
+        mapping(job.get('env'), f'{name} env:')['PART']
+        for name, job in workflow_jobs(workflow, 'checks.yml').items()
+        if any('--part "$PART/$PARTS"' in str(step.get('run')) for step in _steps(job, name))
     ]
 
     assert parts, 'no job of checks.yml runs a part of the suite'
-    assert sorted(parts) == [f'{part}/{len(parts)}' for part in range(len(parts))]
+    assert sorted(cast('list[int]', parts)) == list(range(cast('int', mapping(workflow.get('env'), 'env:')['PARTS'])))
 
 
 # `abandoned` is what GitHub gives a job no runner took, though its documentation does not list it.
@@ -1475,7 +1475,7 @@ PROJECT_SCRIPTS: Mapping[str, str] = {
 #: pins, `typecheck` runs `basedpyright`, `prose` runs the prose checker,
 #: `kubernetes-upgrade` reads `physical`'s outputs with `pulumi stack output`
 #: and runs no program (`kluster.scripts.kubernetes_upgrade`), and
-#: `interpreter`, `appliance-image`, `ltex-config`, `ci-bundle`, `images`,
+#: `interpreter`, `ltex-config`, `ci-bundle`, `images`,
 #: `alert`, `noop-automerge`, `deploy-affected` and `zt-reading` run nothing of `pulumi`'s.
 SCRIPT_SUBCOMMANDS: Mapping[str, str | None] = {
     'stack-plan': 'preview',
@@ -1484,7 +1484,6 @@ SCRIPT_SUBCOMMANDS: Mapping[str, str | None] = {
     'state-backend': None,
     'typecheck': None,
     'interpreter': None,
-    'appliance-image': None,
     'ltex-config': None,
     'prose': None,
     'ci-bundle': None,

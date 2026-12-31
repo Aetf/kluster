@@ -138,7 +138,6 @@ INERT_SCRIPTS: frozenset[str] = frozenset(
         'typecheck.py',
         'gate_run.py',
         'ltex_config.py',
-        'appliance_image.py',
         'images.py',
         'alert.py',
         'noop_automerge.py',

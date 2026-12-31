@@ -326,7 +326,7 @@ jobs:
           set -euo pipefail
           contexts=$(gh api "repos/$GH_REPO/branches/main" --jq '.protection.required_status_checks.contexts[]')
           for context in $contexts; do
-            echo "waiting for $context to be reported (checks is once its parts end, usually about ten minutes)"
+            echo "waiting for $context to be reported (checks is once every job of the gate has ended, the longest a part of the suite)"
             until gh pr checks "$PR" --required --json name --jq '.[].name' | grep -Fx "$context"; do
               sleep 15
             done

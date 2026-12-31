@@ -16,7 +16,8 @@ sidecar (`BARMAN_CLOUD_SIDECAR`), which `tests/test_apps_database.py` runs, and
 whose tag `tests/test_cnpg_layers.py` holds to the same record. An image the
 state-backend box pulls is pinned in its settings, and the census reads it
 there: today rclone's (`APPLIANCE_RCLONE`), whose binary the box's suite
-runs. The emulator a case
+runs, and its two servers' (`APPLIANCE_SERVERS`), which that suite runs by the
+reference the box does and does not pull. The emulator a case
 runs an image of the gateway's under is pinned here too (`EMULATOR`): the
 gateway is arm64, and the machines that run the suite are not. None is pinned in a
 test module, since the census reads every pin and no module imports a test
@@ -26,19 +27,21 @@ where it is not already local.
 
 **Every image a case pulls is in one census** (`census`), and `pulled`
 refuses an image the census does not hold, by its name, so a pull added
-without its entry fails on its first run. The census is what CI fetches
-ahead of the suite: `pytest --pull-images` (`PULL_IMAGES`, registered in
-`conftest`) pulls the whole of it and exits before collecting anything
+without its entry fails on its first run. CI fetches ahead of the suite what
+each part runs of it: `pytest --pull-images` (`PULL_IMAGES`, registered in
+`conftest`) pulls the census, or with `--part` that part's images
+(`suite_parts.images_of`), and exits before collecting anything
 (`pull_images`), and the `Images` step of `checks.yml` runs it before `Tests`
 (framework/ci.md §3). A pull inside the suite competes with the four
 workers' containers, and with the other workers pulling the same image for
 a module fixture of their own, and has been seen at a fraction of the rate
 the same runner pulls at idle; pulled ahead, every image is local when the
 cases ask for it, and `pulled`'s bound stays the stop-loss for one the step
-did not fetch. The step pulls `PULLS_AT_ONCE` images at a time, and retries
-a pull a registry answered "too many requests", the answer that means "try
-again later" (RFC 6585): Google's mirror limits requests by address, as
-Docker Hub does, and podman does not retry it.
+did not fetch. The step pulls one image at a time into each of the image
+stores podman is configured with (`Store`), and retries a pull a registry
+answered "too many requests", the answer that means "try again later" (RFC
+6585): Google's mirror limits requests by address, as Docker Hub does, and
+podman does not retry it.
 
 **The cases run where podman is on `PATH`.** Anywhere else such a case is
 skipped, naming why, except on CI's runner, which has podman and where the
@@ -54,18 +57,25 @@ that removes it, armed before the command that creates it
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import functools
+import json
 import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
-from collections.abc import Callable, Iterable
+from collections import deque
+from collections.abc import Callable, Generator, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import NamedTuple
 
 import process_sessions
 import pytest
+import suite_parts
 
 from kluster.lib.state_backend import settings
 from kluster.lib.versions import ImagePin, Versions, read_versions
@@ -78,7 +88,7 @@ DOCKER_HUB_MIRROR = 'mirror.gcr.io/'
 
 #: The bound on a pull a case makes, which reaches a registry: a stop-loss,
 #: below the case bound, which nothing asserts on. On CI the `Images` step has
-#: pulled every image of the census already, so there it bounds only the pull
+#: pulled the images of the part already, so there it bounds only the pull
 #: of an image the step did not fetch; on a workstation it bounds every pull
 #: of an image that is not local. An image's size here is its download, the
 #: compressed layers its manifest lists for the platform, which a reviewer can
@@ -126,6 +136,14 @@ BARMAN_CLOUD_SIDECAR = ImagePin(
 #: The image the state-backend box uploads its dumps with, as its settings
 #: pin it, apart from the cluster's rclone pins under `versions/`.
 APPLIANCE_RCLONE = ImagePin(settings.RCLONE_REPOSITORY, settings.RCLONE_TAG, settings.RCLONE_DIGEST)
+
+#: The images of the state-backend box's servers, Postgres and the pooler in
+#: front of it, as its settings pin them. `tests/test_state_roles.py` runs each
+#: by the reference the box does, its tag and digest, and skips where that is
+#: not local. So `pull_images` gives each the tag of its pin, which a pull by
+#: the digest leaves out, and every part pulls them, whatever the record says:
+#: a record that missed them would have the module skip and nothing fail.
+APPLIANCE_SERVERS = tuple(ImagePin(*settings.IMAGES[name]) for name in ('postgres', 'pgbouncer'))
 
 #: The emulator that runs a program of an arm64 image on an amd64 machine:
 #: `qemu-user`, linked statically, so it runs mounted into that image's own
@@ -185,23 +203,21 @@ DEPLOYED = (
 
 #: The option `pytest` takes to pull the census and exit (`pull_images`).
 PULL_IMAGES = '--pull-images'
-#: How many pulls `pull_images` runs at once: one, a workaround for a race in
-#: podman's storage library, `go.podman.io/storage`
-#: (podman-container-tools/podman#29641). With two podman processes writing
-#: layers into one store at once, one's recovery of stale staging directories
-#: can remove a directory the other is still filling. The pull that lost it
-#: fails with ENOENT: `rename …/temp-dir-…/0-addition …: no such file or
-#: directory`, or `unpacking failed` naming a file of the layer. The one that
-#: removed it can fail too: `error removing stale temp dir: … directory not
-#: empty`. With one pull at a time, and each pull's podman commands run one
-#: after another, one podman process at most holds the store, and the race
-#: has no second party. This value is the whole workaround: once a podman
-#: release that fixes the issue is the one `mise.ci.toml` pins, it goes back
-#: to four, one per core of CI's runner. Nothing here can observe that day:
-#: the race cannot be produced on demand, and until upstream names the
-#: release that fixes it there is no version for a step to read, so this
-#: condition is the layer's whole guard.
-PULLS_AT_ONCE = 1
+#: The images a case mounts as a volume, `--mount=type=image`, by repository.
+#: podman finds the image of such a mount in its primary store alone, and fails
+#: it with `layer not known` where another holds it, so `pull_images` pulls
+#: these there, and nothing else where there are more stores: a mount of an
+#: image this leaves out then fails on its first run in CI.
+MOUNTED = frozenset({'ghcr.io/pgsty/cnpg/vchord', EMULATOR.repository})
+#: The repositories of the images the running case has asked for, until
+#: `conftest` puts them on its report.
+asked_for: set[str] = set()
+#: The lock a pull in the middle of a run holds, since two at once would write
+#: podman's primary store (`Store` says what comes of that). It is the user's
+#: in one temporary directory: every run that shares the directory shares it,
+#: and a run with a `/tmp` of its own holds its own workers to it. The kernel
+#: frees it with the process that holds it, however that ends.
+PULL_LOCK = Path(tempfile.gettempdir()) / f'kluster-image-pull-{os.getuid()}.lock'
 #: How many times `pull_images` tries a pull a registry keeps answering "too
 #: many requests", and the wait before the first retry, which doubles with
 #: each one after it: 15, 30, 60 and 120 seconds, under four minutes in all.
@@ -244,7 +260,7 @@ def source(image: ImagePin) -> str:
 
 @functools.cache
 def census() -> frozenset[ImagePin]:
-    """Every image a case pulls: the `DEPLOYED` pins, the control plane's, `VICTORIA_METRICS_OPERATOR`, `BARMAN_CLOUD_SIDECAR`, `APPLIANCE_RCLONE` and `EMULATOR`.
+    """Every image a case pulls: the `DEPLOYED` pins, the control plane's, `VICTORIA_METRICS_OPERATOR`, `BARMAN_CLOUD_SIDECAR`, `APPLIANCE_RCLONE`, `APPLIANCE_SERVERS` and `EMULATOR`.
 
     `control_plane` is imported here rather than at the top, since it
     imports this module.
@@ -258,29 +274,60 @@ def census() -> frozenset[ImagePin]:
             VICTORIA_METRICS_OPERATOR,
             BARMAN_CLOUD_SIDECAR,
             APPLIANCE_RCLONE,
+            *APPLIANCE_SERVERS,
             EMULATOR,
         }
     )
 
 
-def _local(reference: str) -> bool:
-    return process_sessions.run(['podman', 'image', 'exists', reference], timeout=COMMAND_TIMEOUT).returncode == 0
+def _local(reference: str, env: Mapping[str, str] | None = None) -> bool:
+    return (
+        process_sessions.run(['podman', 'image', 'exists', reference], timeout=COMMAND_TIMEOUT, env=env).returncode == 0
+    )
 
 
-def pulled(image: ImagePin, *, timeout: int = PULL_TIMEOUT) -> str:
-    """`source(image)`, pulled first where it is not local, the pull bounded by `timeout`.
+def ask_for(image: ImagePin) -> None:
+    """Notes that the running case reads or runs `image`, whether or not it has to be fetched, for the record of its module.
 
-    An image whose download is over half a gigabyte passes `LARGE_PULL_TIMEOUT`.
-    An image the census does not hold fails the case, naming it.
+    A case that takes an image's files out of a cache notes the image as well,
+    since the module may be the one to fill the cache in the next run. An image
+    the census does not hold fails the case, naming it.
     """
     if image not in census():
         pytest.fail(
             f'{image} is not in the census of images the suite pulls: name it in `pinned_image.census`, '
             'so that CI pulls it ahead of the tests'
         )
+    asked_for.add(image.repository)
+
+
+def pulled(image: ImagePin, *, timeout: int = PULL_TIMEOUT) -> str:
+    """`source(image)`, pulled first where it is not local, the pull bounded by `timeout`.
+
+    An image whose download is over half a gigabyte passes `LARGE_PULL_TIMEOUT`.
+
+    One such pull runs at a time (`PULL_LOCK`), and one that had to wait looks
+    again before it pulls, since another worker may have fetched the image
+    meanwhile. `timeout` counts from the pull's turn. The wait for the turn has
+    the case's own bound over it and no other, so a case can fail there with
+    its pull never begun; the note on the failure says what to do.
+    """
+    ask_for(image)
     reference = source(image)
-    if not _local(reference):
-        _ = process_sessions.run(['podman', 'pull', '--quiet', reference], timeout=timeout, check=True)
+    if _local(reference):
+        return reference
+    try:
+        with PULL_LOCK.open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if not _local(reference):
+                _ = process_sessions.run(['podman', 'pull', '--quiet', reference], timeout=timeout, check=True)
+    except BaseException as error:
+        error.add_note(
+            f'{image} was not local, so the case had to pull it. In CI the `Images` step pulls it ahead of the cases '
+            'where tests/module-record.json names it for the module: write the record again (framework/testing.md §1). '
+            f'On a workstation, `pytest {PULL_IMAGES}` pulls every image ahead of a run'
+        )
+        raise
     return reference
 
 
@@ -288,16 +335,79 @@ class PullFailed(Exception):
     """A pull of `pull_images` that failed, or that the registry still refused after the last attempt."""
 
 
-def _fetched(image: ImagePin, wait: Callable[[float], None]) -> str:
-    """Pulls `image` where it is not local, and says what it took; a "too many requests" answer is retried after a wait."""
+class Store(NamedTuple):
+    """One of podman's image stores, as `pull_images` fills it.
+
+    A store is filled by one podman process at a time: with two writing layers
+    into one at once, one's recovery of stale staging directories can remove a
+    directory the other is still filling, and that pull fails with ENOENT
+    (podman-container-tools/podman#29641). So pulls run side by side only into
+    stores of their own.
+
+    That is a workaround, and the layer is this class, `_stores`, `MOUNTED`
+    and the `additionalimagestores` that the `Podman` step of `checks.yml`
+    writes. It comes out whole, for several pulls at once into the one store,
+    once `mise.ci.toml` pins a podman release that upstream names as fixing
+    the race, which cannot be produced on demand and so fails nothing here.
+    """
+
+    #: The environment in which podman has this store alone, or `None` for the
+    #: caller's own, where podman is configured with no store but its primary.
+    env: Mapping[str, str] | None
+    #: Whether this is podman's primary store, the one it creates containers in.
+    primary: bool
+
+
+@contextlib.contextmanager
+def _stores() -> Generator[list[Store]]:
+    """podman's primary store, and each additional image store its configuration names.
+
+    podman reads the images of an additional store beside the primary's and
+    writes none there, so each is filled by a podman whose configuration has it
+    as the primary. That configuration names no other store: podman would
+    otherwise read those while they are written, and leave out of an image a
+    layer another of them holds.
+    """
+    info = process_sessions.run(['podman', 'info', '--format', 'json'], timeout=COMMAND_TIMEOUT, check=True)
+    store = json.loads(info.stdout)['store']
+    additional: list[str] = store['graphOptions'].get('additionalImageStores', [])
+    if not additional:
+        yield [Store(None, primary=True)]
+        return
+    with tempfile.TemporaryDirectory() as directory:
+        stores: list[Store] = []
+        for index, graph_root in enumerate([store['graphRoot'], *additional]):
+            configuration = Path(directory) / f'{index}.conf'
+            run_root = Path(directory) / str(index) if index else store['runRoot']
+            configuration.write_text(
+                f'[storage]\ndriver = "{store["graphDriverName"]}"\n'
+                f'graphroot = "{graph_root}"\nrunroot = "{run_root}"\n'
+            )
+            env = os.environ | {'CONTAINERS_STORAGE_CONF': str(configuration)}
+            stores.append(Store(env, primary=not index))
+        yield stores
+
+
+def _tag(image: ImagePin, store: Store) -> None:
+    """Gives an image of `APPLIANCE_SERVERS`, local in `store`, the tag of its pin, and leaves any other as it is."""
+    if image in APPLIANCE_SERVERS:
+        tag = ['podman', 'tag', source(image), f'{image.repository}:{image.tag}']
+        _ = process_sessions.run(tag, timeout=COMMAND_TIMEOUT, check=True, env=store.env)
+
+
+def _fetched(image: ImagePin, store: Store, wait: Callable[[float], None]) -> str:
+    """Pulls `image` into `store` where it is not there, and says what it took; a "too many requests" answer is retried after a wait."""
     reference = source(image)
-    if _local(reference):
+    if _local(reference, store.env):
+        _tag(image, store)
         return f'{image} is already local'
     started = time.monotonic()  # noqa: TID251 -- how long the pull took, printed and judged by nothing
     for attempt in range(1, RATE_LIMIT_ATTEMPTS + 1):
         print(f'pulling {image}', flush=True)
         try:
-            done = process_sessions.run(['podman', 'pull', '--quiet', reference], timeout=LARGE_PULL_TIMEOUT)
+            done = process_sessions.run(
+                ['podman', 'pull', '--quiet', reference], timeout=LARGE_PULL_TIMEOUT, env=store.env
+            )
         except subprocess.TimeoutExpired:
             raise PullFailed(f'{image}: the pull ran past its {LARGE_PULL_TIMEOUT} s bound') from None
         if done.returncode == 0:
@@ -308,11 +418,15 @@ def _fetched(image: ImagePin, wait: Callable[[float], None]) -> str:
         delay = RATE_LIMIT_FIRST_WAIT * 2 ** (attempt - 1)
         print(f'{image}: the registry answered "too many requests"; trying again in {delay} s', flush=True)
         wait(delay)
+    _tag(image, store)
     size = process_sessions.run(
-        ['podman', 'image', 'inspect', '--format', '{{.Size}}', reference], timeout=COMMAND_TIMEOUT, check=True
+        ['podman', 'image', 'inspect', '--format', '{{.Size}}', reference],
+        timeout=COMMAND_TIMEOUT,
+        check=True,
+        env=store.env,
     )
     took = time.monotonic() - started  # noqa: TID251 -- how long the pull took, printed and judged by nothing
-    return f'pulled {image}: {int(size.stdout) / 1e6:.0f} MB on disk, in {took:.1f} s'
+    return f'{suite_parts.pulled_line(image.repository, took)}: {image}, {int(size.stdout) / 1e6:.0f} MB on disk'
 
 
 def pull_images(
@@ -320,7 +434,12 @@ def pull_images(
     *,
     wait: Callable[[float], None] = time.sleep,  # noqa: TID251 -- the real default of a wait a case replaces
 ) -> int:
-    """Pulls each of `images` that is not local, `PULLS_AT_ONCE` at a time, and returns the exit status: 1 where any failed.
+    """Pulls each of `images` that is not local, and returns the exit status: 1 where any failed.
+
+    The stores (`Store`) are filled side by side, each with the next of
+    `images` once its last is done, but for the primary, which takes the `MOUNTED`
+    alone where there are others. A machine whose podman has one store, as a
+    workstation's does, pulls one image at a time.
 
     Each pull takes `LARGE_PULL_TIMEOUT`, whatever its size, since the step
     reads no image's size. A pull the registry answers "too many requests" is tried
@@ -329,21 +448,33 @@ def pull_images(
     end, with podman's error: a failure of the pull, or of a podman command
     around it, the check for a local copy or the size read after it.
     """
-    images = sorted(images)
-    print(f'pulling the {len(images)} images the suite runs, {PULLS_AT_ONCE} at a time', flush=True)
+    images = list(images)
     failed: list[str] = []
 
-    def one(image: ImagePin) -> None:
+    def one(image: ImagePin, store: Store) -> None:
         try:
-            print(_fetched(image, wait), flush=True)
+            print(_fetched(image, store, wait), flush=True)
         except PullFailed as error:
             failed.append(str(error))
         except (subprocess.SubprocessError, ValueError) as error:
             # A podman command around the pull that failed or ran past its bound.
             failed.append(f'{image}: {error}')
 
-    with ThreadPoolExecutor(PULLS_AT_ONCE) as pool:
-        _ = list(pool.map(one, images))
+    def fill(store: Store, left: deque[ImagePin]) -> None:
+        while True:
+            try:
+                image = left.popleft()
+            except IndexError:
+                return
+            one(image, store)
+
+    with _stores() as stores:
+        print(f'pulling the {len(images)} images the suite runs into {len(stores)} stores side by side', flush=True)
+        alone = len(stores) == 1
+        mounted = deque(image for image in images if alone or image.repository in MOUNTED)
+        others = deque(image for image in images if image not in mounted)
+        with ThreadPoolExecutor(len(stores)) as pool:
+            _ = list(pool.map(fill, stores, [mounted if store.primary else others for store in stores]))
     for line in failed:
         print(f'failed to pull {line}', flush=True)
     return 1 if failed else 0

@@ -48,15 +48,18 @@ The committed stack files are read through one fixture, which a plugin
 module of its own carries (`committed_stack_files`); this file loads it for
 every suite.
 
-`pytest --pull-images` runs no suite: it pulls every image the suite runs
-and exits before collecting anything, as `--fixtures` exits after listing
-them (`pinned_image.pull_images`). The option is here, in the `pytest`
-process, because the census it pulls is test code, which no console script
-under `src/` can import.
+`pytest --pull-images` runs no suite: it pulls every image the suite runs, or
+with `--part` that part's, and exits before collecting anything, as
+`--fixtures` exits after listing them (`pinned_image.pull_images`). The option
+is here, in the `pytest` process, because the census it pulls is test code,
+which no console script under `src/` can import.
 
-`pytest --part I/N` runs one of the `N` parts the suite is split into, the
-modules whose path falls to it (`pytest_ignore_collect`), so that `N` runners
-share it (framework/testing.md §1).
+`pytest --part I/N` runs one of the `N` parts the suite is split into, so that
+`N` runners share it, and prints what each of its modules took.
+`pytest --record-modules=LOG` runs no suite either: it writes the record
+the split goes by from those lines. Within a run, the workers take the modules
+longest first (`pytest_xdist_make_scheduler`). The split, the record and that
+order are `tests/suite_parts.py` (framework/testing.md §1).
 
 The last two are workarounds for the Pulumi SDK, each kept apart so that it
 can be deleted whole: `mocked_runs_release_their_tasks` drops from the SDK's
@@ -73,12 +76,13 @@ has finished.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import os
 import pickle
 import threading
+from collections import defaultdict
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
 
 import file_layer
 import mock_monitor
@@ -87,6 +91,7 @@ import pykeepass.pykeepass as pykeepass_module
 import pytest
 import root_credentials
 import sealing_clock
+import suite_parts
 from keyring.backends import fail as fail_keyring
 from memory_keyring import installed
 from memory_kit import MemoryKit
@@ -101,7 +106,9 @@ from kluster.scripts.credentials.kdbx import KdbxStore
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator
     from contextlib import AbstractContextManager
-    from pathlib import Path
+
+    from _pytest.terminal import TerminalReporter
+    from xdist.remote import Producer
 
 # At import rather than in a fixture, even a session-scoped autouse one: the
 # root `conftest` is imported before any test module, whereas the first
@@ -128,6 +135,11 @@ FLOOR = {'I': 1, 'M': 8192, 'P': 1}
 
 #: The option that runs one part of the suite.
 PART = '--part'
+#: The option that writes the record of what the modules take from CI's logs, and exits. Its value goes behind a
+#: `=`: as a word of its own `pytest` reads it for a test path before it has loaded this file, which it then does not.
+RECORD_MODULES = '--record-modules'
+#: The report property that carries the repositories of the images a case asked for to the process that counts them.
+IMAGES = 'images'
 
 
 def _part(text: str) -> tuple[int, int]:
@@ -142,36 +154,98 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(
         pinned_image.PULL_IMAGES,
         action='store_true',
-        help='pull every image the suite runs (pinned_image.census) and exit without collecting',
+        help='pull every image the suite, or its --part, runs (pinned_image.census) and exit without collecting',
     )
     parser.addoption(
         PART, type=_part, metavar='I/N', help='run part I of the N the suite is split into, counted from 0'
     )
+    parser.addoption(
+        RECORD_MODULES,
+        type=Path,
+        metavar='LOG',
+        help="write tests/module-record.json from the logs of CI's parts in LOG and exit without collecting",
+    )
 
 
 def pytest_cmdline_main(config: pytest.Config) -> int | None:
-    """The census pulled, and the run's exit status, where `--pull-images` is passed; otherwise the run goes on."""
+    """What `--pull-images` or `--record-modules` asks for done, and the run's exit status; otherwise the run goes on."""
     if config.getoption(pinned_image.PULL_IMAGES):
-        return pinned_image.pull_images(pinned_image.census())
+        by_repository: defaultdict[str, list[pinned_image.ImagePin]] = defaultdict(list)
+        for image in sorted(pinned_image.census()):
+            by_repository[image.repository].append(image)
+        elsewhere = {path.relative_to(suite_parts.ROOT).as_posix() for path in _other_parts(config)}
+        always = {image.repository for image in pinned_image.APPLIANCE_SERVERS}
+        needed = suite_parts.images_of(by_repository, elsewhere, always)
+        return pinned_image.pull_images([image for repository in needed for image in by_repository[repository]])
+    log: Path | None = config.getoption(RECORD_MODULES)
+    if log is not None:
+        parts = suite_parts.record(log.read_text())
+        print(f'{log} holds what the modules of {parts} parts took')
+        return 0 if parts else 1
     return None
 
 
-def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool | None:
-    """Whether `--part` leaves this module to another part: the hash of its path falls to exactly one of them.
+#: The modules `--part` leaves to the other parts.
+OTHER_PARTS = pytest.StashKey[frozenset[Path]]()
 
-    The path is taken from the root of the checkout, so every process and
-    every machine splits the suite alike. A module goes whole, so what its
-    cases share is set up in one part, and it is left out before it is
-    imported. A part no module falls to collects nothing, which `pytest`
-    exits non-zero on. A module named on the command line runs whatever its
-    part: `pytest` asks nothing about a path it was given.
+
+def _modules(config: pytest.Config) -> set[str]:
+    """Every module of the suite, by its path from the root of the checkout."""
+    patterns: list[str] = config.getini('python_files')
+    return {
+        path.relative_to(suite_parts.ROOT).as_posix()
+        for pattern in patterns
+        for path in (suite_parts.ROOT / 'tests').rglob(pattern)
+    }
+
+
+def _other_parts(config: pytest.Config) -> frozenset[Path]:
+    """Every module of the suite but those of the part this run is.
+
+    A function of the checkout alone, so every process and every machine
+    splits the suite alike. What is left out is what falls to another part,
+    so a file this does not find runs in every part rather than in none.
     """
-    part: tuple[int, int] | None = config.getoption(PART)
-    if part is None or collection_path.is_dir():
-        return None
-    path = collection_path.relative_to(config.rootpath).as_posix()
-    falls_to = int.from_bytes(hashlib.sha256(path.encode()).digest()) % part[1]
-    return True if falls_to != part[0] else None
+    chosen: tuple[int, int] | None = config.getoption(PART)
+    if chosen is None:
+        return frozenset()
+    part, parts = chosen
+    falls_to = suite_parts.falls_to(_modules(config), parts)
+    return frozenset(suite_parts.ROOT / module for module, its in falls_to.items() if its != part)
+
+
+def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool | None:
+    """Whether `--part` leaves this module to another part, which it does before the module is imported.
+
+    A part no module falls to collects nothing, which `pytest` exits non-zero
+    on. A module named on the command line runs whatever its part: `pytest`
+    asks nothing about a path it was given.
+    """
+    return True if collection_path in config.stash[OTHER_PARTS] else None
+
+
+def pytest_xdist_make_scheduler(config: pytest.Config, log: Producer) -> suite_parts.LongestFirst | None:
+    """The workers take the modules longest first, unless the command line names a `--dist` of its own."""
+    return suite_parts.LongestFirst(config, log) if config.getoption('dist') == 'load' else None
+
+
+#: What each module's cases have taken so far: the seconds, over their phases, and the images' repositories.
+_seconds: defaultdict[str, float] = defaultdict(float)
+_images: defaultdict[str, set[str]] = defaultdict(set)
+
+
+def pytest_runtest_logreport(report: pytest.TestReport) -> None:
+    module = suite_parts.module_of(report.nodeid)
+    _seconds[module] += report.duration
+    for name, value in report.user_properties:
+        if name == IMAGES:
+            _images[module].update(cast('list[str]', value))
+
+
+def pytest_terminal_summary(terminalreporter: TerminalReporter, config: pytest.Config) -> None:
+    """A part ends by printing what each of its modules took, which `--record-modules` reads."""
+    if config.getoption(PART) is not None:
+        terminalreporter.write_line(suite_parts.taken(_seconds, _images))
 
 
 #: Where the patch that closes the file layer is kept between the two hooks below.
@@ -187,6 +261,7 @@ def pytest_configure(config: pytest.Config) -> None:
     directory for an option's default. After the environment is stripped at
     import, so the path variables are removed from what that left.
     """
+    config.stash[OTHER_PARTS] = _other_parts(config)
     patch = pytest.MonkeyPatch()
     config.stash[FILE_LAYER] = patch
     file_layer.close(patch)
@@ -638,8 +713,8 @@ def close_finished_threads_loops() -> None:
 
 
 @pytest.hookimpl(wrapper=True)
-def pytest_runtest_teardown() -> Generator[None, object, object]:
-    """Once a case's teardown is over, the loops the mocks gave threads that have finished are closed.
+def pytest_runtest_teardown(item: pytest.Item) -> Generator[None, object, object]:
+    """Once a case's teardown is over, the images it asked for are on its report, and finished threads' loops are closed.
 
     After the teardown rather than in a fixture's: a case's loop shuts its
     executor down, and so finishes its threads, when the loop's own fixture
@@ -650,3 +725,6 @@ def pytest_runtest_teardown() -> Generator[None, object, object]:
         return (yield)
     finally:
         close_finished_threads_loops()
+        if pinned_image.asked_for:
+            item.user_properties.append((IMAGES, sorted(pinned_image.asked_for)))
+            pinned_image.asked_for.clear()

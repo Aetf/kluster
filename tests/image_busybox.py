@@ -69,7 +69,7 @@ from pathlib import Path, PurePosixPath
 import process_sessions
 import pytest
 from mock_monitor import Recorder
-from pinned_image import COMMAND_TIMEOUT, pulled, require_podman
+from pinned_image import COMMAND_TIMEOUT, ask_for, pulled, require_podman
 
 # Reached through this module by the suites that read a pinned image's busybox.
 from pinned_image import pinned as pinned
@@ -200,6 +200,7 @@ def cached(cache: Path, key: str, fill: Callable[[Path], None]) -> Path:
 def extracted(image: ImagePin, cache: Path) -> Path:
     """The directory under `cache` holding `image`'s busybox and its interpreter, read on the first call for the digest."""
     require_podman(WHY)
+    ask_for(image)
 
     def fill(into: Path) -> None:
         with _created(image) as copy:
@@ -217,6 +218,7 @@ def copied(image: ImagePin, path: str, cache: Path) -> Path:
     `extracted`'s, or with another path's.
     """
     require_podman(WHY)
+    ask_for(image)
     key = f'{image.digest.removeprefix("sha256:")}-{hashlib.sha256(path.encode()).hexdigest()[:12]}'
 
     def fill(into: Path) -> None:

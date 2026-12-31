@@ -58,12 +58,15 @@ only state that is its own: its `tmp_path`, its backend and its
 `PULUMI_HOME`, a container named for the case. A run aimed at one case
 passes `-n 0`, which runs it in the `pytest` process itself.
 
-`addopts` also passes `--dist worksteal`, under which a worker with nothing
-left takes half of the longest queue. In the default order of
-`pytest-xdist`, a worker is handed a run of neighboring cases, so a module
-of slow ones runs on one worker while the others end. And it passes `-rfEs`:
-the summary `pytest` gives by default, failures and errors, with every
-skipped case and its reason added.
+**A worker takes a module whole, and the longest one left is next**
+(`LongestFirst` in `tests/suite_parts.py`). So a module's fixtures are set
+up on one worker, and the run ends on short modules rather than with one
+worker in a long one and the others idle. A module longer than a worker's
+whole share is dealt out in pieces, case by case in turn, and each worker that
+takes one sets the module's fixtures up for itself. A module with no entry in
+the record (below) comes before all others, since it can be a long one under a
+new name. `addopts` also passes `-rfEs`: the summary `pytest` gives by default, failures and errors, with
+every skipped case and its reason added.
 
 **Outside CI, the type check and every run of `pytest` go through
 `gate-run`**, because whole suites and type checks on top of each other can
@@ -97,16 +100,33 @@ CI's gate runs the suite in parts side by side, one job each, and
 `--part I/N` is the part a run takes, counted from zero:
 
 ```bash
-timeout 1200 mise x uv -- uv run pytest --part 0/3
+timeout 900 mise x uv -- uv run pytest --part 0/5
 ```
 
-The part a module falls to is a hash of its own path
-(`pytest_ignore_collect` in `tests/conftest.py`). So every module is in
-exactly one part, a new one is in a part from the day it is written with no
-list to add it to, and the parts together are the suite. A module goes
-whole, so what its cases share is set up in one part only, and a part
-that collects nothing fails, `pytest`'s own exit 5. How many parts there
-are, and why, is [ci.md](ci.md) §3.
+What each module takes on a hosted runner, its seconds and the images it runs,
+is recorded in `tests/module-record.json`, with the seconds each image's pull
+takes. The modules are given out by it, the longest first, each to the part
+that then has the least (`falls_to` in `tests/suite_parts.py`), an image
+counting once in each part that has to pull it. The split is a function of the
+checkout alone, so every part of a run makes the same one. **The record
+decides how the work is shared out, and never what runs**: the modules are
+those the checkout has, one with no entry counts as the short modules do at
+the mean, and one that is gone counts for nothing. So a new module is in
+exactly one part from the day it is written. A module goes whole, so what its
+cases share is set up in one part only, and a part that collects nothing fails,
+`pytest`'s own exit 5. How many parts there are, and why, is [ci.md](ci.md) §3.
+
+**The record is written again after a change that adds or takes away minutes
+of cases, that renames or splits a long module, or that has a module run an
+image it did not**, once the change has
+run in `checks.yml`. Each part prints what its modules took on a line of its
+log, and this reads every such line of a file. The logs of a few green runs,
+one after another in it, even out the two speeds of runner (below):
+
+    gh run view <run> --repo Aetf/kluster --log >> .claude/parts.log
+    timeout 60 mise x uv -- uv run pytest --record-modules=.claude/parts.log
+
+Where two branches wrote it and conflict, either side will do.
 
 `tests/test_state_roles.py` skips where the Postgres image it runs is
 not local, and runs on CI as it does on a workstation, because
@@ -123,9 +143,16 @@ instead.
 Every image a case pulls is in the census of `tests/pinned_image.py`, and
 `pulled`, through which every case pulls one, refuses an image the census
 does not hold, naming it. On CI the `Images` step of each part pulls the
-whole census before the run, with `pytest --pull-images`, which pulls and
-exits without collecting a case, so each case finds its images local rather
-than pulling them beside the workers' containers ([ci.md](ci.md) §3). On a
+images its modules run before the run, with `pytest --pull-images --part`,
+which pulls and exits without collecting a case, so each case finds its images
+local rather than pulling them beside the workers' containers
+([ci.md](ci.md) §3). Which those are is in the record as well: a case that
+asks for an image has it on its module's entry. An image no module is recorded
+with, as a new one is, is pulled in every part. **Where a module runs an image
+its entry lacks, the case pulls it in the middle of the run**: one such pull at
+a time, beside the workers' containers. That can run past the pull's bound, or
+past the case's while it waits for its turn, and the case then fails with a
+note that says to write the record again. On a
 workstation, a case pulls an image that is not local itself, under
 `pulled`'s bound.
 
@@ -184,11 +211,10 @@ and the run is bounded twice against that, at two scales:
     as load: as of 2026-12-01 the faster ran the suite in 683–987 s, median
     813 s, and the slower, about a third of the runs, in 1070 s to past
     1200 s, median 1121 s, which puts the bound at 3600 s. A part carries a
-    bound of its own, 1200 s, by the same rule over the longest part. The
+    bound of its own, 900 s, by the same rule over the longest part. The
     `Tests` step of `checks.yml` prints the runner's CPU model, which turns
     that reading into an observation, and through `--durations=30`
-    the slowest cases and setups, which are what the next reading splits
-    the suite by.
+    the slowest cases and setups.
 
 The outer number is carried wherever the gate's command is written out,
 and the per-case number lives in `pyproject.toml`, apart from the
@@ -212,8 +238,9 @@ named set of documents, each read whole — AGENTS.md, README.md and this
 one, the ones that write the command out. Any other document points at
 one of those rather than writing its own. A run aimed at part of the
 suite, such as a drill's (§5) or one of CI's parts, is not the gate and carries its own number,
-and so does the launch that pulls the census and runs no case,
-`pytest --pull-images`, whose number is its step's.
+and so do the launches that run no case:
+`pytest --pull-images`, whose number is its step's, and
+`pytest --record-modules`.
 
 ### 1.1 A test process reaches none of the operator's credentials
 
