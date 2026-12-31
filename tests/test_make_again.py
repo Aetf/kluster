@@ -639,6 +639,7 @@ def _run(
     preview: Mapping[str, object] | None = None,
     rebuilt: bool = False,
     accept_empty: Mapping[Ref, str] | None = None,
+    accept_unread: Mapping[Ref, str] | None = None,
 ) -> int:
     """One run, whose screen is all that is left in what `world` said."""
     world.said.clear()
@@ -653,6 +654,7 @@ def _run(
         now=lambda: datetime(2026, 12, 19, 3, tzinfo=UTC) + timedelta(seconds=world.clock),
         rebuilt=rebuilt,
         accept_empty=accept_empty or {},
+        accept_unread=accept_unread or {},
     ).go()
 
 
@@ -730,7 +732,13 @@ def _printed(world: _World) -> list[argparse.Namespace]:
 
 def _follow(world: _World, printed: argparse.Namespace) -> int:
     """The run a printed `make-again` asks for."""
-    return _run(world, keep=dict(printed.keep), rebuilt=printed.rebuilt, accept_empty=dict(printed.accept_empty))
+    return _run(
+        world,
+        keep=dict(printed.keep),
+        rebuilt=printed.rebuilt,
+        accept_empty=dict(printed.accept_empty),
+        accept_unread=dict(printed.accept_unread),
+    )
 
 
 def _kept(world: _World) -> dict[Ref, str]:
@@ -972,6 +980,17 @@ def test_a_claim_whose_restore_s_log_is_empty_is_unfinished_after_a_rebuild_and_
 
     assert _run(world, rebuilt=rebuilt) == rebuilt
     assert any(f'{RESTORE} says nothing' in it for it in world.said)
+    assert [_follow(world, it) for it in _printed(world)] == [0] * rebuilt
+
+
+@pytest.mark.parametrize('empty', [True, False])
+def test_an_acceptance_of_one_reading_does_not_pass_the_other(world: _World, *, empty: bool) -> None:
+    logs = 'No eligible snapshots found' if empty else ''
+    world.objects[RESTORE]['status'] = {'latestMoverStatus': {'logs': logs}}
+    uid = {DATA: live.Live(world.objects).uid(DATA)}
+
+    assert _run(world, rebuilt=True, accept_empty=None if empty else uid, accept_unread=uid if empty else None) == 1
+    assert _run(world, rebuilt=True, accept_empty=uid if empty else None, accept_unread=None if empty else uid) == 0
 
 
 @pytest.mark.parametrize('first', ['keep', 'accept_empty'])
@@ -1007,10 +1026,17 @@ def test_an_unread_claim_repository_fails_closed(world: _World, annotations: dic
 
 
 @pytest.mark.parametrize('claim', [Ref(LEDGER, CLAIM, 'missing'), FILES], ids=['not declared', 'not backed'])
-def test_an_acceptance_of_no_backed_claim_is_refused_ahead_of_any_work(world: _World, claim: Ref) -> None:
+@pytest.mark.parametrize('empty', [True, False])
+def test_an_acceptance_of_no_backed_claim_is_refused_ahead_of_any_work(
+    world: _World, claim: Ref, *, empty: bool
+) -> None:
     _lose_everything(world)
     with pytest.raises(Refused, match=str(claim)):
-        _ = _run(world, accept_empty={claim: 'a-uid'})
+        _ = _run(
+            world,
+            accept_empty={claim: 'a-uid'} if empty else None,
+            accept_unread=None if empty else {claim: 'a-uid'},
+        )
     assert world.acts == 0
 
 

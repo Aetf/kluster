@@ -54,6 +54,7 @@ from kluster.lib import Refused, workstation
 from kluster.lib.monitoring.vmsingle import STACK_CHART, STACK_RELEASE
 from kluster.scripts import manual_run
 from kluster.scripts.backup_bucket import hide
+from kluster.scripts.backup_bucket.repository import Snapshot
 from kluster.scripts.credentials import age, escrow, oci_recovery, sealing
 from kluster.scripts.credentials.kdbx import KdbxStore
 from kluster.scripts.drill import (
@@ -74,6 +75,9 @@ from kluster.scripts.drill import (
 from kluster.scripts.drill.readings import NoReading, NotTaken
 from kluster.scripts.drill.record import RunMode, Verdict
 from kluster.scripts.drill.tools import Completed, Mode
+from kluster.scripts.make_again import cli as make_again
+from kluster.scripts.make_again import live
+from kluster.scripts.make_again import run as make_again_run
 from kluster.scripts.make_again.declared import Claim, Database, Declared, Resource
 from kluster.scripts.make_again.objects import (
     BACKUP,
@@ -3169,13 +3173,18 @@ def _step_9_after_a_loss(drill: Drill) -> None:
         drill.record().keep_fact(fact, None)
 
 
-def test_stores_with_no_last_copy_are_not_judged_and_the_close_names_what_was_not(drill: Drill) -> None:
+def _to_the_close_after_a_loss(drill: Drill) -> None:
+    """Step 9 and the pass readings of a run after a loss ahead, over a rebuilt cluster that serves."""
     _estate_to_the_close(drill)
     taken = drill.record().data['baselines']
     shutil.rmtree(drill.directory)
     _step_9_after_a_loss(drill)
     for kind in (readings.PROTECTED, readings.OUTSIDE, readings.ANCHOR_READINGS, readings.OUTPUT_READINGS):
         drill.record().keep_baseline(kind.name, taken[kind.name])
+
+
+def test_stores_with_no_last_copy_are_not_judged_and_the_close_names_what_was_not(drill: Drill) -> None:
+    _to_the_close_after_a_loss(drill)
     # Short of any copy a deliberate run would hold them to, which nobody is asked about here.
     drill.stores.restored = dict.fromkeys(schedule.METRICS_BACKUPS, 1)
 
@@ -4926,9 +4935,197 @@ def test_a_short_recovery_stops_the_close_until_the_database_is_kept(drill: Dril
     _ = drill.run()
 
     assert drill.record().verdict(steps.STEP_9) is Verdict.PASS
-    assert drill.stand.ran('make-again')[-1].argv[-3:] == ('make-again', *keep)
+    assert drill.stand.ran('make-again')[-1].argv[-2:] == keep
     assert _watched(drill) == ['2']
     assert 'stopped SHORT' in (drill.directory / 'step-9.log').read_text()
+
+
+#: The claims of `FILES` and `UPLOADS`, and what a restore's log says of one that comes back empty.
+FILES_CLAIM, UPLOADS_CLAIM = FILES._replace(kind=CLAIM), UPLOADS._replace(kind=CLAIM)
+EMPTY = 'No eligible snapshots found'
+
+
+def _made(drill: Drill, claim: Ref, logs: str, *, uid: str, at: dt.datetime = NOW) -> None:
+    """`claim` as made at `at` under `uid`, bound, with what its restore logged."""
+    drill.stores.put(claim, status={'phase': 'Bound'})
+    drill.stores.objects[claim]['metadata'] |= {'uid': uid, 'creationTimestamp': at.isoformat()}
+    _restore(drill.stores, claim, logs)
+
+
+@dataclass
+class _Repositories:
+    """The backup bucket as `make-again` reads it: one copy of each claim, taken since it was made."""
+
+    def snapshots(self, claim: Claim) -> tuple[Snapshot, ...]:
+        del claim
+        return (Snapshot('5f1e', hidden=False, stored=NOW + dt.timedelta(minutes=5)),)
+
+
+@dataclass
+class _Reading:
+    """The cluster as `make-again` reads it where nothing is gone."""
+
+    held: Stores
+
+    def read(self) -> live.Live:
+        return live.Live(self.held.objects)
+
+
+def _makes_again(drill: Drill) -> None:
+    """`make-again` itself over the claims of the estate, by the command line the drill starts it with."""
+
+    def apply(urns: Sequence[str], *, take_over: bool) -> int:
+        pytest.fail(f'an apply of {urns}, taking over: {take_over}')
+
+    def run(argv: tuple[str, ...]) -> Completed:
+        given, said = make_again.build_parser().parse_args(argv[1:]), list[str]()
+        claims = drill.stores.declared(drill.checkout, {}).claims
+        code = make_again_run.Run(
+            declared=Declared(claims, (), {}),
+            cluster=cast('live.Cluster', _Reading(drill.stores)),
+            buckets=cast('make_again_run.Buckets', _Repositories()),
+            apply=apply,
+            keep=dict(given.keep),
+            say=said.append,
+            pause=lambda: pytest.fail('nothing is waited for'),
+            now=lambda: drill.now,
+            rebuilt=given.rebuilt,
+            accept_empty=dict(given.accept_empty),
+            accept_unread=dict(given.accept_unread),
+        ).go()
+        return done('\n'.join(said) + '\n', exit=code)
+
+    drill.stand.answer('make-again', reply=run)
+
+
+def _emptied(drill: Drill) -> None:
+    """Step 9 after a loss, over a claim that came back empty and was backed up since, beside one that was filled."""
+    _step_9_after_a_loss(drill)
+    _makes_again(drill)
+    _made(drill, FILES_CLAIM, EMPTY, uid='first')
+    _made(drill, UPLOADS_CLAIM, 'restoring snapshot 0ff74383 of [/data] at 2026-12-20 by root@volsync to .', uid='u')
+
+
+def test_a_claim_accepted_as_empty_is_not_asked_about_again_until_it_is_made_again(drill: Drill) -> None:
+    _emptied(drill)
+    drill.person.answers['make-again left'] = ['--accept-empty web/files@first']
+
+    assert [drill.run('9') for _ in range(2)] == [cli.DONE, cli.DONE]
+    assert len(drill.person.asked) == 1
+
+    _made(drill, FILES_CLAIM, EMPTY, uid='second')
+    assert drill.run('9') == cli.STOPPED
+
+
+#: What is typed of an emptied claim, and is not what `make-again` printed of it.
+NOT_TAKEN: dict[str, str] = {
+    'of an earlier making': '--accept-empty web/files@zeroth',
+    'of no making': '--accept-empty web/files',
+    'without its claim': '--accept-empty',
+    'of another claim': '--accept-empty web/another@first',
+    'of a claim that was filled': '--accept-unread ledger/uploads@u',
+    'by the flag for another reading': '--accept-unread web/files@first',
+    'beside another that is right': '--accept-empty web/files@first --accept-empty ledger/uploads@first',
+    'by the answer to another question': 'accept claim web/files',
+}
+
+
+@pytest.mark.parametrize('typed', list(NOT_TAKEN.values()), ids=list(NOT_TAKEN))
+def test_an_answer_that_accepts_nothing_make_again_left_is_asked_for_again(drill: Drill, typed: str) -> None:
+    _emptied(drill)
+    drill.person.answers['make-again left'] = [typed, '']
+
+    assert drill.run('9') == cli.STOPPED
+
+    assert len(drill.person.asked) == 2
+    assert not drill.record().fact(steps.ACCEPTED_EMPTY)
+    assert not drill.record().fact(steps.ACCEPTED_UNREAD)
+    # `make-again` takes minutes, and is not run again for a slip of the hand.
+    assert len(drill.stand.ran('make-again')) == 1
+
+
+def test_the_command_make_again_printed_is_an_answer_whole(drill: Drill) -> None:
+    _emptied(drill)
+    _made(drill, UPLOADS_CLAIM, '', uid='u')
+    printed = 'mise x uv -- uv run make-again --rebuilt --accept-empty web/files@first --accept-unread ledger/uploads@u'
+    drill.person.answers['make-again left'] = [f'`{printed}`']
+
+    assert drill.run('9') == cli.DONE
+
+
+def _one_accepted_as_empty_beside_an_unread_one(drill: Drill) -> None:
+    """Step 9 stopped with `web/files` accepted, and `ledger/uploads` left."""
+    _emptied(drill)
+    _made(drill, UPLOADS_CLAIM, '', uid='u')
+    drill.person.answers['make-again left'] = ['--accept-empty web/files@first', '']
+    assert drill.run('9') == cli.STOPPED
+
+
+def test_the_commands_printed_after_an_accepted_claim_was_made_again_are_taken_whole(drill: Drill) -> None:
+    _one_accepted_as_empty_beside_an_unread_one(drill)
+    _made(drill, FILES_CLAIM, EMPTY, uid='second')
+    drill.person.answers['make-again left'] = ['']
+    assert drill.run('9') == cli.STOPPED
+
+    log = (drill.directory / 'step-9.log').read_text()
+    for_files, for_uploads = re.findall(r' {4}(mise x uv -- uv run make-again .*)$', log, re.MULTILINE)[-2:]
+    drill.person.answers['make-again left'] = [for_files, for_uploads]
+    assert drill.run('9') == cli.DONE
+
+
+def test_an_accepted_claim_that_is_declared_without_a_backup_since_does_not_hold_the_step(drill: Drill) -> None:
+    """`make-again` refuses an acceptance of such a claim ahead of any work."""
+    _one_accepted_as_empty_beside_an_unread_one(drill)
+    drill.stores.sources = [UPLOADS]
+    for kind in (SOURCE, DESTINATION):
+        del drill.stores.objects[FILES._replace(kind=kind)]
+
+    drill.person.answers['make-again left'] = ['--accept-unread ledger/uploads@u']
+    assert drill.run('9') == cli.DONE
+
+
+def _to_the_close_with_an_unread_claim(drill: Drill) -> None:
+    """A deliberate run whose restores of `FILES`, which had a copy, says nothing, and of `UPLOADS`, which had none, came back empty."""
+    _estate_to_the_close(drill)
+    _makes_again(drill)
+    _made(drill, FILES_CLAIM, '', uid='the-uid-of-files')
+    _made(drill, UPLOADS_CLAIM, EMPTY, uid='the-uid-of-uploads')
+    drill.person.answers['make-again left'] = [
+        '--accept-empty ledger/uploads@the-uid-of-uploads --accept-unread web/files@the-uid-of-files'
+    ]
+
+
+def _summary(drill: Drill) -> str:
+    return next(line for line in reversed(drill.said) if line.startswith('| Step |'))
+
+
+def test_a_deliberate_run_over_a_claim_accepted_unread_ends_and_names_the_copy_it_was_not_compared_with(
+    drill: Drill,
+) -> None:
+    _to_the_close_with_an_unread_claim(drill)
+
+    assert drill.run() == cli.DONE
+
+    assert len(drill.person.asked) == 1
+    assert re.search(r'web/files.*the-uid-of-files.*0ff74383', _summary(drill))
+    assert re.search(r'ledger/uploads.*the-uid-of-uploads', _summary(drill))
+
+
+def test_a_claim_made_again_after_its_acceptance_is_held_to_its_last_copy_and_named_no_more(drill: Drill) -> None:
+    """A resume runs no part again that has passed, so what `make-again` took is read against what stands."""
+    _to_the_close_with_an_unread_claim(drill)
+    _recovered('2\t0/7000000\tx\n')(drill)
+    drill.person.answers['came back short'] = ['no', 'accept database ledger/db']
+    assert drill.run() == cli.STOPPED
+
+    _made(drill, FILES_CLAIM, '', uid='another')
+    assert drill.run() == cli.STOPPED
+    assert drill.record().verdict(steps.STEP_9) is Verdict.NO_READING
+
+    _web_restored_from('restoring snapshot 0ff74383 of [/data] at 2026-12-20 by root@volsync to .')(drill)
+    assert drill.run() == cli.DONE
+    assert 'web/files' not in _summary(drill)
+    assert 'the-uid-of-uploads' in _summary(drill)
 
 
 #: What the store is called that the operator may accept, by the case of `CAME_BACK`.
@@ -5034,10 +5231,10 @@ def test_an_answer_that_does_not_name_the_store_stops_the_step_and_asks_of_no_ot
     assert _accepted(drill) == {}
 
 
-def test_a_space_after_the_stores_name_is_no_other_answer(drill: Drill) -> None:
+def test_an_answer_copied_with_what_stands_around_it_is_no_other_answer(drill: Drill) -> None:
     _step_9_estate(drill)
     _recovered('2\t0/7000000\tx\n')(drill)
-    drill.person.answers['came back short'] = ['accept database ledger/db ']
+    drill.person.answers['came back short'] = ['`accept database ledger/db` ']
 
     assert drill.run('9') == cli.DONE
 

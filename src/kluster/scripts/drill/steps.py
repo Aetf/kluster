@@ -40,14 +40,15 @@ import base64
 import datetime as dt
 import hashlib
 import ipaddress
+import itertools
 import json
 import re
 import shlex
 import socket
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
-from functools import cache
+from dataclasses import asdict, dataclass, field, replace
+from functools import cache, partial
 from pathlib import Path
 from typing import Annotated, Any, Protocol, Self, cast
 
@@ -70,7 +71,8 @@ from kluster.scripts.drill.tools import Background, Completed, Mode, Session, st
 from kluster.scripts.make_again import cli as make_again
 from kluster.scripts.make_again.declared import Declared
 from kluster.scripts.make_again.live import Live
-from kluster.scripts.make_again.objects import DATABASE, KINDS, SOURCE, Ref, at, items
+from kluster.scripts.make_again.objects import CLAIM, DATABASE, DESTINATION, KINDS, SOURCE, Ref, at, items
+from kluster.scripts.make_again.plan import NO_COPY, RESTORING
 from kluster.scripts.perf import cluster, history
 
 PASS, FAIL, NO_READING = Verdict.PASS, Verdict.FAIL, Verdict.NO_READING
@@ -886,6 +888,10 @@ LAST_COPIES = 'last copies'
 LAST_TAG = 'last tag'
 #: The timeline each database is kept on, as the operator told `make-again`.
 KEPT = 'kept databases'
+#: The uid of the making each claim is accepted for as starting empty, as the operator told `make-again`.
+ACCEPTED_EMPTY = 'claims accepted as empty'
+#: The same of each claim accepted although its restore's log says nothing of a copy.
+ACCEPTED_UNREAD = 'claims accepted unread'
 #: What each store that came back short of its last copy lacks, as the operator accepted it.
 ACCEPTED = 'accepted shortfalls'
 #: What a run after a loss did not judge, each with why.
@@ -3023,25 +3029,65 @@ def _chain(ctx: Context) -> Verdict:
 
 
 def _make_again(ctx: Context) -> Verdict:
-    """`make-again` to an end with nothing left: every claim and database stands, and each database is whole or kept."""
+    """`make-again` to an end with nothing left: every claim and database stands, and each is whole, kept or accepted.
+
+    It runs with `--rebuilt` each time, so that a claim that came back empty is
+    left also where a copy was taken of it since. An answer that is not taken
+    is asked for again, without another run. It is given the acceptances of
+    claims that `_accept` would take now, since it refuses one of a claim that
+    is no longer declared with a backup, and prints each it is given again.
+    """
     while True:
-        kept = cast('dict[str, str]', ctx.record.fact(KEPT) or {})
-        keep = [word for database, timeline in sorted(kept.items()) for word in ('--keep', f'{database}@{timeline}')]
-        if ctx.run(['make-again', *keep], mode=Mode.SHOWN).ok:
+        live = ctx.cluster().read()
+        told = [
+            word
+            for flag, (fact, _) in TOLD.items()
+            for store, value in sorted(_recorded(ctx, fact).items())
+            if fact == KEPT or (store in _standing(ctx, fact, live) and _taken_by(live, store) == flag)
+            for word in (flag, f'{store}@{value}')
+        ]
+        command = ['make-again', '--rebuilt', *told]
+        if ctx.run(command, mode=Mode.SHOWN).ok:
             return PASS
-        got = ctx.answer(
-            'make-again left something, above. Do what it names, then type '
-            f'`{AGAIN}` to run it again; or type the `--keep` argument it printed, to keep that database as it is. '
-            'An apply it has to make asks for a terminal: run `mise x uv -- uv run make-again` in one. Anything else '
-            'stops the step:'
+        question = (
+            'make-again left something, above. Each of these has it run again:\n'
+            f'  `{AGAIN}`, once what it names is done\n'
+            '  the arguments that it printed to keep a database or to accept a claim, or that whole command: '
+            '`--keep …`, `--accept-empty …`, `--accept-unread …`\n'
+            f'An apply it has to make asks for a terminal: run `mise x uv -- uv run {" ".join(command)}` in one, and '
+            f'type `{AGAIN}` here. An empty line stops the step:'
         )
-        if got == AGAIN:
-            continue
-        match (got or '').split():
-            case ['--keep', value]:
-                ctx.record.keep_fact(KEPT, {**kept, **_keep(ctx, value)})
-            case _:
-                return FAIL
+        while got := (ctx.answer(question) or '').replace('`', '').strip():
+            if got == AGAIN or _told(ctx, got):
+                break
+        else:
+            return FAIL
+
+
+def _told(ctx: Context, got: str) -> bool:
+    """Whether the record now holds what `got` says of what was left; none of it does, said, where a part is not taken."""
+    words = got.split()
+    # Of a whole command, its arguments; `--rebuilt` is on every run here.
+    if 'make-again' in words:
+        words = words[words.index('make-again') + 1 :]
+    arguments = [it for it in words if it != '--rebuilt']
+    taken: list[tuple[str, dict[str, str]]] = []
+    for flag, value in itertools.zip_longest(arguments[::2], arguments[1::2], fillvalue=''):
+        if flag not in TOLD:
+            ctx.note(f'not taken: `{got}`. Type `{AGAIN}`, or the arguments as make-again printed them')
+            return False
+        fact, read = TOLD[flag]
+        if not (named := read(ctx, value)):
+            return False
+        taken.append((fact, named))
+    for fact, named in taken:
+        ctx.record.keep_fact(fact, {**_recorded(ctx, fact), **named})
+    return True
+
+
+def _recorded(ctx: Context, fact: str) -> dict[str, str]:
+    """What the operator told `make-again` under `fact`, one of `TOLD`'s."""
+    return cast('dict[str, str]', ctx.record.fact(fact) or {})
 
 
 def _keep(ctx: Context, value: str) -> dict[str, str]:
@@ -3049,17 +3095,76 @@ def _keep(ctx: Context, value: str) -> dict[str, str]:
     try:
         database, timeline = make_again.kept(value)
     except argparse.ArgumentTypeError as exc:
-        ctx.note(str(exc))
+        ctx.note(f'not taken: {exc}. Type the argument as make-again printed it')
         return {}
     try:
         held = stores.archived(ctx.cluster().read())
     except Refused as exc:
-        ctx.note(f'whether {database} is a database of the cluster is not read: {exc}')
+        ctx.note(f'not taken: whether {database} is there is not read: {exc}. Type the same once the cluster answers')
         return {}
     if database not in held:
-        ctx.note(f'{database} is no database the cluster holds')
+        ctx.note(f'not taken: {database} is not in the cluster. Type the argument as make-again printed it')
         return {}
     return {stores.key(database): timeline}
+
+
+def _accept(ctx: Context, value: str, *, flag: str) -> dict[str, str]:
+    """The claim `value` names, by the uid of the making it is accepted for; none, said, where the claim that stands is not of it, or `flag` is not for what its restore says."""
+    try:
+        claim, uid = make_again.accepted(value)
+    except argparse.ArgumentTypeError as exc:
+        ctx.note(f'not taken: {exc}. Type the argument as make-again printed it')
+        return {}
+    store = stores.key(claim)
+    try:
+        live = ctx.cluster().read()
+    except Refused as exc:
+        ctx.note(f'not taken: whether {store} has this uid is not read: {exc}. Type the same once the cluster answers')
+        return {}
+    if live.get(claim, 'metadata', 'uid') != uid:
+        ctx.note(
+            f'not taken: no claim {store} stands with the uid {uid}. Where it was made again since, type `{AGAIN}`, '
+            'which judges the new one. Else type the argument as make-again printed it'
+        )
+        return {}
+    if flag != (takes := _taken_by(live, store)):
+        ctx.note(
+            f'not taken: `{flag}` is not for what the restore of {store} says. '
+            + (
+                f'make-again printed `{takes}` for it: read what stands there, and type that'
+                if takes
+                else f'Nothing of it is to be accepted: type `{AGAIN}`'
+            )
+        )
+        return {}
+    return {store: uid}
+
+
+def _taken_by(live: Live, claim: str) -> str | None:
+    """The flag that accepts `claim` as its restore's log has it; None where that names the copy it restored, or there is no restore."""
+    restore = stores.named(DESTINATION, claim)
+    log = str(live.get(restore, 'status', 'latestMoverStatus', 'logs') or '')
+    if restore not in live.objects or RESTORING.search(log):
+        return None
+    return '--accept-empty' if NO_COPY in log else '--accept-unread'
+
+
+#: What the operator tells `make-again` of a store it left, by its flag: the fact that holds it, each store's name to the
+#: value behind the `@`, and what reads one that is typed.
+TOLD: Mapping[str, tuple[str, Callable[[Context, str], dict[str, str]]]] = {
+    '--keep': (KEPT, _keep),
+    '--accept-empty': (ACCEPTED_EMPTY, partial(_accept, flag='--accept-empty')),
+    '--accept-unread': (ACCEPTED_UNREAD, partial(_accept, flag='--accept-unread')),
+}
+
+
+def _standing(ctx: Context, fact: str, live: Live) -> dict[str, str]:
+    """The claims accepted under `fact` that stand as the making they were accepted for, each by its uid."""
+    return {
+        it: uid
+        for it, uid in _recorded(ctx, fact).items()
+        if live.get(stores.named(CLAIM, it), 'metadata', 'uid') == uid
+    }
 
 
 def _true(node: dict[str, Any], kind: str) -> bool:
@@ -3193,8 +3298,12 @@ def _came_back(ctx: Context) -> Verdict:
         ctx.note('no last copy is recorded to hold the stores to')
         return NO_READING
     held = cluster.read()
+    unread = _standing(ctx, ACCEPTED_UNREAD, held)
     read = [
-        *(stores.claim_back(held, it, cast('str | None', left)) for it, left in last.get(stores.CLAIMS, {}).items()),
+        *(
+            _claim_back(held, it, cast('str | None', left), accepted=it in unread)
+            for it, left in last.get(stores.CLAIMS, {}).items()
+        ),
         *(
             stores.database_back(cluster, held, it, record.as_mapping(left))
             for it, left in last.get(stores.DATABASES, {}).items()
@@ -3216,6 +3325,20 @@ def _came_back(ctx: Context) -> Verdict:
                 'other reading stops the step'
             )
     return FAIL if FAIL in verdicts else NO_READING
+
+
+def _claim_back(held: Live, claim: str, snapshot: str | None, *, accepted: bool) -> stores.Back:
+    """`stores.claim_back`, and a pass where nothing says what `claim` was restored from and it was `accepted` so."""
+    back = stores.claim_back(held, claim, snapshot)
+    if back.verdict is not NO_READING:
+        return back
+    if accepted:
+        return replace(back, verdict=PASS, said=f'{back.said}; accepted so, {_uncompared(snapshot)}')
+    return replace(back, said=f'{back.said}. `drill rebuild {STEP_9}` has make-again print what accepts it')
+
+
+def _uncompared(snapshot: object) -> str:
+    return f'and not compared with its last copy, {snapshot or "which is of no file"}'
 
 
 def _acceptances(ctx: Context) -> dict[str, dict[str, Any]]:
@@ -3245,7 +3368,7 @@ def _accepted(ctx: Context, back: stores.Back) -> bool:
             f'The {back.store} came back short of its last copy. It lacks {shortfall.lacks}. Type `{accept}` to go on '
             'without that, which the record then says; anything else stops the step:'
         )
-        if got is None or got.strip() != accept:
+        if got is None or got.replace('`', '').strip() != accept:
             ctx.note(f'not accepted: the {back.store}, which came back short; `drill rebuild` asks again')
             return False
     ctx.record.keep_fact(ACCEPTED, {**accepted, back.store: asdict(shortfall)})
@@ -3563,7 +3686,7 @@ def _pressure_through(ctx: Context) -> Verdict:
 
 
 def summary(ctx: Context) -> str:
-    """The table of steps, verdicts and times that goes on the issue recording the run, with what was not judged, what each store accepted as short lacks and each plan refused."""
+    """The table of steps, verdicts and times that goes on the issue recording the run, with what was not judged, each claim accepted at step 9 that still stands, what each store accepted as short lacks and each plan refused."""
     rows = ['| Step | Verdict | Started | Ended |', '| --- | --- | --- | --- |']
     for step in SEQUENCE:
         started, ended = ctx.record.times(step.key)
@@ -3575,6 +3698,18 @@ def summary(ctx: Context) -> str:
     if after_a_loss(ctx):
         rows += ['\nA run after an actual loss (`drill rebuild --loss`). Not judged:\n']
         rows += [f'- {each}' for each in _unjudged(ctx)]
+    if _recorded(ctx, ACCEPTED_EMPTY) or _recorded(ctx, ACCEPTED_UNREAD):
+        # One made again since holds something else than what was accepted.
+        live, last = ctx.cluster().read(), _last(ctx).get(stores.CLAIMS, {})
+        if empty := _standing(ctx, ACCEPTED_EMPTY, live):
+            rows += ['\nCame back empty, and accepted so:\n']
+            rows += [f'- claim {claim}, uid {uid}' for claim, uid in sorted(empty.items())]
+        if unread := _standing(ctx, ACCEPTED_UNREAD, live):
+            rows += ['\nThe restore says nothing of a copy, and accepted so:\n']
+            rows += [
+                f'- claim {claim}, uid {uid}{f", {_uncompared(last[claim])}" if claim in last else ""}'
+                for claim, uid in sorted(unread.items())
+            ]
     if accepted := _acceptances(ctx):
         rows += ['\nCame back short of the last copy, and accepted:\n']
         rows += [f'- the {store} lacks {it["lacks"]}' for store, it in sorted(accepted.items())]

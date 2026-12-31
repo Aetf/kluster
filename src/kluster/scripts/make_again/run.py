@@ -20,8 +20,12 @@ next recovery starts on it and reads nothing older.
 **An emptied backed claim is judged against the backup bucket**, its source's
 last run, and its `may_be_empty` declaration (`plan.claim_stage`). A bucket
 listing that fails leaves the claim unfinished. A running workload is never
-scaled down for an emptied claim; `--accept-empty` accepts starting empty for
-one making's PVC UID alone.
+scaled down for it.
+
+**A claim is accepted for one making and one reading**: `--accept-empty` for
+one that came back empty, `--accept-unread` for one whose restore's log names
+neither a copy nor that there was none, each for the PVC UID it names. Neither
+passes the reading of the other.
 
 **What a line tells a person to run loses nothing that is left.** The delete of
 an emptied claim is printed only where the next making restores the copy from
@@ -82,12 +86,12 @@ class Buckets(Protocol):
     def snapshots(self, claim: Claim) -> tuple[Snapshot, ...]: ...
 
 
-def _check_accept_empty(declared: Declared, accept_empty: Mapping[Ref, str]) -> None:
-    """Refuse `--accept-empty` entries that do not name a backed claim `apps` declares."""
+def _check_accepted(declared: Declared, flag: str, accepted: Mapping[Ref, str]) -> None:
+    """Refuse entries of `flag` that do not name a backed claim `apps` declares."""
     backed = {it.ref for it in declared.claims if it.restore is not None}
-    if unknown := accept_empty.keys() - backed:
+    if unknown := accepted.keys() - backed:
         raise Refused(
-            f'--accept-empty names {", ".join(map(str, sorted(unknown)))}, '
+            f'{flag} names {", ".join(map(str, sorted(unknown)))}, '
             f'which is no backed claim `{conventions.STACK_NAMES.apps}` declares'
         )
 
@@ -130,6 +134,8 @@ class Run:
     """Whether the cluster was rebuilt, so that no claim is a first land that stands."""
     accept_empty: Mapping[Ref, str]
     """The backed claims accepted as starting empty for one making, each mapped to that making's PVC uid."""
+    accept_unread: Mapping[Ref, str]
+    """The backed claims accepted although their restore's log says nothing of a copy, each mapped as those are."""
 
     unfinished: list[str] = field(default_factory=list)
     _refused: dict[Ref, str] = field(default_factory=dict)
@@ -148,7 +154,8 @@ class Run:
 
     def go(self) -> int:
         """Turn after turn until nothing is left to wait for: 0, or 1 with what is unfinished said."""
-        _check_accept_empty(self.declared, self.accept_empty)
+        _check_accepted(self.declared, '--accept-empty', self.accept_empty)
+        _check_accepted(self.declared, '--accept-unread', self.accept_unread)
         waited: tuple[str, ...] = ()
         while (waiting := self._turn()) != ():
             if waiting is None:
@@ -402,36 +409,48 @@ class Run:
                         self.say(f'{_dated(claim.ref, live)}: {said}')
                 case Emptied(said, left):
                     self._filled.add(claim.ref)
-                    uid, accepted = live.uid(claim.ref), self.accept_empty.get(claim.ref)
-                    if accepted == uid:
-                        self.say(f'{_dated(claim.ref, live)}: {said}; accepted empty for uid {uid}')
-                        continue
-                    mismatch = (
-                        f' (--accept-empty names uid {accepted}, and the standing claim has uid {uid})'
-                        if accepted is not None
-                        else ''
-                    )
-                    self._leave(f'{_dated(claim.ref, live)}: {said}{mismatch}')
-                    for line in self._empty_ways_on(claim, uid, left):
-                        self.say(line)
+                    line = f'{_dated(claim.ref, live)}: {said}'
+                    if not self._is_accepted(claim.ref, live, line, '--accept-empty', self.accept_empty):
+                        for way in self._empty_ways_on(claim, live.uid(claim.ref), left):
+                            self.say(way)
                 case Unread(said):
                     self._filled.add(claim.ref)
-                    if newly_made:
-                        self._leave(f'{_dated(claim.ref, live)}, and what it was filled from is not read: {said}')
-                    else:
-                        self.say(f'{_dated(claim.ref, live)}: {said}')
+                    line = f'{_dated(claim.ref, live)}: {said}'
+                    if not newly_made:
+                        self.say(line)
+                    elif not self._is_accepted(claim.ref, live, line, '--accept-unread', self.accept_unread):
+                        for way in self._unread_ways_on(claim.ref, live.uid(claim.ref)):
+                            self.say(way)
                 case Unclaimed():
                     self._filled.add(claim.ref)
                     self._leave(f'{claim.ref} is not filled: no pod that mounts it is asked for')
 
+    def _is_accepted(self, claim: Ref, live: Live, line: str, flag: str, accepted: Mapping[Ref, str]) -> bool:
+        """Say `line`, the reading of `claim`; whether `accepted`, which `flag` was given, has the uid the claim stands with. Where it has not, the claim is left."""
+        uid, named = live.uid(claim), accepted.get(claim)
+        if named == uid:
+            self.say(f'{line}; accepted by {flag}, for uid {uid}')
+            return True
+        self._leave(
+            line if named is None else f'{line} ({flag} names uid {named}, and the standing claim has uid {uid})'
+        )
+        return False
+
     # What a person is told to run.
 
-    def _again(self, *, keep: Mapping[Ref, str] | None = None, accept_empty: Mapping[Ref, str] | None = None) -> str:
-        """This run's own command, with `keep` and `accept_empty` added to the flags it was given."""
+    def _again(
+        self,
+        *,
+        keep: Mapping[Ref, str] | None = None,
+        accept_empty: Mapping[Ref, str] | None = None,
+        accept_unread: Mapping[Ref, str] | None = None,
+    ) -> str:
+        """This run's own command, with what is given here added to the flags it was given."""
         words = [RUN, 'make-again', *(['--rebuilt'] if self.rebuilt else [])]
         for flag, named in (
             ('--keep', {**self.keep, **(keep or {})}),
             ('--accept-empty', {**self.accept_empty, **(accept_empty or {})}),
+            ('--accept-unread', {**self.accept_unread, **(accept_unread or {})}),
         ):
             words += [f'{flag} {ref.namespace}/{ref.name}@{which}' for ref, which in named.items()]
         return ' '.join(words)
@@ -482,8 +501,7 @@ class Run:
         nothing.
         """
         namespace, _, name = claim.ref
-        patch = '{"spec":{"paused":true}}'
-        hold = f"    {KUB} -n {namespace} patch replicationsource {name} --type merge -p '{patch}'"
+        hold = _hold(claim.ref)
         match left:
             case None:
                 yield (
@@ -529,9 +547,25 @@ class Run:
         if left is not None:
             yield f'Its source, where it was held, is then resumed ({RUNBOOK}, "A source is held").'
 
+    def _unread_ways_on(self, claim: Ref, uid: str) -> Iterator[str]:
+        """What a person can do with a claim whose restore's log says nothing, which no later run reads more of."""
+        yield (
+            f'No run reads more of it, so its application says what {claim} holds. Where it shows what the claim '
+            f'should hold, which may be nothing, accept it, for this making alone (uid {uid}):'
+        )
+        yield f'    {self._again(accept_unread={claim: uid})}'
+        yield f'Where something is missing, hold its source, and go on by {RUNBOOK}, the row of this line:'
+        yield _hold(claim)
+
 
 #: The timeline of a database that recovered from nothing, which no history file opens.
 FIRST_TIMELINE = '00000001'
+
+
+def _hold(claim: Ref) -> str:
+    """The command that has the source of `claim` take no copy."""
+    patch = '{"spec":{"paused":true}}'
+    return f"    {KUB} -n {claim.namespace} patch replicationsource {claim.name} --type merge -p '{patch}'"
 
 
 def _dated(claim: Ref, live: Live) -> str:

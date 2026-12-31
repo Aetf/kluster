@@ -28,8 +28,11 @@ names: a recovery that stops short after it is asked about again.
 
 A backed claim left unfinished as emptied prints what to do next, and its
 running workload is not stopped. `--accept-empty <namespace>/<claim>@<uid>`
-accepts an empty start for the standing claim's UID alone: a later making gets
-a new UID and is flagged anew. No acceptance is kept beyond its run.
+accepts that it starts empty. `--accept-unread <namespace>/<claim>@<uid>`
+accepts a claim whose restore's log says nothing of a copy, once its
+application shows what the claim should hold. Each is for the standing claim's
+UID alone: a later making gets a new UID and is flagged anew. Neither accepts
+what the other is for, and no acceptance is kept beyond its run.
 
 `--rebuilt` says that the cluster was rebuilt, so that no claim stands empty
 since its first land. After a rebuild every run is given it until one has ended
@@ -100,7 +103,7 @@ PAUSE = 10
 TAKING_OVER = {'PULUMI_K8S_UPSERT_EXISTING_OBJECTS': 'true'}
 
 KEPT = re.compile(r'(?P<namespace>[^/@]+)/(?P<name>[^/@]+)@(?P<timeline>[0-9A-F]{8})')
-ACCEPTED_EMPTY = re.compile(r'(?P<namespace>[^/@\s]+)/(?P<name>[^/@\s]+)@(?P<uid>[^/@\s]+)')
+ACCEPTED = re.compile(r'(?P<namespace>[^/@\s]+)/(?P<name>[^/@\s]+)@(?P<uid>[^/@\s]+)')
 
 
 def kept(value: str) -> tuple[Ref, str]:
@@ -113,9 +116,9 @@ def kept(value: str) -> tuple[Ref, str]:
     return Ref(read['namespace'], DATABASE, read['name']), read['timeline']
 
 
-def accepted_empty(value: str) -> tuple[Ref, str]:
-    """The claim `value` names and the making uid accepted empty, as `<namespace>/<claim>@<uid>`."""
-    read = ACCEPTED_EMPTY.fullmatch(value)
+def accepted(value: str) -> tuple[Ref, str]:
+    """The claim `value` names and the uid of the making it is accepted for, as `<namespace>/<claim>@<uid>`."""
+    read = ACCEPTED.fullmatch(value)
     if read is None:
         raise argparse.ArgumentTypeError(f'{value!r} names no claim and its making uid, as <namespace>/<claim>@<uid>')
     return Ref(read['namespace'], CLAIM, read['name']), read['uid']
@@ -144,11 +147,20 @@ def build_parser() -> argparse.ArgumentParser:
     _ = parser.add_argument(
         '--accept-empty',
         action='append',
-        type=accepted_empty,
+        type=accepted,
         default=[],
         metavar='NAMESPACE/CLAIM@UID',
         help='accept this backed claim starting empty for the making with this PVC uid; a later making gets a new '
         'uid and is flagged anew; may be given more than once',
+    )
+    _ = parser.add_argument(
+        '--accept-unread',
+        action='append',
+        type=accepted,
+        default=[],
+        metavar='NAMESPACE/CLAIM@UID',
+        help="accept this backed claim, whose restore's log says nothing of a copy, for the making with this PVC uid, "
+        'once its application shows what it should hold, which may be nothing; may be given more than once',
     )
     _ = parser.add_argument(
         '--bundle',
@@ -244,6 +256,7 @@ def make_again(args: argparse.Namespace) -> int:
             now=lambda: datetime.now(UTC),
             rebuilt=args.rebuilt,
             accept_empty=dict[Ref, str](args.accept_empty),
+            accept_unread=dict[Ref, str](args.accept_unread),
         ).go()
 
 

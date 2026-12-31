@@ -4538,16 +4538,17 @@ With the setup above:
     where that cluster answers no more.
 
     **After the opening, only what failed asks:** `stand down`, until an
-    instance has ended; `again`, or the `--keep` that `make-again`
-    printed, at step 9; `accept` and a store's name, for one that came
-    back short of its last copy; and the bytes a metrics store restored,
-    where its first pod is gone. `pulumi` writes with `--yes`, behind a
-    preview the drill has read wherever the write reaches past state. A
-    run gone on from later asks, ahead of its first command, for what of
-    the opening it lacks: until the applications have stopped, a word or
-    a reading that would no longer license the stop (step 3); and, until
-    step 8 has the key in the cluster, the kit's password, only where
-    the holder below does not give the sealing key.
+    instance has ended; `again`, or the `--keep`, the `--accept-empty` or
+    the `--accept-unread` that `make-again` printed, at step 9; `accept`
+    and a store's name, for one that came back short of its last copy; and
+    the bytes a metrics store restored, where its first pod is gone.
+    `pulumi` writes with `--yes`, behind a preview the drill has read
+    wherever the write reaches past state. A run gone on from later asks,
+    ahead of its first command, for what of the opening it lacks: until
+    the applications have stopped, a word or a reading that would no
+    longer license the stop (step 3); and, until step 8 has the key in
+    the cluster, the kit's password, only where the holder below does not
+    give the sealing key.
 
     **A run asks for the kit's password once.** The process that opened
     the kit leaves the generations of the sealing key with a process of
@@ -5399,13 +5400,36 @@ With the setup above:
     and the dispatched one queues behind it. Without the word the step
     stops, and run again it asks again.
 
-    **`make-again` then runs, and the step goes on once it ends with
-    nothing left** (§3.8). Where it ends otherwise, the drill asks: for
-    `again` once what it named is done, or for the `--keep` argument it
-    printed, which keeps a database that stopped short of its archive as
-    it is, and which the record holds for every later run of the step.
-    Where it has something to apply, it asks for a terminal, so that run
-    is made in one of its own, and `again` reads the result.
+    **`make-again --rebuilt` then runs, and the step goes on once it ends
+    with nothing left** (§3.8). Every claim was made with the cluster, so
+    one that came back empty is left also where a copy was taken of it
+    since. Where something is left, the screen names each thing, §3.8's
+    tables say what it means and what to do, and the drill asks. Each of
+    these answers has `make-again` run again:
+
+    -   **`again`**, once what it named is done. Where it has something to
+        apply, it asks for a terminal, so that run is made in one of its
+        own, by the command the question gives, and `again` reads the
+        result.
+    -   **`--keep <namespace>/<name>@<timeline>`**, which keeps a database
+        that stopped short of its archive as it is.
+    -   **`--accept-empty <namespace>/<claim>@<uid>`**, which accepts that a
+        claim starts empty, once §3.8 has no way left to bring its data
+        back.
+    -   **`--accept-unread <namespace>/<claim>@<uid>`**, for a claim whose
+        restore `says nothing of the copy it restored`, once its
+        application shows what the claim should hold, which may be
+        nothing. No later run reads more of it.
+
+    What is typed is copied from the screen, the argument or the whole
+    `make-again` command, and several arguments go in one line. An answer
+    that is not taken is named with what to type, and the question comes
+    again at once. An empty line stops the step.
+
+    The record holds what was accepted, so the step run again does not ask
+    again. **An acceptance of a claim is for the making that its `uid`
+    names**: one made again is asked about anew. The drill's summary names
+    each accepted claim that still stands.
 
     Step 9's gate is then read on the rebuilt cluster: every node
     `Ready` and none reporting `DiskPressure`, no `kube-proxy`
@@ -5499,9 +5523,16 @@ With the setup above:
     store lacks, and the drill's summary lists it. A database kept by
     `--keep` is asked about here too where its recovery ended ahead of
     what its last client wrote, since only this reading says by how
-    much. Nothing else is accepted: a reading that is no reading is no
-    shortfall, and a store that came back with what its last copy did
-    not hold was not restored from it.
+    much, and so is a claim accepted as empty whose last copy held files.
+
+    **A claim taken by `--accept-unread` passes here too**, for as long as
+    the making stands that it was given for, since nothing says which copy
+    it came from. The summary names the last copy it was not compared with.
+    One that nobody accepted, as one made again since, stops the step, and
+    `drill rebuild 9` has `make-again` ask about it. Nothing else is
+    accepted: a reading that is no reading is no shortfall, and a store
+    that came back with what its last copy did not hold was not restored
+    from it.
 
     **A short history is never accepted**, whether `metrics` does not
     pass or its store restored fewer bytes than the last backup.
@@ -5523,8 +5554,8 @@ With the setup above:
 
     **A run left at a short store has not passed, and leaves nothing
     frozen.** The applications are back: the chain has converged,
-    `make-again` has ended with nothing left, and step 9's gate has
-    held. Whether the cluster serves them is among the pass readings.
+    `make-again` has ended with nothing left, and step 9's gate has held.
+    Whether the cluster serves them is among the pass readings.
     `deploy.yml` and `noop-automerge.yml` are enabled since step
     8, and the rebuilt cluster's backups run on the schedules the
     program declares, the history's refusing for as long as the store
@@ -5635,23 +5666,24 @@ With the setup above:
         judged.
     6.  `deploy.yml` and `noop-automerge.yml` are enabled again.
     7.  **Every store came back from its last copy**, as step 9 reads
-        it, or came back short and was accepted there by name; and
-        `make-again` ended with nothing left to do. After an actual loss
-        `make-again` alone is held, and the close names the rest as not
-        judged. The peers of syncthing and matrix are then ahead of the
-        copies, which §3.8 answers.
+        it, or was accepted there by name; and `make-again` ended with
+        nothing left to do. After an actual loss `make-again` alone is
+        held, and the close names the rest as not judged. The peers of
+        syncthing and matrix are then ahead of the copies, which §3.8
+        answers.
     8.  **The cluster serves**: the certificates, the addresses, the
         routes and the first runs hold as above, and an `urgent` alert
         reaches the phone.
 
     The drill reads `DiskPressure` at step 9's gate and once more after
     the first runs, the history's backup among them. It closes with the
-    summary, what was not judged after an actual loss, what each
-    accepted store lacks and what each refused plan would have changed
-    among it, and then names what is still owed, which is the operator's
-    to read: the alert on the phone, which nothing it reads can see; the
-    first run of each job it left to its schedule; and `gateway-health`
-    and the gateway's routes, where it could not read them.
+    summary, what was not judged after an actual loss, each claim
+    accepted at step 9, what each accepted store lacks and what each
+    refused plan would have changed among it, and then names what is
+    still owed, which is the operator's to read: the alert on the phone,
+    which nothing it reads can see; the first run of each job it left to
+    its schedule; and `gateway-health` and the gateway's routes, where it
+    could not read them.
 
     **What a failure leaves running.** Through step 2, the old cluster,
     whole, with its applications: steps 1 and 2 changed state alone. In
@@ -6551,15 +6583,15 @@ With the setup above:
         mise x uv -- uv run make-again
 
     **After a rebuild of the cluster (§3.5), each run by hand adds
-    `--rebuilt`, until one has ended 0.** It says that no claim stands empty
-    since its first land. So a claim with no copy from before is a finding,
-    even where one was taken since. Where every claim is reported so, the
-    bucket or its path is the first suspect. After the loss of a node, a
-    claim or a database no run has it, since it would report each claim that
-    landed empty and has been backed up since. A run that goes on from a
-    stopped one no longer knows which claims that one made. **Each command
-    the screen prints keeps the flags of its run**, so what is run next is
-    copied from there.
+    `--rebuilt`, as the drill's does, until one has ended 0.** It says that
+    no claim stands empty since its first land. So a claim with no copy from
+    before is a finding, even where one was taken since. Where every claim
+    is reported so, the bucket or its path is the first suspect. After the
+    loss of a node, a claim or a database no run has it, since it would
+    report each claim that landed empty and has been backed up since. A run
+    that goes on from a stopped one no longer knows which claims that one
+    made. **Each command the screen prints keeps the flags of its run**, so
+    what is run next is copied from there.
 
     It previews `apps` with a refresh first, which says what is declared
     and reads every resource of the stack. It names everything that is gone
@@ -6635,18 +6667,21 @@ With the setup above:
     | `came back EMPTY when made`, with snapshots taken since | A first land that stands, or a claim whose older copies are all purged | Nothing after a first land. For any other claim, the row of no copy from before |
     | `came back EMPTY`, and `current` snapshots from before it was made | Its copies are there, and it was not made from them: its `restore_as_of` is older than each, or it has none, and they may not open | Where they were tried and refused ("A claim whose application refuses its copy", below), none is left to try, and it goes on the issue. Else the source is held, and what the claim holds is copied out where it has no `restore_as_of`. A merge gives it the `restore_as_of` on the screen, in place of any it has, since without it a copy taken since is restored. Once the chain has ended, the claim is deleted and made again, which loses what was written to it since, and the source is resumed. Where the line comes back, it goes on the issue, and the new moment is not followed |
     | `came back EMPTY`, and only `hidden` snapshots from before | Its copies were taken out of the repository, and the bucket still stores them | The source is held, and the claim goes on the issue with the day the newest is purged. No way to bring one back is established, and making the claim again does not. **Nothing is deleted** |
-    | `came back EMPTY`, and its source had run before it was made, or there is no snapshot at all, or only ones taken since | The bucket has nothing from before: the copies are purged, or none was ever taken, and then the claim is the only copy. Where every claim says so, the bucket or its path is the first suspect | **Nothing is deleted, and nothing accepted unread**: what the claim holds, and its source's log, say which it is. Then it goes on the issue, or is accepted |
-    | `accepted empty`, or `--accept-empty names uid …` | The acceptance is of this making, or of an earlier one | Nothing, or the question anew, with the command on the screen |
+    | `came back EMPTY`, and its source had run before it was made, or there is no snapshot at all, or only ones taken since | The bucket has nothing from before: the copies are purged, or none was ever taken, and then the claim is the only copy. Where every claim says so, the bucket or its path is the first suspect | **Nothing is deleted, and nothing accepted before it is read**: what the claim holds, and its source's log, say which it is. Then it goes on the issue, or is accepted |
+    | `accepted by --accept-…`, or `--accept-… names uid …` | The acceptance is of this making, or of an earlier one | Nothing, or the question anew, with the command on the screen |
     | `no reading of <claim>` | The bucket or the cluster did not answer, and the line says why | The command again, once it answers |
-    | `says nothing of the copy it restored` | VolSync could not read the restore's log, and calls it successful all the same. It is unfinished under `--rebuilt` and where this run made the claim, and is passed elsewhere | The application says whether its data is there. Where it is, and this is the last line left, a run without `--rebuilt` ends 0. Where it is not, the claim was emptied, and §12.1's step 3 has the steps: its source is held first, and it is made again under a `restore_as_of`, since its newest copy can be of the empty claim |
+    | `says nothing of the copy it restored` | VolSync could not read the restore's log, and calls it successful all the same. It is unfinished under `--rebuilt` and where this run made the claim, and is passed elsewhere | The application says what the claim holds. Where that is what it should hold, which is nothing for a claim nobody has written to, the claim is accepted with `--accept-unread`. Where something is missing, the claim was emptied, and §12.1's step 3 has the steps: its source is held first, and it is made again under a `restore_as_of`, since its newest copy can be of the empty claim |
     | `is not filled: no pod that mounts it is asked for` | Its workload is at zero, for a database beside it or another reason | The database first. Else the workload gets its count, and the command is run again |
     | it waits for it to be filled, and goes on waiting | The restore is long, or stuck | §12.2 |
 
     **An empty claim is accepted** with `--accept-empty
-    <namespace>/<claim>@<uid>`, for the making that has this `metadata.uid`
-    and no later one. A source that was held is then resumed. No acceptance
-    is kept: while the bucket lists a copy from before, each later run ends
-    1 without it.
+    <namespace>/<claim>@<uid>`, and one whose restore says nothing with
+    `--accept-unread <namespace>/<claim>@<uid>`, each for the making that
+    has this `metadata.uid` and no later one, and neither for what the
+    other is for. A source that was held is then resumed. No run by hand
+    keeps an acceptance, and the drill keeps it for its own runs alone
+    (§3.5). So while the bucket lists a copy from before an empty claim, or
+    a run has `--rebuilt`, each later run ends 1 without it.
 
     **What it says of a database, and what to do:**
 
