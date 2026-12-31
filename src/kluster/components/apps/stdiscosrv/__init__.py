@@ -50,7 +50,7 @@ announced address with no host, so an announcing pod's lookup carries the
 pod's address beside its names.
 
 **It keeps nothing worth keeping**: its database is an `emptyDir`, which the
-devices' announcements rebuild within the hour, each device's as it next
+devices' announcements rebuild within about an hour, each device's as it next
 announces. When that is, and what a client sees until then, is operations.md
 §2.6.
 
@@ -204,7 +204,7 @@ def _container(image: ImagePin, row: Port) -> k8s.core.v1.ContainerArgs:
                 window='2026-12-06 08:17Z to 2026-12-09 08:17Z',
                 source="this cluster's metrics store, `vmsingle-monitoring-victoria-metrics-k8s-stack`",
                 start=Start.bounded(
-                    binary=18.8,
+                    binary=26.7,
                     heap=6.7,
                     cpu_limit=100,
                     seconds=0,

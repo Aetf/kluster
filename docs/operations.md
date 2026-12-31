@@ -1060,12 +1060,12 @@ branch on `main`, which drops every commit renovate did not write.
         that pod is replaced, a renewal of its certificate included.
         Each device whose last announcement succeeded, the instance
         among them, announces again when the `Reannounce-After` it was
-        answered with runs out, 55 to 60 minutes after that announcement
-        at v2.1.2 (`cmd/stdiscosrv/main.go`), so the database fills over
-        the hour. A device announces sooner when it starts, when the
+        answered with runs out, 40 to 70 minutes after that announcement
+        at v2.2.0 (`cmd/stdiscosrv/main.go`), so the database fills over
+        that time. A device announces sooner when it starts, when the
         addresses it announces change, or five minutes after an
         announcement that reached no server (`lib/discover/global.go`).
-        One the server refused is made again after 25 to 30 minutes, as
+        One the server refused is made again after 30 to 45 minutes, as
         its `Retry-After` says, which the pinned syncthing waits out even
         where its addresses change. Nothing at the server brings an
         announcement forward. The reading is taken once the instance has
@@ -11505,6 +11505,15 @@ whether it wrote anything.
         client in its failed start. One that times out is the path: the
         Service, the node's own address, and the opening `physical`
         declares. Any other code is `HathStartFailed`'s, below.
+        `Critical Error: The client has failed too many recent startup attempts`
+        is the network blocking the login for 15 minutes, after starts that
+        failed one after another. The client ends at it, so the line is
+        in the container that ended, which `--previous` reads as in step 2.
+        What failed the starts before it is what to repair. Whether a start
+        inside the 15 minutes begins them anew is not established: where it
+        goes on for half an hour,
+        `mise x -- kubectl -n hath scale deploy/hath --replicas=0` for 15
+        minutes, and back to 1, is a wait with no start in it.
     2.  `Failed stillAlive test: (<code>) - will retry later` is a call
         the network refused. The client keeps running and calls again on
         its next turn, about every two minutes, so nothing is restarted.

@@ -759,7 +759,7 @@
       matchPackageNames: [
         'docker.io/alpine/socat',
         'docker.io/frosty5689/hath',
-        'docker.io/nginxinc/nginx-unprivileged',
+        'docker.io/nginx/nginx-unprivileged',
         'docker.io/qbittorrentofficial/qbittorrent-nox',
         'docker.io/sigoden/dufs',
         'docker.io/syncthing/discosrv',
@@ -792,7 +792,7 @@
       matchPackageNames: [
         'docker.io/alpine/socat',
         'docker.io/frosty5689/hath',
-        'docker.io/nginxinc/nginx-unprivileged',
+        'docker.io/nginx/nginx-unprivileged',
         'docker.io/qbittorrentofficial/qbittorrent-nox',
         'docker.io/sigoden/dufs',
         'docker.io/syncthing/discosrv',
@@ -881,6 +881,19 @@
         'The exporter can read every message the relay carries. Where this moves the exporter, read its release for what it changed.',
         'After the `up`, hold a message in the queue and read it back, as docs/operations.md §10.5 describes: an exporter that no longer reads exim\'s spool reports an empty queue, and `MailQueueStuck` never fires.',
       ],
+    },
+    {
+      // dufs passes over 0.48 and 0.49, which answer some of the requests that
+      // meet while a file or a directory is made with a 403, uploads among
+      // them, where the server runs with no auth rule, as both here do
+      // (sigoden/dufs#882).
+      //
+      // Ends when: renovate offers the release after them, since
+      // sigoden/dufs#883 mends it there. That pull request takes this out.
+      matchDepNames: [
+        'docker.io/sigoden/dufs',
+      ],
+      allowedVersions: '!/^v0\\.4[89]\\.0$/',
     },
     {
       // qBittorrent's own image, tagged `<release>-<image revision>`

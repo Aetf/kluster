@@ -61,7 +61,7 @@ versions:image-metrics-bucket: docker.io/rclone/rclone:1.76.0@sha256:7cbeec24a44
 # The client that takes and deletes the snapshot each metrics store's backup
 # copies, posting the store's snapshot key from its file: curl's image, for
 # as long as the snapshot layer of `components/monitoring/stores.py` stands.
-versions:image-metrics-snapshot: docker.io/curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+versions:image-metrics-snapshot: docker.io/curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c
 # The log store and its agents (`components/monitoring/logs.py`), which the
 # operator would otherwise run at its own default releases. VictoriaLogs
 # releases the two together and apart from VictoriaMetrics, so they travel in
@@ -112,7 +112,7 @@ versions:image-postgres-client: ghcr.io/aetf/postgres-client:17@sha256:b26c5740c
 # behind `internet-gw` (`kluster.components.cilium.node_check`): the stock
 # static server, the same image as the authentication canary's target,
 # under a pin of its own. The digest is the image index's.
-versions:image-node-check: docker.io/nginxinc/nginx-unprivileged:1.28.0@sha256:cd33960e98e93d4d63385790ff7f8f5bf2ca95184c581b7f42ae8aea1139fbfc
+versions:image-node-check: docker.io/nginx/nginx-unprivileged:1.31.11@sha256:efc9f1357984b0ca81295e7cec993b6d5dd3d9c366a7ef86bf1c5551e020d0b3
 # The issue receiver, which writes each alert's issue in the ops repository
 # from alertmanager's posts (`kluster.components.monitoring.issues`): the
 # upstream image as its project publishes it. Its releases move mostly by

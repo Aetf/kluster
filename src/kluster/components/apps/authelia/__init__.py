@@ -1194,7 +1194,7 @@ def _target(image: ImagePin) -> k8s.core.v1.ContainerArgs:
                 window=_READ_OVER,
                 source=_READ_IN,
                 start=Start.bounded(
-                    binary=9.6,
+                    binary=12.8,
                     heap=10.3,
                     cpu_limit=50,
                     seconds=31,
