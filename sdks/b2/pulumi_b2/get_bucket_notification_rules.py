@@ -82,7 +82,7 @@ def get_bucket_notification_rules(bucket_id: Optional[_builtins.str] = None,
         id=pulumi.get(__ret__, 'id'),
         notification_rules=pulumi.get(__ret__, 'notification_rules'))
 def get_bucket_notification_rules_output(bucket_id: pulumi.Input[Optional[_builtins.str]] = None,
-                                         id: pulumi.Input[Optional[Optional[_builtins.str]]] = None,
+                                         id: pulumi.Input[Optional[_builtins.str]] = None,
                                          opts: Optional[Union[pulumi.InvokeOptions, pulumi.InvokeOutputOptions]] = None) -> pulumi.Output[GetBucketNotificationRulesResult]:
     """
     Use this data source to access information about an existing resource.

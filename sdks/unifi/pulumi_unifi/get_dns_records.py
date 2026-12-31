@@ -69,7 +69,7 @@ def get_dns_records(site: Optional[_builtins.str] = None,
     return AwaitableGetDnsRecordsResult(
         results=pulumi.get(__ret__, 'results'),
         site=pulumi.get(__ret__, 'site'))
-def get_dns_records_output(site: pulumi.Input[Optional[Optional[_builtins.str]]] = None,
+def get_dns_records_output(site: pulumi.Input[Optional[_builtins.str]] = None,
                            opts: Optional[Union[pulumi.InvokeOptions, pulumi.InvokeOutputOptions]] = None) -> pulumi.Output[GetDnsRecordsResult]:
     """
     Use this data source to access information about an existing resource.

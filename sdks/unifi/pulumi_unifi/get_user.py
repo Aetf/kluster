@@ -181,7 +181,7 @@ def get_user(mac: Optional[_builtins.str] = None,
         site=pulumi.get(__ret__, 'site'),
         user_group_id=pulumi.get(__ret__, 'user_group_id'))
 def get_user_output(mac: pulumi.Input[Optional[_builtins.str]] = None,
-                    site: pulumi.Input[Optional[Optional[_builtins.str]]] = None,
+                    site: pulumi.Input[Optional[_builtins.str]] = None,
                     opts: Optional[Union[pulumi.InvokeOptions, pulumi.InvokeOutputOptions]] = None) -> pulumi.Output[GetUserResult]:
     """
     Use this data source to access information about an existing resource.

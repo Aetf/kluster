@@ -91,7 +91,7 @@ def get_firewall_zone(name: Optional[_builtins.str] = None,
         networks=pulumi.get(__ret__, 'networks'),
         site=pulumi.get(__ret__, 'site'))
 def get_firewall_zone_output(name: pulumi.Input[Optional[_builtins.str]] = None,
-                             site: pulumi.Input[Optional[Optional[_builtins.str]]] = None,
+                             site: pulumi.Input[Optional[_builtins.str]] = None,
                              opts: Optional[Union[pulumi.InvokeOptions, pulumi.InvokeOutputOptions]] = None) -> pulumi.Output[GetFirewallZoneResult]:
     """
     Use this data source to access information about an existing resource.

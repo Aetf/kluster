@@ -81,7 +81,7 @@ def get_members(id: Optional[_builtins.str] = None,
         id=pulumi.get(__ret__, 'id'),
         members=pulumi.get(__ret__, 'members'),
         network_id=pulumi.get(__ret__, 'network_id'))
-def get_members_output(id: pulumi.Input[Optional[Optional[_builtins.str]]] = None,
+def get_members_output(id: pulumi.Input[Optional[_builtins.str]] = None,
                        network_id: pulumi.Input[Optional[_builtins.str]] = None,
                        opts: Optional[Union[pulumi.InvokeOptions, pulumi.InvokeOutputOptions]] = None) -> pulumi.Output[GetMembersResult]:
     """

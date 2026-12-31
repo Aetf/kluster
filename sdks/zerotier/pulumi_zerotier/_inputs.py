@@ -280,7 +280,7 @@ class NetworkRouteArgs:
 
 
 class GetNetworkAssignIpv4ArgsDict(TypedDict):
-    zerotier: NotRequired[_builtins.bool]
+    zerotier: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
     """
     Use zerotier ipv4 addressing
     """
@@ -288,36 +288,36 @@ class GetNetworkAssignIpv4ArgsDict(TypedDict):
 @pulumi.input_type
 class GetNetworkAssignIpv4Args:
     def __init__(__self__, *,
-                 zerotier: Optional[_builtins.bool] = None):
+                 zerotier: pulumi.Input[Optional[_builtins.bool]] = None):
         """
-        :param _builtins.bool zerotier: Use zerotier ipv4 addressing
+        :param pulumi.Input[_builtins.bool] zerotier: Use zerotier ipv4 addressing
         """
         if zerotier is not None:
             pulumi.set(__self__, "zerotier", zerotier)
 
     @_builtins.property
     @pulumi.getter
-    def zerotier(self) -> Optional[_builtins.bool]:
+    def zerotier(self) -> pulumi.Input[Optional[_builtins.bool]]:
         """
         Use zerotier ipv4 addressing
         """
         return pulumi.get(self, "zerotier")
 
     @zerotier.setter
-    def zerotier(self, value: Optional[_builtins.bool]):
+    def zerotier(self, value: pulumi.Input[Optional[_builtins.bool]]):
         pulumi.set(self, "zerotier", value)
 
 
 class GetNetworkAssignIpv6ArgsDict(TypedDict):
-    rfc4193: NotRequired[_builtins.bool]
+    rfc4193: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
     """
     RFC4193 addressing method
     """
-    sixplane: NotRequired[_builtins.bool]
+    sixplane: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
     """
     6PLANE addressing method
     """
-    zerotier: NotRequired[_builtins.bool]
+    zerotier: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
     """
     Use zerotier ipv6 manual addressing
     """
@@ -325,13 +325,13 @@ class GetNetworkAssignIpv6ArgsDict(TypedDict):
 @pulumi.input_type
 class GetNetworkAssignIpv6Args:
     def __init__(__self__, *,
-                 rfc4193: Optional[_builtins.bool] = None,
-                 sixplane: Optional[_builtins.bool] = None,
-                 zerotier: Optional[_builtins.bool] = None):
+                 rfc4193: pulumi.Input[Optional[_builtins.bool]] = None,
+                 sixplane: pulumi.Input[Optional[_builtins.bool]] = None,
+                 zerotier: pulumi.Input[Optional[_builtins.bool]] = None):
         """
-        :param _builtins.bool rfc4193: RFC4193 addressing method
-        :param _builtins.bool sixplane: 6PLANE addressing method
-        :param _builtins.bool zerotier: Use zerotier ipv6 manual addressing
+        :param pulumi.Input[_builtins.bool] rfc4193: RFC4193 addressing method
+        :param pulumi.Input[_builtins.bool] sixplane: 6PLANE addressing method
+        :param pulumi.Input[_builtins.bool] zerotier: Use zerotier ipv6 manual addressing
         """
         if rfc4193 is not None:
             pulumi.set(__self__, "rfc4193", rfc4193)
@@ -342,47 +342,47 @@ class GetNetworkAssignIpv6Args:
 
     @_builtins.property
     @pulumi.getter
-    def rfc4193(self) -> Optional[_builtins.bool]:
+    def rfc4193(self) -> pulumi.Input[Optional[_builtins.bool]]:
         """
         RFC4193 addressing method
         """
         return pulumi.get(self, "rfc4193")
 
     @rfc4193.setter
-    def rfc4193(self, value: Optional[_builtins.bool]):
+    def rfc4193(self, value: pulumi.Input[Optional[_builtins.bool]]):
         pulumi.set(self, "rfc4193", value)
 
     @_builtins.property
     @pulumi.getter
-    def sixplane(self) -> Optional[_builtins.bool]:
+    def sixplane(self) -> pulumi.Input[Optional[_builtins.bool]]:
         """
         6PLANE addressing method
         """
         return pulumi.get(self, "sixplane")
 
     @sixplane.setter
-    def sixplane(self, value: Optional[_builtins.bool]):
+    def sixplane(self, value: pulumi.Input[Optional[_builtins.bool]]):
         pulumi.set(self, "sixplane", value)
 
     @_builtins.property
     @pulumi.getter
-    def zerotier(self) -> Optional[_builtins.bool]:
+    def zerotier(self) -> pulumi.Input[Optional[_builtins.bool]]:
         """
         Use zerotier ipv6 manual addressing
         """
         return pulumi.get(self, "zerotier")
 
     @zerotier.setter
-    def zerotier(self, value: Optional[_builtins.bool]):
+    def zerotier(self, value: pulumi.Input[Optional[_builtins.bool]]):
         pulumi.set(self, "zerotier", value)
 
 
 class GetNetworkAssignmentPoolArgsDict(TypedDict):
-    end: NotRequired[_builtins.str]
+    end: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
     The last address in the assignment rule. This must be the highest number in the pool. end must also be accompanied by start.
     """
-    start: NotRequired[_builtins.str]
+    start: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
     The first address in the assignment rule. This must be the lowest number in the pool. <span pulumi-lang-nodejs="`start`" pulumi-lang-dotnet="`Start`" pulumi-lang-go="`start`" pulumi-lang-python="`start`" pulumi-lang-yaml="`start`" pulumi-lang-java="`start`" pulumi-lang-hcl="`start`">`start`</span> must also be accompanied by <span pulumi-lang-nodejs="`end`" pulumi-lang-dotnet="`End`" pulumi-lang-go="`end`" pulumi-lang-python="`end`" pulumi-lang-yaml="`end`" pulumi-lang-java="`end`" pulumi-lang-hcl="`end`">`end`</span>.
     """
@@ -390,11 +390,11 @@ class GetNetworkAssignmentPoolArgsDict(TypedDict):
 @pulumi.input_type
 class GetNetworkAssignmentPoolArgs:
     def __init__(__self__, *,
-                 end: Optional[_builtins.str] = None,
-                 start: Optional[_builtins.str] = None):
+                 end: pulumi.Input[Optional[_builtins.str]] = None,
+                 start: pulumi.Input[Optional[_builtins.str]] = None):
         """
-        :param _builtins.str end: The last address in the assignment rule. This must be the highest number in the pool. end must also be accompanied by start.
-        :param _builtins.str start: The first address in the assignment rule. This must be the lowest number in the pool. <span pulumi-lang-nodejs="`start`" pulumi-lang-dotnet="`Start`" pulumi-lang-go="`start`" pulumi-lang-python="`start`" pulumi-lang-yaml="`start`" pulumi-lang-java="`start`" pulumi-lang-hcl="`start`">`start`</span> must also be accompanied by <span pulumi-lang-nodejs="`end`" pulumi-lang-dotnet="`End`" pulumi-lang-go="`end`" pulumi-lang-python="`end`" pulumi-lang-yaml="`end`" pulumi-lang-java="`end`" pulumi-lang-hcl="`end`">`end`</span>.
+        :param pulumi.Input[_builtins.str] end: The last address in the assignment rule. This must be the highest number in the pool. end must also be accompanied by start.
+        :param pulumi.Input[_builtins.str] start: The first address in the assignment rule. This must be the lowest number in the pool. <span pulumi-lang-nodejs="`start`" pulumi-lang-dotnet="`Start`" pulumi-lang-go="`start`" pulumi-lang-python="`start`" pulumi-lang-yaml="`start`" pulumi-lang-java="`start`" pulumi-lang-hcl="`start`">`start`</span> must also be accompanied by <span pulumi-lang-nodejs="`end`" pulumi-lang-dotnet="`End`" pulumi-lang-go="`end`" pulumi-lang-python="`end`" pulumi-lang-yaml="`end`" pulumi-lang-java="`end`" pulumi-lang-hcl="`end`">`end`</span>.
         """
         if end is not None:
             pulumi.set(__self__, "end", end)
@@ -403,35 +403,35 @@ class GetNetworkAssignmentPoolArgs:
 
     @_builtins.property
     @pulumi.getter
-    def end(self) -> Optional[_builtins.str]:
+    def end(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
         The last address in the assignment rule. This must be the highest number in the pool. end must also be accompanied by start.
         """
         return pulumi.get(self, "end")
 
     @end.setter
-    def end(self, value: Optional[_builtins.str]):
+    def end(self, value: pulumi.Input[Optional[_builtins.str]]):
         pulumi.set(self, "end", value)
 
     @_builtins.property
     @pulumi.getter
-    def start(self) -> Optional[_builtins.str]:
+    def start(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
         The first address in the assignment rule. This must be the lowest number in the pool. <span pulumi-lang-nodejs="`start`" pulumi-lang-dotnet="`Start`" pulumi-lang-go="`start`" pulumi-lang-python="`start`" pulumi-lang-yaml="`start`" pulumi-lang-java="`start`" pulumi-lang-hcl="`start`">`start`</span> must also be accompanied by <span pulumi-lang-nodejs="`end`" pulumi-lang-dotnet="`End`" pulumi-lang-go="`end`" pulumi-lang-python="`end`" pulumi-lang-yaml="`end`" pulumi-lang-java="`end`" pulumi-lang-hcl="`end`">`end`</span>.
         """
         return pulumi.get(self, "start")
 
     @start.setter
-    def start(self, value: Optional[_builtins.str]):
+    def start(self, value: pulumi.Input[Optional[_builtins.str]]):
         pulumi.set(self, "start", value)
 
 
 class GetNetworkDnArgsDict(TypedDict):
-    domain: _builtins.str
+    domain: pulumi.Input[_builtins.str]
     """
     Domain suffix for DNS searches
     """
-    servers: Sequence[_builtins.str]
+    servers: pulumi.Input[Sequence[pulumi.Input[_builtins.str]]]
     """
     Nameservers to send DNS requests to
     """
@@ -439,46 +439,46 @@ class GetNetworkDnArgsDict(TypedDict):
 @pulumi.input_type
 class GetNetworkDnArgs:
     def __init__(__self__, *,
-                 domain: _builtins.str,
-                 servers: Sequence[_builtins.str]):
+                 domain: pulumi.Input[_builtins.str],
+                 servers: pulumi.Input[Sequence[pulumi.Input[_builtins.str]]]):
         """
-        :param _builtins.str domain: Domain suffix for DNS searches
-        :param Sequence[_builtins.str] servers: Nameservers to send DNS requests to
+        :param pulumi.Input[_builtins.str] domain: Domain suffix for DNS searches
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] servers: Nameservers to send DNS requests to
         """
         pulumi.set(__self__, "domain", domain)
         pulumi.set(__self__, "servers", servers)
 
     @_builtins.property
     @pulumi.getter
-    def domain(self) -> _builtins.str:
+    def domain(self) -> pulumi.Input[_builtins.str]:
         """
         Domain suffix for DNS searches
         """
         return pulumi.get(self, "domain")
 
     @domain.setter
-    def domain(self, value: _builtins.str):
+    def domain(self, value: pulumi.Input[_builtins.str]):
         pulumi.set(self, "domain", value)
 
     @_builtins.property
     @pulumi.getter
-    def servers(self) -> Sequence[_builtins.str]:
+    def servers(self) -> pulumi.Input[Sequence[pulumi.Input[_builtins.str]]]:
         """
         Nameservers to send DNS requests to
         """
         return pulumi.get(self, "servers")
 
     @servers.setter
-    def servers(self, value: Sequence[_builtins.str]):
+    def servers(self, value: pulumi.Input[Sequence[pulumi.Input[_builtins.str]]]):
         pulumi.set(self, "servers", value)
 
 
 class GetNetworkRouteArgsDict(TypedDict):
-    target: _builtins.str
+    target: pulumi.Input[_builtins.str]
     """
     Network to route for
     """
-    via: NotRequired[_builtins.str]
+    via: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
     Gateway address
     """
@@ -486,11 +486,11 @@ class GetNetworkRouteArgsDict(TypedDict):
 @pulumi.input_type
 class GetNetworkRouteArgs:
     def __init__(__self__, *,
-                 target: _builtins.str,
-                 via: Optional[_builtins.str] = None):
+                 target: pulumi.Input[_builtins.str],
+                 via: pulumi.Input[Optional[_builtins.str]] = None):
         """
-        :param _builtins.str target: Network to route for
-        :param _builtins.str via: Gateway address
+        :param pulumi.Input[_builtins.str] target: Network to route for
+        :param pulumi.Input[_builtins.str] via: Gateway address
         """
         pulumi.set(__self__, "target", target)
         if via is not None:
@@ -498,26 +498,26 @@ class GetNetworkRouteArgs:
 
     @_builtins.property
     @pulumi.getter
-    def target(self) -> _builtins.str:
+    def target(self) -> pulumi.Input[_builtins.str]:
         """
         Network to route for
         """
         return pulumi.get(self, "target")
 
     @target.setter
-    def target(self, value: _builtins.str):
+    def target(self, value: pulumi.Input[_builtins.str]):
         pulumi.set(self, "target", value)
 
     @_builtins.property
     @pulumi.getter
-    def via(self) -> Optional[_builtins.str]:
+    def via(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
         Gateway address
         """
         return pulumi.get(self, "via")
 
     @via.setter
-    def via(self, value: Optional[_builtins.str]):
+    def via(self, value: pulumi.Input[Optional[_builtins.str]]):
         pulumi.set(self, "via", value)
 
 

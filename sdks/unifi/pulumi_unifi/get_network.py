@@ -572,9 +572,9 @@ def get_network(id: Optional[_builtins.str] = None,
         wan_type_v6=pulumi.get(__ret__, 'wan_type_v6'),
         wan_username=pulumi.get(__ret__, 'wan_username'),
         x_wan_password=pulumi.get(__ret__, 'x_wan_password'))
-def get_network_output(id: pulumi.Input[Optional[Optional[_builtins.str]]] = None,
-                       name: pulumi.Input[Optional[Optional[_builtins.str]]] = None,
-                       site: pulumi.Input[Optional[Optional[_builtins.str]]] = None,
+def get_network_output(id: pulumi.Input[Optional[_builtins.str]] = None,
+                       name: pulumi.Input[Optional[_builtins.str]] = None,
+                       site: pulumi.Input[Optional[_builtins.str]] = None,
                        opts: Optional[Union[pulumi.InvokeOptions, pulumi.InvokeOutputOptions]] = None) -> pulumi.Output[GetNetworkResult]:
     """
     Use this data source to access information about an existing resource.

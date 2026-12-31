@@ -141,7 +141,7 @@ def get_application_key(id: Optional[_builtins.str] = None,
         key_name=pulumi.get(__ret__, 'key_name'),
         name_prefix=pulumi.get(__ret__, 'name_prefix'),
         options=pulumi.get(__ret__, 'options'))
-def get_application_key_output(id: pulumi.Input[Optional[Optional[_builtins.str]]] = None,
+def get_application_key_output(id: pulumi.Input[Optional[_builtins.str]] = None,
                                key_name: pulumi.Input[Optional[_builtins.str]] = None,
                                opts: Optional[Union[pulumi.InvokeOptions, pulumi.InvokeOutputOptions]] = None) -> pulumi.Output[GetApplicationKeyResult]:
     """

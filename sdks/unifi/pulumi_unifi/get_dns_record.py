@@ -152,9 +152,9 @@ def get_dns_record(name: Optional[_builtins.str] = None,
         ttl=pulumi.get(__ret__, 'ttl'),
         type=pulumi.get(__ret__, 'type'),
         weight=pulumi.get(__ret__, 'weight'))
-def get_dns_record_output(name: pulumi.Input[Optional[Optional[_builtins.str]]] = None,
-                          record: pulumi.Input[Optional[Optional[_builtins.str]]] = None,
-                          site: pulumi.Input[Optional[Optional[_builtins.str]]] = None,
+def get_dns_record_output(name: pulumi.Input[Optional[_builtins.str]] = None,
+                          record: pulumi.Input[Optional[_builtins.str]] = None,
+                          site: pulumi.Input[Optional[_builtins.str]] = None,
                           opts: Optional[Union[pulumi.InvokeOptions, pulumi.InvokeOutputOptions]] = None) -> pulumi.Output[GetDnsRecordResult]:
     """
     Use this data source to access information about an existing resource.

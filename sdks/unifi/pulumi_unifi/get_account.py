@@ -131,7 +131,7 @@ def get_account(name: Optional[_builtins.str] = None,
         tunnel_type=pulumi.get(__ret__, 'tunnel_type'),
         vlan=pulumi.get(__ret__, 'vlan'))
 def get_account_output(name: pulumi.Input[Optional[_builtins.str]] = None,
-                       site: pulumi.Input[Optional[Optional[_builtins.str]]] = None,
+                       site: pulumi.Input[Optional[_builtins.str]] = None,
                        opts: Optional[Union[pulumi.InvokeOptions, pulumi.InvokeOutputOptions]] = None) -> pulumi.Output[GetAccountResult]:
     """
     Use this data source to access information about an existing resource.
