@@ -26,11 +26,16 @@ there.
 (`providers`), a Python program in a directory under the case's, run on the
 project's environment and served from the project's `plugins.providers`
 path, so the engine fetches nothing for it (§8).
+
+**A state several cases start from is made once and copied** (`copied`): one
+run of the CLI makes it, for a module's fixture, and each case runs over a
+copy that is its own.
 """
 
 from __future__ import annotations
 
 import os
+import shutil
 import site
 import sys
 from collections.abc import Mapping
@@ -221,3 +226,31 @@ def scratch_project(
         }
     )
     return ScratchProject(directory=project, env=env)
+
+
+def copied(original: ScratchProject, root: Path) -> ScratchProject:
+    """`original` as it stands, its stacks' configuration and state with it, as a project of its own under `root`.
+
+    What a run writes is the copy's: the project's directory, the backend,
+    the home and the temporary files. What a run only reads is `original`'s
+    still, by the paths its project file names: the virtual environment and
+    the provider plugins. So `original` outlives every copy, as a module's
+    fixture outlives its cases, and nothing runs in it once it is copied.
+    Which stack is selected is the home's, so a command over a copy names its
+    stack, by `--stack` or in `PULUMI_STACK`. A state records what its
+    resources were given, so a program whose resource takes a path gives one
+    relative to the project, and one whose resource takes an address dials a
+    server that serves the original and its copies alike.
+
+    **A file of the copy is another file.** Its contents, its mode and its
+    modification time are the original's, and its inode and its change time
+    are its own. A state that records either, as `FactoryImage`'s does of the
+    file it wrote, names no file of the copy, and a provider that acts only on
+    the file it recorded takes none of the copy's for its own.
+    """
+    project, state = root / 'project', root / 'state'
+    _ = shutil.copytree(original.directory, project)
+    _ = shutil.copytree(original.directory.parent / 'state', state)
+    return ScratchProject(
+        directory=project, env=original.env | cli_directories(root) | {'PULUMI_BACKEND_URL': state.as_uri()}
+    )

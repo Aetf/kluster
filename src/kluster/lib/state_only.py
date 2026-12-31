@@ -97,9 +97,8 @@ or exists only so that they can be read, in either caller. Today that is:
     fake's support for them (`Unrefreshed`, `SUMMARY`, the `--refresh` dispatch in
     `FakePulumi.events` and `FakePulumi._without_refresh`,
     `FakePulumi.previewed_without_refresh`), the pass-through of a
-    document in `AsTheBox.events`, and the section assertions of the
-    real-engine cases (`test_a_real_change_no_step_carries_is_planned_shown_and_applied`,
-    `test_a_real_plan_that_rewrites_beside_a_secret_prints_no_secret`);
+    document in `AsTheBox.events`, and the section assertion of the
+    real-engine case `test_a_real_change_no_step_carries_is_planned_shown_and_applied`;
 -   the paragraph of framework/testing.md §8 naming the engine module, and
     that module's entry in the section's census; the sentences of
     framework/pulumi.md §3.3 on how the second preview is read; and the
@@ -171,7 +170,7 @@ stands in this docstring alone, where a pin bump's reviewer reads it.
     sentences of the driver's docstrings named
     above; `FakePulumi.events`, `_without_refresh` and
     `previewed_without_refresh`, to answer that preview by its exit alone;
-    `AsTheBox.events`; the real-engine cases' section assertions, to the
+    `AsTheBox.events`; the real-engine case's section assertion, to the
     plan the CLI then prints; pulumi.md §3.3's sentences on how the second
     preview is read; ci.md's naming of the command; and
     `tests/test_workflow_shape.py`'s plan-step cases: the exits they take

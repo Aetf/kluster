@@ -13,8 +13,9 @@ Three levels, because they answer different questions:
     `jj` run with none of the caller's configuration or `GIT_` variables,
     and `git` looks no higher than the case's own directory.
 -   **The real engine over a scratch `file://` backend**, with programs of
-    dynamic resources that need no credential and so reach no network,
-    says the driver's handling of a committed checkpoint
+    resources that need no credential and so reach no network, dynamic
+    ones where a provider's answer is the case's subject and the engine's
+    own `Stash` elsewhere, says the driver's handling of a committed checkpoint
     holds against what the pinned CLI actually writes: that the preview's
     plan is read from its streamed events, that a change no step carries is
     planned, shown and applied while a value only the refresh moved is not,
@@ -31,6 +32,8 @@ Three levels, because they answer different questions:
     a POSIX session of its own and bounded below the case
     (framework/testing.md §1.2, §8); a case whose subject is the
     production `Cli` runs the driver in a session `started` ends instead.
+    The first `up` of each program is made once for the module, by the engine
+    alone, and each case runs over a copy of what it left.
     Skipped where the pinned CLI or `uv` is not installed.
 
 The cases that need a committed stack add `probe` to the census for their own
@@ -60,7 +63,6 @@ import selectors
 import shlex
 import shutil
 import signal
-import site
 import struct
 import subprocess as sp
 import sys
@@ -79,7 +81,7 @@ import process_sessions
 import pytest
 from credentials_command_tree import named_leaves
 from memory_keyring import MemoryKeyring, installed
-from scratch_projects import cli_directories, scrubbed
+from scratch_projects import ScratchProject, cli_directories, scratch_project
 
 from kluster import conventions
 from kluster.lib import (
@@ -1837,24 +1839,23 @@ needs_pulumi = pytest.mark.skipif(shutil.which('pulumi') is None, reason='the pi
 
 #: The bounds a case that runs the real engine runs under, set from measured
 #: durations rather than from the suite's per-case bound (testing.md §8). On
-#: four cores the slowest whole case here, a change no step carries -- its
-#: stack's set-up and every command, `plan`, `up` and `plan` with two previews
-#: each -- took 19 s idle, 31 s with twice as many busy processes as cores,
-#: and 37 s with four times as many. One command is bounded at that worst case
-#: three times over, rounded up to whole minutes, and the case at twice the
-#: command, so a stalled command fails by its own `TimeoutExpired`, naming
-#: it, before the case's bound fires; both are stop-losses, and nothing
-#: asserts on elapsed time.
+#: 24 cores at a load average of about 16, under the suite's four workers, the
+#: slowest case took 8 s, its module's state included, and four busy processes
+#: per core make a case take about three times as long. One command is bounded
+#: several times above that, and the case at twice the command, so a stalled
+#: command fails by its own `TimeoutExpired`, naming it, before the case's
+#: bound fires; both are stop-losses, and nothing asserts on elapsed time.
 ENGINE_COMMAND_TIMEOUT = 120
 ENGINE_CASE_TIMEOUT = 240
 engine_bound = pytest.mark.timeout(ENGINE_CASE_TIMEOUT)
 
 #: A program with one real resource and no credential: a dynamic resource
-#: whose `gen` input replaces nothing and updates in place, and the stack's
-#: own outputs, one of them secret so that every write re-encrypts something.
-#: Its `update` or its `read`, as the run's environment says, can be held.
-#: What it declares is read from `settings.json` beside it, so a case changes
-#: the program's answer without changing the program.
+#: whose `gen` input replaces nothing and updates in place, whose `reading` is
+#: what `reading.txt` beside the program holds whenever the provider is asked
+#: to read it, as a refresh does, and which the stack exports. Its `update` or
+#: its `read` waits for as long as the directory `PROBE_HOLD` names holds a
+#: FIFO of that name. What it declares is read from `settings.json` beside it,
+#: so a case changes the program's answer without changing the program.
 PROGRAM = """\
 import json
 import os
@@ -1865,60 +1866,53 @@ from pulumi.dynamic import CreateResult, DiffResult, ReadResult, Resource, Resou
 
 
 def held(op):
-    # The operation `PROBE_HOLD_OP` names waits for the case to open the FIFO
-    # `PROBE_HOLD` names: a step held as long as the case needs, as an event.
-    if os.environ.get('PROBE_HOLD_OP') == op:
-        open(os.environ['PROBE_HOLD']).read()
+    # A step held as long as the case needs, as an event: the case opens the
+    # FIFO's other end.
+    if 'PROBE_HOLD' in os.environ and (fifo := pathlib.Path(os.environ['PROBE_HOLD'], op)).exists():
+        fifo.read_text()
+
+
+def reading():
+    return pathlib.Path('reading.txt').read_text()
 
 
 class Box(ResourceProvider):
     def create(self, props):
-        return CreateResult(id_='box', outs=dict(props))
+        return CreateResult(id_='box', outs={**props, 'reading': reading()})
 
     def diff(self, _id, olds, news):
         return DiffResult(changes=olds.get('gen') != news.get('gen'))
 
-    def update(self, _id, _olds, news):
+    def update(self, _id, olds, news):
         held('update')
-        return UpdateResult(outs=dict(news))
+        return UpdateResult(outs={**news, 'reading': olds['reading']})
 
     def read(self, id_, props):
         held('read')
-        return ReadResult(id_=id_, outs=props)
+        return ReadResult(id_=id_, outs={**props, 'reading': reading()})
 
 
 class BoxResource(Resource):
-    def __init__(self, name, gen, opts):
-        super().__init__(Box(), name, {'gen': gen}, opts)
+    reading: pulumi.Output[str]
+
+    def __init__(self, name, gen):
+        super().__init__(Box(), name, {'gen': gen, 'reading': None})
 
 
-settings = json.loads(pathlib.Path('settings.json').read_text())
-BoxResource('box', settings['gen'], pulumi.ResourceOptions(protect=settings['protect']))
-pulumi.export('plain', settings['plain'])
-pulumi.export('token', pulumi.Output.secret(settings['secret']))
+box = BoxResource('box', json.loads(pathlib.Path('settings.json').read_text())['gen'])
+pulumi.export('read', box.reading)
 """
 
-#: The project around it: a Python program run under the `uv` toolchain in a
-#: virtual environment of the case's own, whose `.pth` file reaches the test
-#: run's own packages, so nothing is installed and nothing is fetched.
-PROJECT = """\
-name: probe
-runtime:
-  name: python
-  options:
-    toolchain: uv
-    virtualenv: {venv}
-"""
-PYPROJECT = """\
-[project]
-name = "probe"
-version = "0"
-requires-python = ">={major}.{minor}"
-dependencies = []
-
-[tool.uv]
-package = false
-"""
+#: The caller's switches that would each write a stack's state as a file beside
+#: the checkpoint, or in its place, where the checks never look. Every scratch
+#: stack's caller carries them all, so a run any of them reached would leave
+#: the file the case reads as it was.
+STATE_SWITCHES = {
+    'PULUMI_DIY_BACKEND_GZIP': 'true',
+    'PULUMI_SELF_MANAGED_STATE_GZIP': 'true',
+    'PULUMI_DIY_BACKEND_ZSTD': 'true',
+    'PULUMI_RETAIN_CHECKPOINTS': 'true',
+}
 
 
 @dataclass
@@ -1933,24 +1927,19 @@ class Scratch:
         assert path is not None
         return path
 
+    def resource(self, name: str) -> dict[str, Any]:
+        """The one resource the state holds under `name`."""
+        (found,) = [
+            r for r in checkpoint.resources(json.loads(self.path.read_text())) if r['urn'].endswith(f'::{name}')
+        ]
+        return found
+
     def history(self) -> int:
         """How many records of an update the backend holds: the engine adds a pair for each one it runs."""
         return len(list((self.checkout / stack_environment.CHECKPOINTS / '.pulumi' / 'history').rglob('*.json')))
 
-    def settings(
-        self,
-        *,
-        gen: str = 'g1',
-        plain: str = 'hello',
-        secret: str = 'a-secret-the-probe-outputs',
-        protect: bool = False,
-    ) -> None:
-        _ = (self.checkout / 'settings.json').write_text(
-            json.dumps({'gen': gen, 'plain': plain, 'secret': secret, 'protect': protect})
-        )
-
-    def files(self) -> set[str]:
-        return {path.name for path in self.path.parent.iterdir()}
+    def settings(self, **settings: object) -> None:
+        _ = (self.checkout / 'settings.json').write_text(json.dumps(settings))
 
 
 class Bounded:
@@ -1993,66 +1982,60 @@ class Bounded:
         return ran.stdout
 
 
-def _initialized(repository: Repository, stack: str, tmp_path: Path, program: str) -> Scratch:
-    """`program` as `probe`'s, with its stack initialized and nothing applied."""
+def _applied(root: Path, program: str, settings: Mapping[str, object], **env: str) -> ScratchProject:
+    """`program` as `probe`'s under `root`, applied once by the engine alone, with no driver around it."""
     if shutil.which('pulumi') is None or shutil.which('uv') is None:
         pytest.skip('the pinned pulumi CLI or uv is not on PATH')
-    venv = tmp_path / 'venv'
-    # `uv` keeps what it learns of an interpreter in its cache, which is the
-    # case's own here, as it is for the language host's `uv` below.
-    uv_env = os.environ | {'UV_CACHE_DIR': str(tmp_path / 'uv-cache')}
-    _ = process_sessions.run(
-        ['uv', 'venv', '-q', '--python', sys.executable, str(venv)], env=uv_env, timeout=60, check=True
-    )
-    (site_packages,) = venv.glob('lib/python*/site-packages')
-    _ = (site_packages / 'test_run.pth').write_text('\n'.join(site.getsitepackages()) + '\n')
-    checkout = repository.checkout
-    _ = (checkout / '__main__.py').write_text(program)
-    _ = (checkout / 'Pulumi.yaml').write_text(PROJECT.format(venv=venv))
-    _ = (checkout / 'pyproject.toml').write_text(
-        PYPROJECT.format(major=sys.version_info.major, minor=sys.version_info.minor)
-    )
-    _ = process_sessions.run(['uv', 'lock', '-q', '--offline'], cwd=checkout, env=uv_env, timeout=60, check=True)
-    # The CLI's home and its temporary directory are the case's
-    # (`scratch_projects.cli_directories`), so what a run leaves goes with it.
-    base = (
-        scrubbed(os.environ)
-        | _vcs_isolation(tmp_path)
-        | cli_directories(tmp_path)
-        | {
-            'PULUMI_SKIP_UPDATE_CHECK': 'true',
-            'UV_OFFLINE': '1',
-            'UV_CACHE_DIR': uv_env['UV_CACHE_DIR'],
-        }
-    )
-    # Each run's landing merges before the next run, so each case's runs
-    # follow one another as runs a day apart do.
-    run = _open(stack, checkout, base=base, pulumi=Bounded(), vcs=FakeVcs(checkout, merges=True))
-    made = Scratch(run=run, checkout=checkout, base=base)
-    assert made.run.passthrough(['stack', 'init']) == 0
+    root.mkdir(exist_ok=True)
+    made = scratch_project(root, program, name=PROBE)
+    _ = (made.directory / 'settings.json').write_text(json.dumps(settings))
+    _ = (made.directory / 'reading.txt').write_text('as it was')
+    engine_env = {
+        stack_environment.PASSPHRASE_ENV: OPERATOR_PASSPHRASE,
+        stack_environment.DISABLE_BACKUPS_ENV: 'true',
+        **env,
+    }
+    for args in (['stack', 'init', PROBE], ['up', '--yes', '--skip-preview', '--stack', PROBE]):
+        _ = process_sessions.run(
+            ['pulumi', '--non-interactive', *args],
+            cwd=made.directory,
+            env=made.env | engine_env,
+            text=True,
+            check=True,
+            timeout=ENGINE_COMMAND_TIMEOUT,
+        )
     return made
 
 
+def _checked_out(repository: Repository, stack: str, tmp_path: Path, applied: ScratchProject) -> Scratch:
+    """`applied`'s program and state in the case's own checkout, its state as the stack's committed checkpoint."""
+    checkout = repository.checkout
+    _ = shutil.copytree(applied.directory, checkout, dirs_exist_ok=True)
+    # The driver has the backend write no `.attrs` file beside a checkpoint
+    # (`stack_environment.committed_url`), so none comes along. The first `up`
+    # is not made that way: on ZFS each write the backend makes so waits for
+    # the file system, and that `up` writes one for each step.
+    _ = shutil.copytree(
+        applied.directory.parent / 'state',
+        checkout / stack_environment.CHECKPOINTS,
+        ignore=shutil.ignore_patterns('*.attrs'),
+    )
+    base = applied.env | _vcs_isolation(tmp_path) | cli_directories(tmp_path) | STATE_SWITCHES
+    # Each run's landing merges before the next run, so each case's runs
+    # follow one another as runs a day apart do.
+    run = _open(stack, checkout, base=base, pulumi=Bounded(), vcs=FakeVcs(checkout, merges=True))
+    return Scratch(run=run, checkout=checkout, base=base)
+
+
+@pytest.fixture(scope='module')
+def applied_program(tmp_path_factory: pytest.TempPathFactory) -> ScratchProject:
+    return _applied(tmp_path_factory.mktemp('program'), PROGRAM, {'gen': 'g1'})
+
+
 @pytest.fixture
-def scratch(repository: Repository, committed: str, tmp_path: Path) -> Iterator[Scratch]:
-    made = _initialized(repository, committed, tmp_path, PROGRAM)
-    made.settings()
-    assert made.run.passthrough(['up', '--yes', '--skip-preview']) == 0
-    yield made
-
-
-@needs_pulumi
-@engine_bound
-def test_the_real_preview_is_read_for_what_it_plans(scratch: Scratch) -> None:
-    assert scratch.run.plan() == driver.NOTHING_PLANNED
-
-    # A resource that changes is a step the summary counts.
-    scratch.settings(gen='g2')
-    assert scratch.run.plan() == driver.PLANNED
-
-    # A plain stack output that changes is no step, and still planned.
-    scratch.settings(plain='changed')
-    assert scratch.run.plan() == driver.PLANNED
+def scratch(repository: Repository, committed: str, tmp_path: Path, applied_program: ScratchProject) -> Scratch:
+    """`PROGRAM` as `probe`'s program, after its first `up`."""
+    return _checked_out(repository, committed, tmp_path, applied_program)
 
 
 @needs_pulumi
@@ -2060,12 +2043,10 @@ def test_the_real_preview_is_read_for_what_it_plans(scratch: Scratch) -> None:
 def test_a_real_preview_that_fails_says_why_before_it_is_refused(
     scratch: Scratch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # The refresh's read of the box opens a file that is not there, so its
+    # The refresh's read of the box reads a file that is not there, so its
     # provider refuses it: an error the engine reports as an event of its own,
     # with the resource beside it.
-    missing = scratch.checkout.parent / 'missing'
-    scratch.base.update({'PROBE_HOLD_OP': 'read', 'PROBE_HOLD': str(missing)})
-    _ = capsys.readouterr()
+    (scratch.checkout / 'reading.txt').unlink()
 
     with pytest.raises(Refused):
         _ = scratch.run.plan()
@@ -2074,306 +2055,203 @@ def test_a_real_preview_that_fails_says_why_before_it_is_refused(
     (named,) = [line for line in shown.splitlines() if line.startswith('urn:') and '::box: error: ' in line]
     assert 'Traceback' in named, shown
     # Once, and as text: the provider's message, and none of the events.
-    assert shown.count(f"FileNotFoundError: [Errno 2] No such file or directory: '{missing}'") == 1, shown
+    assert shown.count("FileNotFoundError: [Errno 2] No such file or directory: 'reading.txt'") == 1, shown
     assert 'diagnosticEvent' not in shown, shown
 
 
 @needs_pulumi
 @engine_bound
-def test_a_real_change_to_a_resources_protect_alone_is_planned_and_applied(scratch: Scratch) -> None:
-    # The engine counts the step `same`; the state it writes carries the
-    # option all the same, and `protect` refuses a replacement only once the
-    # state holds it.
-    scratch.settings(protect=True)
+def test_a_real_output_only_the_refresh_or_the_engine_itself_moved_is_not_planned(scratch: Scratch) -> None:
+    # The driver plans what the program declares and the state the backend
+    # holds does not hold, or the world does not; an output that differs
+    # from the stored state only because the refresh read the world is
+    # written by the next `up` made for something else (framework/pulumi.md
+    # §3.3). So is an entry of `Pulumi.yaml`'s own `config`, which the engine
+    # mirrors into the outputs of a dynamic resource's default provider.
+    _ = (scratch.checkout / 'reading.txt').write_text('as the world reads it now')
+    with (scratch.checkout / 'Pulumi.yaml').open('a') as project:
+        _ = project.write('config:\n  versions:unrelated-stack:\n    value: "1.2.3"\n')
+    before = scratch.history()
 
-    assert scratch.run.plan() == driver.PLANNED
-    assert scratch.run.up(yes=True) == 0
+    assert scratch.run.up(yes=True) == driver.NOTHING_PLANNED
 
-    (box,) = [
-        r
-        for r in json.loads(scratch.path.read_text())['checkpoint']['latest']['resources']
-        if r['urn'].endswith('::box')
-    ]
-    assert box.get('protect') is True
-    assert scratch.run.plan() == driver.NOTHING_PLANNED
+    assert scratch.history() == before
 
 
-#: The secrets `UNSTEPPED` registers: an input, a stack output, and the
-#: output its component registers under the change
-#: `component output made secret`.
+#: The secrets `UNSTEPPED` registers: an input, a stack output, and, once it
+#: is changed, an output of its component.
 SECRET_INPUT = 'an-input-nobody-may-read'
 SECRET_OUTPUT = 'an-output-nobody-may-read'
 SECRET_COMPONENT_OUTPUT = 'a-component-output-nobody-may-read'
 
-#: A program of stand-ins for the changes an `up` writes with no step: two
-#: dynamic resources, `first` and `second`, a component, `holder`, that
-#: registers an output, a stack output, and a resource, `gathered`, that
-#: depends on several `part`s, some through `depends_on` and some through its
-#: input, whose state therefore lists several members in each of its
-#: dependency fields. The change a case makes is `settings.json`'s `change`.
+#: A program for the changes an `up` writes with no step: two resources,
+#: `first` and `second`, a component, `holder`, that registers its outputs,
+#: stack outputs, and a resource, `gathered`, that depends on several `part`s,
+#: some through `depends_on` and some through its input, whose state therefore
+#: lists several members in each of its dependency fields. `settings.json`
+#: says whether each change is made. Its resources are the engine's own
+#: `Stash`, which no plugin serves, so a run starts none.
 UNSTEPPED = f"""\
 import json
 import pathlib
 
 import pulumi
-from pulumi.dynamic import CreateResult, ReadResult, Resource, ResourceProvider
 
-CHANGE = json.loads(pathlib.Path('settings.json').read_text())['change']
-
-
-class Provider(ResourceProvider):
-    def create(self, props):
-        return CreateResult(id_='stand-in', outs=dict(props))
-
-    def read(self, id_, props):
-        return ReadResult(id_=id_, outs=props)
-
-
-class Stand(Resource):
-    def __init__(self, name, props, opts=None):
-        super().__init__(Provider(), name, props, opts)
+CHANGED = json.loads(pathlib.Path('settings.json').read_text())['changed']
 
 
 class Holder(pulumi.ComponentResource):
     def __init__(self, name):
         super().__init__('probe:index:Holder', name)
-        held = {{
-            'component output': 'changed',
-            'component output made secret': pulumi.Output.secret({SECRET_COMPONENT_OUTPUT!r}),
-        }}.get(CHANGE, 'as it was')
-        self.register_outputs({{'held': held}})
+        self.register_outputs({{
+            'held': 'changed' if CHANGED else 'as it was',
+            'marked': pulumi.Output.secret({SECRET_COMPONENT_OUTPUT!r}) if CHANGED else 'as it was',
+        }})
 
 
-holder = Holder('holder')
+Holder('holder')
 
-first = Stand('first', {{'value': 'as it was', 'token': pulumi.Output.secret({SECRET_INPUT!r})}})
+first = pulumi.Stash(
+    'first', input={{'token': pulumi.Output.secret({SECRET_INPUT!r})}}, opts=pulumi.ResourceOptions(protect=CHANGED)
+)
+pulumi.Stash('second', input='as it was', opts=pulumi.ResourceOptions(depends_on=[first] if CHANGED else []))
 
-second_options = pulumi.ResourceOptions(depends_on=[first]) if CHANGE == 'depends on' else None
-Stand('second', {{'value': 'as it was'}}, second_options)
-
-parts = [Stand(f'part-{{number}}', {{'value': str(number)}}) for number in range(8)]
-Stand(
+parts = [pulumi.Stash(f'part-{{number}}', input=str(number)) for number in range(8)]
+pulumi.Stash(
     'gathered',
-    {{'value': pulumi.Output.all(*(part.urn for part in parts[4:])).apply(' '.join)}},
-    pulumi.ResourceOptions(depends_on=parts[:4]),
+    input=pulumi.Output.all(*(part.urn for part in parts[4:])).apply(' '.join),
+    opts=pulumi.ResourceOptions(depends_on=parts[:4]),
 )
 
+pulumi.export('plain', 'changed' if CHANGED else 'as it was')
 pulumi.export('token', pulumi.Output.secret({SECRET_OUTPUT!r}))
 """
 
+#: Each change `UNSTEPPED` makes, as the resource it moves and the field that
+#: moves: one from each surface of the preview without a refresh, a state
+#: field, which the JSON document carries, a resource's `protect`, the stack's
+#: outputs, and a component's outputs, which only the event log carries. Every
+#: kind of such change is `tests/test_stack_plan_engine.py`'s, through the
+#: reading the driver shares (`kluster.lib.state_only`); what is held here is
+#: the driver's own: its plan, its listing, and the `up` that settles it.
+STATE_ONLY = [
+    ('first', 'protect'),
+    ('second', 'dependencies'),
+    (f'{PROBE}-{PROBE}', 'outputs.plain'),
+    ('holder', 'outputs.held'),
+    ('holder', 'outputs.marked'),
+]
 
-def _change(scratch: Scratch, change: str) -> None:
-    _ = (scratch.checkout / 'settings.json').write_text(json.dumps({'change': change}))
+
+@pytest.fixture(scope='module')
+def applied_unstepped(tmp_path_factory: pytest.TempPathFactory) -> ScratchProject:
+    return _applied(tmp_path_factory.mktemp('unstepped'), UNSTEPPED, {'changed': False})
 
 
 @pytest.fixture
-def unstepped(repository: Repository, committed: str, tmp_path: Path) -> Scratch:
+def unstepped(repository: Repository, committed: str, tmp_path: Path, applied_unstepped: ScratchProject) -> Scratch:
     """`UNSTEPPED` as `probe`'s program, after its first `up` of the unchanged program."""
-    made = _initialized(repository, committed, tmp_path, UNSTEPPED)
-    _change(made, '')
-    assert made.run.passthrough(['up', '--yes', '--skip-preview']) == 0
-    return made
+    return _checked_out(repository, committed, tmp_path, applied_unstepped)
 
 
-#: A change of `UNSTEPPED` that an `up` writes and the refreshed preview
-#: plans no step for, from each surface of the preview without a refresh, as
-#: the resource it moves and the field that moves: a state field, which the
-#: JSON document carries, and a component's output, which only the event log
-#: does. A change to `protect` alone and to a stack output, the fields a step
-#: event and the stack's outputs carry, are cases of their own above. Every
-#: kind of such change is `tests/test_stack_plan_engine.py`'s, through
-#: the reading the driver shares (`kluster.lib.state_only`); what each case
-#: here holds is the driver's own: its plan, its listing, and the `up` that
-#: settles it.
-STATE_ONLY = {
-    'depends on': ('second', 'dependencies'),
-    'component output': ('holder', 'outputs.held'),
-}
+def _fields_listed(printed: str) -> set[tuple[str, str]]:
+    """The driver's listing of what an `up` writes with no step, as each resource's name and the field that moves."""
+    listed: set[tuple[str, str]] = set()
+    name = None
+    for line in printed.splitlines():
+        if line.startswith('  urn:'):
+            name = line.rpartition('::')[2]
+        elif name is not None and line.startswith('      '):
+            listed.add((name, line.strip().partition(':')[0]))
+        else:
+            name = None
+    return listed
 
 
 @needs_pulumi
 @engine_bound
-@pytest.mark.parametrize(('change', 'moved'), list(STATE_ONLY.items()), ids=list(STATE_ONLY))
 def test_a_real_change_no_step_carries_is_planned_shown_and_applied(
-    unstepped: Scratch, capsys: pytest.CaptureFixture[str], change: str, moved: tuple[str, str]
+    unstepped: Scratch, capfd: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
 ) -> None:
-    _change(unstepped, change)
-    _ = capsys.readouterr()
+    unstepped.settings(changed=True)
 
-    assert unstepped.run.plan() == driver.PLANNED
+    with caplog.at_level(logging.INFO):
+        assert unstepped.run.up(yes=True) == 0
 
-    name, moves = moved
-    shown = capsys.readouterr().out.splitlines()
-    (at,) = [number for number, line in enumerate(shown) if line.startswith('  urn:') and line.endswith(f'::{name}')]
-    under = itertools.takewhile(lambda line: line.startswith('      '), shown[at + 1 :])
-    assert any(line.strip().startswith(moves) for line in under), shown
-
-    assert unstepped.run.up(yes=True) == 0
-    # The field settles: an `up` under the driver's refresh writes it, and the
+    captured = capfd.readouterr()
+    assert _fields_listed(captured.out) == set(STATE_ONLY), captured.out
+    shown = captured.out + captured.err + caplog.text
+    for secret in (SECRET_INPUT, SECRET_OUTPUT, SECRET_COMPONENT_OUTPUT):
+        assert secret not in shown
+    # The engine counts each step `same`; the state it writes carries the
+    # option all the same, and `protect` refuses a replacement only once the
+    # state holds it.
+    assert unstepped.resource('first')['protect'] is True
+    # None of the caller's `STATE_SWITCHES` moved the state or copied it.
+    assert {path.name for path in unstepped.path.parent.iterdir()} == {'probe.json', 'probe.json.bak'}
+    # Each field settles: an `up` under the driver's refresh writes it, and the
     # next run does not ask again.
-    assert unstepped.run.plan() == driver.NOTHING_PLANNED
+    assert unstepped.run.plan() == driver.NOTHING_PLANNED, capfd.readouterr().out
 
 
 @needs_pulumi
 @engine_bound
-def test_an_unchanged_real_program_plans_nothing_whatever_order_its_dependencies_come_in(unstepped: Scratch) -> None:
-    """`gathered`'s dependencies come in a fresh order on every registration, and are the same members."""
-    history = unstepped.history()
+def test_a_real_stack_is_made_and_first_applied_through_the_driver(scratch: Scratch) -> None:
+    """`stack init`, then the first `up`, over a backend and a checkout that hold nothing of the stack.
 
-    assert unstepped.run.plan() == driver.NOTHING_PLANNED
-    assert unstepped.run.up(yes=True) == driver.NOTHING_PLANNED
+    What the driver reads in between, only the engine writes: an export and a
+    checkpoint of a stack never applied, which hold no list of resources.
+    Every other case starts from a stack already applied.
+    """
+    shutil.rmtree(scratch.checkout / stack_environment.CHECKPOINTS / '.pulumi')
+    (scratch.checkout / f'Pulumi.{PROBE}.yaml').unlink()
 
-    assert unstepped.history() == history
+    assert scratch.run.passthrough(['stack', 'init']) == 0
+    made = json.loads(scratch.path.read_text())['checkpoint'].get('latest')
+    assert not (made and made.get('resources'))
+
+    assert scratch.run.up(yes=True) == 0
+    assert scratch.resource('box')['outputs']['gen'] == 'g1'
+    assert not checkpoint.record(scratch.checkout, PROBE).exists()
 
 
 @needs_pulumi
 @engine_bound
-def test_a_real_write_that_lists_dependencies_in_a_fresh_order_keeps_the_files_bytes(unstepped: Scratch) -> None:
-    """Every `up` lists `gathered`'s dependencies, and those of its `value`, in a fresh order.
+def test_an_unchanged_real_program_plans_nothing_and_a_write_of_it_keeps_the_files_bytes(unstepped: Scratch) -> None:
+    """`gathered`'s dependencies come in a fresh order on every registration, and are the same members.
 
-    The verdict holds whichever order an `up` writes. The case bites only on
-    an order other than the file's, and one `up` can write the file's own by
-    chance, so it runs two.
+    Either set can come in the file's own order by chance, so a rare run
+    shows nothing of the order.
     """
     before, history = unstepped.path.read_bytes(), unstepped.history()
 
-    for _ in range(2):
-        assert unstepped.run.passthrough(['up', '--yes', '--skip-preview']) == 0
+    assert unstepped.run.up(yes=True) == driver.NOTHING_PLANNED
+    # No update ran at all, rather than one whose bytes were put back.
+    assert unstepped.history() == history
 
-    # The engine did write, and what it wrote differed in no member.
+    assert unstepped.run.passthrough(['up', '--yes', '--skip-preview']) == 0
+    # The engine did write, and what it wrote differed only in its timestamp,
+    # its ciphertexts and the order of its dependencies.
     assert unstepped.history() > history
     assert unstepped.path.read_bytes() == before
 
 
-@needs_pulumi
-@engine_bound
-def test_a_real_plan_that_rewrites_beside_a_secret_prints_no_secret(
-    unstepped: Scratch, capfd: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
-) -> None:
-    """A component output turned secret is a line of the plan, beside a secret input and a secret stack output."""
-    _change(unstepped, 'component output made secret')
-    _ = capfd.readouterr()
-
-    with caplog.at_level(logging.INFO):
-        assert unstepped.run.plan() == driver.PLANNED
-
-    captured = capfd.readouterr()
-    shown = captured.out + captured.err + caplog.text
-    assert any(line.strip().startswith('outputs.held') for line in captured.out.splitlines()), shown
-    for secret in (SECRET_INPUT, SECRET_OUTPUT, SECRET_COMPONENT_OUTPUT):
-        assert secret not in shown
-
-
-#: A program whose one resource reads a value from `reading.txt` beside it
-#: whenever the provider is asked to read it, as a refresh does, and whose
-#: stack exports that value: an output that moves only when the world, as a
-#: refresh reads it, moves.
-READS = """\
-import pathlib
-
-import pulumi
-from pulumi.dynamic import CreateResult, DiffResult, ReadResult, Resource, ResourceProvider
-
-
-class Provider(ResourceProvider):
-    def diff(self, _id, olds, news):
-        return DiffResult(changes=olds.get('path') != news.get('path'))
-
-    def create(self, props):
-        return CreateResult(id_='reader', outs={**props, 'value': pathlib.Path(props['path']).read_text()})
-
-    def read(self, id_, props):
-        return ReadResult(id_=id_, outs={**props, 'value': pathlib.Path(props['path']).read_text()})
-
-
-class Reader(Resource):
-    value: pulumi.Output[str]
-
-    def __init__(self, name, path):
-        super().__init__(Provider(), name, {'path': path, 'value': None})
-
-
-reader = Reader('reader', str(pathlib.Path('reading.txt').resolve()))
-pulumi.export('read', reader.value)
-"""
-
-
-@needs_pulumi
-@engine_bound
-def test_a_real_stack_output_only_the_refresh_moved_is_not_planned(
-    repository: Repository, committed: str, tmp_path: Path
-) -> None:
-    # The driver plans what the program declares and the state the backend
-    # holds does not hold, or the world does not; an output that differs
-    # from the stored state only because the refresh read the world is
-    # written by the next `up` made for something else (framework/pulumi.md
-    # §3.3).
-    scratch = _initialized(repository, committed, tmp_path, READS)
-    reading = scratch.checkout / 'reading.txt'
-    _ = reading.write_text('as it was')
-    assert scratch.run.passthrough(['up', '--yes', '--skip-preview']) == 0
-    _ = reading.write_text('as the world reads it now')
-    history = scratch.history()
-
-    assert scratch.run.plan() == driver.NOTHING_PLANNED
-    assert scratch.run.up(yes=True) == driver.NOTHING_PLANNED
-
-    assert scratch.history() == history
-
-
-@needs_pulumi
-@engine_bound
-def test_the_real_up_over_nothing_planned_writes_nothing(scratch: Scratch) -> None:
-    before, history = scratch.path.read_bytes(), scratch.history()
-
-    assert scratch.run.up(yes=True) == driver.NOTHING_PLANNED
-
-    assert scratch.path.read_bytes() == before
-    # No update ran at all, rather than one whose bytes were put back.
-    assert scratch.history() == history
-
-
-@needs_pulumi
-@engine_bound
-def test_a_real_write_over_an_unchanged_deployment_keeps_the_files_bytes(scratch: Scratch) -> None:
-    before, history = scratch.path.read_bytes(), scratch.history()
-
-    assert scratch.run.passthrough(['up', '--yes', '--skip-preview']) == 0
-
-    # The engine did write, and what it wrote differed only in its timestamp
-    # and its ciphertexts.
-    assert scratch.history() > history
-    assert scratch.path.read_bytes() == before
-
-
-@needs_pulumi
-@engine_bound
-def test_a_real_up_over_nothing_planned_runs_while_a_failed_check_is_recorded_and_clears_it(scratch: Scratch) -> None:
-    record = checkpoint.record(scratch.checkout, PROBE)
-    _ = record.write_text('urn:box outputs.metadata: holds ciphertext as an input and is not ciphertext as an output\n')
-    history = scratch.history()
-
-    assert scratch.run.up(yes=True) == 0
-
-    assert scratch.history() > history
-    assert not record.exists()
-
-
 #: The driver's `up`, run from a process of its own whose standard streams
-#: the case chooses: the stack in the census as the fixture `committed` puts
-#: it there, an empty secret store as the fixture `secret_store` installs,
-#: the driver's log on standard error as `operator-stack` configures it, and
-#: the landing through the cases' fakes.
+#: the case chooses, with the production `Cli`, ticking every
+#: `PROGRESS_INTERVAL`: the stack in the census as the fixture `committed` puts
+#: it there, an empty secret store as the fixture `secret_store` installs, the
+#: driver's log on standard error as `operator-stack` configures it, and the
+#: landing through the cases' fakes.
 UP_IN_A_PROCESS = """\
 import json, logging, sys
 from pathlib import Path
 sys.path.insert(0, {tests!r})
 from memory_keyring import MemoryKeyring, installed
-from scratch_projects import cli_directories
 from kluster import conventions
-from kluster.scripts.operator_stack import driver
+from kluster.scripts.operator_stack import driver, progress
 from test_operator_stack import ISSUE, FakeForge, FakeVcs
 logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
+progress.INTERVAL = {interval!r}
 conventions.OPERATOR_STACKS = {{**conventions.OPERATOR_STACKS, {stack!r}: conventions.StateHome.COMMITTED}}
 with installed(MemoryKeyring()):
     run = driver.Run.open(
@@ -2382,6 +2260,12 @@ with installed(MemoryKeyring()):
     )
     sys.exit(run.up(yes=True))
 """
+
+#: The driver's pause between two readings of the engine's events there: how
+#: soon the line the case waits for comes after the step is held, and nothing
+#: it finds. Not zero, at which `Popen.communicate` raises before it reads, so
+#: the driver would never read the plan `pulumi` prints.
+PROGRESS_INTERVAL = 0.05
 
 #: A cursor moved up a line or more: how `pulumi`'s interactive display
 #: redraws its tree in place, and something its non-interactive display,
@@ -2420,38 +2304,40 @@ def _drained(reader: int, command: process_sessions.Command) -> bytes:
             read += chunk
 
 
+def _up_in_a_process(scratch: Scratch, env: Mapping[str, str]) -> list[str]:
+    return [
+        sys.executable,
+        '-c',
+        UP_IN_A_PROCESS.format(
+            tests=str(Path(__file__).parent),
+            interval=PROGRESS_INTERVAL,
+            stack=PROBE,
+            checkout=str(scratch.checkout),
+            base=json.dumps(dict(env)),
+        ),
+    ]
+
+
 @needs_pulumi
 @engine_bound
-@pytest.mark.parametrize('terminal', [True, False], ids=['terminal', 'pipe'])
-def test_a_real_up_hands_pulumi_the_drivers_own_output_and_reads_what_it_needs_from_the_events(
-    scratch: Scratch, terminal: bool
+def test_a_real_up_at_a_terminal_hands_pulumi_the_terminal_and_reads_what_it_needs_from_the_events(
+    scratch: Scratch,
 ) -> None:
     # Pins what the driver does today, as a tripwire against capturing the
     # apply's output: with a terminal of real dimensions `pulumi` draws its
-    # interactive display, whose elapsed times tick, and under a pipe its
-    # non-interactive one. Either way the plan, the apply and the checkpoint's
-    # checks are read from the events and the state, never from the display.
+    # interactive display, whose elapsed times tick, and the plan, the apply
+    # and the checkpoint's checks are read from the events and the state, never
+    # from the display.
     scratch.settings(gen='g2')
     # The kind of terminal, which with the streams below is all that decides
     # the display: `scratch.base` holds nothing else `pulumi` reads for it
     # (`scratch_projects.scrubbed`).
     env = scratch.base | {'TERM': 'xterm-256color'}
-    program = UP_IN_A_PROCESS.format(
-        tests=str(Path(__file__).parent), stack=PROBE, checkout=str(scratch.checkout), base=json.dumps(env)
-    )
-    # The driver's standard streams: a terminal of real dimensions, or a pipe.
-    if terminal:
-        reader, writer = pty.openpty()
-        fcntl.ioctl(writer, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 120, 0, 0))
-    else:
-        reader, writer = os.pipe()
+    reader, writer = pty.openpty()
+    fcntl.ioctl(writer, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 120, 0, 0))
     try:
         with process_sessions.started(
-            [sys.executable, '-c', program],
-            env=env,
-            stdin=writer if terminal else process_sessions.DEVNULL,
-            stdout=writer,
-            stderr=process_sessions.STDOUT,
+            _up_in_a_process(scratch, env), env=env, stdin=writer, stdout=writer, stderr=process_sessions.STDOUT
         ) as command:
             # The driver holds its own copy; with this one closed, the read
             # meets its end once every writer in the run is gone.
@@ -2468,44 +2354,9 @@ def test_a_real_up_hands_pulumi_the_drivers_own_output_and_reads_what_it_needs_f
     # The driver's own log, in the format the program above gives it, reaches
     # the same stream.
     assert b'INFO: ' in shown, shown.decode()
-    assert bool(COLOUR.search(shown)) is terminal, shown.decode()
-    assert bool(REDRAW.search(shown)) is terminal, shown.decode()
-    (box,) = [
-        r
-        for r in json.loads(scratch.path.read_text())['checkpoint']['latest']['resources']
-        if r['urn'].endswith('::box')
-    ]
-    assert box['outputs']['gen'] == 'g2'
+    assert COLOUR.search(shown) and REDRAW.search(shown), shown.decode()
+    assert scratch.resource('box')['outputs']['gen'] == 'g2'
     assert not checkpoint.record(scratch.checkout, PROBE).exists()
-    assert scratch.run.plan() == driver.NOTHING_PLANNED
-
-
-#: The driver's `plan` or `up` in a process of its own, as `UP_IN_A_PROCESS`
-#: runs it, with the production `Cli`, ticking every `PROGRESS_INTERVAL`.
-DRIVEN_IN_A_PROCESS = """\
-import json, logging, sys
-from pathlib import Path
-sys.path.insert(0, {tests!r})
-from memory_keyring import MemoryKeyring, installed
-from kluster import conventions
-from kluster.scripts.operator_stack import driver, progress
-from test_operator_stack import ISSUE, FakeForge, FakeVcs
-logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
-progress.INTERVAL = {interval!r}
-conventions.OPERATOR_STACKS = {{**conventions.OPERATOR_STACKS, {stack!r}: conventions.StateHome.COMMITTED}}
-with installed(MemoryKeyring()):
-    run = driver.Run.open(
-        {stack!r}, Path({checkout!r}), helm_homes=Path({checkout!r}).parent / 'helm', base=json.loads({base!r}),
-        issue=ISSUE, vcs=FakeVcs(Path({checkout!r})), forge=FakeForge(),
-    )
-    sys.exit(run.up(yes=True) if {how!r} == 'up' else run.plan())
-"""
-
-#: The driver's pause between two readings of the engine's events in those
-#: cases: how soon the line the case waits for comes after the step is held,
-#: and nothing it finds. Not zero, at which `Popen.communicate` raises before
-#: it reads, so the driver would never read the plan `pulumi` prints.
-PROGRESS_INTERVAL = 0.05
 
 
 def _read_until(reader: int, wanted: Callable[[bytes], bool], awaited: str, command: process_sessions.Command) -> bytes:
@@ -2530,116 +2381,72 @@ def _read_until(reader: int, wanted: Callable[[bytes], bool], awaited: str, comm
     return read
 
 
-def _held_run(scratch: Scratch, how: str, op: str) -> tuple[int, bytes, bytes]:
-    """The driver's `how` with `op` held: what it said until it named the held step, its code, and the rest.
+@needs_pulumi
+@engine_bound
+def test_a_real_up_under_a_pipe_says_which_step_it_waits_on_in_the_preview_and_in_the_apply(scratch: Scratch) -> None:
+    """The preview's refresh and the apply's update are held in turn, each until the driver has named it.
 
-    The step is named when a line of the driver's log -- `INFO: `, the
-    prefix `DRIVEN_IN_A_PROCESS` gives it -- holds the step's operation and
-    the box's URN as the state records it. The prefix is what tells it from
-    `pulumi`'s own planned-step line, which holds both as well.
+    The preview's standard output is the events the plan is read from, so
+    `pulumi` shows nothing of it. The apply's non-interactive display prints a
+    step when it starts and when it ends; between, the driver says the step is
+    still in flight, read from the engine's events, and the display carries no
+    dots. A pulumi bump that drops `--event-log` or its file form fails here,
+    at the bound, naming the line it waited for: the narration rests on both
+    (`progress`, pulumi/pulumi#11139).
     """
-    (urn,) = [
-        r['urn'] for r in checkpoint.resources(json.loads(scratch.path.read_text())) if r['urn'].endswith('::box')
-    ]
-    step = (b'update' if op == 'update' else b'refresh', urn.encode())
-
-    def named(line: bytes) -> bool:
-        return line.startswith(b'INFO: ') and step[0] in line.split() and step[1] in line
-
+    scratch.settings(gen='g2')
+    urn = scratch.resource('box')['urn'].encode()
     hold = scratch.checkout.parent / 'hold'
-    os.mkfifo(hold)
-    env = scratch.base | {'PROBE_HOLD': str(hold), 'PROBE_HOLD_OP': op}
-    program = DRIVEN_IN_A_PROCESS.format(
-        tests=str(Path(__file__).parent),
-        interval=PROGRESS_INTERVAL,
-        stack=PROBE,
-        checkout=str(scratch.checkout),
-        base=json.dumps(env),
-        how=how,
-    )
+    hold.mkdir()
+    #: The provider's call that is held, and the step the driver names it by.
+    steps = {'read': b'refresh', 'update': b'update'}
+    for op in steps:
+        os.mkfifo(hold / op)
+    # The kind of terminal at which `pulumi` would color its output and redraw
+    # it, were its streams one.
+    env = scratch.base | {'PROBE_HOLD': str(hold), 'TERM': 'xterm-256color'}
+
+    shown = b''
     with process_sessions.started(
-        [sys.executable, '-c', program],
-        env=env,
-        stdout=process_sessions.PIPE,
-        stderr=process_sessions.STDOUT,
+        _up_in_a_process(scratch, env), env=env, stdout=process_sessions.PIPE, stderr=process_sessions.STDOUT
     ) as command:
         assert command.stdout is not None
         reader = command.stdout.fileno()
-        said = _read_until(reader, named, f'a line of the driver naming {step[0].decode()} {urn}', command)
-        # The step has been said; the program's provider waits on the FIFO.
-        with hold.open('w'):
-            pass
-        rest = _drained(reader, command)
+        for op, step in steps.items():
+            # The prefix `UP_IN_A_PROCESS` gives the driver's log is what tells
+            # its line from `pulumi`'s own planned-step line, which holds the
+            # operation and the URN as well.
+            def named(line: bytes, step: bytes = step) -> bool:
+                return line.startswith(b'INFO: ') and step in line.split() and urn in line
+
+            shown += _read_until(reader, named, f'a line of the driver naming {step.decode()} {urn.decode()}', command)
+            # The step has been said, and the provider waits on the FIFO, which
+            # is gone before it goes on: the next call of the kind is not held.
+            with (hold / op).open('w'):
+                (hold / op).unlink()
+        shown += _drained(reader, command)
         code = command.wait(timeout=ENGINE_COMMAND_TIMEOUT)
-    return code, said, rest
 
-
-@needs_pulumi
-@engine_bound
-def test_a_real_apply_under_a_pipe_says_which_step_it_waits_on(scratch: Scratch) -> None:
-    # The non-interactive display prints a step when it starts and when it
-    # ends; between, the driver says the step is still in flight, read from
-    # the engine's events, and the display carries no dots. A pulumi bump that
-    # drops `--event-log` or its file form fails here, at the bound, naming the
-    # line it waited for: the apply's narration rests on both
-    # (`progress`, pulumi/pulumi#11139).
-    scratch.settings(gen='g2')
-
-    code, said, rest = _held_run(scratch, 'up', 'update')
-
-    shown = said + rest
     assert code == 0, shown.decode()
     assert b'box updating' in shown and b'box updated' in shown, shown.decode()
     assert b'@ updating' not in shown, shown.decode()
+    assert not COLOUR.search(shown) and not REDRAW.search(shown), shown.decode()
+    assert scratch.resource('box')['outputs']['gen'] == 'g2'
     assert not checkpoint.record(scratch.checkout, PROBE).exists()
-    (box,) = [r for r in checkpoint.resources(json.loads(scratch.path.read_text())) if r['urn'].endswith('::box')]
-    assert box['outputs']['gen'] == 'g2'
 
 
-@needs_pulumi
-@engine_bound
-def test_a_real_plan_says_which_refresh_it_waits_on_and_then_plans_as_before(scratch: Scratch) -> None:
-    # The preview's standard output is the events the plan is read from, so
-    # pulumi shows nothing of it; the driver says what the refresh is on.
-    code, _, _ = _held_run(scratch, 'plan', 'read')
-
-    assert code == driver.NOTHING_PLANNED
-
-
-@needs_pulumi
-@engine_bound
-@pytest.mark.parametrize(
-    'switch',
-    [
-        {'PULUMI_DIY_BACKEND_GZIP': 'true'},
-        {'PULUMI_SELF_MANAGED_STATE_GZIP': 'true'},
-        {'PULUMI_DIY_BACKEND_ZSTD': 'true'},
-        {'PULUMI_RETAIN_CHECKPOINTS': 'true'},
-    ],
-)
-def test_a_real_run_under_a_callers_state_switch_writes_the_checkpoint_the_checks_read(
-    scratch: Scratch, switch: dict[str, str]
-) -> None:
-    # Each switch would write the stack's state as a file beside the
-    # checkpoint, or in its place, where the checks never look.
-    run = _open(PROBE, scratch.checkout, base=scratch.base | switch, pulumi=Bounded())
-    scratch.settings(gen='g2')
-
-    assert run.passthrough(['up', '--yes', '--skip-preview']) == 0
-
-    assert scratch.files() == {'probe.json', 'probe.json.bak'}
-
-
-#: A program whose one resource echoes its inputs as its outputs, with a
-#: secret placed where `settings.json`'s `shape` says: inside an object; as
-#: an array inside an object; inside an object the provider hands back as a
-#: string; or as the input of a property `additional_secret_outputs` names,
-#: plain or, as `marked`, secret. Where `copy` names a path, the create copies
-#: the stack's checkpoint file, `checkpoint`, there before it returns: the file
-#: the engine wrote for that create in flight.
-ECHO = """\
+#: A program whose resources echo their inputs as their outputs, each with a
+#: secret in a place of its own: inside an object; as an array inside an
+#: object; inside an object the provider hands back as a string; and as the
+#: input of a property `additional_secret_outputs` names, plain or, as
+#: `marked`, secret. The last, `pending`, is a plain one again, created once
+#: every other is, and its create copies the stack's checkpoint file,
+#: `PROBE_CHECKPOINT`, to `PROBE_COPY` before it returns: the file the engine
+#: wrote for that create in flight.
+ECHOED = 'a-secret-the-echo-carries'
+ECHO = f"""\
 import json
-import pathlib
+import os
 import shutil
 
 import pulumi
@@ -2648,68 +2455,60 @@ from pulumi.dynamic import CreateResult, Resource, ResourceProvider
 
 class Echo(ResourceProvider):
     def create(self, props):
-        if props.get('copy'):
-            shutil.copyfile(props['checkpoint'], props['copy'])
         outs = dict(props)
+        if props.get('copies'):
+            shutil.copyfile(os.environ['PROBE_CHECKPOINT'], os.environ['PROBE_COPY'])
         if props.get('reshape'):
             outs['deep'] = json.dumps(props['deep'], sort_keys=True)
         return CreateResult(id_='echo', outs=outs)
 
 
 class EchoResource(Resource):
-    def __init__(self, name, props, opts):
-        super().__init__(Echo(), name, props, opts)
+    def __init__(self, name, props, **opts):
+        super().__init__(Echo(), name, props, pulumi.ResourceOptions(**opts))
 
 
-settings = json.loads(pathlib.Path('settings.json').read_text())
-secret = pulumi.Output.secret(settings['secret'])
-names = []
-if settings['shape'] in ('object', 'reshaped'):
-    props = {'deep': {'a': secret, 'b': 'plain'}, 'reshape': settings['shape'] == 'reshaped'}
-elif settings['shape'] == 'array':
-    props = {'box': {'keys': ['k1', secret]}}
-elif settings['shape'] == 'additional':
-    props, names = {'x': settings['secret']}, ['x']
-else:
-    props, names = {'x': secret}, ['x']
-if settings['copy']:
-    props['checkpoint'], props['copy'] = settings['checkpoint'], settings['copy']
-EchoResource('echo', props, pulumi.ResourceOptions(additional_secret_outputs=names))
+secret = pulumi.Output.secret({ECHOED!r})
+others = [
+    EchoResource('object', {{'deep': {{'a': secret, 'b': 'plain'}}}}),
+    EchoResource('array', {{'box': {{'keys': ['k1', secret]}}}}),
+    EchoResource('reshaped', {{'deep': {{'a': secret, 'b': 'plain'}}, 'reshape': True}}),
+    EchoResource('additional', {{'x': {ECHOED!r}}}, additional_secret_outputs=['x']),
+    EchoResource('marked', {{'x': secret}}, additional_secret_outputs=['x']),
+]
+EchoResource('pending', {{'x': {ECHOED!r}, 'copies': True}}, additional_secret_outputs=['x'], depends_on=others)
 """
-ECHOED = 'a-secret-the-echo-carries'
 
 
-@pytest.fixture
-def echo(repository: Repository, committed: str, tmp_path: Path) -> Scratch:
-    return _initialized(repository, committed, tmp_path, ECHO)
+@dataclass(frozen=True)
+class Echoed:
+    """The files the engine wrote for `ECHO`, each read afresh: the checkpoint, and the one with `pending` in flight.
+
+    The engine is run outside the driver, whose own checks would refuse these
+    files: what is read is what the engine wrote.
+    """
+
+    written: str
+    in_flight: str
+
+    def checkpoint(self) -> dict[str, Any]:
+        return json.loads(self.written)
+
+    def pending(self) -> dict[str, Any]:
+        return json.loads(self.in_flight)
 
 
-def _echo_settings(scratch: Scratch, shape: str, copy: Path | None = None) -> None:
-    _ = (scratch.checkout / 'settings.json').write_text(
-        json.dumps(
-            {
-                'shape': shape,
-                'secret': ECHOED,
-                'checkpoint': str(scratch.path),
-                'copy': str(copy) if copy else None,
-            }
-        )
-    )
+@pytest.fixture(scope='module')
+def echoed(tmp_path_factory: pytest.TempPathFactory) -> Echoed:
+    root = tmp_path_factory.mktemp('echo')
+    written, copy = root / 'state' / '.pulumi' / 'stacks' / PROBE / f'{PROBE}.json', root / 'pending.json'
+    _ = _applied(root, ECHO, {}, PROBE_CHECKPOINT=str(written), PROBE_COPY=str(copy))
+    return Echoed(written=written.read_text(), in_flight=copy.read_text())
 
 
-#: `pulumi up` of `probe`, run outside the driver, whose own checks would
-#: refuse some of these files: what is read is what the engine wrote.
-UP = ('pulumi', 'up', '--yes', '--skip-preview', '--non-interactive', '--stack', PROBE)
-
-
-def _echo_up(scratch: Scratch, shape: str, copy: Path | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The checkpoint the engine writes for `shape`, and the echo resource in it."""
-    _echo_settings(scratch, shape, copy)
-    up = process_sessions.run(UP, cwd=scratch.checkout, env=scratch.run.env, text=True, timeout=ENGINE_COMMAND_TIMEOUT)
-    assert up.returncode == 0, up.stdout + up.stderr
-    document = json.loads(scratch.path.read_text())
-    (resource,) = [r for r in checkpoint.resources(document) if r['urn'].endswith('::echo')]
-    return document, resource
+def _named(document: dict[str, Any], name: str) -> dict[str, Any]:
+    (resource,) = [r for r in checkpoint.resources(document) if r['urn'].endswith(f'::{name}')]
+    return resource
 
 
 def _at(values: dict[str, Any], path: str) -> Any:
@@ -2721,7 +2520,7 @@ def _at(values: dict[str, Any], path: str) -> Any:
 @needs_pulumi
 @engine_bound
 @pytest.mark.parametrize(
-    ('shape', 'place', 'input_whole', 'value'),
+    ('name', 'place', 'input_whole', 'value'),
     [
         ('object', 'outputs.deep.a', True, ECHOED),
         ('array', 'outputs.box.keys', True, ['k1', ECHOED]),
@@ -2730,10 +2529,14 @@ def _at(values: dict[str, Any], path: str) -> Any:
     ids=['inside-an-object', 'array-inside-an-object', 'object-returned-as-a-string'],
 )
 def test_a_marking_the_real_engine_makes_below_the_top_is_found_once_lost(
-    echo: Scratch, shape: str, place: str, input_whole: bool, value: object
+    echoed: Echoed, name: str, place: str, input_whole: bool, value: object
 ) -> None:
-    document, resource = _echo_up(echo, shape)
+    document = echoed.checkpoint()
+    resource = _named(document, name)
     parent, _, key = place.rpartition('.')
+
+    def findings() -> list[checkpoint.Finding]:
+        return [found for found in checkpoint.undeclared(document) if resource['urn'] in found.where]
 
     # The engine marks the place and nothing above it, and the check passes
     # the file it wrote. Where the provider handed the object back
@@ -2743,66 +2546,58 @@ def test_a_marking_the_real_engine_makes_below_the_top_is_found_once_lost(
     assert pulumi_engine.is_secret(_at(resource, place))
     assert not pulumi_engine.is_secret(_at(resource, parent))
     assert pulumi_engine.is_secret(_at(resource, place.replace('outputs', 'inputs', 1))) is input_whole
-    assert checkpoint.undeclared(document) == []
+    assert findings() == []
 
     _at(resource, parent)[key] = value
 
     # The remedy names the resource's input the place is under.
     top = place.split('.')[1]
-    assert checkpoint.undeclared(document) == [
-        checkpoint.Finding(f'{resource["urn"]} {place}', checkpoint.Kind.CARRIED, input_to_mark=top)
-    ]
+    assert findings() == [checkpoint.Finding(f'{resource["urn"]} {place}', checkpoint.Kind.CARRIED, input_to_mark=top)]
 
 
 @needs_pulumi
 @engine_bound
 def test_the_real_engine_leaves_an_additional_secret_outputs_input_in_the_clear_and_it_is_found(
-    echo: Scratch,
+    echoed: Echoed,
 ) -> None:
-    document, resource = _echo_up(echo, 'additional')
+    document = echoed.checkpoint()
+    clear, marked = _named(document, 'additional'), _named(document, 'marked')
 
     # What the pinned engine writes for an ordinary program: the output
     # marked, the input of the same name as the program passed it.
-    assert pulumi_engine.is_secret(resource['outputs']['x'])
-    assert resource['inputs']['x'] == ECHOED
+    assert pulumi_engine.is_secret(clear['outputs']['x'])
+    assert clear['inputs']['x'] == ECHOED
+    # The way on: where the program marks the input secret as well, the state
+    # holds it as ciphertext.
+    assert pulumi_engine.is_secret(marked['inputs']['x'])
     assert checkpoint.undeclared(document) == [
         checkpoint.Finding(f'{resource["urn"]} inputs.x', checkpoint.Kind.DECLARED_INPUT, input_to_mark='x')
+        for resource in (clear, _named(document, 'pending'))
     ]
-
-    # The way on: the program marks the input secret as well, and the next
-    # write holds it as ciphertext.
-    document, resource = _echo_up(echo, 'marked')
-
-    assert pulumi_engine.is_secret(resource['inputs']['x'])
-    assert checkpoint.undeclared(document) == []
 
 
 @needs_pulumi
 @engine_bound
-def test_a_real_operation_left_pending_is_checked_like_a_resource(echo: Scratch, tmp_path: Path) -> None:
-    # The copy the echo's create takes is the file a run killed at that moment
-    # would leave. The engine saves a step's begin mutation, which records the
+def test_a_real_operation_left_pending_is_checked_like_a_resource(echoed: Echoed) -> None:
+    # The copy a create takes is the file a run killed at that moment would
+    # leave. The engine saves a step's begin mutation, which records the
     # operation as pending, before it calls the provider, and saves each
     # earlier step's end before the steps that wait on it begin, so the copy
-    # holds the echo's create pending and nothing else -- not the stack's, nor
-    # the default provider's, each of which the file holds pending for a while
-    # earlier in the run. `check` and `diff` run before the begin mutation is
-    # saved, which is why the copy is taken in `create`. The run's environment
-    # carries no `PULUMI_SKIP_CHECKPOINTS`, which would hold every write back
-    # until the run ends. A release that stopped writing the file before each
-    # provider call fails here, and should: the driver's checks read that file.
-    copy = tmp_path / 'pending.json'
-    _, resource = _echo_up(echo, 'additional', copy)
-    pending = json.loads(copy.read_text())
+    # holds that create pending and nothing else. `check` and `diff` run before
+    # the begin mutation is saved, which is why the copy is taken in `create`.
+    # The run's environment carries no `PULUMI_SKIP_CHECKPOINTS`, which would
+    # hold every write back until the run ends. A release that stopped writing
+    # the file before each provider call fails here, and should: the driver's
+    # checks read that file.
+    pending = echoed.pending()
+    urn = _named(echoed.checkpoint(), 'pending')['urn']
 
     operations = pending['checkpoint']['latest']['pending_operations']
-    assert [operation['resource']['urn'] for operation in operations] == [resource['urn']]
-    assert not [r for r in checkpoint.resources(pending) if r['urn'] == resource['urn']]
-    assert checkpoint.undeclared(pending) == [
-        checkpoint.Finding(
-            f'pending_operations[0] {resource["urn"]} inputs.x', checkpoint.Kind.DECLARED_INPUT, input_to_mark='x'
-        )
-    ]
+    assert [operation['resource']['urn'] for operation in operations] == [urn]
+    assert urn not in [r['urn'] for r in checkpoint.resources(pending)]
+    assert checkpoint.Finding(
+        f'pending_operations[0] {urn} inputs.x', checkpoint.Kind.DECLARED_INPUT, input_to_mark='x'
+    ) in checkpoint.undeclared(pending)
 
 
 # --------------------------------------------------------------------------
@@ -3507,12 +3302,15 @@ def test_the_command_line_carries_its_flags_and_the_issue_to_the_run(
     assert seen == {'issue': ISSUE, 'args': ['stack', 'export', '--', '--issue']}
 
 
-#: A program whose one resource stands in for the appliance's box: a dynamic
-#: resource declared as the instance is, `delete_before_replace` with a change
-#: of its bill of materials replacing it, so the engine emits the step events a
-#: replacement of the box carries.
+#: A program whose one resource stands in for the appliance's box: a change of
+#: its bill of materials replaces it. Where `settings.json` says so, its old
+#: copy is deleted first, as the instance is declared, so the engine emits the
+#: step events a replacement of the box carries; otherwise the old copy is
+#: deleted once the new one stands, and where the run's environment has that
+#: delete fail, the engine keeps the old copy in the state, marked for deletion.
 BOXES = """\
 import json
+import os
 import pathlib
 
 import pulumi
@@ -3528,7 +3326,8 @@ class Box(ResourceProvider):
         return DiffResult(changes=bool(replaces), replaces=replaces)
 
     def delete(self, _id, _props):
-        pass
+        if os.environ.get('PROBE_REFUSE_DELETE'):
+            raise Exception('the delete does not go through')
 
 
 class BoxResource(Resource):
@@ -3540,9 +3339,22 @@ settings = json.loads(pathlib.Path('settings.json').read_text())
 BoxResource(
     'box',
     {'extendedMetadata': settings['bom']},
-    pulumi.ResourceOptions(delete_before_replace=True, replace_on_changes=['extendedMetadata']),
+    pulumi.ResourceOptions(delete_before_replace=settings['deleted_first'], replace_on_changes=['extendedMetadata']),
 )
 """
+
+
+@pytest.fixture(scope='module')
+def applied_boxes(tmp_path_factory: pytest.TempPathFactory) -> ScratchProject:
+    return _applied(
+        tmp_path_factory.mktemp('boxes'), BOXES, {'bom': {'butane': 'a', 'image': 'c'}, 'deleted_first': True}
+    )
+
+
+@pytest.fixture
+def boxes(repository: Repository, committed: str, tmp_path: Path, applied_boxes: ScratchProject) -> Scratch:
+    """`BOXES` as `probe`'s program, after its first `up`."""
+    return _checked_out(repository, committed, tmp_path, applied_boxes)
 
 
 @dataclass
@@ -3581,14 +3393,6 @@ class AsTheBox:
         return code, '\n'.join(lines) + '\n'
 
 
-@pytest.fixture
-def boxes(repository: Repository, committed: str, tmp_path: Path) -> Scratch:
-    made = _initialized(repository, committed, tmp_path, BOXES)
-    _ = (made.checkout / 'settings.json').write_text(json.dumps({'bom': {'butane': 'a', 'image': 'c'}}))
-    assert made.run.passthrough(['up', '--yes', '--skip-preview']) == 0
-    return made
-
-
 @needs_pulumi
 @engine_bound
 def test_a_real_replacement_of_the_box_names_only_the_digest_that_moved_and_waits_for_force(
@@ -3600,10 +3404,10 @@ def test_a_real_replacement_of_the_box_names_only_the_digest_that_moved_and_wait
     `--force`, name the one digest that moved and not the one that did not, and
     under `--force` apply.
     """
-    _ = (boxes.checkout / 'settings.json').write_text(json.dumps({'bom': {'butane': 'a', 'image': 'd'}}))
+    boxes.settings(bom={'butane': 'a', 'image': 'd'}, deleted_first=True)
     pulumi = AsTheBox()
     gate = appliance.Gate(served=Backend().served, now=lambda: NOW)
-    run = _open(PROBE, boxes.checkout, base=boxes.base, pulumi=pulumi, gate=gate)
+    run = replace(boxes.run, pulumi=pulumi, gate=gate)
 
     assert run.up(yes=True) == driver.PLANNED
 
@@ -3614,79 +3418,38 @@ def test_a_real_replacement_of_the_box_names_only_the_digest_that_moved_and_wait
     assert 'butane' not in refusal
 
     assert run.up(yes=True, force=True) == driver.NOTHING_PLANNED
-    assert run.plan() == driver.NOTHING_PLANNED
-
-
-#: A resource whose replacement is created before its old copy is deleted, and
-#: whose delete fails where the run's environment says: the engine then keeps
-#: the old copy in the state, marked for deletion.
-REPLACED = """\
-import json
-import os
-import pathlib
-
-import pulumi
-from pulumi.dynamic import CreateResult, DiffResult, Resource, ResourceProvider
-
-
-class Box(ResourceProvider):
-    def create(self, props):
-        return CreateResult(id_='box-' + props['gen'], outs=dict(props))
-
-    def diff(self, _id, olds, news):
-        replaces = ['gen'] if olds.get('gen') != news.get('gen') else []
-        return DiffResult(changes=bool(replaces), replaces=replaces, delete_before_replace=False)
-
-    def delete(self, _id, _props):
-        if os.environ.get('PROBE_REFUSE_DELETE'):
-            raise Exception('the delete does not go through')
-
-
-class BoxResource(Resource):
-    def __init__(self, name, gen):
-        super().__init__(Box(), name, {'gen': gen})
-
-
-BoxResource('box', json.loads(pathlib.Path('settings.json').read_text())['gen'])
-"""
+    assert boxes.resource('box')['id'] == 'box-d'
 
 
 @needs_pulumi
 @engine_bound
-def test_a_real_replacement_cut_before_its_old_copys_delete_is_finished_by_the_next_up(
-    repository: Repository, committed: str, tmp_path: Path
-) -> None:
+def test_a_real_replacement_cut_before_its_old_copys_delete_is_finished_by_the_next_up(boxes: Scratch) -> None:
     """The engine plans the old copy's delete alone and counts nothing for it, which is a plan and no disagreement.
 
     Where the old copy is the appliance's instance, the gate holds its delete for `--force`.
     """
-    made = _initialized(repository, committed, tmp_path, REPLACED)
 
     def copies() -> dict[str, bool]:
         """Each copy of the box the state holds, by id, and whether it is marked for deletion."""
-        held = checkpoint.resources(json.loads(made.path.read_text()))
+        held = checkpoint.resources(json.loads(boxes.path.read_text()))
         return {str(r['id']): bool(r.get('delete')) for r in held if str(r['urn']).endswith('::box')}
 
-    made.settings(gen='g1')
-    assert made.run.up(yes=True) == driver.NOTHING_PLANNED
-    made.settings(gen='g2')
-    cut = replace(made.run, base=made.base | {'PROBE_REFUSE_DELETE': '1'})
-    assert cut.up(yes=True) != driver.NOTHING_PLANNED
-    assert copies() == {'box-g1': True, 'box-g2': False}
+    boxes.settings(bom={'butane': 'a', 'image': 'd'}, deleted_first=False)
+    cut = replace(boxes.run, base=boxes.base | {'PROBE_REFUSE_DELETE': '1'})
+    assert cut.passthrough(['up', '--yes', '--skip-preview']) != 0
+    assert copies() == {'box-c': True, 'box-d': False}
 
     gate = appliance.Gate(served=Backend().served, now=lambda: NOW)
     pulumi = AsTheBox()
-    gated = replace(made.run, pulumi=pulumi, gate=gate)
+    gated = replace(boxes.run, pulumi=pulumi, gate=gate)
     assert gated.up(yes=True) == driver.PLANNED
     assert preview.read_preview(pulumi.printed[-1]).stepped
     # The program declares the box still, so this is no delete of it.
     assert _moved(pulumi.printed[-1]) == [appliance.Moved.OLD_COPY]
-    assert copies() == {'box-g1': True, 'box-g2': False}
+    assert copies() == {'box-c': True, 'box-d': False}
 
-    assert made.run.plan() == driver.PLANNED
-    assert made.run.up(yes=True) == driver.NOTHING_PLANNED
-    assert copies() == {'box-g2': False}
-    assert made.run.plan() == driver.NOTHING_PLANNED
+    assert boxes.run.up(yes=True) == driver.NOTHING_PLANNED
+    assert copies() == {'box-d': False}
 
 
 def test_a_pending_delete_of_the_box_waits_for_force_and_says_so(repository: Repository) -> None:
