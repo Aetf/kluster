@@ -544,7 +544,9 @@ attacks.** The controls:
     member and the worker's peer port (physical/gateway.md §4.2 rules 7
     and 5), and at the gateway's own IPv6 addresses the predefined chain
     also admits neighbor discovery and packets to its DHCPv6 client's
-    port;
+    port. Over UDP a reply is what comes from an address and port that a
+    device at home has sent to, back to where it sent from, within five
+    minutes of the flow's last packet (physical/gateway.md §4.2 rule 13);
 -   at the home site TCP 443 is open on two addresses, the home's IPv4
     address and the worker's global IPv6 one (physical/gateway.md §4.2
     rule 9), and both lead to one Gateway, `wan-gw`. It answers the names

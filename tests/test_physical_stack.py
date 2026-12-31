@@ -490,10 +490,10 @@ def test_every_adoption_is_by_the_conventions_id_and_one_the_design_accounts_for
     """The program's one import is the site's gateway settings, by the id `conventions` states.
 
     The settings are the controller's own, made with the site, and the
-    census owns their UPnP block (physical/gateway.md §4.2 rule 8). An
-    `importId` on anything else would be a resource the first run reads from
-    a provider instead of creating, which is a shape no other declaration
-    here has. The id is the conventions', not a literal here: the stack
+    census owns their UPnP block and how long a UDP flow is kept
+    (physical/gateway.md §4.2 rules 8 and 13). An `importId` on anything else
+    would be a resource the first run reads from a provider instead of
+    creating, which is a shape no other declaration here has. The id is the conventions', not a literal here: the stack
     hands on what `conventions` says the object is.
     """
     adopted = [(request.type, request.importId) for request in ran.recorded.requested if request.importId]

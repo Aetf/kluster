@@ -1857,6 +1857,7 @@ branch on `main`, which drops every commit renovate did not write.
         filter4 iptables -S
         nat4 iptables -t nat -S
         filter6 ip6tables -S
+        udp sysctl -n net.netfilter.nf_conntrack_udp_timeout net.netfilter.nf_conntrack_udp_timeout_stream
         EOF
             gwsql > "$U/$1/census" <<EOF || echo "$1/census: exit $?"
         select 'network', count(*) from config.network_conf where name = 'kluster'
@@ -1879,8 +1880,8 @@ branch on `main`, which drops every commit renovate did not write.
     is compared with it. `census` is a count each of the cluster's
     network, zone, address groups and policies by name, of the server
     LAN by the id `conventions.gateway` records for it, and of the rows
-    of the controller's map of old ids. The readings `links`, `dhcp` and
-    `failed` are not yet read on this device in these forms.
+    of the controller's map of old ids. The readings `links`, `dhcp`,
+    `failed` and `udp` are not yet read on this device in these forms.
 
     1.  **The ways in and the hold's unit**, each read before the window
         opens:
@@ -2172,6 +2173,9 @@ branch on `main`, which drops every commit renovate did not write.
             rename its chains. A chain gateway.md §4 names that is gone
             stops the run, and §4's readings are taken again by step
             12's rule.
+        -   `udp`: 300 twice, before and after. Any other number is a
+            release that no longer puts the controller's setting into
+            the kernel (gateway.md §4.2 rule 13).
         -   `census`: no difference. A grown `id map`, a `server lan`
             of 0, or a query the server refused is §2.8.
     11. **What the home network gets.** Both resolvers answer, the
@@ -3413,7 +3417,7 @@ With the setup above:
         prints `True unschedulable=false`. A node that reads `Ready`
         and still `unschedulable=true` is a cordon Talos did not undo,
         which `kub uncordon <node>` does, and the run's record says so.
-    4.  The node's thin pool is built and its room offered:
+    4.  The node's thin pool is built, and its room is offered:
 
             kub -n topolvm-system logs "$(kub -n topolvm-system get pods -l app.kubernetes.io/component=node --field-selector spec.nodeName=<node> -o name)" -c thin-pool --tail=1
             kub get csistoragecapacities -A -o json | mise x -- jq -r --arg n <node> '.items[] | select(.storageClassName == "local" and .nodeTopology.matchLabels["topology.topolvm.io/node"] == $n) | .capacity'

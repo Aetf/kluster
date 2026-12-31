@@ -7,7 +7,8 @@
     custom policy there that it does not declare is drift. Each row is a zone
     pair with its policies, a port forward, the gateway's UPnP and NAT-PMP
     service, or a fixed-IP reservation, and `SiteFirewall` declares what the
-    rows say and nothing else, the address groups a row names included.
+    rows say, the address groups a row names included, and beside them only
+    how long the gateway keeps a UDP flow (`UDP_FLOW_SECONDS`).
 -   **Every pair of the census's own carries a `ZonePolicyOrder`**, the row's
     order, through `kluster.providers.unifi_zone_policy_order`
     (`policy_order`). A pair shared with the console carries none.
@@ -75,6 +76,21 @@ DELEGATED_RANGE = ('::2', '::7d1')
 #: carries the uplink. The second port, `WAN2`, carries none
 #: (physical/gateway.md §3, "The uplink's own record of a window").
 UPNP_WAN = 'WAN'
+
+#: How long the gateway keeps a UDP flow that carries nothing, in seconds, in
+#: both families and both of the kernel's states: a flow with one exchange or
+#: no answer, and a stream. It is the time in which a peer outside can still
+#: reach a device at home at the address and port the device last sent from.
+#:
+#: It has to outlive the time between two contacts of an overlay member at
+#: home with ZeroTier's roots, since a peer's first packet comes by a root
+#: (physical/gateway.md §2.6). At ZeroTier 1.16.2 a contact comes every 224 s,
+#: looked at every 5 s (`_PingPeersThatNeedPing` and
+#: `ZT_PATH_HEARTBEAT_PERIOD`), and a member drops a path itself after 243 s
+#: of silence (`ZT_PEER_PATH_EXPIRATION`). Those are read again in
+#: `node/Node.cpp` and `node/Constants.hpp` when the release moves. 300 is
+#: above both, and the least that RFC 4787 recommends to a NAT (REQ-5).
+UDP_FLOW_SECONDS = 300
 
 #: How many times the provider may re-attempt a request the controller failed
 #: transiently, held low because the controller's login rate limit is
@@ -469,7 +485,8 @@ class PortMapping:
     `networks` names any network, and declared absent, which turns the
     service off, while it names none. The settings have no delete, so a
     dropped row writes nothing; the row emptied, and applied, is what turns
-    the service off (physical/gateway.md §4.2 rule 8).
+    the service off (physical/gateway.md §4.2 rule 8). The same settings carry
+    `UDP_FLOW_SECONDS`, which no row varies.
 
     `networks` names only networks whose opt-in something holds: the cluster
     VLAN, whose opt-in the census declares, and the networks of
@@ -1029,8 +1046,9 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
             opts=child,
         )
 
-        # The site's gateway settings, adopted, owning the UPnP block. The
-        # settings resource takes an import id with the site in front of it.
+        # The site's gateway settings, adopted, owning the UPnP block and the
+        # UDP timeouts. The settings resource takes an import id with the site
+        # in front of it.
         self.settings = adopt(
             unifi.SettingUsg,
             unifi.SettingUsgArgs,
@@ -1040,6 +1058,12 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
                 'upnp': unifi.SettingUsgUpnpArgs(nat_pmp_enabled=True, secure_mode=True, wan_interface=UPNP_WAN)
                 if mapping.networks
                 else None,
+                # `manual` is what makes the controller take the numbers below
+                # rather than its own. The timeouts not named here stay the
+                # console's, at the values it holds.
+                'timeout_setting_preference': 'manual',
+                'udp_other_timeout': UDP_FLOW_SECONDS,
+                'udp_stream_timeout': UDP_FLOW_SECONDS,
                 'site': site,
             },
             refused={

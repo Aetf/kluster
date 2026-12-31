@@ -3413,15 +3413,35 @@ Facts that shape it (decided 2026-08-24):
     gateway's peer listed as `RELAY`). The same day, run 44639021122's
     dial to the homelab host timed out after its join. Each passed when
     rerun. The homelab host is a NATed member, the one a run dials for
-    the libvirt session. Its daemon asks the gateway, through §4.2 rule
+    the libvirt session. A runner's first packets to it go by a root
+    (the next item). Its daemon asks the gateway, through §4.2 rule
     8's UPnP and NAT-PMP service, for a mapping of WAN UDP
     `conventions.overlay.HOMELAB_PORT` to the same port on the host, and
-    pushes the mapped address to its peers, so a runner's first packet
-    reaches it on that port. While the mapping is lapsed (§4.2 rule 8)
+    pushes the mapped address to its peers, which gives the runner a
+    direct path to that port. While the mapping is lapsed (§4.2 rule 8)
     the member is relayed until hole punching succeeds, and §3's "The
     homelab member reads `RELAY`" tells which. The readings that tell
     whether each path answers its member are
     [Aetf/kluster-ops#881](https://github.com/Aetf/kluster-ops/issues/881).
+-   **The gateway holds a UDP flow longer than a member waits between two
+    contacts with its roots.** This is for every member inside the home:
+    the homelab host, a laptop, a PC, a phone, and one that nobody has
+    configured. A peer outside, a CI runner among them, first reaches
+    such a member through one of ZeroTier's roots, which sends to the
+    address and port it last heard the member from. The gateway lets that
+    packet in only while it holds the member's own flow to the root, in
+    IPv4 behind the masquerade and in IPv6 behind the WAN drop (§4.1).
+    ZeroTier 1.16.2 contacts a root from all its sockets every 225 s, and
+    a flow that ends sooner can leave the member out of reach, until the
+    next contact, for a peer that has no path to it yet, as a fresh runner
+    has none. Two members that keep a direct path need no root. So §4.2 rule 13 holds a flow for 300 s. A member with an
+    older core may contact its roots every few seconds and never show the
+    fault. A restart of the gateway, or a new address from the internet
+    provider, ends every flow, and each member is back at its next
+    contact. Whoever moves the ZeroTier release that the CI member
+    installs, or the gateway's image, reads the time between two contacts
+    in the new source, as the comment at `UDP_FLOW_SECONDS` has it: the
+    members at home come to that release by themselves.
 
 ### 2.7 Managed DNS: the tunnel's resolver
 
@@ -4867,7 +4887,73 @@ unless the entry says otherwise.
     -   **The mapping held, and no entry from the runner.** The runner
         never learned the mapped address. The host's daemon pushes it on
         its 30 s bind refresh, so a join in the first seconds after the
-        daemon started can miss it.
+        daemon started can miss it. Or the runner's first packets never
+        reached the host, since the gateway no longer held the host's
+        flow to the root they came by (§2.6): then `sysctl
+        net.netfilter.nf_conntrack_udp_timeout
+        net.netfilter.nf_conntrack_udp_timeout_stream` on the device does
+        not read §4.2 rule 13's number twice, or the gateway had
+        restarted within the last 225 s.
+-   **The gateway's table of flows fills** — trigger: connections from
+    the home fail at random, old ones going on, and the device's kernel
+    log says `nf_conntrack: table full, dropping packet`. Nothing reports
+    it before that. A full table first drops flows that no stream has
+    formed on, and then refuses new ones.
+
+    **A session on the device comes first, and it is one more new flow.**
+    A session already open goes on, since its flow is established.
+    A new one is tried until it gets in, and then kept open for all that
+    follows:
+
+    ```sh
+    until ssh -o ConnectTimeout=5 gw; do sleep 1; done
+    ```
+
+    It ends with `exit 0`; any other end opens the next one. Where none gets in, a restart of the gateway empties the table: from
+    a page of the console that is still open, and by its power as the
+    last resort.
+
+    In the session, room is made at once by a larger table. It holds
+    until the next restart, takes some 320 bytes a flow, 42 MB when full,
+    and has not been tried on the device:
+
+    ```sh
+    sysctl -w net.netfilter.nf_conntrack_max=131072
+    ```
+
+    Then what fills it, by protocol and by device:
+
+    ```sh
+    dmesg | grep -c 'nf_conntrack: table full'
+    sysctl net.netfilter.nf_conntrack_count
+    { ip neigh; for f in ipv4 ipv6; do conntrack -L -f $f 2>/dev/null; done; } |
+      awk '$4 == "lladdr" { mac[$1] = $5; next }
+        match($0, /src=[^ ]+/) { a = substr($0, RSTART + 4, RLENGTH - 4)
+          all[$1]++; n[$1 " " (a in mac ? mac[a] : a)]++ }
+        END { for (p in all) print all[p], p, "in all"
+          for (k in n) print n[k], k }' | sort -rn | head -20
+    ```
+
+    The lines `in all` are each protocol's flows, and the others a
+    device's, by its MAC address, since one device has several IPv6
+    addresses. An address the device no longer lists as a neighbor stands
+    for itself.
+    -   **UDP is not most of it.** §4.2 rule 13 is not the cause, and its
+        number stays. The device with the most flows is stopped, or what
+        it runs is. An established TCP flow that nobody closes stays for
+        7,440 s.
+    -   **UDP is most of it, and one device holds most of that.** It is
+        stopped, or what it runs is, a client that asks many peers at
+        once being the usual one, and its flows are gone 300 s later.
+    -   **UDP is most of it, and no device stands out.** The home has
+        outgrown rule 13's number, and that rule's way back is taken,
+        which brings back §2.6's wait. Until it is applied, this does the
+        same on the device, for each flow made or used after it, until
+        the controller next writes its settings:
+
+        ```sh
+        sysctl -w net.netfilter.nf_conntrack_udp_timeout=30 net.netfilter.nf_conntrack_udp_timeout_stream=180
+        ```
 
 ## 4. Firewall target state
 
@@ -5290,37 +5376,64 @@ the whole object as the provider's client library models it. A key
 the document holds that the library does not model is omitted, and a
 key the library marshals without `omitempty` that no input sets goes
 at its zero value, whatever the document holds. On the site's
-settings every such key is absent from the document, and the write
-adds it at zero. On the server LAN's network object five of them are
+settings no such key holds anything but zero, so a write clobbers
+none. On the server LAN's network object five of them are
 on, which is why rule 8 holds that object's one field in the console
 instead. Rule 8's settings are the adopting row.
 
-**A change that updates an adopted object is applied with a dump of
-the object's controller document before and a diff after**, read-only
+**A change that updates an adopted object is applied with a reading
+of the object's controller document before and a diff after**, read-only
 from the device's database, against an expected difference the pull
 request states in its `## Live`: the difference between the document
 and the body the pinned provider sends it, taken from a run of the
 pinned engine and provider against a stand-in controller serving the
 recorded document. Only the document shows what the whole-object write
-changed beside the owned fields. Rule 8's document:
+changed beside the owned fields.
+
+**The query names the fields whose values it prints, and never dumps a
+document whole**, since a settings document can hold a key or a
+password in clear. Every other field is printed by its name alone, so
+one that appears or goes is seen as well, and it is read, once it is
+known to be no secret, by naming it. Rule 8's document:
 
 ```sh
 ssh gw 'runuser -u postgres -- psql -v ON_ERROR_STOP=1 -qXAt "port=5434 dbname=unifi-network options=-cdefault_transaction_read_only=on"' <<'SQL'
-select jsonb_pretty(to_jsonb(s)) from config.setting s where key = 'usg';
+select f.key, case when f.key in (
+    'broadcast_ping', 'dhcp_relay_agents_packets',
+    'dhcp_relay_server_1', 'dhcp_relay_server_2',
+    'dhcp_relay_server_3', 'dhcp_relay_server_4',
+    'dhcp_relay_server_5', 'dhcpd_hostfile_update',
+    'dhcpd_use_dnsmasq', 'dns_verification', 'dnsmasq_all_servers',
+    'ftp_module', 'geo_ip_filtering_countries',
+    'geo_ip_filtering_enabled', 'gre_module', 'h323_module',
+    'icmp_timeout', 'lldp_enable_all', 'mdns_enabled', 'mss_clamp',
+    'offload_accounting', 'offload_l2_blocking', 'offload_sch',
+    'other_timeout', 'pptp_module', 'receive_redirects',
+    'send_redirects', 'sip_module', 'syn_cookies',
+    'tcp_close_timeout', 'tcp_close_wait_timeout',
+    'tcp_established_timeout', 'tcp_fin_wait_timeout',
+    'tcp_last_ack_timeout', 'tcp_syn_recv_timeout',
+    'tcp_syn_sent_timeout', 'tcp_time_wait_timeout', 'tftp_module',
+    'timeout_setting_preference', 'udp_other_timeout',
+    'udp_stream_timeout', 'unbind_wan_monitors', 'upnp_enabled',
+    'upnp_nat_pmp_enabled', 'upnp_secure_mode', 'upnp_wan_interface'
+  ) then f.value::text else 'not named in this query' end
+from config.setting s, jsonb_each(s.dynamic_part) f
+where s.key = 'usg' order by f.key;
 SQL
 ```
 
-It prints the table's row: the document's fields are its
-`dynamic_part`, and the rest are the table's columns.
+It prints a line for each field of the document, which is the row's
+`dynamic_part`.
 
 A difference beyond the expected one is a key the write clobbered: it
-is restored from the dump, in the console where the console shows the
+is restored from the first reading, in the console where the console shows the
 key, and otherwise by a PUT of that key alone to the object's
 endpoint, which the controller merges into the document. That is
 upstream's report of a network object's endpoint
 ([filipowm/terraform-provider-unifi#201](https://github.com/filipowm/terraform-provider-unifi/issues/201)),
-read on no release here, and only a repair rests on it. **So the dump
-and the diff are taken again after a repair**, against the dump from
+read on no release here, and only a repair rests on it. **So the reading
+and the diff are taken again after a repair**, against the reading from
 before the update: a controller that replaced the document has cleared
 every other key, and the diff names them. The adoption is repaired
 before anything else lands. Nothing in the census is
@@ -5671,9 +5784,10 @@ return leg itself, and the controller stores the shape with the flag off
     -   the site's gateway settings, `unifi.SettingUsg`, adopted by
         `conventions.gateway.UNIFI_SETTING_USG_ID`, of which the census
         owns the UPnP block: on, in secure mode, NAT-PMP beside UPnP,
-        toward the primary WAN, `WAN`. Every other input is ignored but
+        toward the primary WAN, `WAN`; and the timeouts of rule 13.
+        Every other input is ignored but
         the one the provider refuses on this controller, and an update is
-        applied with the dump and the diff above;
+        applied with the reading and the diff above;
     -   the cluster network's opt-in, declared off on the network the
         census declares;
     -   the server LAN's opt-in, on, **held in the console**.
@@ -5754,7 +5868,7 @@ return leg itself, and the controller stores the shape with the flag off
     mapped port is `HOMELAB_PORT` unless another device on the server
     LAN already holds that port at the WAN address. It pushes the mapped
     address to its peers on each bind refresh, every 30 s, so a
-    runner's first packet reaches the member (§2.6). The DNAT, its
+    runner's packet to it reaches the member (§2.6). The DNAT, its
     filter admission and the masquerade that keeps the host's
     third-port flows on that port are what the gateway's daemon renders
     for the mapping. The mapping is no controller object, and the row
@@ -6068,6 +6182,60 @@ return leg itself, and the controller stores the shape with the flag off
     before the rows are made, it is the command that fails, and nothing is
     applied until it is mended. Where one has none that had one before,
     the way back is taken, for all three.
+
+13. **A UDP flow is kept for 300 s**, in both families and for every
+    device of the home, on the site's gateway settings that rule 8
+    adopts: `udp_other_timeout`, for a flow with one exchange or no
+    answer, and `udp_stream_timeout`, for a stream, both
+    `UDP_FLOW_SECONDS` in `components/gateway/unifi.py`, with
+    `timeout_setting_preference` at `manual`, without which the
+    controller keeps numbers of its own, 30 and 180. What the number has
+    to outlive is §2.6's last item, and
+    [RFC 4787](https://www.rfc-editor.org/rfc/rfc4787#section-4.3)
+    recommends no less to any NAT.
+
+    **The other timeouts stay the console's**, TCP's, ICMP's and the
+    generic one: the write sends each back as the stack last read it. They
+    are what the device's kernel holds under `auto`. Under `manual` a default that a release
+    of the controller changes no longer reaches them.
+
+    **What it opens**: no port. An address outside that a device at home
+    has sent to can answer that device for five minutes, where it could
+    for half a minute or three (threat-model.md §2.8).
+
+    **That the kernel holds the number is read on the device**, since the
+    controller's document can say 300 while a release no longer puts it
+    into the kernel, and no preview shows that. It is read after an
+    apply that changes it, and on every run that moves UniFi OS or the
+    Network application, before and after (operations.md §2.10 step 10,
+    `udp`). A run that moves UniFi OS restarts the device, so that is
+    read with it.
+
+    **What it costs is room in the kernel's table of flows**,
+    `nf_conntrack_max`, 65,536 for the whole home. Under 30 and 180 s, a
+    table of `total` flows, `short` of them UDP with no stream and
+    `stream` of them UDP streams, comes under 300 s to at most
+
+        total + 9 × short + 2/3 × stream
+
+    since a short flow stays ten times as long and a stream five thirds
+    as long. It is less where a flow is used again within that time. Read
+    every five minutes on 2026-12-31 from 04:09 to 11:39, the table held
+    at most 3,045 flows, and the bound came to at most 8,969.
+
+    **The number does not stand where the bound passes half the table**,
+    32,768, which about 3,000 short flows at one time bring it to. It is then
+    not applied: ZeroTier's contact leaves nothing to lower, since its
+    low-bandwidth mode takes up to 249 s. Where it is applied, the
+    table itself is what counts, and past half of it the way back is
+    taken. A full table refuses new connections,
+    and §3's "The gateway's table of flows fills" is what to do then.
+
+    **The way back is an apply of 30, 180 and `auto`, declared on the
+    same three inputs.** Taking the inputs out does nothing: an input
+    the census stops naming is ignored, and the controller keeps what it
+    was last sent. The keys that the provider's first write adds to the
+    document at zero stay in it either way.
 
 Nothing else is declared. The WAN address also answers on whatever a
 device on the server LAN maps for itself through rule 8, and such a

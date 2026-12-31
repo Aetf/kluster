@@ -1821,10 +1821,11 @@ forward to the worker in IPv4, neither of which waits for anything
 (physical/gateway.md §4.2 rule 9), **the ssh of each host the internet
 reaches by it** (`conventions.hosts`), by a forward in IPv4 and an allow
 toward the host's network in IPv6 (rule 10 there), the
-**site's UPnP settings**, an adopted controller object of which the
-census owns that block alone, with the cluster network's opt-in
-declared off and the server LAN's held in the console, which
-`gateway-health` reads (physical/gateway.md §4.2 rule 8), and the
+**site's gateway settings**, an adopted controller object of which the
+census owns two things: the UPnP block, with the cluster network's
+opt-in declared off and the server LAN's held in the console, which
+`gateway-health` reads (physical/gateway.md §4.2 rule 8), and how long
+the gateway keeps a UDP flow (rule 13 there), and the
 **fixed-IP reservations** that hold the homelab host's address,
 `conventions.homelab.HOMELAB_HOST`, which its overlay member maps
 `conventions.overlay.HOMELAB_PORT` to, no two of the forwards, that
