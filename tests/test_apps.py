@@ -174,6 +174,10 @@ def filters(route: dict[str, Any]) -> list[dict[str, Any]]:
     return [item for rule in route['spec']['rules'] for item in rule.get('filters', [])]
 
 
+def gates(route: dict[str, Any]) -> list[dict[str, Any]]:
+    return [item['externalAuth'] for item in filters(route) if item['type'] == 'ExternalAuth']
+
+
 def service(monitor: Recorder, namespace: str, side: str) -> dict[str, Any]:
     (found,) = [it for it in in_namespace(monitor, SERVICE, namespace) if it['metadata']['name'].endswith(f'-{side}')]
     return found
@@ -204,7 +208,7 @@ def test_route_attaches_each_gateway_the_row_is_on_and_the_gate_to_each(
         assert [ref['namespace'] for ref in route['spec']['parentRefs']] == [conventions.GATEWAY_NAMESPACE]
         (rule,) = route['spec']['rules']
         assert rule['backendRefs'] == [{'name': application, 'port': 8080}]
-        assert [item['type'] for item in filters(route)] == ['ExternalAuth']
+        assert len(gates(route)) == 1
 
 
 def removed_headers(route: dict[str, Any]) -> set[str]:
@@ -227,9 +231,8 @@ def test_every_route_without_a_gate_removes_the_portals_identity_headers(exposed
     and take the portal's own answer away.
     """
     for route in in_namespace(exposed, HTTP_ROUTE, application):
-        gated = any(item['type'] == 'ExternalAuth' for item in filters(route))
-        if gated:
-            assert removed_headers(route) == set(), route['metadata']['name']
+        if gates(route):
+            assert removed_headers(route).isdisjoint(PORTAL.identity_headers), route['metadata']['name']
         else:
             assert removed_headers(route) >= set(PORTAL.identity_headers), route['metadata']['name']
 
@@ -247,8 +250,7 @@ def test_each_form_of_the_gate_asks_the_portal_for_its_own_authorization(
     (route,) = [
         it for it in in_namespace(exposed, HTTP_ROUTE, application) if parents(it) == [conventions.GATEWAY_INTERNET]
     ]
-    (gate_filter,) = filters(route)
-    auth = gate_filter['externalAuth']
+    (auth,) = gates(route)
 
     assert auth['protocol'] == 'HTTP'
     assert auth['backendRef'] == {'name': PORTAL.service, 'namespace': PORTAL.namespace, 'port': PORTAL.port}
@@ -260,8 +262,8 @@ def gate_of(monitor: Recorder, application: str) -> dict[str, Any]:
     (route,) = [
         it for it in in_namespace(monitor, HTTP_ROUTE, application) if parents(it) == [conventions.GATEWAY_INTERNET]
     ]
-    (gate_filter,) = filters(route)
-    return gate_filter['externalAuth']['http']
+    (auth,) = gates(route)
+    return auth['http']
 
 
 def test_a_form_that_reads_the_session_hands_it_to_the_portal_and_the_basic_form_does_not(exposed: Recorder) -> None:

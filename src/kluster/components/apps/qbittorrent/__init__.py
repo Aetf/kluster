@@ -22,9 +22,10 @@ holds, and the API key, `conventions.sealed.QBITTORRENT_API_KEY`, sent as
 `Authorization: Bearer`, which seedwatch does. Nothing else does: no subnet
 is exempt from the sign-in, no reverse proxy is trusted, so `X-Forwarded-For`
 is never read, and a request from loopback signs in too. So a request with
-the key reaches the API from anywhere the interface is served: the home and
-every pod of the cluster, through `lan`'s Gateway, the node the pod runs on,
-directly, and the internet, through the portal's gate. A row whose
+the key reaches the API wherever no gate stands in front of the interface: from
+the home and every pod of the cluster, through `lan`'s Gateway, and from the
+node the pod runs on, directly. Behind the portal's gate it does not, since a
+gated route takes the header off (`kluster.components.apps.exposure`). A row whose
 `internet` side asks the portal for no gate is refused (cluster-infra.md §2).
 A failed sign-in counts against the peer's address, and through a Gateway the
 peer is Envoy: whoever reaches the interface there and fails often enough

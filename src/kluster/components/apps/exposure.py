@@ -34,7 +34,8 @@ port, so a pod that terminates its own TLS is reached at a raw port instead,
 and a client that names it with no port at a `PortRedirect` to that port, as
 the discovery server is (Aetf/kluster-ops#723,
 `kluster.components.cilium.gateways.refuse_passthrough`). A gated row's
-routes ask the portal first (`gate_filter`, `PORTAL`, `_gate_at`), and every
+routes ask the portal first (`gate_filter`, `PORTAL`, `_gate_at`) and then take
+off what the client signed in there with (`_filters`), and every
 route that forwards a request without a gate removes the portal's identity
 headers from it, since nothing but the client writes them there
 (`identity_stripped`, `Portal`).
@@ -180,8 +181,8 @@ class Portal:
     stand before any gated row does all the same, since a route marked
     invalid serves nothing.
 
-    What the gate does not guard, the first two of which Authelia's component
-    holds to:
+    What the filter does not guard by itself, the first two of which
+    Authelia's component holds to:
 
     -   **The identity headers** (`identity_headers`) are copied from the
         portal's answer only where the answer carries them, and Authelia
@@ -195,11 +196,13 @@ class Portal:
         reads the first element, so a client outside names any address it
         likes. The portal's access rules and its regulation key on no
         client network while the header is forwarded this way.
-    -   **The client's credential goes on to the application**: the
-        `Authorization` header, with the password of a client that signed in
-        by Basic, and the cookie of a browser's session at the portal. So an
-        application holds what opens whatever else its clients' accounts
-        open.
+    -   **The client's credential stays on the request** that the filter
+        passes: the `Authorization` header, with the password of a client
+        that signed in by Basic, and the cookie of a browser's session at the
+        portal. Whoever holds either opens whatever else that account opens,
+        so `route` takes them off after the gate (`_filters`): the header
+        from every request, and the cookies unless the row says that its
+        application keeps one of its own (`Route.cookies`).
     """
 
     namespace: str
@@ -300,12 +303,38 @@ def identity_stripped() -> crds.gateway.v1.HTTPRouteSpecRulesFiltersArgs:
     those names is the client's own (`Portal`). It does not go on a gated
     route: there it would run after the gate and remove the portal's answer.
     """
+    return _removing(PORTAL.identity_headers)
+
+
+def _removing(names: Iterable[str]) -> crds.gateway.v1.HTTPRouteSpecRulesFiltersArgs:
+    """The filter that removes each request header named, every occurrence of it, once a gate on the route has answered.
+
+    A rule holds one filter of this type at most, so a route states all that
+    it removes in one.
+    """
     return crds.gateway.v1.HTTPRouteSpecRulesFiltersArgs(
         type='RequestHeaderModifier',
-        request_header_modifier=crds.gateway.v1.HTTPRouteSpecRulesFiltersRequestHeaderModifierArgs(
-            remove=list(PORTAL.identity_headers)
-        ),
+        request_header_modifier=crds.gateway.v1.HTTPRouteSpecRulesFiltersRequestHeaderModifierArgs(remove=list(names)),
     )
+
+
+def _filters(row: Route, gateway: str) -> list[crds.gateway.v1.HTTPRouteSpecRulesFiltersArgs]:
+    """What a request for `row` passes at `gateway` before the application: the gate where one stands, and the removal of what the application is not to read.
+
+    Behind the gate that is the `Authorization` header, which the gate has
+    read by then: Envoy's router, which removes it, is the last filter of the
+    chain that the gate's is in. On a side with no gate the header is the
+    application's own to read, and what is removed is the portal's identity
+    headers. The cookies go on every side of a gated row alike, but of one
+    that says what its application keeps there (`Route.cookies`): the
+    portal's session is the whole zone's, so a browser signed in there sends
+    it to a side that is `Ungated` as well.
+    """
+    gate = _gate_at(row, gateway)
+    cookies = () if row.gate is None or row.cookies else ('cookie',)
+    if gate is None:
+        return [_removing((*PORTAL.identity_headers, *cookies))]
+    return [gate_filter(gate), _removing(('authorization', *cookies))]
 
 
 def check_allow(
@@ -463,8 +492,10 @@ def route(
     (rfc-007 §5.2). **The gate is the row's**: a gated row puts the
     authentication filter ahead of the backend on each of these routes, the
     home's as the internet's, but the one of a side that is `Ungated`
-    (`_gate_at`, dns.md §5). Every route that forwards a request without a
-    gate removes the portal's identity headers from it (`identity_stripped`).
+    (`_gate_at`, dns.md §5), and each of a gated row's routes takes off the
+    credentials that a client signs in at the portal with (`_filters`). Every
+    route that forwards a request without a gate removes the portal's
+    identity headers from it (`identity_stripped`).
     A `Bare` home side adds one more route on `lan-gw`: the row's bare label
     alone, at that Gateway's plain HTTP listener for it (`bare_listener`),
     answered with a redirect to the name in the row's first zone over HTTPS,
@@ -495,7 +526,6 @@ def route(
         for path in row.paths
     ] or None
     for gateway in row_gateways(row):
-        gate = _gate_at(row, gateway)
         _ = crds.gateway.v1.HTTPRoute(
             f'{resource_name}-{gateway}',
             metadata=k8s.meta.v1.ObjectMetaArgs(name=f'{row.host}-{gateway}', namespace=namespace),
@@ -507,7 +537,7 @@ def route(
                 rules=[
                     crds.gateway.v1.HTTPRouteSpecRulesArgs(
                         matches=matches,
-                        filters=[identity_stripped() if gate is None else gate_filter(gate)],
+                        filters=_filters(row, gateway),
                         backend_refs=[
                             crds.gateway.v1.HTTPRouteSpecRulesBackendRefsArgs(name=backend.service, port=backend.port)
                         ],

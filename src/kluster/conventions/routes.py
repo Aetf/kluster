@@ -227,6 +227,14 @@ class Route:
     """What the gate asks the portal for; `None` for no gate. It stands on
     every side the row sets, whichever way a request came, but a home side
     that is `Ungated` (declarative/dns.md §5)."""
+    cookies: str = ''
+    """What the application behind the gate keeps in a cookie of its own, for
+    one that reads it; empty, as for an application that reads none, takes
+    every cookie off the row's requests, on each of its sides. The portal's
+    session is a cookie of the same header, and a route takes the header off
+    whole or not at all, so a row that says this hands its application the
+    session of whoever is signed in at the portal, which opens all that their
+    account opens (threat-model.md §4)."""
     zones: tuple[str, ...] = PRIMARY_ONLY
     """Which zones serve the application. The default is the primary alone: a
     name costs a certificate in every zone it is published in, so a row names
@@ -253,6 +261,10 @@ class Route:
         _refuse_sides(self.lan, self.media, what=what)
         if isinstance(self.lan or self.media, Ungated) and (self.gate is None or self.internet is None):
             raise ValueError(f'{what} says why its home side is open and has no gate on another side')
+        if self.cookies and self.gate is None:
+            raise ValueError(
+                f'{what} says what its application keeps in a cookie, which nothing takes off without a gate'
+            )
         if not self.zones:
             raise ValueError(f'{what} is published in no zone')
         for path in self.paths:
@@ -574,13 +586,23 @@ def unwrapped(row: RouteRow) -> Route | Passthrough | PortRedirect | Apex:
 EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
     {
         # The interface, through the proxy behind the portal's session, which
-        # holds its event request open until there is news. The
-        # peer port, at the balancer for a roaming device and at the LAN VIP
-        # for one at home, dialed at `syncapi`, its home side's name. The
-        # name's record is the discovery server's redirect's, the one row by
-        # name on it.
+        # holds its event request open until there is news. It is sent its
+        # cookies: a page of it that is asked for without the cookie of its
+        # token is given a new one, and the server keeps the newest few, so
+        # one browser's page would end another's. The peer port, at the
+        # balancer for a roaming device and at the LAN VIP for one at home,
+        # dialed at `syncapi`, its home side's name. The name's record is
+        # the discovery server's redirect's, the one row by name on it.
         'syncthing': Exposure(
-            routes=(Route('sync', internet=PROXIED, gate=Gate.SESSION, answers=Answers.HELD_OPEN),),
+            routes=(
+                Route(
+                    'sync',
+                    internet=PROXIED,
+                    gate=Gate.SESSION,
+                    cookies='the token it holds each call of its interface to',
+                    answers=Answers.HELD_OPEN,
+                ),
+            ),
             ports=(Port('syncthing', 22000, Transports.TCP_AND_UDP, internet=Balancer(), lan=Vip('syncapi')),),
         ),
         # The discovery server, on a port of its own at the balancer and at
@@ -615,6 +637,7 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
                     internet=PROXIED,
                     lan=Ungated('until the gate admits the applications that dial it'),
                     gate=Gate.SESSION,
+                    cookies='the session of its own sign-in',
                 ),
             ),
             ports=(Port('qbittorrent-peer', 53363, Transports.TCP_AND_UDP, internet=SiteForward()),),

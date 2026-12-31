@@ -1240,7 +1240,8 @@ answered at every path.
 **What a type cannot say is refused where the row is constructed**, so
 the module holding a census that breaks it does not load: a row that sets
 no audience, and an `Exposure` with nothing in it; an `Ungated` side on a
-`Route` with no gate, or whose gate would then stand nowhere; `lan` and `media` on
+`Route` with no gate, or whose gate would then stand nowhere; `cookies` on a
+`Route` with no gate, whose requests keep theirs; `lan` and `media` on
 one row, since a name has one rewrite and the media VIP already answers
 every home network the LAN VIP does; two `Route`s in one `Exposure`, one
 on `internet` alone and one on a home Gateway alone, held or not, which
@@ -1313,6 +1314,18 @@ proxy. It is for a client that can neither follow a redirect nor present
 an account: `spool`'s is open to the printer, which has none, and `bt`'s to
 the applications that sign in at the server itself, until the gate admits
 them. `internet` takes no such value, so a gated row is gated there always.
+
+**The application behind a gate is not handed what its clients sign in at
+the portal with**, but where its row says so. Its routes take the
+`Authorization` header off behind the gate, with no exception, and every
+cookie of its requests on each side, the open one among them, since a
+browser signed in at the portal sends its session to every name of the
+zone. A route takes one cookie off only with all the others
+(cluster-infra.md §2), so an application that reads a cookie of its own
+says what it keeps there, as the row's `cookies`: `sync`'s holds the token
+its interface answers each call by, and `bt`'s the session of the server's
+own sign-in. Both are then handed the portal's session too
+([threat-model.md](../threat-model.md) §4).
 
 **Whether a name is gated and how its record is published are
 independent**: the gate is a filter on each of the row's routes, which

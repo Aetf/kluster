@@ -810,6 +810,10 @@ REFUSED: dict[str, tuple[Callable[[], object], Callable[[], object]]] = {
         lambda: routes.Route('photos', media=routes.Ungated('a printer'), gate=routes.Gate.SESSION),
         lambda: routes.Route('photos', media=routes.REWRITE, gate=routes.Gate.SESSION),
     ),
+    'cookies of a route with no gate to take any off': (
+        lambda: routes.Route('photos', internet=routes.PROXIED, cookies='its session'),
+        lambda: routes.Route('photos', internet=routes.PROXIED, gate=routes.Gate.SESSION, cookies='its session'),
+    ),
     'an empty reason': (lambda: routes.Direct(''), lambda: routes.Direct('a reason')),
     'an ungated side with an empty reason': (lambda: routes.Ungated(''), lambda: routes.Ungated('a reason')),
     'a route in no zone': (
