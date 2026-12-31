@@ -14,7 +14,9 @@ outside this repository by commit, and ZeroTier, which the composite action
 installs from its Debian package repository, by release and by signing key. Only jobs
 running in `physical` or `physical-plan` deny the Actions cache, with
 `cache-mode: none` and `cache: false`; every other workflow and job allows it
-(threat-model.md §2.5). And every
+(threat-model.md §2.5). The environment a stack job makes stays as it was
+made: under what `stack-tools` exports, the sync pulumi runs ahead of every
+program installs nothing. And every
 job that joins the overlay is held to the wait its identity calls for: a
 `physical` join waits for every shell it dials, a `dns` join for the first
 resolver API to answer. Which jobs join, and the lock they take, are held as
@@ -460,7 +462,7 @@ def test_only_physical_environment_jobs_deny_the_actions_cache() -> None:
                     if _cache_input_is_false(step, where):
                         findings.append(f'{where}: non-physical job passes cache: false to {step.get("uses")}')
 
-    # Verify the composite action itself gates its cache steps and mise cache on `inputs.cache == 'true'`.
+    # The composite action itself: its cache steps are gated on `inputs.cache == 'true'`, and the mise action keeps none.
     stack_tools = read_workflow(GITHUB / 'actions' / 'stack-tools' / 'action.yml')
     stack_tools_steps = _steps(mapping(stack_tools.get('runs'), 'stack-tools runs:'), 'stack-tools')
     cache_action_steps = [
@@ -471,12 +473,8 @@ def test_only_physical_environment_jobs_deny_the_actions_cache() -> None:
         if str(step.get('if', '')).strip() != "inputs.cache == 'true'":
             findings.append(f'stack-tools {step.get("name")}: actions/cache step is not gated on inputs.cache')
     (mise_step,) = [step for step in stack_tools_steps if str(step.get('uses', '')).startswith(MISE_ACTION_PREFIX)]
-    mise_inputs = mapping(mise_step.get('with', {}), 'stack-tools jdx/mise-action with:')
-    expected_mise_cache = "${{ inputs.cache == 'true' }}"
-    if str(mise_inputs.get('cache', '')).strip() != expected_mise_cache:
-        findings.append(
-            f'stack-tools: jdx/mise-action cache input is {mise_inputs.get("cache")!r}, expected {expected_mise_cache!r}'
-        )
+    if not _cache_input_is_false(mise_step, 'stack-tools jdx/mise-action'):
+        findings.append('stack-tools: jdx/mise-action does not pass cache: false, so a physical job would restore one')
 
     # Positive controls: both physical and non-physical jobs were read.
     assert {
@@ -486,6 +484,81 @@ def test_only_physical_environment_jobs_deny_the_actions_cache() -> None:
     } <= set(physical_jobs), physical_jobs
     assert non_physical_jobs, 'no non-physical jobs found'
     assert findings == [], findings
+
+
+#: The step of `stack-tools` that makes the Python environment, and exports what keeps it as it was made.
+ENVIRONMENT_STEP = 'Install the tools and the Python environment'
+
+
+def test_no_later_command_adds_to_the_environment_stack_tools_made(tmp_path: Path) -> None:
+    """Under what `stack-tools` exports, `uv sync --inexact` asks for the runtime packages from outside and no more.
+
+    Pulumi's language host runs that sync of its own ahead of every program
+    (`Command` in the pinned CLI's `sdk/python/toolchain/uv.go`) and prints
+    nothing of it. With uv's defaults it installs the `dev` group on every run,
+    and builds this repository's own packages again, whose files a checkout has
+    just written. The step runs against a `mise` that does nothing, and the
+    sync, as a dry run, against an environment that holds no package.
+
+    A `uv run` of a later step syncs as well, and builds those packages
+    whatever keeps them out of a `uv sync`. Here it runs offline over the same
+    environment, where a sync of its own finds no package and fails.
+    """
+    action = read_workflow(GITHUB / 'actions' / 'stack-tools' / 'action.yml')
+    steps = _steps(mapping(action.get('runs'), 'stack-tools runs:'), 'stack-tools')
+    (step,) = [step for step in steps if step.get('name') == ENVIRONMENT_STEP]
+    bin_dir = _stand_ins_on_path(tmp_path, {'mise': '#!/bin/sh\n'})
+    exported = tmp_path / 'github_env'
+    written = process_sessions.run(
+        ['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', str(step['run'])],
+        cwd=ROOT,
+        env={
+            'HOME': str(tmp_path),
+            'PATH': f'{bin_dir}{os.pathsep}{os.environ["PATH"]}',
+            'TOOLS': 'uv',
+            'MOUNTED': 'true',
+            'GITHUB_ENV': str(exported),
+        },
+        text=True,
+        timeout=60,
+    )
+    assert written.returncode == 0, written.stdout + written.stderr
+
+    def uv(variables: Mapping[str, str], *command: str) -> tuple[int, str]:
+        done = process_sessions.run(
+            ['uv', *command],
+            cwd=ROOT,
+            env={
+                'HOME': str(tmp_path),
+                'PATH': os.environ['PATH'],
+                'UV_OFFLINE': '1',
+                'UV_PYTHON': sys.executable,
+                'UV_PROJECT_ENVIRONMENT': str(tmp_path / 'environment'),
+                **variables,
+            },
+            text=True,
+            timeout=60,
+        )
+        return done.returncode, cast('str', done.stdout) + cast('str', done.stderr)
+
+    def wanted(variables: Mapping[str, str]) -> set[str]:
+        status, output = uv(variables, 'sync', '--inexact', '--dry-run')
+        assert status == 0, output
+        return set(re.findall(r'^ \+ ([\w.-]+)(?:==| @ )', output, re.M))
+
+    exports = dict(line.split('=', 1) for line in exported.read_text().splitlines())
+    bare = wanted({})
+    kept = wanted(exports)
+
+    project = tomllib.loads((ROOT / 'pyproject.toml').read_text())
+    unwanted = {'kluster', *project['tool']['uv']['sources'], 'pytest', 'ruff'}
+    # Without the variables the sync wants them all, so their absence below is the variables' doing.
+    assert unwanted <= bare, bare
+    assert 'pulumi' in kept, kept
+    assert kept & unwanted == set(), kept & unwanted
+
+    status, output = uv(exports, 'run', 'python', '-c', 'pass')
+    assert status == 0, output
 
 
 CHECKS = GITHUB / 'workflows' / 'checks.yml'
@@ -583,9 +656,10 @@ def test_stack_tools_and_its_callers_omit_postgres_and_declare_known_tools() -> 
     action_steps = _steps(mapping(action.get('runs'), 'stack-tools runs:'), 'stack-tools')
     (mise_step,) = [step for step in action_steps if str(step.get('uses', '')).startswith(MISE_ACTION_PREFIX)]
     mise_inputs = mapping(mise_step.get('with', {}), 'stack-tools jdx/mise-action with:')
-    assert str(mise_inputs.get('install_args', '')).strip() == '${{ inputs.tools }}', (
-        f'stack-tools jdx/mise-action install_args is {mise_inputs.get("install_args")!r}, '
-        "expected '${{ inputs.tools }}'"
+    action_tools = str(mise_inputs.get('install_args', '')).split()
+    assert action_tools, 'stack-tools jdx/mise-action names no tool, so it installs every one in mise.toml'
+    assert set(action_tools) <= default_tools, (
+        f'stack-tools jdx/mise-action installs {action_tools}, not all of them in the tools input: {default_listed}'
     )
     auto_install_export = re.compile(
         r"""^\s*echo\s+['"]?MISE_EXEC_AUTO_INSTALL=false['"]?\s*>>\s*['"]?\$GITHUB_ENV['"]?\s*$""",

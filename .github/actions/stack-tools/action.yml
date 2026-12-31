@@ -2,31 +2,84 @@ name: Install the stack tools
 description: >
   Everything a job needs on the runner before it runs a stack's program:
   mise at its pinned release, the subset of `mise.toml` tools the job asks
-  for, the project's runtime Python environment (`--no-dev`), and every
-  Pulumi plugin the program needs, restoring and saving the Actions cache
-  when `cache` is `'true'`. Every job that previews, applies or refreshes a
-  stack uses it after its checkout, and then adds the state-backend action,
-  its join where it joins, and then its own steps: the `pulumi` command it
-  runs (`plan-physical` runs its plan and, on state-only, the guarded apply,
-  and `up-physical` runs two, the refresh before its update and the apply);
-  in `plan-physical` and `up-physical`, the Kubernetes reading; and, in a job
-  that joined, the join's reading again on failure (framework/ci.md §3). The
-  steps here carry no bound of their own: they run under the bound of the
-  step that uses this action.
+  for, the project's runtime Python environment (`--no-dev`), every Pulumi
+  plugin the program needs, and the byte code of what the program imports.
+  When `cache` is `'true'` the finished install is one entry of the Actions
+  cache, mounted where it was made; a job that finds no entry makes the
+  install and saves it. Every job that previews, applies or refreshes a stack
+  uses it after its checkout and the start of its join, where it joins, and
+  then adds the state-backend action, the wait for that join, and then its own
+  steps: the `pulumi` command it runs (`plan-physical` runs its plan and, on
+  state-only, the guarded apply, and `up-physical` runs two, the refresh
+  before its update and the apply); in `plan-physical` and `up-physical`, the
+  Kubernetes reading; and, in a job that joined, the join's reading again on
+  failure (framework/ci.md §3). The steps here carry no bound of their own:
+  they run under the bound of the step that uses this action.
 
 inputs:
   cache:
-    description: Whether to restore and save the Actions cache for mise tools, uv packages and Pulumi plugins.
+    description: Whether to restore the install from the Actions cache, and to save one it did not hold.
     required: false
     default: 'true'
   tools:
     description: Space-separated mise tools to install.
     required: false
     default: 'pulumi uv'
+  programs:
+    description: >
+      The stacks whose programs' byte code is part of the install, by their
+      modules in `kluster.stacks`, separated by spaces: with `cache`, every
+      stack whose jobs share the entry.
+    required: false
+    default: 'dns k8s_base apps'
 
 runs:
   using: composite
   steps:
+    # The finished install, not the package caches it is made from: one image
+    # of every directory it fills. The key names what decides its content, and
+    # there is no fallback to another key, so an entry is this install or
+    # none. It is kept in memory, because a mount of an image first writes
+    # what of its file has not reached the disk.
+    - name: Restore the install
+      id: install
+      if: inputs.cache == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: /dev/shm/stack-tools
+        key: stack-tools-${{ runner.os }}-${{ runner.arch }}-${{ inputs.tools }}-${{ inputs.programs }}-${{ hashFiles('.github/actions/stack-tools/action.yml', '.python-version', 'mise.lock', 'uv.lock', 'pyproject.toml', 'sdks/*/pyproject.toml', 'Pulumi.yaml') }}
+
+    # An install writes more than the share of memory the kernel lets wait for
+    # the disk by default, past which every writer runs at the disk's pace, and
+    # the runner's disk is slower than its network. The runner is a VM the job
+    # alone uses, with memory to spare for them.
+    - name: Let the install's writes wait in memory
+      if: steps.install.outputs.cache-hit != 'true'
+      shell: bash
+      run: sudo sysctl -w vm.dirty_background_ratio=70 vm.dirty_ratio=80
+
+    # Each directory is mounted at the path it was made at, which the
+    # environment's scripts and the byte code name. Nothing is unpacked: a job
+    # reads a fraction of the files, and only what it reads is decompressed.
+    # The overlay is what lets a step write in one, as `pulumi` does beside
+    # its plugins; its layers are outside the runner's temporary directory,
+    # which the runner deletes at the end of the job.
+    - name: Mount the install
+      if: steps.install.outputs.cache-hit == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        layers=$(mktemp -d)
+        mkdir "$layers/install"
+        sudo mount -o loop,ro /dev/shm/stack-tools/install.squashfs "$layers/install"
+        while read -r directory; do
+          mkdir -p "$directory" "$layers/upper$directory" "$layers/work$directory"
+          sudo mount -t overlay overlay "$directory" \
+            -o "lowerdir=$layers/install$directory,upperdir=$layers/upper$directory,workdir=$layers/work$directory"
+        done </dev/shm/stack-tools/directories
+
+    # Of mise's tools only uv, which the environment waits for: the rest
+    # install beside it, in the next step.
     - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       with:
         # Pinned like every tool `mise.toml` manages, and for the same reason
@@ -34,33 +87,48 @@ runs:
         # renovate bumps.
         version: 2026.12.10
         experimental: true
-        # Physical jobs pass `false`, matching their `cache-mode: none`
-        # (threat-model.md §2.5).
-        cache: ${{ inputs.cache == 'true' }}
-        install_args: ${{ inputs.tools }}
+        # The tools are part of the install above, and a physical job's come
+        # from no cache (threat-model.md §2.5).
+        cache: false
+        install_args: uv
 
-    - name: Cache uv
-      if: inputs.cache == 'true'
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ~/.cache/uv
-        key: uv-${{ runner.os }}-${{ runner.arch }}-nodev-${{ hashFiles('.python-version', 'uv.lock') }}
-
-    - name: Sync the Python environment
+    # Over a mounted install both commands check what is there against the
+    # locks and find nothing to do. `--no-install-local` leaves out this
+    # repository's own packages: uv takes one whose `pyproject.toml` is newer
+    # than its install for stale, as every file of a checkout is, and would
+    # build all of them again.
+    #
+    # The `UV_` variables hold for every later step, so that the environment
+    # stays the one made here. `pulumi` runs a `uv sync` of its own ahead of
+    # each program, which would otherwise install the `dev` group, and build
+    # this repository's packages again. `uv run` syncs too, and does
+    # not read `UV_NO_INSTALL_LOCAL`, so without `UV_NO_SYNC` the first one
+    # over a mounted install would fetch the build backends and build those
+    # packages. `PYTHONPYCACHEPREFIX` is where every Python of the job keeps
+    # and finds byte code.
+    - name: Install the tools and the Python environment
       shell: bash
+      env:
+        TOOLS: ${{ inputs.tools }}
+        MOUNTED: ${{ steps.install.outputs.cache-hit }}
       run: |
         set -euo pipefail
-        mise x uv -- uv sync --locked --no-dev
+        kept=()
+        if [ "$MOUNTED" = true ]; then kept=(--inexact --no-install-local); fi
+        read -ra tools <<<"$TOOLS"
+        mise install --locked "${tools[@]}" &
+        mise x uv -- uv sync --locked --no-dev "${kept[@]}"
+        wait $!
         # Later steps invoke `mise x -- ...` without naming tools, which would
         # otherwise auto-install every tool in `mise.toml` outside `inputs.tools`.
         echo 'MISE_EXEC_AUTO_INSTALL=false' >> "$GITHUB_ENV"
-
-    - name: Cache Pulumi plugins
-      if: inputs.cache == 'true'
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ~/.pulumi/plugins
-        key: pulumi-plugins-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('uv.lock', 'Pulumi.yaml') }}
+        cat >>"$GITHUB_ENV" <<EOF
+        UV_LOCKED=1
+        UV_NO_DEV=1
+        UV_NO_INSTALL_LOCAL=1
+        UV_NO_SYNC=1
+        PYTHONPYCACHEPREFIX=$HOME/.cache/pycache
+        EOF
 
     # Every plugin the program needs, installed before it runs rather than
     # fetched in the middle of the job's `pulumi` command: with no arguments,
@@ -73,8 +141,56 @@ runs:
     # holds it: the github provider takes `GITHUB_TOKEN` as its credential,
     # so a step that runs the program with it set would hand the token to any
     # github provider declared without one (framework/ci.md §3).
-    - name: Install plugins
+    #
+    # Beside it, and without the token, each program is imported, which leaves
+    # the byte code of every module that loads. An import takes one core, and
+    # the plugins mostly the network. A cached install gets more first: every
+    # module of the checkout, whose byte code is checked against the hash of
+    # its source and not its time, which each checkout sets anew, and every
+    # module of the Kubernetes SDK, which a program loads as it declares. The
+    # byte code only saves time, and the install serves other stacks as well,
+    # so a program that does not import costs its own byte code and no job:
+    # the run of its stack is what reports it.
+    - name: Install the plugins and compile the programs
       shell: bash
       env:
         GITHUB_TOKEN: ${{ github.token }}
-      run: mise x -- pulumi plugin install
+        CACHE: ${{ inputs.cache }}
+        PROGRAMS: ${{ inputs.programs }}
+        MOUNTED: ${{ steps.install.outputs.cache-hit }}
+      run: |
+        set -euo pipefail
+        compile() {
+          unset GITHUB_TOKEN
+          if [ "$CACHE" = true ]; then
+            .venv/bin/python -m compileall -q -j 0 --invalidation-mode checked-hash \
+              src sdks .venv/lib/python*/site-packages/pulumi_kubernetes ||
+              echo 'the modules named above do not compile, so they have no byte code here'
+          fi
+          for program in $PROGRAMS; do
+            .venv/bin/python -c "import kluster.stacks.$program" ||
+              echo "the $program program does not import, so what it did not load has no byte code here" &
+          done
+          wait
+        }
+        compiling=
+        if [ "$MOUNTED" != true ]; then
+          compile &
+          compiling=$!
+        fi
+        mise x -- pulumi plugin install
+        if [ -n "$compiling" ]; then wait "$compiling"; fi
+
+    # Made here and not at the end of the job, so that the image holds the
+    # install and nothing of the program's run. The cache step saves it when
+    # the job has succeeded.
+    - name: Pack the install
+      if: inputs.cache == 'true' && steps.install.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        directories=(~/.local/share/mise ~/.local/share/uv/python ~/.pulumi/plugins ~/.cache/pycache "$PWD/.venv")
+        mkdir -p /dev/shm/stack-tools
+        printf '%s\n' "${directories[@]}" >/dev/shm/stack-tools/directories
+        mksquashfs "${directories[@]}" /dev/shm/stack-tools/install.squashfs \
+          -no-strip -no-xattrs -quiet -no-progress -b 512K -comp zstd -Xcompression-level 3

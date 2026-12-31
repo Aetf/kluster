@@ -108,19 +108,11 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
-      - uses: ./.github/actions/stack-tools
-        timeout-minutes: 20
-        with:
-          cache: false
-          tools: 'pulumi uv conda:libxslt kubectl talosctl'
-      - uses: ./.github/actions/state-backend
-        timeout-minutes: 5
-        with:
-          url: ${{ secrets.PULUMI_BACKEND_URL }}
-          ca: ${{ secrets.PULUMI_BACKEND_CA }}
-          certificate: ${{ secrets.PULUMI_BACKEND_CERT }}
-          key: ${{ secrets.PULUMI_BACKEND_KEY }}
+      # Beside the installs, which it needs nothing of: most of a join is the
+      # wait for its paths to come up (framework/ci.md §2).
       - uses: ./.github/actions/zerotier
+        id: join
+        background: true
         timeout-minutes: 5
         with:
           network_id: ${{ secrets.ZEROTIER_NETWORK_ID }}
@@ -129,9 +121,24 @@ jobs:
           # homelab host's, which the libvirt provider dials: the join waits
           # for both rather than racing the run's first packets to either,
           # and the gateway's readiness line is where physical/gateway.md
-          # §2.4 reads items 4 and 7. Either one unreachable fails the job at
-          # this step, naming it.
+          # §2.4 reads items 4 and 7. Either one unreachable fails the join,
+          # naming it, and the job at the wait below.
           wait_for: '10.144.1.1:22 10.144.180.10:22'
+      - uses: ./.github/actions/stack-tools
+        timeout-minutes: 20
+        with:
+          cache: false
+          tools: 'pulumi uv conda:libxslt kubectl talosctl'
+          programs: physical
+      - uses: ./.github/actions/state-backend
+        timeout-minutes: 5
+        with:
+          url: ${{ secrets.PULUMI_BACKEND_URL }}
+          ca: ${{ secrets.PULUMI_BACKEND_CA }}
+          certificate: ${{ secrets.PULUMI_BACKEND_CERT }}
+          key: ${{ secrets.PULUMI_BACKEND_KEY }}
+      - name: Wait for the join
+        wait: join
       - name: Plan
         timeout-minutes: 30
         id: plan
@@ -237,11 +244,23 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
+      # Beside the installs, which it needs nothing of: most of a join is the
+      # wait for its paths to come up (framework/ci.md §2).
+      - uses: ./.github/actions/zerotier
+        id: join
+        background: true
+        timeout-minutes: 5
+        with:
+          network_id: ${{ secrets.ZEROTIER_NETWORK_ID }}
+          identity: ${{ secrets.ZEROTIER_IDENTITY }}
+          # The gateway's shell and the homelab host's, as in `plan-physical`.
+          wait_for: '10.144.1.1:22 10.144.180.10:22'
       - uses: ./.github/actions/stack-tools
         timeout-minutes: 20
         with:
           cache: false
           tools: 'pulumi uv conda:libxslt kubectl talosctl'
+          programs: physical
       - uses: ./.github/actions/state-backend
         timeout-minutes: 5
         with:
@@ -249,13 +268,8 @@ jobs:
           ca: ${{ secrets.PULUMI_BACKEND_CA }}
           certificate: ${{ secrets.PULUMI_BACKEND_CERT }}
           key: ${{ secrets.PULUMI_BACKEND_KEY }}
-      - uses: ./.github/actions/zerotier
-        timeout-minutes: 5
-        with:
-          network_id: ${{ secrets.ZEROTIER_NETWORK_ID }}
-          identity: ${{ secrets.ZEROTIER_IDENTITY }}
-          # The gateway's shell and the homelab host's, as in `plan-physical`.
-          wait_for: '10.144.1.1:22 10.144.180.10:22'
+      - name: Wait for the join
+        wait: join
       - name: Upgrade Kubernetes to its pin
         # Reads the release the cluster runs against its pin again, and acts
         # on it (operations.md §2.9). At the pin, or with the API server
@@ -353,18 +367,13 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
-      - uses: ./.github/actions/stack-tools
-        timeout-minutes: 20
-      - uses: ./.github/actions/state-backend
-        timeout-minutes: 5
-        with:
-          url: ${{ secrets.PULUMI_BACKEND_URL }}
-          ca: ${{ secrets.PULUMI_BACKEND_CA }}
-          certificate: ${{ secrets.PULUMI_BACKEND_CERT }}
-          key: ${{ secrets.PULUMI_BACKEND_KEY }}
+      # Beside the installs, which it needs nothing of: most of a join is the
+      # wait for its paths to come up (framework/ci.md §2).
       # The AdGuard rewrites are DNS and live on the UDM, so this stack
       # reaches the LAN (dns.md §3).
       - uses: ./.github/actions/zerotier
+        id: join
+        background: true
         timeout-minutes: 5
         with:
           network_id: ${{ secrets.ZEROTIER_NETWORK_ID }}
@@ -376,6 +385,17 @@ jobs:
             10.0.5.3/32 via 10.144.1.1
             10.0.5.4/32 via 10.144.1.1
           wait_for_any: '10.0.5.3:80 10.0.5.4:80'
+      - uses: ./.github/actions/stack-tools
+        timeout-minutes: 20
+      - uses: ./.github/actions/state-backend
+        timeout-minutes: 5
+        with:
+          url: ${{ secrets.PULUMI_BACKEND_URL }}
+          ca: ${{ secrets.PULUMI_BACKEND_CA }}
+          certificate: ${{ secrets.PULUMI_BACKEND_CERT }}
+          key: ${{ secrets.PULUMI_BACKEND_KEY }}
+      - name: Wait for the join
+        wait: join
       - name: Up
         # As `up-physical`'s `Up` step, which says why the bound is what it is
         # and how the lock is released. `--skip-preview` avoids a duplicate

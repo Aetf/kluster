@@ -271,10 +271,17 @@ as what the job's cache token grants, so that no step of the job
 restores or saves beyond it, whichever action or command asks
 ([workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#cache-mode),
 [dependency caching](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#controlling-cache-access-with-cache-mode)).
-Workflows and jobs outside `physical` omit `cache-mode: none` and cache
-mise tools, the `uv` package cache and Pulumi plugins under keys derived
-from the lock files: an install restored from a cache is checked against
-no lock and is shared across jobs on the same ref, which is an accepted
+Workflows and jobs outside `physical` omit `cache-mode: none`. A stack job
+caches its finished install (the tools, the interpreter, the Python
+environment, the plugins, and the byte code of the programs), and `checks`
+its tools and the `uv` package cache, under keys derived from the lock
+files. The tools and the Python packages are checked against their locks
+where the install is made, and the plugins are fetched by version (below).
+An install restored from a cache is checked for the versions its locks name
+and not for its bytes. That reaches this repository's own modules: a job
+runs the byte code an entry holds for a module whose source has the hash
+recorded in it, and nothing compares that code with the source. An entry
+is shared across jobs on the same ref. All of this is an accepted
 residual outside `physical` under §1's stance because poisoning a cache
 across jobs on `main` requires an adversary targeting this installation
 rather than an opportunistic compromise, whereas `physical` holds the

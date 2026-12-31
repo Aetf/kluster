@@ -150,6 +150,8 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
       - uses: ./.github/actions/zerotier
+        id: join
+        background: true
         timeout-minutes: 5
         with:
           network_id: ${{ secrets.ZEROTIER_NETWORK_ID }}
@@ -161,6 +163,8 @@ jobs:
             10.0.5.3/32 via 10.144.1.1
             10.0.5.4/32 via 10.144.1.1
           wait_for_any: '10.0.5.3:80 10.0.5.4:80'
+      - name: Wait for the join
+        wait: join
       # The join's reading again, once the job has failed: how each member
       # the run dials was reached at the failure, and not only at the join
       # (framework/ci.md §2). The join kept what its

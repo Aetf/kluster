@@ -2601,6 +2601,13 @@ def test_every_step_of_a_job_an_alert_reads_is_bounded_inside_its_job() -> None:
     job an alert reads carries one -- on the job, on a step, or on a step of a
     local composite action a step uses.
 
+    A `wait` step takes no bound, and needs none: it ends when the background
+    steps it names have, each of which has its own. So it is exempt where
+    every step it names is an earlier background step of its job. A failure in
+    the background fails the job only at its `wait`, and no `run` step may
+    stand before that one: until then the step in the background is still
+    running, or has failed unread.
+
     Written as a definition -- every job that runs steps, in every workflow
     that runs on `main`, other than the one that alerts, with a call to a
     reusable workflow of this repository read through to that file's jobs
@@ -2627,10 +2634,22 @@ def test_every_step_of_a_job_an_alert_reads_is_bounded_inside_its_job() -> None:
         if 'continue-on-error' in job:
             findings.append(f'{where} sets continue-on-error')
         room = 0
+        running: set[str] = set()
         for index, entry in enumerate(cast('list[object]', job.get('steps', []))):
             step = mapping(entry, f'{where} step {index}')
             counted += 1
             label = f'{where} step {step.get("name", step.get("uses", index))!r}'
+            if 'wait' in step and set(step) <= {'name', 'id', 'wait'}:
+                named = step['wait']
+                waited = {str(each) for each in (cast('list[object]', named) if isinstance(named, list) else [named])}
+                if waited - running:
+                    findings.append(f'{label} waits for {sorted(waited - running)}, no background step before it')
+                running -= waited
+                continue
+            if 'run' in step and running:
+                findings.append(f'{label} runs before a `wait` for {sorted(running)}')
+            if step.get('background') is True:
+                running.add(str(step.get('id', label)))
             if 'continue-on-error' in step:
                 findings.append(f'{label} sets continue-on-error')
             if 'uses' in step:
@@ -2642,6 +2661,8 @@ def test_every_step_of_a_job_an_alert_reads_is_bounded_inside_its_job() -> None:
                 findings.append(f'{label}: timeout-minutes is {bound!r}, not a number of minutes')
             else:
                 room += bound * (2 if 'uses' in step else 1)
+        if running:
+            findings.append(f'{where} has no `wait` for {sorted(running)}')
         room += RUNNER_PHASES_MINUTES
         job_bound = job.get('timeout-minutes')
         if not isinstance(job_bound, int) or isinstance(job_bound, bool) or job_bound < room:

@@ -122,10 +122,10 @@ host route to each resolver via the gateway's overlay address, and
 waits for the resolvers' APIs: the first to answer ends the wait,
 which proves the route, the flow rules' leg and the gateway's
 forwarding before the stack runs. One resolver down fails only its own
-rewrites; both down, or no path to them, fails the job at its join,
-naming the targets. The package install, the route wait and the target
-wait all run under the join's one deadline, as does the join's own wait
-for its service to answer before it joins. The deadline only bounds a
+rewrites; both down, or no path to them, fails the job at the wait for
+its join, whose error names the targets. The package install, the route
+wait and the target wait all run under the join's one deadline, as does
+the join's own wait for its service to answer before it joins. The deadline only bounds a
 step: what ends a wait early is the answer it waits for, and what the
 deadline ends it in is an error naming what never finished and how long
 it was waited for. Each of those steps is a subcommand of
@@ -149,6 +149,26 @@ here for a `physical` run:
     zt-reading: member=ci-physical
       roots=DIRECT/26ms/ipv4,DIRECT/103ms/ipv4 mtu=1280 netconf=1280
       udm=RELAY/?ms Aetf-Arch-Homelab=DIRECT/16ms/ipv4
+
+**A join runs beside the job's installs.** Most of it is the wait for its
+paths to come up, and it needs nothing that the installs make, so every
+job that joins starts it right after the checkout, as a background step,
+installs the stack tools and the backend's bundle meanwhile, and waits for
+it with a `wait: join` step ahead of the first step that runs anything
+else. The join's deadline and the bound of its step count from its own
+start, and its reading ends it there too. A step in the background that
+fails, or exceeds its `timeout-minutes`, fails the job at the `wait` and
+not before, so no step may run a command of the job's until then. What
+the step exports, `ZT_READING_KEPT` among it, reaches the steps after the
+`wait`, and GitHub runs a `wait` whatever has failed before it: a job whose
+install fails still waits for its join, and still takes the reading again
+at its end (below). A `wait` for a step whose `if:` skipped it, as in the
+entries of the drift matrix that do not join, passes at once. The join and
+the installs share nothing on the runner: the join runs `python3 -I -S`,
+which reads neither the project's environment nor the variables the
+installs export, and unpacks its package with no package manager's lock.
+`test_every_step_of_a_job_an_alert_reads_is_bounded_inside_its_job` holds
+each background step to a `wait` that names it, ahead of any command.
 
 **The reading covers every member the join dials**, and the members
 come from the join's own inputs and the roster rather than from a list
@@ -243,9 +263,10 @@ prove. `physical`'s join, whose wait needs every target to answer, is
 first exercised by `plan-physical` on `main`, and a change to the flow
 rules or the roster is proved by no pull request at all. It runs the
 checkout and the join and nothing else, with `up-dns`'s routes and
-wait, in the `dns` Environment, and only when the change touches
-`.github/` or that script, by a path filter of its own, so that the
-previews' stack matrix never picks it up. It reports like the previews
+wait, in the background and waited for as every join is, in the `dns`
+Environment, and only when the change touches `.github/` or that script,
+by a path filter of its own, so that the previews' stack matrix never
+picks it up. It reports like the previews
 and is no required check. Review holds both the workflow's trigger and
 the job's filter to match the join action, every file of the checkout
 the action names in a step's `env:`, and every workflow that holds a
@@ -619,37 +640,92 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     against `mise.toml` and `mise.ci.toml`.
 
 -   **Every job that runs a stack's program sets up through one action,
-    `stack-tools`.** A stack job — every job of `deploy.yml` but
-    those that call the alert producer, `preview`, `drift-physical`,
-    `drift`, and the proofs of noop-automerge — reads its checkout, the
-    `.github/actions/stack-tools` composite action, the state-backend
-    action, its join where it joins, and then its own steps: the
-    `pulumi` command it runs (`plan-physical` runs its plan and, on
-    state-only, the guarded apply, and `up-physical` runs two, the refresh
-    before its update and the apply); in `plan-physical` and `up-physical`,
-    the Kubernetes reading (the Kubernetes bullet below); and, in a job that
-    joined, the join's reading again on failure. The composite holds what
-    every such job needs on the runner before the program runs, in one
-    place: mise at its pin (the installer bullet below) installing only
-    the tool subset named by its `tools` input (default `pulumi uv`,
-    widened to `pulumi uv conda:libxslt kubectl talosctl` for `physical`
-    jobs), `uv sync --locked --no-dev` for the
-    runtime Python environment, `MISE_EXEC_AUTO_INSTALL=false` exported
-    to `$GITHUB_ENV` so later `mise x -- ...` steps do not install the
-    omitted tools from `mise.toml`, optional Actions caching of mise
-    tools, `~/.cache/uv` and `~/.pulumi/plugins` controlled by its
-    `cache` input (default `'true'`, `'false'` in `physical` jobs), and
-    the plugin install of the next bullet. The jobs of `checks.yml` and
-    `sdk-regenerate.yml` run no stack and set up on their own. The
-    install runs before the state backend is written into the checkout,
-    so the CLI finds no backend then. It needs none: it
+    `stack-tools`.** A stack job — every job of `deploy.yml` but those
+    that call the alert producer, `preview`, `drift-physical`, `drift`,
+    and the proofs of noop-automerge — reads its checkout, the start of
+    its join where it joins, the `.github/actions/stack-tools` composite
+    action, the state-backend action, the wait for that join (§2), and
+    then its own steps: the `pulumi` command it runs (`plan-physical`
+    runs its plan and, on state-only, the guarded apply, and
+    `up-physical` runs two, the refresh before its update and the
+    apply); in `plan-physical` and `up-physical`, the Kubernetes reading
+    (the Kubernetes bullet below); and, in a job that joined, the join's
+    reading again on failure. The composite holds what every such job
+    needs on the runner before the program runs, in one place: mise at
+    its pin (the installer bullet below) installing only the tool subset
+    named by its `tools` input (default `pulumi uv`, widened to `pulumi
+    uv conda:libxslt kubectl talosctl` for `physical` jobs), `uv sync
+    --locked --no-dev` for the runtime Python environment,
+    `MISE_EXEC_AUTO_INSTALL=false` exported to `$GITHUB_ENV` so later
+    `mise x -- ...` steps do not install the omitted tools from
+    `mise.toml`, the byte code of the programs named by its `programs`
+    input, and the plugin install (the token bullet below). The jobs of
+    `checks.yml` and `sdk-regenerate.yml` run no stack and set up on
+    their own. The install runs before the state backend is written into
+    the checkout, so the CLI finds no backend then. It needs none: it
     reads the backend only for Pulumi Cloud credentials to hand the
     plugins it installs, and for the registry to resolve a package
     through, and with no backend it finds no credentials and the
     unauthenticated registry, as it does with this repository's Postgres
     one (the CLI's `plugin install` and `PluginCloudCredentialEnv`).
+-   **The cache holds the finished install, as one image that is
+    mounted.** Outside `physical`, where `stack-tools` has its `cache`
+    input at `'true'`, the tools, the interpreter, `.venv`, the plugins
+    and the byte code are one entry of the Actions cache, and not the
+    package caches they are made from, which every job would install
+    from again. The entry is an image of a read-only file system
+    (`squashfs`): a job mounts each directory at the path it was made
+    at, under an overlay that takes what the job writes, and unpacks
+    nothing. The install is tens of thousands of files, and more than a
+    gigabyte of plugins of which a stack loads a few, so unpacking it
+    takes longer than fetching it. The key is made of everything that
+    decides the content: the action's own file, its `tools` and
+    `programs`, `.python-version`, `mise.lock`, `uv.lock`,
+    `pyproject.toml` and each SDK's, and `Pulumi.yaml`. No entry is
+    restored under another key. A job that finds none makes the install,
+    packs it before its program runs, and saves it when it has
+    succeeded; a run on `main` after a lock moves is what makes the
+    entry for every branch. Over a mounted install `mise install
+    --locked`, `uv sync --locked` and `pulumi plugin install` still run,
+    and settle a difference if they find any. That sync leaves out this
+    repository's own packages, whose `pyproject.toml` is in the key.
+-   **The byte code is part of the install.** Compiling what a stack's
+    program imports takes several times as long as loading it compiled.
+    The step imports each program that `programs` names, beside the
+    plugin install, which leaves the byte code of every module it loads
+    under `PYTHONPYCACHEPREFIX`, one directory outside the checkout.
+    Byte code is ordinarily good for a source file of the same size and
+    time. A package's files keep their times through the image, and a
+    checkout sets its own anew, so in a cached install the byte code of
+    `src/` and `sdks/` is compiled to be checked against the hash of its
+    source: a module that has not changed since the entry was made is
+    not compiled, and one that has is compiled by the run that imports
+    it. The hash finds a module that changed, and vouches for nothing:
+    no one compares the byte code itself with the source
+    ([threat-model.md](../threat-model.md) §2.5). The Kubernetes SDK's
+    is made whole beside theirs, because a program loads the modules of
+    that SDK as it declares, and not when it is imported. In `physical`
+    the import runs beside the plugin install as well, and its byte code
+    serves the commands of that one job. A program that does not import
+    costs its own byte code and not the install, which serves other
+    stacks: the log names it, and the run of its stack is what fails.
+-   **What `stack-tools` exports keeps the environment as it made it.**
+    Pulumi's language host runs `uv sync --inexact` of its own ahead of
+    every program, under uv's defaults, and prints nothing of it: that
+    installs the `dev` group into every job, and builds this
+    repository's packages again, since uv takes one whose
+    `pyproject.toml` is newer than its install for stale. So the action
+    exports `UV_NO_DEV`, `UV_LOCKED` and `UV_NO_INSTALL_LOCAL`, under
+    which that sync checks the environment against the lock and adds
+    nothing. The `uv run` of a later step syncs as well, and does not
+    read `UV_NO_INSTALL_LOCAL`, so `UV_NO_SYNC` keeps it from building
+    those packages again. They reach the jobs that use this action and
+    no other, so none that needs the `dev` group.
+    `tests/test_workflow_shape.py` asks uv what that sync would install
+    under them.
 -   **Every job that runs the program installs its plugins first, with
-    the job's token.** The `Install plugins` step of `stack-tools` runs
+    the job's token.** The step `Install the plugins and compile the
+    programs` of `stack-tools` runs
     `pulumi plugin install` with no arguments ahead of the step that
     previews or applies, which asks the language host for the plugins
     the installed packages name, the set the program's own run resolves.
@@ -663,7 +739,8 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     it could not install. The CLI authenticates that fetch with
     `GITHUB_TOKEN` when it is set, so the step sets it to the job's own
     token, `github.token`, whose purpose is the job's own calls to
-    GitHub. **The token is the install step's alone.** The github
+    GitHub. **The token is the plugin install's alone.** The import that
+    makes the byte code in the same step runs without it. The github
     provider takes `GITHUB_TOKEN` as its credential when its
     configuration names none, so a step that runs the program with it
     set would hand the job's token to any github provider declared
@@ -1214,20 +1291,19 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     that runs steps to a label that names a release, resolving a
     matrix-fed label through the matrix, and holds every matrix-fed
     label to the custom manager's pattern.
--   **Only jobs running in `physical` or `physical-plan` deny the Actions
-    cache.** Each physical job (`plan-physical` and `up-physical` in
-    `deploy.yml`, and `drift-physical` in
-    `drift.yml`) declares `cache-mode: none` on the job and passes
-    `cache: false` to `stack-tools`, so its tools, environment and
-    plugins are installed from their locks on every run (threat-model.md
-    §2.5). Every other workflow and job omits `cache-mode: none` and
-    allows the Actions cache: `jdx/mise-action` caches mise tools,
-    `checks.yml` caches `~/.cache/uv` for the dev environment, and
-    `stack-tools` caches `~/.cache/uv` (keyed separately for `--no-dev`)
-    and `~/.pulumi/plugins`. A test in `checks` holds every job in
-    `physical` or `physical-plan` (across matrix rows too) to
-    `cache-mode: none` and `cache: false`, and every other workflow and
-    job to allowing the cache.
+-   **Only jobs running in `physical` or `physical-plan` deny the
+    Actions cache.** Each physical job (`plan-physical` and
+    `up-physical` in `deploy.yml`, and `drift-physical` in `drift.yml`)
+    declares `cache-mode: none` on the job and passes `cache: false` to
+    `stack-tools`, so its tools, environment and plugins are installed
+    from their locks on every run (threat-model.md §2.5). Every other
+    workflow and job omits `cache-mode: none` and allows the Actions
+    cache: `checks.yml` caches mise's tools through `jdx/mise-action`
+    and `~/.cache/uv` for the dev environment, and `stack-tools` caches
+    its finished install (the image bullet above). A test in `checks`
+    holds every job in `physical` or `physical-plan` (across matrix rows
+    too) to `cache-mode: none` and `cache: false`, and every other
+    workflow and job to allowing the cache.
 -   **Every job that runs steps has a time bound, an order of magnitude
     above its normal duration.** GitHub's default is six hours, and a
     job holds its runner for as long as it runs — and a job that joins
@@ -1269,9 +1345,10 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     annotation reads `The action has timed out.`, naming neither the
     inner step nor the minutes. So the step that uses a composite is
     bounded for the whole action, covering every inner step: the twenty
-    minutes of a `stack-tools` step cover mise, the two `actions/cache`
-    steps (for `uv` and Pulumi plugins when `cache` is enabled),
-    `uv sync`, and the plugin install. The jobs an
+    minutes of a `stack-tools` step cover the restore of its install, or
+    mise, `uv sync`, the byte code and the plugin install. A `wait` step
+    takes no `timeout-minutes`, and ends when the background steps it names
+    have, each inside its own bound (§2). The jobs an
     alert reads are a definition, not a list: in a workflow that runs
     on `main` (the alert-producer bullet below), every job that runs
     steps other than the one that alerts — the job that `needs` every
