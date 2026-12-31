@@ -887,6 +887,15 @@ program declares, unreviewed, as a rewrite of another stack's is acted on
 by that stack's next `up`. That state-only apply can change no resource
 (framework/ci.md §3).
 
+The mark of what is live can be forged from the same place, which the
+state access outweighs. The newest deployment of this repository says
+which commit every stack holds, and the merge chain skips what has not
+changed since (framework/ci.md §3). No pull request's job enters the
+Environment `deployed`, but a branch's workflow can grant its own token
+`deployments: write` and record a deployment under that name through the
+API. A push to `main` would then skip a stack that is behind it, until
+the weekly drift check plans the difference.
+
 ### 3.2 The second half: who can merge
 
 **The forge does not enforce who merges, and that is accepted.** `main`

@@ -429,7 +429,7 @@ def test_every_stack_a_pull_request_can_preview_is_proved_by_a_job_of_its_own() 
         if name in NOT_PROOFS:
             continue
         stack = mapping(job.get('env'), f'{name} env:')['STACK']
-        assert job.get('environment') == stack, name
+        assert mapping(job.get('environment'), f'{name} environment:').get('name') == stack, name
         assert 'strategy' not in job, f'{name} is a matrix, whose one result stands for jobs that can disagree'
         proof = _proof(name)
         assert not {'if', 'continue-on-error'} & proof.keys() and 'continue-on-error' not in job, f'{name} can pass red'

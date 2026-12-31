@@ -388,6 +388,7 @@ merge   deploy.yml:         detect ─→ plan-physical ──no resource step�
                               │                  or Kubernetes behind its pin
                               ├──→ up-dns
                               └──→ up-cluster: Up k8s-base, then Up apps
+                            every selected stack applied ──→ deployed [the mark detect starts from]
                             (each stack runs only when detect selects it;
                              workflow_dispatch and unproven changes select every deployed stack)
                             Kubernetes behind its pin ──→ kubernetes-issue
@@ -616,14 +617,15 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     against `mise.toml` and `mise.ci.toml`.
 
 -   **Every job that runs a stack's program sets up through one action,
-    `stack-tools`.** A stack job — every job of `deploy.yml` but those
-    that call the alert producer, `preview`, `drift-physical`, `drift`,
-    and the proofs of noop-automerge — reads its checkout, the start of
-    its join where it joins, the `.github/actions/stack-tools` composite
-    action, the state-backend action, the wait for that join (§2), and
-    then its own steps: the `pulumi` command it runs (`plan-physical`
-    runs its plan and, where that has no resource step, the guarded
-    apply, `up-physical` the refresh before its update and the apply, and
+    `stack-tools`.** A stack job — every job of `deploy.yml` but
+    `detect`, `deployed` and those that call the alert producer,
+    `preview`, `drift-physical`, `drift`, and the proofs of
+    noop-automerge — reads its checkout, the start of its join where it
+    joins, the `.github/actions/stack-tools` composite action, the
+    state-backend action, the wait for that join (§2), and then its own
+    steps: the `pulumi` command it runs (`plan-physical` runs its plan
+    and, where that has no resource step, the guarded apply,
+    `up-physical` the refresh before its update and the apply, and
     `up-cluster` the applies of two stacks); in `plan-physical` and
     `up-physical`, the Kubernetes reading
     (the Kubernetes bullet below); and, in a job that joined, the join's
@@ -736,27 +738,26 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     (also registered as `deploy-affected`) under `python3 -I -S` with no
     project environment, using only the standard library and
     `kluster.conventions`, which with the scripts is all that the job
-    checks out. **The paths a push changes decide only where the last
-    successful deploy is the commit the push started from**,
-    `github.event.before`. **In every other case it selects every
-    deployed stack**, since a run between the two, one that failed or
-    was cancelled partway, may have applied some of its stacks, and no
-    difference between two commits shows that. Where the push reverts
-    the commit whose run failed, the difference from the last deploy is
-    empty, while a stack still holds what the failed run wrote. With
-    nothing between them, the push's own changes are all that an apply
-    can find, so a push that changes no file selects no stack. GitHub's
-    API answers in two requests: the last successful `deploy.yml` run on
-    `main`, for which `detect` holds `actions: read`, and the comparison
-    of `github.event.before` with `github.sha`, which lists the changed
-    files. **An answer that is not a whole list of paths over an
-    ancestor range selects every deployed stack as well.** The list is
-    whole only where the comparison's status is `ahead`, which says that
-    the push moved `main` forward, and it is shorter than 300 files: the
-    API cuts it there and says nothing of the rest. So a range of 300
-    files or more runs the whole chain, as does a request that fails or
-    a malformed answer. In a list that is whole, it classifies every
-    changed path (both names of a renamed file) with a fail-closed leaf-node
+    checks out. **The paths that changed since the live commit decide**,
+    a commit that every stack holds, and **where none is known, it
+    selects every deployed stack**: a chain that failed, was cancelled
+    partway, or ran an older commit again has written what no difference
+    between two commits shows. GitHub records the live commit (the next
+    bullet). Its API answers in two requests: the newest deployment of
+    the repository, for which `detect` holds `deployments: read` and
+    which is asked for by GraphQL, whose query names the order, and
+    the comparison of its commit with `github.sha`, which lists the
+    changed files. So the range covers each commit since that was not
+    applied: one whose run selected nothing, one whose run was
+    superseded while it waited, and one that no run was for. **An answer
+    that is not a whole list of paths over an ancestor range selects
+    every deployed stack as well.** The list is whole only where the
+    comparison's status is `ahead`, which says that the live commit is
+    an ancestor, and it is shorter than 300 files: the API cuts it there
+    and says nothing of the rest. So a range of 300 files or more runs
+    the whole chain, as does a request that fails or a malformed answer.
+    In a list that is whole, it classifies every changed path (both
+    names of a renamed file) with a fail-closed leaf-node
     allowlist and no AST or YAML parsing: inert paths (`docs/`, `tests/`,
     `docker/`, `.vscode/`, any `*.md` file, root `LICENSE*` files,
     repo config files, `checkpoints/`, `escrow/`, `bin/`, `.claude/`,
@@ -783,6 +784,38 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     `tests/test_deploy_affected.py` holds the classifier, what it makes
     of each answer the API gives, its step run from the job's checkout
     alone, and the contract coverage.
+-   **The newest deployment says what is live, so a job leaves one
+    exactly where it applies.** GitHub makes a deployment with the
+    commit of the run for each job that takes an Environment, ahead of
+    the job's first step, on every attempt, and none for a job that is
+    skipped. Each job of the chain that can write a stack takes an
+    Environment, which holds the credentials it writes with. The last
+    job, `deployed`, takes one of that name, which holds none, and runs
+    nothing: its deployment is the mark that every stack holds the
+    commit. It runs where something was selected, and each stack selected
+    was applied: its job succeeded, or, for `physical`, `plan-physical`
+    found no resource step and applied the plan itself. A stack that was
+    selected and skipped for any other reason leaves no mark. So where the newest
+    deployment is the mark, nothing has been applied since, whatever the
+    order in which runs started. Where it is an apply's, that chain did
+    not end whole, and the next push applies every stack and leaves a
+    mark.
+
+    **A later attempt leaves no mark**, since it can run some of the
+    jobs alone, over stacks that another run has written since the
+    first. A chain that selected nothing leaves none either and needs
+    none: the live commit stays the one before it. **A job that takes an
+    Environment for its secrets alone says `deployment: false`**: the
+    previews, the join proof, the proofs of the unattended merge and the
+    drift check. It keeps the Environment's secrets, variables, branches
+    and reviewers ([GitHub's
+    documentation](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/control-deployments#using-environments-without-deployments)),
+    and no rule on `main` asks for a deployment. One that forgot would
+    cost the next push a whole chain. `tests/test_workflow_shape.py`
+    holds both halves, and the condition of `deployed` over what each
+    job can come to. **A deployment deleted by hand is a record
+    falsified**: the mark under a deleted apply stands again. After one,
+    the chain is dispatched, which applies every stack.
 -   **Merge side runs `up` only — except `physical`, which gets a plan
     job** (2026-08-24, superseding the pure-up shape): for
     `dns`, `k8s-base` and `apps`, each `Up` step runs `stack-up` with
@@ -2103,7 +2136,8 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     secrets are therefore encrypted under a passphrase of its own, which
     `physical-plan` and `physical` hold and no other Environment does;
     the three previewed stacks share the stack passphrase, which every
-    other Environment holds (rfc-005 §5.1, credentials.md §1 rule 6). A
+    other Environment that holds credentials has (rfc-005 §5.1,
+    credentials.md §1 rule 6). A
     pull request's preview, or any workflow a branch adds, thus runs
     with the previewed stacks' configuration secrets, the `dns` overlay
     membership and the `ci` bundle's access to every stack's state, and
@@ -2205,12 +2239,12 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     admin token — sits in a stack whose configuration is encrypted
     under **neither** passphrase these Environments carry
     (credentials.md §1 rule 6): the stack passphrase is in every
-    Environment but `physical`'s, the ungated pull-request Environments
+    Environment but `physical`'s and the empty `deployed`, the ungated pull-request Environments
     among them, which make "every Environment" reach as far as "anybody
     who can push a branch" (github.md §1).
     The partition above is therefore also the map's shape —
     a passphrase under `PULUMI_CONFIG_PASSPHRASE` and the state-backend
-    bundle in every Environment because every job runs a `pulumi`
+    bundle in every Environment but `deployed`, because every job runs a `pulumi`
     command, the passphrase being `physical`'s own in its two
     Environments and the stack passphrase in every other,
     `ZEROTIER_IDENTITY` only in the Environments of the stack it

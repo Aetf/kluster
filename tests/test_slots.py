@@ -53,7 +53,9 @@ from kluster.scripts.credentials.pulumi_config import SlotRefused
 REPOSITORY = conventions.forge.DEPLOYMENT.full_name
 OPS_REPOSITORY = conventions.forge.OPS.full_name
 DRILL_ENVIRONMENT = conventions.forge.DRILL.name
-ENVIRONMENTS = tuple(environment.name for environment in conventions.forge.DEPLOYMENT.environments)
+ENVIRONMENTS = tuple(
+    environment.name for environment in conventions.forge.DEPLOYMENT.environments if environment.credentials
+)
 #: The Environments a job of a pull request or of a branch push can never
 #: enter: those that take protected branches only, read off the census.
 MAIN_ONLY = frozenset(

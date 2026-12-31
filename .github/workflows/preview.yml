@@ -100,7 +100,11 @@ jobs:
         stack: ${{ fromJSON(needs.changes.outputs.stacks) }}
     # Per-stack Environments are the credential partition: the dns job sees
     # only the Cloudflare token, apps never holds the UDM key.
-    environment: ${{ matrix.stack }}
+    # `deployment: false` everywhere but in deploy.yml, whose deployments say
+    # what is live (framework/ci.md §3).
+    environment:
+      name: ${{ matrix.stack }}
+      deployment: false
     # No entry joins the overlay: a `dns` preview without `--refresh` dials
     # nothing over it, and `k8s-base` and `apps` reach nothing on the LAN, so no
     # entry waits on the gateway or holds an identity's lock (framework/ci.md
@@ -138,7 +142,9 @@ jobs:
     # for the runner's own phases: a backstop for what no step bound reaches
     # (framework/ci.md §3).
     timeout-minutes: 26
-    environment: dns
+    environment:
+      name: dns
+      deployment: false
     # The identity is live in one job at a time, and a group it shares with
     # the merge chain delays this job rather than cancelling it, or being
     # cancelled by it (framework/ci.md §2).

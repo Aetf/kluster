@@ -19,9 +19,9 @@ The cases below verify:
   deployed stacks;
 - inert paths (docs, tests, operator stacks, workstation/non-deploy scripts)
   affect no deployed stack;
-- the paths a push changes decide only where the last successful `deploy.yml` run
-  on `main` is of the commit the push started from, and any answer that is not a
-  whole list of paths over an ancestor range selects every deployed stack;
+- the paths changed since the live commit decide where the newest deployment
+  names one, and where it names none, or an answer is not a whole list of paths
+  over an ancestor range, every deployed stack is selected;
 - the step runs as `deploy.yml` writes it, from the paths its checkout fetches.
 """
 
@@ -36,7 +36,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 
 import process_sessions
 import pytest
@@ -49,9 +49,7 @@ ROOT = Path(__file__).parent.parent
 DEPLOY = GITHUB / 'workflows' / 'deploy.yml'
 REPOSITORY = 'Aetf/kluster'
 TOKEN = 'tok-test'
-DEPLOYED = 'b' * 40
-#: A commit `main` held after `DEPLOYED`, whose own run did not succeed.
-UNDEPLOYED = 'c' * 40
+LIVE = 'b' * 40
 HEAD = 'a' * 40
 
 #: What GitHub answers a request with: a status and a body, or the error the request ends in.
@@ -62,36 +60,47 @@ def _json(payload: object) -> Answer:
     return 200, json.dumps(payload)
 
 
+def _deployment(environment: str, commit: str = LIVE) -> dict[str, str]:
+    return {'environment': environment, 'commitOid': commit}
+
+
+#: The deployments of a chain that applied all it selected, newest first.
+WHOLE_CHAIN = tuple(_deployment(name) for name in ('deployed', 'apps', 'k8s-base', 'dns', 'physical-plan'))
+
+
 @dataclass
 class FakeGitHub:
-    """GitHub's answers for a repository whose `main` last deployed at `DEPLOYED` and is pushed to `HEAD`.
+    """GitHub's answers for a repository whose `main` is pushed to `HEAD`, by default over a whole chain at `LIVE`.
 
-    It answers the requests `detect` may make and only as GitHub would be asked
-    for them: the runs of `deploy.yml` that succeeded on `main`, newest first,
-    and the comparison with `HEAD` of `DEPLOYED`, and of `UNDEPLOYED`, from
-    which only a document differs. Anything else is `404`, as a commit GitHub
-    does not have is.
+    It answers the two requests `detect` makes and only as GitHub would be
+    asked for them: the first of the deployments, which are newest first where
+    the query says so, and the comparison of `LIVE` with `HEAD`. `answered`
+    takes the place of the first answer. Anything else is `404`, as a commit
+    GitHub does not have is.
     """
 
     comparison: Answer
-    runs: Answer = 200, json.dumps({'workflow_runs': [{'head_sha': DEPLOYED}]})
+    deployments: Sequence[dict[str, str]] = WHOLE_CHAIN
+    answered: Answer | None = None
 
-    def __call__(self, url: str, headers: Mapping[str, str]) -> tuple[int, str]:
+    def __call__(self, url: str, headers: Mapping[str, str], body: bytes | None) -> tuple[int, str]:
         parts = urlsplit(url)
-        query = parse_qs(parts.query)
         answer: Answer = 404, ''
         if headers.get('Authorization') != f'Bearer {TOKEN}':
             answer = 401, ''
-        elif parts.path == f'/repos/{REPOSITORY}/actions/workflows/deploy.yml/runs':
-            if query.get('branch') == ['main'] and query.get('status') == ['success']:
-                answer = self.runs
-        elif parts.path == f'/repos/{REPOSITORY}/compare/{DEPLOYED}...{HEAD}':
+        elif parts.path == '/graphql' and body is not None:
+            answer = self.answered or self._first_deployment(json.loads(body))
+        elif parts.path == f'/repos/{REPOSITORY}/compare/{LIVE}...{HEAD}':
             answer = self.comparison
-        elif parts.path == f'/repos/{REPOSITORY}/compare/{UNDEPLOYED}...{HEAD}':
-            answer = _compared(INERT)
         if isinstance(answer, Exception):
             raise answer
         return answer
+
+    def _first_deployment(self, asked: dict[str, object]) -> Answer:
+        assert asked['variables'] == dict(zip(('owner', 'name'), REPOSITORY.split('/'), strict=True))
+        newest_first = 'orderBy: {field: CREATED_AT, direction: DESC}' in str(asked['query'])
+        listed = self.deployments if newest_first else self.deployments[::-1]
+        return _json({'data': {'repository': {'deployments': {'nodes': listed[:1]}}}})
 
 
 def _modified(*paths: str) -> list[dict[str, str]]:
@@ -106,11 +115,9 @@ def _compared(files: Sequence[object], status: str = 'ahead') -> Answer:
 INERT = _modified('docs/framework/ci.md')
 
 
-def _detect(
-    github: FakeGitHub, *, event_name: str = 'push', base: str = DEPLOYED, head: str = HEAD
-) -> deploy_affected.Detection:
+def _detect(github: FakeGitHub, *, event_name: str = 'push', head: str = HEAD) -> deploy_affected.Detection:
     return deploy_affected.detect_affected(
-        event_name=event_name, base=base, head=head, repository=REPOSITORY, token=TOKEN, fetcher=github
+        event_name=event_name, head=head, repository=REPOSITORY, token=TOKEN, fetcher=github
     )
 
 
@@ -299,22 +306,16 @@ def test_non_leaf_and_shared_paths_fall_back_to_all_stacks(path: str) -> None:
 
 
 @pytest.mark.parametrize(
-    'since_the_last_deploy',
+    'newest',
     [
-        pytest.param(_modified(), id='failed-run-reverted'),
-        pytest.param(_modified('versions/apps.yaml'), id='failed-run-reverted-in-part'),
-        pytest.param([*INERT, *_modified('versions/apps.yaml')], id='superseded-run'),
+        pytest.param(_deployment('apps', HEAD), id='chain-that-stopped'),
+        pytest.param(_deployment('dns'), id='job-of-the-live-commit-run-again'),
+        pytest.param(_deployment('physical-plan', 'c' * 40), id='older-run-run-again'),
     ],
 )
-def test_a_push_from_a_commit_that_did_not_deploy_selects_every_stack(
-    since_the_last_deploy: list[dict[str, str]],
-) -> None:
-    """What a run that did not succeed wrote shows in no comparison: not from the last deploy, nor from the push's start.
-
-    A reverted commit is absent from the first, which lists what is left of it,
-    and the second lists the push alone, here a document.
-    """
-    result = _detect(FakeGitHub(_compared(since_the_last_deploy)), base=UNDEPLOYED)
+def test_an_apply_newer_than_the_mark_selects_every_stack(newest: dict[str, str]) -> None:
+    """It has written since the last whole chain, and no difference between two commits shows what."""
+    result = _detect(FakeGitHub(_compared(INERT), deployments=[newest, *WHOLE_CHAIN]))
     assert result.stacks == deploy_affected.ALL_STACKS
     assert result.fallback
 
@@ -322,6 +323,7 @@ def test_a_push_from_a_commit_that_did_not_deploy_selects_every_stack(
 @pytest.mark.parametrize(
     'github',
     [
+        pytest.param(FakeGitHub(_compared([], status='identical')), id='identical'),
         pytest.param(FakeGitHub(_compared([], status='behind')), id='behind'),
         pytest.param(FakeGitHub(_compared(INERT, status='diverged')), id='diverged'),
         pytest.param(FakeGitHub(_compared(INERT * 300)), id='list-cut-at-300-files'),
@@ -335,10 +337,24 @@ def test_a_push_from_a_commit_that_did_not_deploy_selects_every_stack(
         pytest.param(FakeGitHub(http.client.IncompleteRead(b'')), id='comparison-cut-short'),
         pytest.param(FakeGitHub((200, '{"status": "ahead", ')), id='comparison-invalid-json'),
         pytest.param(FakeGitHub(_json([])), id='comparison-no-object'),
-        pytest.param(FakeGitHub(_compared(INERT), runs=(500, '')), id='runs-http-500'),
-        pytest.param(FakeGitHub(_compared(INERT), runs=OSError('network down')), id='runs-transport-error'),
-        pytest.param(FakeGitHub(_compared(INERT), runs=_json({'workflow_runs': []})), id='no-successful-run'),
-        pytest.param(FakeGitHub(_compared(INERT), runs=_json({'workflow_runs': [{'id': 1}]})), id='run-without-commit'),
+        pytest.param(FakeGitHub(_compared(INERT), answered=(500, '')), id='deployment-http-500'),
+        pytest.param(FakeGitHub(_compared(INERT), answered=OSError('down')), id='deployment-transport-error'),
+        pytest.param(FakeGitHub(_compared(INERT), answered=_json([])), id='deployment-no-object'),
+        pytest.param(FakeGitHub(_compared(INERT), answered=_json({'data': {'repository': None}})), id='no-repository'),
+        pytest.param(FakeGitHub(_compared(INERT), deployments=[]), id='no-deployment'),
+        pytest.param(FakeGitHub(_compared(INERT), deployments=[{'environment': 'deployed'}]), id='mark-without-commit'),
+        pytest.param(
+            FakeGitHub(
+                _compared(INERT),
+                answered=_json(
+                    {
+                        'data': {'repository': {'deployments': {'nodes': WHOLE_CHAIN[:1]}}},
+                        'errors': [{'type': 'FORBIDDEN'}],
+                    }
+                ),
+            ),
+            id='deployment-beside-errors',
+        ),
     ],
 )
 def test_a_range_not_read_whole_selects_every_stack(github: FakeGitHub) -> None:
@@ -370,7 +386,7 @@ def test_an_event_other_than_a_push_and_a_push_without_a_commit_select_every_sta
 def test_main_writes_github_output_flags(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     output = tmp_path / 'github_output'
     rc = deploy_affected.main(
-        argv=['--event', 'push', '--base', DEPLOYED, '--head', HEAD, '--repository', REPOSITORY],
+        argv=['--event', 'push', '--head', HEAD, '--repository', REPOSITORY],
         environ={'GITHUB_OUTPUT': str(output), 'GITHUB_TOKEN': TOKEN},
         fetcher=FakeGitHub(_compared(_modified('versions/apps.yaml'))),
     )
@@ -432,16 +448,15 @@ def test_the_step_runs_from_its_checkout_alone(tmp_path: Path) -> None:
 
 
 def test_deploy_workflow_detect_job_wires_script_and_outputs() -> None:
-    """Without a permission, the token or the push's start, `detect` selects every stack each time and stays green."""
+    """Without a permission or the token, `detect` selects every stack each time and stays green."""
     detect = _detect_job()
     permissions = mapping(detect.get('permissions'), 'deploy.yml detect permissions:')
-    assert permissions == {'contents': 'read', 'actions': 'read'}
+    assert permissions == {'contents': 'read', 'deployments': 'read'}
 
     outputs = mapping(detect.get('outputs'), 'deploy.yml detect outputs:')
     assert set(outputs) == set(deploy_affected.DEPLOYED_STACKS)
 
     (step,) = [step for step in _detect_steps() if step.get('id') == 'detect']
     env = mapping(step.get('env'), 'deploy.yml detect step env:')
-    assert env['BASE_SHA'] == '${{ github.event.before }}'
     assert env['GITHUB_REPOSITORY'] == '${{ github.repository }}'
     assert env['GITHUB_TOKEN'] == '${{ github.token }}'

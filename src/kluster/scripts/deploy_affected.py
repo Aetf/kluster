@@ -7,18 +7,17 @@
 `GITHUB_OUTPUT` names and prints a concise summary of the classification to
 standard output.
 
-**Paths decide only where the last successful deploy is the commit the push
-started from**, `github.event.before`. In every other case each deployed stack
-is selected: a run between the two may have applied some of its stacks before it
-failed, and no difference between two commits shows that. Where the push reverts
-the commit whose run failed, the difference from the last deploy is empty, and
-the stacks still hold what that run wrote. With nothing between them, the push's
-own changes are all that an apply can find, so a push that changes no file
-selects no stack.
+**The paths that changed since the live commit decide, where there is one**, a
+commit that every stack holds. GitHub records it: a job that takes an
+Environment leaves a deployment with its commit, ahead of its first step. Each
+job of the chain that applies takes one, and the last job of a chain that has
+applied everything it selected takes `conventions.forge.DEPLOYED`. So where the
+newest deployment is of that one, its commit is live, and nothing has been
+applied since. Where it is of another, an apply has begun that no whole chain
+has ended, and every deployed stack is selected.
 
-GitHub's REST API answers in two requests, one for the last successful
-`deploy.yml` run and one for the paths the push changes, so the job checks out
-no history.
+GitHub's API answers in two requests, one for the newest deployment and one for
+the paths that changed since its commit, so the job checks out no history.
 
 Classification is a fail-closed leaf-node path allowlist backed by structural
 boundaries (`import-linter` Contracts 7 and 8 in `pyproject.toml` and
@@ -38,7 +37,7 @@ every deployed stack** as well: an event other than a push, a request that fails
 or an answer of another shape, a comparison whose status is not `ahead`, and one
 at the length where the API cuts its list (`COMPARE_FILES_LIMIT`).
 
-The API is reached over `urllib.request` through an injectable `HttpGet`, so
+The API is reached over `urllib.request` through an injectable `HttpRequest`, so
 tests can stand in for it. The `detect` job carries no project virtualenv, so
 this module runs by path under the runner's `python3 -I -S`, puts the
 checkout's `src/` on `sys.path` itself when `not __package__`, and imports only
@@ -147,9 +146,6 @@ INERT_SCRIPTS: frozenset[str] = frozenset(
 )
 
 GITHUB_API_URL = 'https://api.github.com'
-#: The workflow and the branch whose last successful run is what is deployed.
-DEPLOY_WORKFLOW = 'deploy.yml'
-DEPLOY_BRANCH = 'main'
 API_TIMEOUT_SECONDS = 15
 
 #: How many files a comparison lists at most, on its first page alone and with
@@ -158,18 +154,29 @@ API_TIMEOUT_SECONDS = 15
 COMPARE_FILES_LIMIT = 300
 
 
-#: Performs an HTTP GET returning `(status_code, response_body)`; may raise `OSError` or `HTTPException`.
-HttpGet = Callable[[str, Mapping[str, str]], tuple[int, str]]
+#: Asks for the newest deployment. GraphQL takes the order as an argument, where
+#: the listing of the REST API documents none.
+NEWEST_DEPLOYMENT = """
+query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    deployments(first: 1, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { environment commitOid } }
+  }
+}
+"""
 
 
-def http_get(url: str, headers: Mapping[str, str]) -> tuple[int, str]:
-    """Perform an HTTP GET against `url` under `API_TIMEOUT_SECONDS`."""
-    request = urllib.request.Request(url, headers=dict(headers))
+#: Performs an HTTP request, a POST of the body where one is given and else a GET, returning
+#: `(status_code, response_body)`; may raise `OSError` or `HTTPException`.
+HttpRequest = Callable[[str, Mapping[str, str], bytes | None], tuple[int, str]]
+
+
+def http_request(url: str, headers: Mapping[str, str], body: bytes | None) -> tuple[int, str]:
+    """Perform an HTTP request against `url` under `API_TIMEOUT_SECONDS`."""
+    request = urllib.request.Request(url, data=body, headers=dict(headers))
     try:
         with urllib.request.urlopen(request, timeout=API_TIMEOUT_SECONDS) as response:
             status = int(response.status)
-            body = cast('bytes', response.read()).decode('utf-8', errors='replace')
-            return status, body
+            return status, cast('bytes', response.read()).decode('utf-8', errors='replace')
     except urllib.error.HTTPError as error:
         return int(error.code), ''
 
@@ -211,8 +218,8 @@ def _is_apps_leaf_path(path: str) -> bool:
     return False
 
 
-def _api_object(path: str, token: str, fetcher: HttpGet) -> dict[str, object]:
-    """The JSON object GitHub's REST API answers a GET of `path` with; raises the fallback on any other answer."""
+def _api_object(path: str, token: str, fetcher: HttpRequest, asked: object = None) -> dict[str, object]:
+    """The JSON object GitHub's API answers for `path`, `asked` posted to it if given; raises the fallback on any other."""
     headers: dict[str, str] = {
         'Accept': 'application/vnd.github+json',
         'User-Agent': 'kluster-deploy-affected',
@@ -221,35 +228,41 @@ def _api_object(path: str, token: str, fetcher: HttpGet) -> dict[str, object]:
     if token:
         headers['Authorization'] = f'Bearer {token}'
     try:
-        status, body = fetcher(f'{GITHUB_API_URL}/{path}', headers)
+        status, body = fetcher(
+            f'{GITHUB_API_URL}/{path}', headers, None if asked is None else json.dumps(asked).encode()
+        )
     except (OSError, http.client.HTTPException) as error:
-        raise _ConservativeFallback(f'GET {path} failed: {error}') from error
+        raise _ConservativeFallback(f'{path} failed: {error}') from error
     if status != 200:
-        raise _ConservativeFallback(f'GET {path} returned HTTP {status}')
+        raise _ConservativeFallback(f'{path} returned HTTP {status}')
     try:
-        payload: object = json.loads(body)
+        return _fields(json.loads(body))
     except json.JSONDecodeError as error:
-        raise _ConservativeFallback(f'GET {path} returned invalid JSON: {error}') from error
-    if not isinstance(payload, dict):
-        raise _ConservativeFallback(f'GET {path} returned no JSON object')
-    return cast('dict[str, object]', payload)
+        raise _ConservativeFallback(f'{path} returned invalid JSON: {error}') from error
 
 
-def _require_deployed(repository: str, commit: str, token: str, fetcher: HttpGet) -> None:
-    """Raise the fallback unless the latest successful `deploy.yml` run on `main` is one of `commit`."""
-    payload = _api_object(
-        f'repos/{repository}/actions/workflows/{DEPLOY_WORKFLOW}/runs?branch={DEPLOY_BRANCH}&status=success&per_page=1',
-        token,
-        fetcher,
-    )
-    runs = payload.get('workflow_runs')
-    last = cast('list[object]', runs)[0] if isinstance(runs, list) and runs else None
-    deployed = cast('dict[str, object]', last).get('head_sha') if isinstance(last, dict) else None
-    if deployed != commit:
-        raise _ConservativeFallback(f'the push started from {commit!r}, and the last successful deploy is {deployed!r}')
+def _fields(value: object) -> dict[str, object]:
+    """The fields of a JSON object, and none for any other value."""
+    return cast('dict[str, object]', value) if isinstance(value, dict) else {}
 
 
-def _changed_paths(repository: str, base: str, head: str, token: str, fetcher: HttpGet) -> list[str]:
+def _live_commit(repository: str, token: str, fetcher: HttpRequest) -> str:
+    """The commit that every stack holds; raises the fallback where the newest deployment is not of a whole chain."""
+    owner, _, name = repository.partition('/')
+    asked = {'query': NEWEST_DEPLOYMENT, 'variables': {'owner': owner, 'name': name}}
+    answer = _api_object('graphql', token, fetcher, asked)
+    # GraphQL answers a refusal with HTTP 200.
+    if answer.get('errors'):
+        raise _ConservativeFallback(f'the newest deployment was not answered: {answer["errors"]}')
+    listed = _fields(_fields(_fields(answer.get('data')).get('repository')).get('deployments')).get('nodes')
+    newest = _fields(cast('list[object]', listed)[0]) if isinstance(listed, list) and listed else {}
+    environment, commit = newest.get('environment'), newest.get('commitOid')
+    if environment != conventions.forge.DEPLOYED.name or not isinstance(commit, str):
+        raise _ConservativeFallback(f'the newest deployment is {environment!r} at {commit!r}, not of a whole chain')
+    return commit
+
+
+def _changed_paths(repository: str, base: str, head: str, token: str, fetcher: HttpRequest) -> list[str]:
     """Every path that differs between `base` and its descendant `head`, a renamed file under both its names."""
     # `per_page` bounds the commits, which nothing here reads: the files come
     # whole with the first page whatever it is, and with no other page.
@@ -265,9 +278,7 @@ def _changed_paths(repository: str, base: str, head: str, token: str, fetcher: H
         raise _ConservativeFallback(f'the comparison lists {len(entries)} files, where the API cuts its list')
     paths: list[str] = []
     for entry in entries:
-        if not isinstance(entry, dict):
-            raise _ConservativeFallback('the comparison lists a file that is not an object')
-        changed = cast('dict[str, object]', entry)
+        changed = _fields(entry)
         names = [changed.get('filename')]
         if changed.get('status') == 'renamed' or 'previous_filename' in changed:
             names.append(changed.get('previous_filename'))
@@ -281,20 +292,19 @@ def _changed_paths(repository: str, base: str, head: str, token: str, fetcher: H
 def detect_affected(
     *,
     event_name: str,
-    base: str,
     head: str,
     repository: str,
     token: str = '',
-    fetcher: HttpGet = http_get,
+    fetcher: HttpRequest = http_request,
 ) -> Detection:
-    """The deployed stacks that the push of `repository`'s `main` from `base` to `head` affects."""
+    """The deployed stacks that `head`, pushed to `repository`'s `main`, changes from what is live."""
     try:
         if event_name != 'push':
             raise _ConservativeFallback(f'event {event_name!r} is no push')
-        _require_deployed(repository, base, token, fetcher)
+        live = _live_commit(repository, token, fetcher)
         affected: set[str] = set()
-        reasons: list[str] = [f'the push {base[:12]}..{head[:12]}, from the last successful deploy']
-        for path in _changed_paths(repository, base, head, token, fetcher):
+        reasons: list[str] = [f'changes since the live commit, {live[:12]}..{head[:12]}']
+        for path in _changed_paths(repository, live, head, token, fetcher):
             if _is_inert_path(path):
                 reasons.append(f'{path} -> inert')
                 continue
@@ -312,7 +322,6 @@ def detect_affected(
 def _parse_args(argv: Sequence[str], environ: Mapping[str, str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description='Detect the deployed Pulumi stacks a push to main affects.')
     parser.add_argument('--event', default=environ.get('EVENT_NAME', ''), help='GitHub event name')
-    parser.add_argument('--base', default=environ.get('BASE_SHA', ''), help='SHA of the commit the push started from')
     parser.add_argument('--head', default=environ.get('HEAD_SHA', ''), help='Head commit SHA')
     parser.add_argument('--repository', default=environ.get('GITHUB_REPOSITORY', ''), help='GitHub owner/repo')
     return parser.parse_args(list(argv))
@@ -321,12 +330,11 @@ def _parse_args(argv: Sequence[str], environ: Mapping[str, str]) -> argparse.Nam
 def main(
     argv: Sequence[str] | None = None,
     environ: Mapping[str, str] = os.environ,
-    fetcher: HttpGet = http_get,
+    fetcher: HttpRequest = http_request,
 ) -> int:
     args = _parse_args(sys.argv[1:] if argv is None else argv, environ)
     result = detect_affected(
         event_name=cast('str', args.event),
-        base=cast('str', args.base),
         head=cast('str', args.head),
         repository=cast('str', args.repository),
         token=environ.get('GITHUB_TOKEN', ''),

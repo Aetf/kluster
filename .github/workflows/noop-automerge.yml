@@ -241,13 +241,17 @@ jobs:
   # None joins the overlay: a `dns` preview without `--refresh` dials nothing
   # over it, and `k8s-base` and `apps` reach nothing on the LAN
   # (framework/ci.md §2).
+  #
+  # And none leaves a deployment, since it applies nothing (framework/ci.md §3).
   prove-dns:
     name: prove (dns)
     needs: classify
     if: needs.classify.outputs.noop == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 30
-    environment: dns
+    environment:
+      name: dns
+      deployment: false
     env:
       STACK: dns
     steps: &proof
@@ -271,7 +275,9 @@ jobs:
     if: needs.classify.outputs.noop == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 30
-    environment: k8s-base
+    environment:
+      name: k8s-base
+      deployment: false
     env:
       STACK: k8s-base
     steps: *proof
@@ -282,7 +288,9 @@ jobs:
     if: needs.classify.outputs.noop == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 30
-    environment: apps
+    environment:
+      name: apps
+      deployment: false
     env:
       STACK: apps
     steps: *proof

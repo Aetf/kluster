@@ -1868,7 +1868,7 @@ VARIABLE_IN_A_WORKFLOW = re.compile(r"""\bvars\.([A-Za-z_][A-Za-z0-9_]*)|\bvars\
 #: and are skipped by the shape of this pattern: what it reaches is the
 #: Environment spelled in the file, which is how the deploy chain and the drift
 #: runs spell every one of theirs.
-ENVIRONMENT_IN_A_JOB = re.compile(r'^[ \t]*environment:[ \t]*([a-z0-9-]+)[ \t]*$', re.MULTILINE)
+ENVIRONMENT_IN_A_JOB = re.compile(r'^[ \t]*environment:(?:[ \t]*|\s+name:[ \t]*)([a-z0-9-]+)[ \t]*$', re.MULTILINE)
 
 
 def test_every_environment_a_workflow_deploys_into_is_one_the_census_carries() -> None:

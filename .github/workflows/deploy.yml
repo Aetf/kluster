@@ -44,13 +44,12 @@ env:
 jobs:
   detect:
     runs-on: ubuntu-26.04
-    # `actions: read` lets `deploy_affected.py` ask for the last successful
-    # `deploy.yml` run on `main`, and `contents: read` for the paths the push
-    # changes, which decide only where that run is of the commit the push
-    # started from (framework/ci.md §3).
+    # `deployments: read` lets `deploy_affected.py` ask for the newest
+    # deployment, which the job `deployed` below leaves, and `contents: read`
+    # for the paths changed since its commit (framework/ci.md §3).
     permissions:
       contents: read
-      actions: read
+      deployments: read
     # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
     # for the runner's own phases: a backstop for what no step bound reaches
     # (framework/ci.md §3).
@@ -74,7 +73,6 @@ jobs:
         timeout-minutes: 1
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -508,7 +506,7 @@ jobs:
     # that failed, or whose result reads `abandoned`, as that of a job no runner
     # took does, raises one `routine` alert, keyed by this workflow, whose
     # playbook is framework/ci.md §3.4.
-    needs: [detect, plan-physical, up-physical, up-dns, up-cluster, kubernetes-issue, kubernetes-report]
+    needs: [detect, plan-physical, up-physical, up-dns, up-cluster, kubernetes-issue, kubernetes-report, deployed]
     if: >-
       always() && github.event_name != 'pull_request'
       && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'abandoned'))
@@ -519,3 +517,32 @@ jobs:
       playbook: docs/framework/ci.md §3.4
     secrets:
       alerts-app-private-key: ${{ secrets.ALERTS_APP_PRIVATE_KEY }}
+
+  deployed:
+    # The mark that every stack holds this commit, from which `detect` starts
+    # (framework/ci.md §3). The mark is the deployment that GitHub records for
+    # the Environment, so the job itself has nothing to do. It is left where
+    # something was selected, and each stack selected was applied: its job
+    # succeeded, or, for `physical`, `plan-physical` found no resource step and
+    # applied the plan itself. A later attempt leaves none, since it can run
+    # some of the jobs alone.
+    needs: [detect, plan-physical, up-physical, up-dns, up-cluster]
+    if: >-
+      always() && github.run_attempt == '1' && needs.detect.result == 'success'
+      && (needs.detect.outputs.physical == 'true' || needs.detect.outputs.dns == 'true'
+        || needs.detect.outputs.k8s-base == 'true' || needs.detect.outputs.apps == 'true')
+      && (needs.detect.outputs.physical == 'false' || (needs.plan-physical.result == 'success'
+        && (needs.up-physical.result == 'success' || (needs.up-physical.result == 'skipped'
+          && needs.plan-physical.outputs.verdict == 'state-only'))))
+      && (needs.detect.outputs.dns == 'false' || needs.up-dns.result == 'success')
+      && ((needs.detect.outputs.k8s-base == 'false' && needs.detect.outputs.apps == 'false')
+        || needs.up-cluster.result == 'success')
+    runs-on: ubuntu-26.04
+    # The bound of its step, plus five minutes for the runner's own phases
+    # (framework/ci.md §3).
+    timeout-minutes: 6
+    environment: deployed
+    steps:
+      - name: Every stack holds this commit
+        timeout-minutes: 1
+        run: 'true'

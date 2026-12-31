@@ -895,7 +895,7 @@ def _github(name: str, environments: tuple[str, ...]) -> tuple[Slot, ...]:
 
 
 def _every_environment(name: str, *, but: tuple[str, ...] = ()) -> tuple[Slot, ...]:
-    """That secret in every Environment the deployment repository declares, less those `but` names.
+    """That secret in every Environment of the deployment repository that holds credentials, less those `but` names.
 
     The Environments come from the forge census (`conventions.forge`), which is
     where the credential partition ci.md §3 defines is written down and the one
@@ -906,7 +906,9 @@ def _every_environment(name: str, *, but: tuple[str, ...] = ()) -> tuple[Slot, .
     return _github(
         name,
         tuple(
-            environment.name for environment in conventions.forge.DEPLOYMENT.environments if environment.name not in but
+            environment.name
+            for environment in conventions.forge.DEPLOYMENT.environments
+            if environment.credentials and environment.name not in but
         ),
     )
 

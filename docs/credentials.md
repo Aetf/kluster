@@ -316,7 +316,10 @@ facts about them.
     branch here. Every operator stack is therefore encrypted under the
     **operator passphrase** (§3), escrowed like the stack passphrase and
     delivered to no Environment at all; it is named for who holds it,
-    the operator and never CI, rather than for a stack. It covers the
+    the operator and never CI, rather than for a stack. The CI
+    Environments of this page are those that hold credentials: `deployed`
+    holds none, is given none, and is not meant where the page says every
+    one (framework/ci.md §3). It covers the
     configuration of every operator stack, and the state of every
     operator stack whose state is committed. The channel is unchanged
     and so is its exposure: `Pulumi.github.yaml` is committed, and its

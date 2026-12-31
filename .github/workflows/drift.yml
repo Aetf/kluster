@@ -35,7 +35,10 @@ jobs:
     # for the runner's own phases: a backstop for what no step bound reaches
     # (framework/ci.md §3).
     timeout-minutes: 121
-    environment: physical-plan
+    # It applies nothing, so it leaves no deployment (framework/ci.md §3).
+    environment:
+      name: physical-plan
+      deployment: false
     # Physical jobs deny the Actions cache (threat-model.md §2.5).
     cache-mode: none
     # Shared with deploy.yml's `physical` jobs, which join with the same
@@ -145,7 +148,9 @@ jobs:
             environment: apps
             zerotier: false
             lock: drift-apps
-    environment: ${{ matrix.environment }}
+    environment:
+      name: ${{ matrix.environment }}
+      deployment: false
     # A drift run joins with the very identities the deploy chain uses, so the
     # workflow's own `drift` group cannot keep them apart: the lock has to be
     # the identity, shared across workflows (framework/ci.md §2). Each matrix

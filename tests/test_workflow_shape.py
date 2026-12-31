@@ -30,7 +30,8 @@ decides which stacks a push affects, `plan-physical` runs when `physical` is
 selected, and `up-dns` and `up-cluster` both run directly behind `detect` and
 the physical gate independently of each other. `up-cluster` applies `k8s-base`
 and then `apps`, each where it is selected, and `apps` behind no `k8s-base`
-that failed. The conditions are read by `workflow_files.Condition`, a model of how GitHub
+that failed. `deployed` marks the commit as live where each stack selected was
+applied. The conditions are read by `workflow_files.Condition`, a model of how GitHub
 evaluates a job's `if:`, and evaluated over every result the jobs up the
 chain can end in and every output `detect` can write, so a condition written
 another way is held to what it does rather than to how it is spelled.
@@ -1340,6 +1341,78 @@ def test_up_cluster_applies_each_selected_stack_and_none_behind_one_that_failed(
         ]
 
 
+def _environment_jobs(workflow: str) -> dict[str, dict[str, object]]:
+    """The jobs of a workflow that take an Environment."""
+    return {
+        name: job
+        for name, job in workflow_jobs(read_workflow(GITHUB / 'workflows' / workflow), workflow).items()
+        if 'environment' in job
+    }
+
+
+def test_the_jobs_that_leave_a_deployment_are_those_of_the_merge_chain() -> None:
+    """The newest deployment says what is live (framework/ci.md §3).
+
+    An apply that left none would hide behind the mark before it, and `detect`
+    would skip what it wrote. Any other job that left one would stand before
+    the mark, and the next push would run the whole chain.
+    """
+    leaving: set[str] = set()
+    for path in workflows_and_actions():
+        if path.parent.name != 'workflows':
+            continue
+        for name, job in _environment_jobs(path.name).items():
+            environment = job['environment']
+            if not (
+                isinstance(environment, dict) and cast('dict[str, object]', environment).get('deployment') is False
+            ):
+                leaving.add(f'{path.name}: {name}')
+
+    assert leaving == {f'deploy.yml: {name}' for name in _environment_jobs('deploy.yml')}
+
+
+def test_the_mark_is_left_where_every_selected_stack_was_applied() -> None:
+    """`deployed` marks the commit as live, so it needs each job that applies, and says of each what it came to.
+
+    Its condition is held over what the jobs can come to, whether or not the
+    chain can bring it about: a stack that was selected and whose job was
+    skipped was not applied, whatever skipped it, but for a `physical` whose
+    plan had no resource step, which `plan-physical` applies itself.
+    """
+    needs, _, condition = _deploy_job('deployed')
+    applying = sorted(_environment_jobs('deploy.yml').keys() - {'deployed'})
+    assert sorted(needs) == sorted(['detect', *applying])
+
+    stacks = ('physical', 'dns', 'k8s-base', 'apps')
+    wrong: list[object] = []
+    # A result is compared with those it may be, so `failure` stands for each other that is no success.
+    for detected, *came_to in product(('success', 'failure'), *[('success', 'skipped', 'failure')] * len(applying)):
+        results = dict(zip(applying, came_to, strict=True))
+        for attempt, verdict, *selections in product(
+            ('1', '2'), ('state-only', 'step', ''), *[('true', 'false')] * len(stacks)
+        ):
+            selected = {stack for stack, selection in zip(stacks, selections, strict=True) if selection == 'true'}
+            unstepped = results['up-physical'] == 'skipped' and verdict == 'state-only'
+            applied = {
+                'physical': results['plan-physical'] == 'success'
+                and (results['up-physical'] == 'success' or unstepped),
+                'dns': results['up-dns'] == 'success',
+                'k8s-base': results['up-cluster'] == 'success',
+                'apps': results['up-cluster'] == 'success',
+            }
+            values = {
+                'github.run_attempt': attempt,
+                'needs.detect.result': detected,
+                'needs.plan-physical.outputs.verdict': verdict,
+                **{f'needs.{job}.result': result for job, result in results.items()},
+                **{f'needs.detect.outputs.{stack}': str(stack in selected).lower() for stack in stacks},
+            }
+            live = detected == 'success' and attempt == '1' and selected and all(applied[stack] for stack in selected)
+            if condition.runs(values, succeeded=False) != bool(live):
+                wrong.append(values)
+    assert wrong == []
+
+
 def _runs_exactly_on(
     name: str, stacks: Sequence[str], gate: Callable[[Mapping[str, str], Sequence[str]], bool]
 ) -> list[str]:
@@ -1724,7 +1797,8 @@ def _routed(verdict: str) -> dict[str, str]:
     routed: dict[str, str] = {}
     for name, job in jobs.items():
         text = str(job.get('if', ''))
-        if 'verdict' not in text.casefold():
+        # `deployed` reads the verdict too, and applies nothing.
+        if 'verdict' not in text.casefold() or name == 'deployed':
             continue
         if Condition(text, f'{where}: {name}').runs({VERDICT: verdict}, succeeded=True):
             routed[name] = str(job.get('environment'))

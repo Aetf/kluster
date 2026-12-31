@@ -90,6 +90,8 @@ class Environment:
     #: reviewer is is the declaring stack's decision; the entry says only that
     #: the cell is gated.
     gated: bool = False
+    #: Whether the credentials that every job of the chain needs are pushed into it.
+    credentials: bool = True
 
 
 @final
@@ -334,6 +336,12 @@ ALERTS_APP_CLIENT_ID = Variable('ALERTS_APP_CLIENT_ID', ALERTS_APP.client_id)
 #: Environment, the IAM principal and the compartment are one name.
 DRILL = Environment(identity.DRILL, BranchPolicy.ANY_BRANCH)
 
+#: The Environment whose newest deployment names the commit that every stack
+#: holds (ci.md §3). It is taken by the last job of the merge chain alone, which
+#: runs nothing, so it holds no credential. Protected branches only, so that no
+#: job of a pull request leaves that record.
+DEPLOYED = Environment('deployed', BranchPolicy.PROTECTED_ONLY, credentials=False)
+
 #: The repository this stack is declared in, and the one CI deploys from.
 DEPLOYMENT = Repository(
     name='kluster',
@@ -353,6 +361,7 @@ DEPLOYMENT = Repository(
         Environment('dns', BranchPolicy.ANY_BRANCH),
         Environment('k8s-base', BranchPolicy.ANY_BRANCH),
         Environment('apps', BranchPolicy.ANY_BRANCH),
+        DEPLOYED,
     ),
     labels=(EXPECT_CHANGES, MERGE_READY),
     apps=(DISPATCH_APP, TRIGGER_APP),

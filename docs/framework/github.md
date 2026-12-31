@@ -72,8 +72,8 @@ rather than a silent fallback.
 **This stack's configuration is encrypted apart from the other stacks,
 and that is what keeps CI away from the token.** The Pulumi stack
 passphrase, which `dns`, `k8s-base` and `apps` are encrypted under, is
-an Environment secret in every Environment but `physical`'s two, because
-every job runs a `pulumi` command — so a config secret under that
+an Environment secret in every Environment but those of `physical` and
+`deployed`, which holds nothing (§3), because every job runs a `pulumi` command — so a config secret under that
 passphrase is readable by anything CI can start. That is a wider set
 than it sounds: `dns`, `k8s-base` and `apps` are `ANY_BRANCH` and
 ungated by design, since `preview.yml` runs them on pull-request
@@ -288,9 +288,11 @@ in the component. It is the same shape, and the same name, as the
     runs them from a pull request's own branch, so restricting them to
     protected branches would fail every preview); `physical-plan` and
     `physical` (protected branches only, since their credentials can
-    root the gateway and never run a pull request's code); and `drill`
-    in the ops repo (ungated — its scope is the gate,
-    credentials.md §4). Which secrets each carries is the register's
+    root the gateway and never run a pull request's code); `deployed`,
+    which holds no credential, and whose newest deployment says what is
+    live (protected branches only, so that no pull request's job leaves
+    that mark, ci.md §3); and `drill` in the ops repo (ungated — its
+    scope is the gate, credentials.md §4). Which secrets each carries is the register's
     business (credentials.md §3); which exist, and which has a
     reviewer, is the table above.
 -   **The reviewer gate on `physical`**, with the operator as the
@@ -408,6 +410,13 @@ is `operator-stack github pulumi state unprotect <urn>` then
 `operator-stack github pulumi state delete <urn>`: both
 touch state only, leaving the Environment on GitHub for the create to
 adopt.
+
+**An Environment that a workflow takes is applied here before that
+workflow lands.** GitHub makes one that a job names and that does not
+exist, with no branch policy and no reviewer. The job runs all the same,
+and the next `up` adopts what GitHub made. Until then any branch may
+enter it. So `operator-stack github up` runs from the pull request's own
+head, on top of the forge's `main`, before the landing.
 
 **The `expect-changes` label is the one an import can still owe, and
 it is owed before the first `up` on a provider whose create no longer
