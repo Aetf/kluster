@@ -99,8 +99,7 @@ class CiliumGatewayClassConfig(pulumi.CustomResource):
                  spec: pulumi.Input[Optional[Union['CiliumGatewayClassConfigSpecArgs', 'CiliumGatewayClassConfigSpecArgsDict', 'outputs.CiliumGatewayClassConfigSpec']]] = None,
                  __props__=None):
         """
-        CiliumGatewayClassConfig is a Kubernetes third-party resource which
-        is used to configure Gateways owned by GatewayClass.
+        Create a CiliumGatewayClassConfig resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
@@ -115,8 +114,7 @@ class CiliumGatewayClassConfig(pulumi.CustomResource):
                  args: CiliumGatewayClassConfigInitArgs,
                  opts: Optional[pulumi.ResourceOptions] = None):
         """
-        CiliumGatewayClassConfig is a Kubernetes third-party resource which
-        is used to configure Gateways owned by GatewayClass.
+        Create a CiliumGatewayClassConfig resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param CiliumGatewayClassConfigInitArgs args: The arguments to use to populate this resource's properties.

@@ -99,9 +99,7 @@ class SealedSecret(pulumi.CustomResource):
                  spec: pulumi.Input[Optional[Union['SealedSecretSpecArgs', 'SealedSecretSpecArgsDict', 'outputs.SealedSecretSpec']]] = None,
                  __props__=None):
         """
-        SealedSecret is the K8s representation of a "sealed Secret" - a
-        regular k8s Secret that has been sealed (encrypted) using the
-        controller's key.
+        Create a SealedSecret resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
@@ -116,9 +114,7 @@ class SealedSecret(pulumi.CustomResource):
                  args: SealedSecretInitArgs,
                  opts: Optional[pulumi.ResourceOptions] = None):
         """
-        SealedSecret is the K8s representation of a "sealed Secret" - a
-        regular k8s Secret that has been sealed (encrypted) using the
-        controller's key.
+        Create a SealedSecret resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param SealedSecretInitArgs args: The arguments to use to populate this resource's properties.

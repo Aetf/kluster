@@ -98,7 +98,7 @@ class ScheduledBackup(pulumi.CustomResource):
                  spec: pulumi.Input[Optional[Union['ScheduledBackupSpecArgs', 'ScheduledBackupSpecArgsDict', 'outputs.ScheduledBackupSpec']]] = None,
                  __props__=None):
         """
-        ScheduledBackup is the Schema for the scheduledbackups API
+        Create a ScheduledBackup resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
@@ -113,7 +113,7 @@ class ScheduledBackup(pulumi.CustomResource):
                  args: ScheduledBackupInitArgs,
                  opts: Optional[pulumi.ResourceOptions] = None):
         """
-        ScheduledBackup is the Schema for the scheduledbackups API
+        Create a ScheduledBackup resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param ScheduledBackupInitArgs args: The arguments to use to populate this resource's properties.

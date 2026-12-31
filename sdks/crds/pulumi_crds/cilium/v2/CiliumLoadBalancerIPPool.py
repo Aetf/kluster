@@ -98,9 +98,7 @@ class CiliumLoadBalancerIPPool(pulumi.CustomResource):
                  spec: pulumi.Input[Optional[Union['CiliumLoadBalancerIPPoolSpecArgs', 'CiliumLoadBalancerIPPoolSpecArgsDict', 'outputs.CiliumLoadBalancerIPPoolSpec']]] = None,
                  __props__=None):
         """
-        CiliumLoadBalancerIPPool is a Kubernetes third-party resource which
-        is used to defined pools of IPs which the operator can use to allocate
-        and advertise IPs for Services of type LoadBalancer.
+        Create a CiliumLoadBalancerIPPool resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
@@ -115,9 +113,7 @@ class CiliumLoadBalancerIPPool(pulumi.CustomResource):
                  args: CiliumLoadBalancerIPPoolInitArgs,
                  opts: Optional[pulumi.ResourceOptions] = None):
         """
-        CiliumLoadBalancerIPPool is a Kubernetes third-party resource which
-        is used to defined pools of IPs which the operator can use to allocate
-        and advertise IPs for Services of type LoadBalancer.
+        Create a CiliumLoadBalancerIPPool resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param CiliumLoadBalancerIPPoolInitArgs args: The arguments to use to populate this resource's properties.

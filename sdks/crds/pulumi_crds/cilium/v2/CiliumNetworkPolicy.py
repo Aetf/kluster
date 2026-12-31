@@ -33,7 +33,6 @@ class CiliumNetworkPolicyInitArgs:
         :param pulumi.Input['pulumi_kubernetes.meta.v1.ObjectMetaArgs'] metadata: Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
         :param pulumi.Input[Literal['cilium.io/v2']] api_version: APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
         :param pulumi.Input[Literal['CiliumNetworkPolicy']] kind: Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
-        :param pulumi.Input[Sequence[pulumi.Input['CiliumNetworkPolicySpecsArgs']]] specs: Specs is a list of desired Cilium specific rule specification.
         """
         pulumi.set(__self__, "metadata", metadata)
         if api_version is not None:
@@ -93,9 +92,6 @@ class CiliumNetworkPolicyInitArgs:
     @_builtins.property
     @pulumi.getter
     def specs(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['CiliumNetworkPolicySpecsArgs']]]]:
-        """
-        Specs is a list of desired Cilium specific rule specification.
-        """
         return pulumi.get(self, "specs")
 
     @specs.setter
@@ -116,15 +112,13 @@ class CiliumNetworkPolicy(pulumi.CustomResource):
                  specs: pulumi.Input[Optional[Sequence[pulumi.Input[Union['CiliumNetworkPolicySpecsArgs', 'CiliumNetworkPolicySpecsArgsDict', 'outputs.CiliumNetworkPolicySpecs']]]]] = None,
                  __props__=None):
         """
-        CiliumNetworkPolicy is a Kubernetes third-party resource with an extended
-        version of NetworkPolicy.
+        Create a CiliumNetworkPolicy resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
         :param pulumi.Input[Literal['cilium.io/v2']] api_version: APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
         :param pulumi.Input[Literal['CiliumNetworkPolicy']] kind: Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
         :param pulumi.Input[pulumi.InputType['pulumi_kubernetes.meta.v1.ObjectMetaArgs']] metadata: Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
-        :param pulumi.Input[Sequence[pulumi.Input[Union['CiliumNetworkPolicySpecsArgs', 'CiliumNetworkPolicySpecsArgsDict', 'outputs.CiliumNetworkPolicySpecs']]]] specs: Specs is a list of desired Cilium specific rule specification.
         """
         ...
     @overload
@@ -133,8 +127,7 @@ class CiliumNetworkPolicy(pulumi.CustomResource):
                  args: CiliumNetworkPolicyInitArgs,
                  opts: Optional[pulumi.ResourceOptions] = None):
         """
-        CiliumNetworkPolicy is a Kubernetes third-party resource with an extended
-        version of NetworkPolicy.
+        Create a CiliumNetworkPolicy resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param CiliumNetworkPolicyInitArgs args: The arguments to use to populate this resource's properties.
@@ -244,9 +237,6 @@ class CiliumNetworkPolicy(pulumi.CustomResource):
     @_builtins.property
     @pulumi.getter
     def specs(self) -> pulumi.Output[Sequence['outputs.CiliumNetworkPolicySpecs']]:
-        """
-        Specs is a list of desired Cilium specific rule specification.
-        """
         return pulumi.get(self, "specs")
 
     @_builtins.property

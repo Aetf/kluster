@@ -99,22 +99,7 @@ class ReferenceGrant(pulumi.CustomResource):
                  spec: pulumi.Input[Optional[Union['ReferenceGrantSpecArgs', 'ReferenceGrantSpecArgsDict', 'outputs.ReferenceGrantSpec']]] = None,
                  __props__=None):
         """
-        ReferenceGrant identifies kinds of resources in other namespaces that are
-        trusted to reference the specified kinds of resources in the same namespace
-        as the policy.
-
-        Each ReferenceGrant can be used to represent a unique trust relationship.
-        Additional Reference Grants can be used to add to the set of trusted
-        sources of inbound references for the namespace they are defined within.
-
-        All cross-namespace references in Gateway API (with the exception of cross-namespace
-        Gateway-route attachment) require a ReferenceGrant.
-
-        ReferenceGrant is a form of runtime verification allowing users to assert
-        which cross-namespace object references are permitted. Implementations that
-        support ReferenceGrant MUST NOT permit cross-namespace references which have
-        no grant, and MUST respond to the removal of a grant by revoking the access
-        that the grant allowed.
+        Create a ReferenceGrant resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
@@ -129,22 +114,7 @@ class ReferenceGrant(pulumi.CustomResource):
                  args: ReferenceGrantInitArgs,
                  opts: Optional[pulumi.ResourceOptions] = None):
         """
-        ReferenceGrant identifies kinds of resources in other namespaces that are
-        trusted to reference the specified kinds of resources in the same namespace
-        as the policy.
-
-        Each ReferenceGrant can be used to represent a unique trust relationship.
-        Additional Reference Grants can be used to add to the set of trusted
-        sources of inbound references for the namespace they are defined within.
-
-        All cross-namespace references in Gateway API (with the exception of cross-namespace
-        Gateway-route attachment) require a ReferenceGrant.
-
-        ReferenceGrant is a form of runtime verification allowing users to assert
-        which cross-namespace object references are permitted. Implementations that
-        support ReferenceGrant MUST NOT permit cross-namespace references which have
-        no grant, and MUST respond to the removal of a grant by revoking the access
-        that the grant allowed.
+        Create a ReferenceGrant resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param ReferenceGrantInitArgs args: The arguments to use to populate this resource's properties.

@@ -106,11 +106,7 @@ class ClusterIssuerPatch(pulumi.CustomResource):
         Conflicts will result in an error by default, but can be forced using the "pulumi.com/patchForce" annotation. See the
         [Server-Side Apply Docs](https://www.pulumi.com/registry/packages/kubernetes/how-to-guides/managing-resources-with-server-side-apply/) for
         additional information about using Server-Side Apply to manage Kubernetes resources with Pulumi.
-        A ClusterIssuer represents a certificate issuing authority which can be
-        referenced as part of `issuerRef` fields.
-        It is similar to an Issuer, however it is cluster-scoped and therefore can
-        be referenced by resources that exist in *any* namespace, not just the same
-        namespace as the referent.
+
 
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
@@ -131,11 +127,7 @@ class ClusterIssuerPatch(pulumi.CustomResource):
         Conflicts will result in an error by default, but can be forced using the "pulumi.com/patchForce" annotation. See the
         [Server-Side Apply Docs](https://www.pulumi.com/registry/packages/kubernetes/how-to-guides/managing-resources-with-server-side-apply/) for
         additional information about using Server-Side Apply to manage Kubernetes resources with Pulumi.
-        A ClusterIssuer represents a certificate issuing authority which can be
-        referenced as part of `issuerRef` fields.
-        It is similar to an Issuer, however it is cluster-scoped and therefore can
-        be referenced by resources that exist in *any* namespace, not just the same
-        namespace as the referent.
+
 
         :param str resource_name: The name of the resource.
         :param ClusterIssuerPatchArgs args: The arguments to use to populate this resource's properties.

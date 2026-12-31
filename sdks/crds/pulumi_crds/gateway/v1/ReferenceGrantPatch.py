@@ -106,22 +106,7 @@ class ReferenceGrantPatch(pulumi.CustomResource):
         Conflicts will result in an error by default, but can be forced using the "pulumi.com/patchForce" annotation. See the
         [Server-Side Apply Docs](https://www.pulumi.com/registry/packages/kubernetes/how-to-guides/managing-resources-with-server-side-apply/) for
         additional information about using Server-Side Apply to manage Kubernetes resources with Pulumi.
-        ReferenceGrant identifies kinds of resources in other namespaces that are
-        trusted to reference the specified kinds of resources in the same namespace
-        as the policy.
 
-        Each ReferenceGrant can be used to represent a unique trust relationship.
-        Additional Reference Grants can be used to add to the set of trusted
-        sources of inbound references for the namespace they are defined within.
-
-        All cross-namespace references in Gateway API (with the exception of cross-namespace
-        Gateway-route attachment) require a ReferenceGrant.
-
-        ReferenceGrant is a form of runtime verification allowing users to assert
-        which cross-namespace object references are permitted. Implementations that
-        support ReferenceGrant MUST NOT permit cross-namespace references which have
-        no grant, and MUST respond to the removal of a grant by revoking the access
-        that the grant allowed.
 
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
@@ -142,22 +127,7 @@ class ReferenceGrantPatch(pulumi.CustomResource):
         Conflicts will result in an error by default, but can be forced using the "pulumi.com/patchForce" annotation. See the
         [Server-Side Apply Docs](https://www.pulumi.com/registry/packages/kubernetes/how-to-guides/managing-resources-with-server-side-apply/) for
         additional information about using Server-Side Apply to manage Kubernetes resources with Pulumi.
-        ReferenceGrant identifies kinds of resources in other namespaces that are
-        trusted to reference the specified kinds of resources in the same namespace
-        as the policy.
 
-        Each ReferenceGrant can be used to represent a unique trust relationship.
-        Additional Reference Grants can be used to add to the set of trusted
-        sources of inbound references for the namespace they are defined within.
-
-        All cross-namespace references in Gateway API (with the exception of cross-namespace
-        Gateway-route attachment) require a ReferenceGrant.
-
-        ReferenceGrant is a form of runtime verification allowing users to assert
-        which cross-namespace object references are permitted. Implementations that
-        support ReferenceGrant MUST NOT permit cross-namespace references which have
-        no grant, and MUST respond to the removal of a grant by revoking the access
-        that the grant allowed.
 
         :param str resource_name: The name of the resource.
         :param ReferenceGrantPatchArgs args: The arguments to use to populate this resource's properties.

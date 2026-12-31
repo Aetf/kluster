@@ -131,9 +131,6 @@ __all__ = [
 ]
 
 class ObjectStoreArgsDict(TypedDict):
-    """
-    ObjectStore is the Schema for the objectstores API.
-    """
     metadata: pulumi.Input['pulumi_kubernetes.meta.v1.ObjectMetaArgsDict']
     """
     Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
@@ -158,8 +155,6 @@ class ObjectStoreArgs:
                  kind: pulumi.Input[Optional[Literal['ObjectStore']]] = None,
                  status: pulumi.Input[Optional['ObjectStoreStatusArgs']] = None):
         """
-        ObjectStore is the Schema for the objectstores API.
-
         :param pulumi.Input['pulumi_kubernetes.meta.v1.ObjectMetaArgs'] metadata: Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
         :param pulumi.Input[Literal['barmancloud.cnpg.io/v1']] api_version: APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
         :param pulumi.Input[Literal['ObjectStore']] kind: Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
@@ -229,19 +224,9 @@ class ObjectStoreArgs:
 
 
 class ObjectStoreSpecArgsDict(TypedDict):
-    """
-    Specification of the desired behavior of the ObjectStore.
-    More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#spec-and-status
-    """
     configuration: pulumi.Input['ObjectStoreSpecConfigurationArgsDict']
     instance_sidecar_configuration: NotRequired[pulumi.Input[Optional['ObjectStoreSpecInstanceSidecarConfigurationArgsDict']]]
     retention_policy: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    RetentionPolicy is the retention policy to be used for backups
-    and WALs (i.e. '60d'). The retention policy is expressed in the form
-    of `XXu` where `XX` is a positive integer and `u` is in `[dwm]` -
-    days, weeks, months.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecArgs:
@@ -249,15 +234,6 @@ class ObjectStoreSpecArgs:
                  configuration: pulumi.Input['ObjectStoreSpecConfigurationArgs'],
                  instance_sidecar_configuration: pulumi.Input[Optional['ObjectStoreSpecInstanceSidecarConfigurationArgs']] = None,
                  retention_policy: pulumi.Input[Optional[_builtins.str]] = None):
-        """
-        Specification of the desired behavior of the ObjectStore.
-        More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#spec-and-status
-
-        :param pulumi.Input[_builtins.str] retention_policy: RetentionPolicy is the retention policy to be used for backups
-               and WALs (i.e. '60d'). The retention policy is expressed in the form
-               of `XXu` where `XX` is a positive integer and `u` is in `[dwm]` -
-               days, weeks, months.
-        """
         pulumi.set(__self__, "configuration", configuration)
         if instance_sidecar_configuration is not None:
             pulumi.set(__self__, "instance_sidecar_configuration", instance_sidecar_configuration)
@@ -285,12 +261,6 @@ class ObjectStoreSpecArgs:
     @_builtins.property
     @pulumi.getter(name="retentionPolicy")
     def retention_policy(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        RetentionPolicy is the retention policy to be used for backups
-        and WALs (i.e. '60d'). The retention policy is expressed in the form
-        of `XXu` where `XX` is a positive integer and `u` is in `[dwm]` -
-        days, weeks, months.
-        """
         return pulumi.get(self, "retention_policy")
 
     @retention_policy.setter
@@ -299,40 +269,16 @@ class ObjectStoreSpecArgs:
 
 
 class ObjectStoreSpecConfigurationArgsDict(TypedDict):
-    """
-    The configuration for the barman-cloud tool suite
-    """
     destination_path: pulumi.Input[_builtins.str]
-    """
-    The path where to store the backup (i.e. s3://bucket/path/to/folder)
-    this path, with different destination folders, will be used for WALs
-    and for data
-    """
     azure_credentials: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationAzureCredentialsArgsDict']]]
     data: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationDataArgsDict']]]
     endpoint_ca: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationEndpointCAArgsDict']]]
     endpoint_url: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Endpoint to be used to upload data to the cloud,
-    overriding the automatic endpoint discovery
-    """
     google_credentials: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationGoogleCredentialsArgsDict']]]
     history_tags: NotRequired[pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]]]
-    """
-    HistoryTags is a list of key value pairs that will be passed to the
-    Barman --history-tags option.
-    """
     s3_credentials: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsArgsDict']]]
     server_name: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    The server name on S3, the cluster name is used if this
-    parameter is omitted
-    """
     tags: NotRequired[pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]]]
-    """
-    Tags is a list of key value pairs that will be passed to the
-    Barman --tags option.
-    """
     wal: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationWalArgsDict']]]
 
 @pulumi.input_type
@@ -349,21 +295,6 @@ class ObjectStoreSpecConfigurationArgs:
                  server_name: pulumi.Input[Optional[_builtins.str]] = None,
                  tags: pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]] = None,
                  wal: pulumi.Input[Optional['ObjectStoreSpecConfigurationWalArgs']] = None):
-        """
-        The configuration for the barman-cloud tool suite
-
-        :param pulumi.Input[_builtins.str] destination_path: The path where to store the backup (i.e. s3://bucket/path/to/folder)
-               this path, with different destination folders, will be used for WALs
-               and for data
-        :param pulumi.Input[_builtins.str] endpoint_url: Endpoint to be used to upload data to the cloud,
-               overriding the automatic endpoint discovery
-        :param pulumi.Input[Mapping[str, pulumi.Input[_builtins.str]]] history_tags: HistoryTags is a list of key value pairs that will be passed to the
-               Barman --history-tags option.
-        :param pulumi.Input[_builtins.str] server_name: The server name on S3, the cluster name is used if this
-               parameter is omitted
-        :param pulumi.Input[Mapping[str, pulumi.Input[_builtins.str]]] tags: Tags is a list of key value pairs that will be passed to the
-               Barman --tags option.
-        """
         pulumi.set(__self__, "destination_path", destination_path)
         if azure_credentials is not None:
             pulumi.set(__self__, "azure_credentials", azure_credentials)
@@ -389,11 +320,6 @@ class ObjectStoreSpecConfigurationArgs:
     @_builtins.property
     @pulumi.getter(name="destinationPath")
     def destination_path(self) -> pulumi.Input[_builtins.str]:
-        """
-        The path where to store the backup (i.e. s3://bucket/path/to/folder)
-        this path, with different destination folders, will be used for WALs
-        and for data
-        """
         return pulumi.get(self, "destination_path")
 
     @destination_path.setter
@@ -430,10 +356,6 @@ class ObjectStoreSpecConfigurationArgs:
     @_builtins.property
     @pulumi.getter(name="endpointURL")
     def endpoint_url(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Endpoint to be used to upload data to the cloud,
-        overriding the automatic endpoint discovery
-        """
         return pulumi.get(self, "endpoint_url")
 
     @endpoint_url.setter
@@ -452,10 +374,6 @@ class ObjectStoreSpecConfigurationArgs:
     @_builtins.property
     @pulumi.getter(name="historyTags")
     def history_tags(self) -> pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]]:
-        """
-        HistoryTags is a list of key value pairs that will be passed to the
-        Barman --history-tags option.
-        """
         return pulumi.get(self, "history_tags")
 
     @history_tags.setter
@@ -474,10 +392,6 @@ class ObjectStoreSpecConfigurationArgs:
     @_builtins.property
     @pulumi.getter(name="serverName")
     def server_name(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        The server name on S3, the cluster name is used if this
-        parameter is omitted
-        """
         return pulumi.get(self, "server_name")
 
     @server_name.setter
@@ -487,10 +401,6 @@ class ObjectStoreSpecConfigurationArgs:
     @_builtins.property
     @pulumi.getter
     def tags(self) -> pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]]:
-        """
-        Tags is a list of key value pairs that will be passed to the
-        Barman --tags option.
-        """
         return pulumi.get(self, "tags")
 
     @tags.setter
@@ -508,22 +418,12 @@ class ObjectStoreSpecConfigurationArgs:
 
 
 class ObjectStoreSpecConfigurationAzureCredentialsArgsDict(TypedDict):
-    """
-    The credentials to use to upload data to Azure Blob Storage
-    """
     connection_string: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationAzureCredentialsConnectionStringArgsDict']]]
     inherit_from_azure_ad: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
-    """
-    Use the Azure AD based authentication without providing explicitly the keys.
-    """
     storage_account: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationAzureCredentialsStorageAccountArgsDict']]]
     storage_key: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationAzureCredentialsStorageKeyArgsDict']]]
     storage_sas_token: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationAzureCredentialsStorageSasTokenArgsDict']]]
     use_default_azure_credentials: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
-    """
-    Use the default Azure authentication flow, which includes DefaultAzureCredential.
-    This allows authentication using environment variables and managed identities.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationAzureCredentialsArgs:
@@ -534,13 +434,6 @@ class ObjectStoreSpecConfigurationAzureCredentialsArgs:
                  storage_key: pulumi.Input[Optional['ObjectStoreSpecConfigurationAzureCredentialsStorageKeyArgs']] = None,
                  storage_sas_token: pulumi.Input[Optional['ObjectStoreSpecConfigurationAzureCredentialsStorageSasTokenArgs']] = None,
                  use_default_azure_credentials: pulumi.Input[Optional[_builtins.bool]] = None):
-        """
-        The credentials to use to upload data to Azure Blob Storage
-
-        :param pulumi.Input[_builtins.bool] inherit_from_azure_ad: Use the Azure AD based authentication without providing explicitly the keys.
-        :param pulumi.Input[_builtins.bool] use_default_azure_credentials: Use the default Azure authentication flow, which includes DefaultAzureCredential.
-               This allows authentication using environment variables and managed identities.
-        """
         if connection_string is not None:
             pulumi.set(__self__, "connection_string", connection_string)
         if inherit_from_azure_ad is not None:
@@ -566,9 +459,6 @@ class ObjectStoreSpecConfigurationAzureCredentialsArgs:
     @_builtins.property
     @pulumi.getter(name="inheritFromAzureAD")
     def inherit_from_azure_ad(self) -> pulumi.Input[Optional[_builtins.bool]]:
-        """
-        Use the Azure AD based authentication without providing explicitly the keys.
-        """
         return pulumi.get(self, "inherit_from_azure_ad")
 
     @inherit_from_azure_ad.setter
@@ -605,10 +495,6 @@ class ObjectStoreSpecConfigurationAzureCredentialsArgs:
     @_builtins.property
     @pulumi.getter(name="useDefaultAzureCredentials")
     def use_default_azure_credentials(self) -> pulumi.Input[Optional[_builtins.bool]]:
-        """
-        Use the default Azure authentication flow, which includes DefaultAzureCredential.
-        This allows authentication using environment variables and managed identities.
-        """
         return pulumi.get(self, "use_default_azure_credentials")
 
     @use_default_azure_credentials.setter
@@ -617,38 +503,20 @@ class ObjectStoreSpecConfigurationAzureCredentialsArgs:
 
 
 class ObjectStoreSpecConfigurationAzureCredentialsConnectionStringArgsDict(TypedDict):
-    """
-    The connection string to be used
-    """
     key: pulumi.Input[_builtins.str]
-    """
-    The key to select
-    """
     name: pulumi.Input[_builtins.str]
-    """
-    Name of the referent.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationAzureCredentialsConnectionStringArgs:
     def __init__(__self__, *,
                  key: pulumi.Input[_builtins.str],
                  name: pulumi.Input[_builtins.str]):
-        """
-        The connection string to be used
-
-        :param pulumi.Input[_builtins.str] key: The key to select
-        :param pulumi.Input[_builtins.str] name: Name of the referent.
-        """
         pulumi.set(__self__, "key", key)
         pulumi.set(__self__, "name", name)
 
     @_builtins.property
     @pulumi.getter
     def key(self) -> pulumi.Input[_builtins.str]:
-        """
-        The key to select
-        """
         return pulumi.get(self, "key")
 
     @key.setter
@@ -658,9 +526,6 @@ class ObjectStoreSpecConfigurationAzureCredentialsConnectionStringArgs:
     @_builtins.property
     @pulumi.getter
     def name(self) -> pulumi.Input[_builtins.str]:
-        """
-        Name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -669,29 +534,14 @@ class ObjectStoreSpecConfigurationAzureCredentialsConnectionStringArgs:
 
 
 class ObjectStoreSpecConfigurationAzureCredentialsConnectionStringPatchArgsDict(TypedDict):
-    """
-    The connection string to be used
-    """
     key: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    The key to select
-    """
     name: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Name of the referent.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationAzureCredentialsConnectionStringPatchArgs:
     def __init__(__self__, *,
                  key: pulumi.Input[Optional[_builtins.str]] = None,
                  name: pulumi.Input[Optional[_builtins.str]] = None):
-        """
-        The connection string to be used
-
-        :param pulumi.Input[_builtins.str] key: The key to select
-        :param pulumi.Input[_builtins.str] name: Name of the referent.
-        """
         if key is not None:
             pulumi.set(__self__, "key", key)
         if name is not None:
@@ -700,9 +550,6 @@ class ObjectStoreSpecConfigurationAzureCredentialsConnectionStringPatchArgs:
     @_builtins.property
     @pulumi.getter
     def key(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        The key to select
-        """
         return pulumi.get(self, "key")
 
     @key.setter
@@ -712,9 +559,6 @@ class ObjectStoreSpecConfigurationAzureCredentialsConnectionStringPatchArgs:
     @_builtins.property
     @pulumi.getter
     def name(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -723,22 +567,12 @@ class ObjectStoreSpecConfigurationAzureCredentialsConnectionStringPatchArgs:
 
 
 class ObjectStoreSpecConfigurationAzureCredentialsPatchArgsDict(TypedDict):
-    """
-    The credentials to use to upload data to Azure Blob Storage
-    """
     connection_string: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationAzureCredentialsConnectionStringPatchArgsDict']]]
     inherit_from_azure_ad: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
-    """
-    Use the Azure AD based authentication without providing explicitly the keys.
-    """
     storage_account: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationAzureCredentialsStorageAccountPatchArgsDict']]]
     storage_key: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationAzureCredentialsStorageKeyPatchArgsDict']]]
     storage_sas_token: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationAzureCredentialsStorageSasTokenPatchArgsDict']]]
     use_default_azure_credentials: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
-    """
-    Use the default Azure authentication flow, which includes DefaultAzureCredential.
-    This allows authentication using environment variables and managed identities.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationAzureCredentialsPatchArgs:
@@ -749,13 +583,6 @@ class ObjectStoreSpecConfigurationAzureCredentialsPatchArgs:
                  storage_key: pulumi.Input[Optional['ObjectStoreSpecConfigurationAzureCredentialsStorageKeyPatchArgs']] = None,
                  storage_sas_token: pulumi.Input[Optional['ObjectStoreSpecConfigurationAzureCredentialsStorageSasTokenPatchArgs']] = None,
                  use_default_azure_credentials: pulumi.Input[Optional[_builtins.bool]] = None):
-        """
-        The credentials to use to upload data to Azure Blob Storage
-
-        :param pulumi.Input[_builtins.bool] inherit_from_azure_ad: Use the Azure AD based authentication without providing explicitly the keys.
-        :param pulumi.Input[_builtins.bool] use_default_azure_credentials: Use the default Azure authentication flow, which includes DefaultAzureCredential.
-               This allows authentication using environment variables and managed identities.
-        """
         if connection_string is not None:
             pulumi.set(__self__, "connection_string", connection_string)
         if inherit_from_azure_ad is not None:
@@ -781,9 +608,6 @@ class ObjectStoreSpecConfigurationAzureCredentialsPatchArgs:
     @_builtins.property
     @pulumi.getter(name="inheritFromAzureAD")
     def inherit_from_azure_ad(self) -> pulumi.Input[Optional[_builtins.bool]]:
-        """
-        Use the Azure AD based authentication without providing explicitly the keys.
-        """
         return pulumi.get(self, "inherit_from_azure_ad")
 
     @inherit_from_azure_ad.setter
@@ -820,10 +644,6 @@ class ObjectStoreSpecConfigurationAzureCredentialsPatchArgs:
     @_builtins.property
     @pulumi.getter(name="useDefaultAzureCredentials")
     def use_default_azure_credentials(self) -> pulumi.Input[Optional[_builtins.bool]]:
-        """
-        Use the default Azure authentication flow, which includes DefaultAzureCredential.
-        This allows authentication using environment variables and managed identities.
-        """
         return pulumi.get(self, "use_default_azure_credentials")
 
     @use_default_azure_credentials.setter
@@ -832,38 +652,20 @@ class ObjectStoreSpecConfigurationAzureCredentialsPatchArgs:
 
 
 class ObjectStoreSpecConfigurationAzureCredentialsStorageAccountArgsDict(TypedDict):
-    """
-    The storage account where to upload data
-    """
     key: pulumi.Input[_builtins.str]
-    """
-    The key to select
-    """
     name: pulumi.Input[_builtins.str]
-    """
-    Name of the referent.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationAzureCredentialsStorageAccountArgs:
     def __init__(__self__, *,
                  key: pulumi.Input[_builtins.str],
                  name: pulumi.Input[_builtins.str]):
-        """
-        The storage account where to upload data
-
-        :param pulumi.Input[_builtins.str] key: The key to select
-        :param pulumi.Input[_builtins.str] name: Name of the referent.
-        """
         pulumi.set(__self__, "key", key)
         pulumi.set(__self__, "name", name)
 
     @_builtins.property
     @pulumi.getter
     def key(self) -> pulumi.Input[_builtins.str]:
-        """
-        The key to select
-        """
         return pulumi.get(self, "key")
 
     @key.setter
@@ -873,9 +675,6 @@ class ObjectStoreSpecConfigurationAzureCredentialsStorageAccountArgs:
     @_builtins.property
     @pulumi.getter
     def name(self) -> pulumi.Input[_builtins.str]:
-        """
-        Name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -884,29 +683,14 @@ class ObjectStoreSpecConfigurationAzureCredentialsStorageAccountArgs:
 
 
 class ObjectStoreSpecConfigurationAzureCredentialsStorageAccountPatchArgsDict(TypedDict):
-    """
-    The storage account where to upload data
-    """
     key: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    The key to select
-    """
     name: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Name of the referent.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationAzureCredentialsStorageAccountPatchArgs:
     def __init__(__self__, *,
                  key: pulumi.Input[Optional[_builtins.str]] = None,
                  name: pulumi.Input[Optional[_builtins.str]] = None):
-        """
-        The storage account where to upload data
-
-        :param pulumi.Input[_builtins.str] key: The key to select
-        :param pulumi.Input[_builtins.str] name: Name of the referent.
-        """
         if key is not None:
             pulumi.set(__self__, "key", key)
         if name is not None:
@@ -915,9 +699,6 @@ class ObjectStoreSpecConfigurationAzureCredentialsStorageAccountPatchArgs:
     @_builtins.property
     @pulumi.getter
     def key(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        The key to select
-        """
         return pulumi.get(self, "key")
 
     @key.setter
@@ -927,9 +708,6 @@ class ObjectStoreSpecConfigurationAzureCredentialsStorageAccountPatchArgs:
     @_builtins.property
     @pulumi.getter
     def name(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -938,40 +716,20 @@ class ObjectStoreSpecConfigurationAzureCredentialsStorageAccountPatchArgs:
 
 
 class ObjectStoreSpecConfigurationAzureCredentialsStorageKeyArgsDict(TypedDict):
-    """
-    The storage account key to be used in conjunction
-    with the storage account name
-    """
     key: pulumi.Input[_builtins.str]
-    """
-    The key to select
-    """
     name: pulumi.Input[_builtins.str]
-    """
-    Name of the referent.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationAzureCredentialsStorageKeyArgs:
     def __init__(__self__, *,
                  key: pulumi.Input[_builtins.str],
                  name: pulumi.Input[_builtins.str]):
-        """
-        The storage account key to be used in conjunction
-        with the storage account name
-
-        :param pulumi.Input[_builtins.str] key: The key to select
-        :param pulumi.Input[_builtins.str] name: Name of the referent.
-        """
         pulumi.set(__self__, "key", key)
         pulumi.set(__self__, "name", name)
 
     @_builtins.property
     @pulumi.getter
     def key(self) -> pulumi.Input[_builtins.str]:
-        """
-        The key to select
-        """
         return pulumi.get(self, "key")
 
     @key.setter
@@ -981,9 +739,6 @@ class ObjectStoreSpecConfigurationAzureCredentialsStorageKeyArgs:
     @_builtins.property
     @pulumi.getter
     def name(self) -> pulumi.Input[_builtins.str]:
-        """
-        Name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -992,31 +747,14 @@ class ObjectStoreSpecConfigurationAzureCredentialsStorageKeyArgs:
 
 
 class ObjectStoreSpecConfigurationAzureCredentialsStorageKeyPatchArgsDict(TypedDict):
-    """
-    The storage account key to be used in conjunction
-    with the storage account name
-    """
     key: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    The key to select
-    """
     name: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Name of the referent.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationAzureCredentialsStorageKeyPatchArgs:
     def __init__(__self__, *,
                  key: pulumi.Input[Optional[_builtins.str]] = None,
                  name: pulumi.Input[Optional[_builtins.str]] = None):
-        """
-        The storage account key to be used in conjunction
-        with the storage account name
-
-        :param pulumi.Input[_builtins.str] key: The key to select
-        :param pulumi.Input[_builtins.str] name: Name of the referent.
-        """
         if key is not None:
             pulumi.set(__self__, "key", key)
         if name is not None:
@@ -1025,9 +763,6 @@ class ObjectStoreSpecConfigurationAzureCredentialsStorageKeyPatchArgs:
     @_builtins.property
     @pulumi.getter
     def key(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        The key to select
-        """
         return pulumi.get(self, "key")
 
     @key.setter
@@ -1037,9 +772,6 @@ class ObjectStoreSpecConfigurationAzureCredentialsStorageKeyPatchArgs:
     @_builtins.property
     @pulumi.getter
     def name(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -1048,40 +780,20 @@ class ObjectStoreSpecConfigurationAzureCredentialsStorageKeyPatchArgs:
 
 
 class ObjectStoreSpecConfigurationAzureCredentialsStorageSasTokenArgsDict(TypedDict):
-    """
-    A shared-access-signature to be used in conjunction with
-    the storage account name
-    """
     key: pulumi.Input[_builtins.str]
-    """
-    The key to select
-    """
     name: pulumi.Input[_builtins.str]
-    """
-    Name of the referent.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationAzureCredentialsStorageSasTokenArgs:
     def __init__(__self__, *,
                  key: pulumi.Input[_builtins.str],
                  name: pulumi.Input[_builtins.str]):
-        """
-        A shared-access-signature to be used in conjunction with
-        the storage account name
-
-        :param pulumi.Input[_builtins.str] key: The key to select
-        :param pulumi.Input[_builtins.str] name: Name of the referent.
-        """
         pulumi.set(__self__, "key", key)
         pulumi.set(__self__, "name", name)
 
     @_builtins.property
     @pulumi.getter
     def key(self) -> pulumi.Input[_builtins.str]:
-        """
-        The key to select
-        """
         return pulumi.get(self, "key")
 
     @key.setter
@@ -1091,9 +803,6 @@ class ObjectStoreSpecConfigurationAzureCredentialsStorageSasTokenArgs:
     @_builtins.property
     @pulumi.getter
     def name(self) -> pulumi.Input[_builtins.str]:
-        """
-        Name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -1102,31 +811,14 @@ class ObjectStoreSpecConfigurationAzureCredentialsStorageSasTokenArgs:
 
 
 class ObjectStoreSpecConfigurationAzureCredentialsStorageSasTokenPatchArgsDict(TypedDict):
-    """
-    A shared-access-signature to be used in conjunction with
-    the storage account name
-    """
     key: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    The key to select
-    """
     name: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Name of the referent.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationAzureCredentialsStorageSasTokenPatchArgs:
     def __init__(__self__, *,
                  key: pulumi.Input[Optional[_builtins.str]] = None,
                  name: pulumi.Input[Optional[_builtins.str]] = None):
-        """
-        A shared-access-signature to be used in conjunction with
-        the storage account name
-
-        :param pulumi.Input[_builtins.str] key: The key to select
-        :param pulumi.Input[_builtins.str] name: Name of the referent.
-        """
         if key is not None:
             pulumi.set(__self__, "key", key)
         if name is not None:
@@ -1135,9 +827,6 @@ class ObjectStoreSpecConfigurationAzureCredentialsStorageSasTokenPatchArgs:
     @_builtins.property
     @pulumi.getter
     def key(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        The key to select
-        """
         return pulumi.get(self, "key")
 
     @key.setter
@@ -1147,9 +836,6 @@ class ObjectStoreSpecConfigurationAzureCredentialsStorageSasTokenPatchArgs:
     @_builtins.property
     @pulumi.getter
     def name(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -1158,72 +844,12 @@ class ObjectStoreSpecConfigurationAzureCredentialsStorageSasTokenPatchArgs:
 
 
 class ObjectStoreSpecConfigurationDataArgsDict(TypedDict):
-    """
-    The configuration to be used to backup the data files
-    When not defined, base backups files will be stored uncompressed and may
-    be unencrypted in the object store, according to the bucket default
-    policy.
-    """
     additional_command_args: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
-    """
-    AdditionalCommandArgs represents additional arguments that can be appended
-    to the 'barman-cloud-backup' command-line invocation. These arguments
-    provide flexibility to customize the backup process further according to
-    specific requirements or configurations.
-
-    Example:
-    In a scenario where specialized backup options are required, such as setting
-    a specific timeout or defining custom behavior, users can use this field
-    to specify additional command arguments.
-
-    Note:
-    It's essential to ensure that the provided arguments are valid and supported
-    by the 'barman-cloud-backup' command, to avoid potential errors or unintended
-    behavior during execution.
-    """
     compression: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Compress a backup file (a tar file per tablespace) while streaming it
-    to the object store. Available options are empty string (no
-    compression, default), `gzip`, `bzip2`, `lz4`, and `snappy`.
-    """
     encryption: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Whenever to force the encryption of files (if the bucket is
-    not already configured for that).
-    Allowed options are empty string (use the bucket policy, default),
-    `AES256` and `aws:kms`
-    """
     immediate_checkpoint: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
-    """
-    Control whether the I/O workload for the backup initial checkpoint will
-    be limited, according to the `checkpoint_completion_target` setting on
-    the PostgreSQL server. If set to true, an immediate checkpoint will be
-    used, meaning PostgreSQL will complete the checkpoint as soon as
-    possible. `false` by default.
-    """
     jobs: NotRequired[pulumi.Input[Optional[_builtins.int]]]
-    """
-    The number of parallel jobs to be used to upload the backup, defaults
-    to 2
-    """
     restore_additional_command_args: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
-    """
-    Additional arguments that can be appended to the 'barman-cloud-restore'
-    command-line invocation. These arguments provide flexibility to customize
-    the data restore process further, according to specific requirements or
-    configurations.
-
-    Example:
-    In a scenario where specialized restore options are required, such as setting
-    a specific read timeout or defining custom behavior, users can use this field
-    to specify additional command arguments.
-
-    Note:
-    It's essential to ensure that the provided arguments are valid and supported
-    by the 'barman-cloud-restore' command, to avoid potential errors or unintended
-    behavior during execution.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationDataArgs:
@@ -1234,55 +860,6 @@ class ObjectStoreSpecConfigurationDataArgs:
                  immediate_checkpoint: pulumi.Input[Optional[_builtins.bool]] = None,
                  jobs: pulumi.Input[Optional[_builtins.int]] = None,
                  restore_additional_command_args: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None):
-        """
-        The configuration to be used to backup the data files
-        When not defined, base backups files will be stored uncompressed and may
-        be unencrypted in the object store, according to the bucket default
-        policy.
-
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] additional_command_args: AdditionalCommandArgs represents additional arguments that can be appended
-               to the 'barman-cloud-backup' command-line invocation. These arguments
-               provide flexibility to customize the backup process further according to
-               specific requirements or configurations.
-               
-               Example:
-               In a scenario where specialized backup options are required, such as setting
-               a specific timeout or defining custom behavior, users can use this field
-               to specify additional command arguments.
-               
-               Note:
-               It's essential to ensure that the provided arguments are valid and supported
-               by the 'barman-cloud-backup' command, to avoid potential errors or unintended
-               behavior during execution.
-        :param pulumi.Input[_builtins.str] compression: Compress a backup file (a tar file per tablespace) while streaming it
-               to the object store. Available options are empty string (no
-               compression, default), `gzip`, `bzip2`, `lz4`, and `snappy`.
-        :param pulumi.Input[_builtins.str] encryption: Whenever to force the encryption of files (if the bucket is
-               not already configured for that).
-               Allowed options are empty string (use the bucket policy, default),
-               `AES256` and `aws:kms`
-        :param pulumi.Input[_builtins.bool] immediate_checkpoint: Control whether the I/O workload for the backup initial checkpoint will
-               be limited, according to the `checkpoint_completion_target` setting on
-               the PostgreSQL server. If set to true, an immediate checkpoint will be
-               used, meaning PostgreSQL will complete the checkpoint as soon as
-               possible. `false` by default.
-        :param pulumi.Input[_builtins.int] jobs: The number of parallel jobs to be used to upload the backup, defaults
-               to 2
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] restore_additional_command_args: Additional arguments that can be appended to the 'barman-cloud-restore'
-               command-line invocation. These arguments provide flexibility to customize
-               the data restore process further, according to specific requirements or
-               configurations.
-               
-               Example:
-               In a scenario where specialized restore options are required, such as setting
-               a specific read timeout or defining custom behavior, users can use this field
-               to specify additional command arguments.
-               
-               Note:
-               It's essential to ensure that the provided arguments are valid and supported
-               by the 'barman-cloud-restore' command, to avoid potential errors or unintended
-               behavior during execution.
-        """
         if additional_command_args is not None:
             pulumi.set(__self__, "additional_command_args", additional_command_args)
         if compression is not None:
@@ -1299,22 +876,6 @@ class ObjectStoreSpecConfigurationDataArgs:
     @_builtins.property
     @pulumi.getter(name="additionalCommandArgs")
     def additional_command_args(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
-        """
-        AdditionalCommandArgs represents additional arguments that can be appended
-        to the 'barman-cloud-backup' command-line invocation. These arguments
-        provide flexibility to customize the backup process further according to
-        specific requirements or configurations.
-
-        Example:
-        In a scenario where specialized backup options are required, such as setting
-        a specific timeout or defining custom behavior, users can use this field
-        to specify additional command arguments.
-
-        Note:
-        It's essential to ensure that the provided arguments are valid and supported
-        by the 'barman-cloud-backup' command, to avoid potential errors or unintended
-        behavior during execution.
-        """
         return pulumi.get(self, "additional_command_args")
 
     @additional_command_args.setter
@@ -1324,11 +885,6 @@ class ObjectStoreSpecConfigurationDataArgs:
     @_builtins.property
     @pulumi.getter
     def compression(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Compress a backup file (a tar file per tablespace) while streaming it
-        to the object store. Available options are empty string (no
-        compression, default), `gzip`, `bzip2`, `lz4`, and `snappy`.
-        """
         return pulumi.get(self, "compression")
 
     @compression.setter
@@ -1338,12 +894,6 @@ class ObjectStoreSpecConfigurationDataArgs:
     @_builtins.property
     @pulumi.getter
     def encryption(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Whenever to force the encryption of files (if the bucket is
-        not already configured for that).
-        Allowed options are empty string (use the bucket policy, default),
-        `AES256` and `aws:kms`
-        """
         return pulumi.get(self, "encryption")
 
     @encryption.setter
@@ -1353,13 +903,6 @@ class ObjectStoreSpecConfigurationDataArgs:
     @_builtins.property
     @pulumi.getter(name="immediateCheckpoint")
     def immediate_checkpoint(self) -> pulumi.Input[Optional[_builtins.bool]]:
-        """
-        Control whether the I/O workload for the backup initial checkpoint will
-        be limited, according to the `checkpoint_completion_target` setting on
-        the PostgreSQL server. If set to true, an immediate checkpoint will be
-        used, meaning PostgreSQL will complete the checkpoint as soon as
-        possible. `false` by default.
-        """
         return pulumi.get(self, "immediate_checkpoint")
 
     @immediate_checkpoint.setter
@@ -1369,10 +912,6 @@ class ObjectStoreSpecConfigurationDataArgs:
     @_builtins.property
     @pulumi.getter
     def jobs(self) -> pulumi.Input[Optional[_builtins.int]]:
-        """
-        The number of parallel jobs to be used to upload the backup, defaults
-        to 2
-        """
         return pulumi.get(self, "jobs")
 
     @jobs.setter
@@ -1382,22 +921,6 @@ class ObjectStoreSpecConfigurationDataArgs:
     @_builtins.property
     @pulumi.getter(name="restoreAdditionalCommandArgs")
     def restore_additional_command_args(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
-        """
-        Additional arguments that can be appended to the 'barman-cloud-restore'
-        command-line invocation. These arguments provide flexibility to customize
-        the data restore process further, according to specific requirements or
-        configurations.
-
-        Example:
-        In a scenario where specialized restore options are required, such as setting
-        a specific read timeout or defining custom behavior, users can use this field
-        to specify additional command arguments.
-
-        Note:
-        It's essential to ensure that the provided arguments are valid and supported
-        by the 'barman-cloud-restore' command, to avoid potential errors or unintended
-        behavior during execution.
-        """
         return pulumi.get(self, "restore_additional_command_args")
 
     @restore_additional_command_args.setter
@@ -1406,72 +929,12 @@ class ObjectStoreSpecConfigurationDataArgs:
 
 
 class ObjectStoreSpecConfigurationDataPatchArgsDict(TypedDict):
-    """
-    The configuration to be used to backup the data files
-    When not defined, base backups files will be stored uncompressed and may
-    be unencrypted in the object store, according to the bucket default
-    policy.
-    """
     additional_command_args: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
-    """
-    AdditionalCommandArgs represents additional arguments that can be appended
-    to the 'barman-cloud-backup' command-line invocation. These arguments
-    provide flexibility to customize the backup process further according to
-    specific requirements or configurations.
-
-    Example:
-    In a scenario where specialized backup options are required, such as setting
-    a specific timeout or defining custom behavior, users can use this field
-    to specify additional command arguments.
-
-    Note:
-    It's essential to ensure that the provided arguments are valid and supported
-    by the 'barman-cloud-backup' command, to avoid potential errors or unintended
-    behavior during execution.
-    """
     compression: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Compress a backup file (a tar file per tablespace) while streaming it
-    to the object store. Available options are empty string (no
-    compression, default), `gzip`, `bzip2`, `lz4`, and `snappy`.
-    """
     encryption: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Whenever to force the encryption of files (if the bucket is
-    not already configured for that).
-    Allowed options are empty string (use the bucket policy, default),
-    `AES256` and `aws:kms`
-    """
     immediate_checkpoint: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
-    """
-    Control whether the I/O workload for the backup initial checkpoint will
-    be limited, according to the `checkpoint_completion_target` setting on
-    the PostgreSQL server. If set to true, an immediate checkpoint will be
-    used, meaning PostgreSQL will complete the checkpoint as soon as
-    possible. `false` by default.
-    """
     jobs: NotRequired[pulumi.Input[Optional[_builtins.int]]]
-    """
-    The number of parallel jobs to be used to upload the backup, defaults
-    to 2
-    """
     restore_additional_command_args: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
-    """
-    Additional arguments that can be appended to the 'barman-cloud-restore'
-    command-line invocation. These arguments provide flexibility to customize
-    the data restore process further, according to specific requirements or
-    configurations.
-
-    Example:
-    In a scenario where specialized restore options are required, such as setting
-    a specific read timeout or defining custom behavior, users can use this field
-    to specify additional command arguments.
-
-    Note:
-    It's essential to ensure that the provided arguments are valid and supported
-    by the 'barman-cloud-restore' command, to avoid potential errors or unintended
-    behavior during execution.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationDataPatchArgs:
@@ -1482,55 +945,6 @@ class ObjectStoreSpecConfigurationDataPatchArgs:
                  immediate_checkpoint: pulumi.Input[Optional[_builtins.bool]] = None,
                  jobs: pulumi.Input[Optional[_builtins.int]] = None,
                  restore_additional_command_args: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None):
-        """
-        The configuration to be used to backup the data files
-        When not defined, base backups files will be stored uncompressed and may
-        be unencrypted in the object store, according to the bucket default
-        policy.
-
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] additional_command_args: AdditionalCommandArgs represents additional arguments that can be appended
-               to the 'barman-cloud-backup' command-line invocation. These arguments
-               provide flexibility to customize the backup process further according to
-               specific requirements or configurations.
-               
-               Example:
-               In a scenario where specialized backup options are required, such as setting
-               a specific timeout or defining custom behavior, users can use this field
-               to specify additional command arguments.
-               
-               Note:
-               It's essential to ensure that the provided arguments are valid and supported
-               by the 'barman-cloud-backup' command, to avoid potential errors or unintended
-               behavior during execution.
-        :param pulumi.Input[_builtins.str] compression: Compress a backup file (a tar file per tablespace) while streaming it
-               to the object store. Available options are empty string (no
-               compression, default), `gzip`, `bzip2`, `lz4`, and `snappy`.
-        :param pulumi.Input[_builtins.str] encryption: Whenever to force the encryption of files (if the bucket is
-               not already configured for that).
-               Allowed options are empty string (use the bucket policy, default),
-               `AES256` and `aws:kms`
-        :param pulumi.Input[_builtins.bool] immediate_checkpoint: Control whether the I/O workload for the backup initial checkpoint will
-               be limited, according to the `checkpoint_completion_target` setting on
-               the PostgreSQL server. If set to true, an immediate checkpoint will be
-               used, meaning PostgreSQL will complete the checkpoint as soon as
-               possible. `false` by default.
-        :param pulumi.Input[_builtins.int] jobs: The number of parallel jobs to be used to upload the backup, defaults
-               to 2
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] restore_additional_command_args: Additional arguments that can be appended to the 'barman-cloud-restore'
-               command-line invocation. These arguments provide flexibility to customize
-               the data restore process further, according to specific requirements or
-               configurations.
-               
-               Example:
-               In a scenario where specialized restore options are required, such as setting
-               a specific read timeout or defining custom behavior, users can use this field
-               to specify additional command arguments.
-               
-               Note:
-               It's essential to ensure that the provided arguments are valid and supported
-               by the 'barman-cloud-restore' command, to avoid potential errors or unintended
-               behavior during execution.
-        """
         if additional_command_args is not None:
             pulumi.set(__self__, "additional_command_args", additional_command_args)
         if compression is not None:
@@ -1547,22 +961,6 @@ class ObjectStoreSpecConfigurationDataPatchArgs:
     @_builtins.property
     @pulumi.getter(name="additionalCommandArgs")
     def additional_command_args(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
-        """
-        AdditionalCommandArgs represents additional arguments that can be appended
-        to the 'barman-cloud-backup' command-line invocation. These arguments
-        provide flexibility to customize the backup process further according to
-        specific requirements or configurations.
-
-        Example:
-        In a scenario where specialized backup options are required, such as setting
-        a specific timeout or defining custom behavior, users can use this field
-        to specify additional command arguments.
-
-        Note:
-        It's essential to ensure that the provided arguments are valid and supported
-        by the 'barman-cloud-backup' command, to avoid potential errors or unintended
-        behavior during execution.
-        """
         return pulumi.get(self, "additional_command_args")
 
     @additional_command_args.setter
@@ -1572,11 +970,6 @@ class ObjectStoreSpecConfigurationDataPatchArgs:
     @_builtins.property
     @pulumi.getter
     def compression(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Compress a backup file (a tar file per tablespace) while streaming it
-        to the object store. Available options are empty string (no
-        compression, default), `gzip`, `bzip2`, `lz4`, and `snappy`.
-        """
         return pulumi.get(self, "compression")
 
     @compression.setter
@@ -1586,12 +979,6 @@ class ObjectStoreSpecConfigurationDataPatchArgs:
     @_builtins.property
     @pulumi.getter
     def encryption(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Whenever to force the encryption of files (if the bucket is
-        not already configured for that).
-        Allowed options are empty string (use the bucket policy, default),
-        `AES256` and `aws:kms`
-        """
         return pulumi.get(self, "encryption")
 
     @encryption.setter
@@ -1601,13 +988,6 @@ class ObjectStoreSpecConfigurationDataPatchArgs:
     @_builtins.property
     @pulumi.getter(name="immediateCheckpoint")
     def immediate_checkpoint(self) -> pulumi.Input[Optional[_builtins.bool]]:
-        """
-        Control whether the I/O workload for the backup initial checkpoint will
-        be limited, according to the `checkpoint_completion_target` setting on
-        the PostgreSQL server. If set to true, an immediate checkpoint will be
-        used, meaning PostgreSQL will complete the checkpoint as soon as
-        possible. `false` by default.
-        """
         return pulumi.get(self, "immediate_checkpoint")
 
     @immediate_checkpoint.setter
@@ -1617,10 +997,6 @@ class ObjectStoreSpecConfigurationDataPatchArgs:
     @_builtins.property
     @pulumi.getter
     def jobs(self) -> pulumi.Input[Optional[_builtins.int]]:
-        """
-        The number of parallel jobs to be used to upload the backup, defaults
-        to 2
-        """
         return pulumi.get(self, "jobs")
 
     @jobs.setter
@@ -1630,22 +1006,6 @@ class ObjectStoreSpecConfigurationDataPatchArgs:
     @_builtins.property
     @pulumi.getter(name="restoreAdditionalCommandArgs")
     def restore_additional_command_args(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
-        """
-        Additional arguments that can be appended to the 'barman-cloud-restore'
-        command-line invocation. These arguments provide flexibility to customize
-        the data restore process further, according to specific requirements or
-        configurations.
-
-        Example:
-        In a scenario where specialized restore options are required, such as setting
-        a specific read timeout or defining custom behavior, users can use this field
-        to specify additional command arguments.
-
-        Note:
-        It's essential to ensure that the provided arguments are valid and supported
-        by the 'barman-cloud-restore' command, to avoid potential errors or unintended
-        behavior during execution.
-        """
         return pulumi.get(self, "restore_additional_command_args")
 
     @restore_additional_command_args.setter
@@ -1654,42 +1014,20 @@ class ObjectStoreSpecConfigurationDataPatchArgs:
 
 
 class ObjectStoreSpecConfigurationEndpointCAArgsDict(TypedDict):
-    """
-    EndpointCA store the CA bundle of the barman endpoint.
-    Useful when using self-signed certificates to avoid
-    errors with certificate issuer and barman-cloud-wal-archive
-    """
     key: pulumi.Input[_builtins.str]
-    """
-    The key to select
-    """
     name: pulumi.Input[_builtins.str]
-    """
-    Name of the referent.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationEndpointCAArgs:
     def __init__(__self__, *,
                  key: pulumi.Input[_builtins.str],
                  name: pulumi.Input[_builtins.str]):
-        """
-        EndpointCA store the CA bundle of the barman endpoint.
-        Useful when using self-signed certificates to avoid
-        errors with certificate issuer and barman-cloud-wal-archive
-
-        :param pulumi.Input[_builtins.str] key: The key to select
-        :param pulumi.Input[_builtins.str] name: Name of the referent.
-        """
         pulumi.set(__self__, "key", key)
         pulumi.set(__self__, "name", name)
 
     @_builtins.property
     @pulumi.getter
     def key(self) -> pulumi.Input[_builtins.str]:
-        """
-        The key to select
-        """
         return pulumi.get(self, "key")
 
     @key.setter
@@ -1699,9 +1037,6 @@ class ObjectStoreSpecConfigurationEndpointCAArgs:
     @_builtins.property
     @pulumi.getter
     def name(self) -> pulumi.Input[_builtins.str]:
-        """
-        Name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -1710,33 +1045,14 @@ class ObjectStoreSpecConfigurationEndpointCAArgs:
 
 
 class ObjectStoreSpecConfigurationEndpointCAPatchArgsDict(TypedDict):
-    """
-    EndpointCA store the CA bundle of the barman endpoint.
-    Useful when using self-signed certificates to avoid
-    errors with certificate issuer and barman-cloud-wal-archive
-    """
     key: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    The key to select
-    """
     name: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Name of the referent.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationEndpointCAPatchArgs:
     def __init__(__self__, *,
                  key: pulumi.Input[Optional[_builtins.str]] = None,
                  name: pulumi.Input[Optional[_builtins.str]] = None):
-        """
-        EndpointCA store the CA bundle of the barman endpoint.
-        Useful when using self-signed certificates to avoid
-        errors with certificate issuer and barman-cloud-wal-archive
-
-        :param pulumi.Input[_builtins.str] key: The key to select
-        :param pulumi.Input[_builtins.str] name: Name of the referent.
-        """
         if key is not None:
             pulumi.set(__self__, "key", key)
         if name is not None:
@@ -1745,9 +1061,6 @@ class ObjectStoreSpecConfigurationEndpointCAPatchArgs:
     @_builtins.property
     @pulumi.getter
     def key(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        The key to select
-        """
         return pulumi.get(self, "key")
 
     @key.setter
@@ -1757,9 +1070,6 @@ class ObjectStoreSpecConfigurationEndpointCAPatchArgs:
     @_builtins.property
     @pulumi.getter
     def name(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -1768,27 +1078,14 @@ class ObjectStoreSpecConfigurationEndpointCAPatchArgs:
 
 
 class ObjectStoreSpecConfigurationGoogleCredentialsArgsDict(TypedDict):
-    """
-    The credentials to use to upload data to Google Cloud Storage
-    """
     application_credentials: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationGoogleCredentialsApplicationCredentialsArgsDict']]]
     gke_environment: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
-    """
-    If set to true, will presume that it's running inside a GKE environment,
-    default to false.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationGoogleCredentialsArgs:
     def __init__(__self__, *,
                  application_credentials: pulumi.Input[Optional['ObjectStoreSpecConfigurationGoogleCredentialsApplicationCredentialsArgs']] = None,
                  gke_environment: pulumi.Input[Optional[_builtins.bool]] = None):
-        """
-        The credentials to use to upload data to Google Cloud Storage
-
-        :param pulumi.Input[_builtins.bool] gke_environment: If set to true, will presume that it's running inside a GKE environment,
-               default to false.
-        """
         if application_credentials is not None:
             pulumi.set(__self__, "application_credentials", application_credentials)
         if gke_environment is not None:
@@ -1806,10 +1103,6 @@ class ObjectStoreSpecConfigurationGoogleCredentialsArgs:
     @_builtins.property
     @pulumi.getter(name="gkeEnvironment")
     def gke_environment(self) -> pulumi.Input[Optional[_builtins.bool]]:
-        """
-        If set to true, will presume that it's running inside a GKE environment,
-        default to false.
-        """
         return pulumi.get(self, "gke_environment")
 
     @gke_environment.setter
@@ -1818,38 +1111,20 @@ class ObjectStoreSpecConfigurationGoogleCredentialsArgs:
 
 
 class ObjectStoreSpecConfigurationGoogleCredentialsApplicationCredentialsArgsDict(TypedDict):
-    """
-    The secret containing the Google Cloud Storage JSON file with the credentials
-    """
     key: pulumi.Input[_builtins.str]
-    """
-    The key to select
-    """
     name: pulumi.Input[_builtins.str]
-    """
-    Name of the referent.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationGoogleCredentialsApplicationCredentialsArgs:
     def __init__(__self__, *,
                  key: pulumi.Input[_builtins.str],
                  name: pulumi.Input[_builtins.str]):
-        """
-        The secret containing the Google Cloud Storage JSON file with the credentials
-
-        :param pulumi.Input[_builtins.str] key: The key to select
-        :param pulumi.Input[_builtins.str] name: Name of the referent.
-        """
         pulumi.set(__self__, "key", key)
         pulumi.set(__self__, "name", name)
 
     @_builtins.property
     @pulumi.getter
     def key(self) -> pulumi.Input[_builtins.str]:
-        """
-        The key to select
-        """
         return pulumi.get(self, "key")
 
     @key.setter
@@ -1859,9 +1134,6 @@ class ObjectStoreSpecConfigurationGoogleCredentialsApplicationCredentialsArgs:
     @_builtins.property
     @pulumi.getter
     def name(self) -> pulumi.Input[_builtins.str]:
-        """
-        Name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -1870,29 +1142,14 @@ class ObjectStoreSpecConfigurationGoogleCredentialsApplicationCredentialsArgs:
 
 
 class ObjectStoreSpecConfigurationGoogleCredentialsApplicationCredentialsPatchArgsDict(TypedDict):
-    """
-    The secret containing the Google Cloud Storage JSON file with the credentials
-    """
     key: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    The key to select
-    """
     name: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Name of the referent.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationGoogleCredentialsApplicationCredentialsPatchArgs:
     def __init__(__self__, *,
                  key: pulumi.Input[Optional[_builtins.str]] = None,
                  name: pulumi.Input[Optional[_builtins.str]] = None):
-        """
-        The secret containing the Google Cloud Storage JSON file with the credentials
-
-        :param pulumi.Input[_builtins.str] key: The key to select
-        :param pulumi.Input[_builtins.str] name: Name of the referent.
-        """
         if key is not None:
             pulumi.set(__self__, "key", key)
         if name is not None:
@@ -1901,9 +1158,6 @@ class ObjectStoreSpecConfigurationGoogleCredentialsApplicationCredentialsPatchAr
     @_builtins.property
     @pulumi.getter
     def key(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        The key to select
-        """
         return pulumi.get(self, "key")
 
     @key.setter
@@ -1913,9 +1167,6 @@ class ObjectStoreSpecConfigurationGoogleCredentialsApplicationCredentialsPatchAr
     @_builtins.property
     @pulumi.getter
     def name(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -1924,27 +1175,14 @@ class ObjectStoreSpecConfigurationGoogleCredentialsApplicationCredentialsPatchAr
 
 
 class ObjectStoreSpecConfigurationGoogleCredentialsPatchArgsDict(TypedDict):
-    """
-    The credentials to use to upload data to Google Cloud Storage
-    """
     application_credentials: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationGoogleCredentialsApplicationCredentialsPatchArgsDict']]]
     gke_environment: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
-    """
-    If set to true, will presume that it's running inside a GKE environment,
-    default to false.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationGoogleCredentialsPatchArgs:
     def __init__(__self__, *,
                  application_credentials: pulumi.Input[Optional['ObjectStoreSpecConfigurationGoogleCredentialsApplicationCredentialsPatchArgs']] = None,
                  gke_environment: pulumi.Input[Optional[_builtins.bool]] = None):
-        """
-        The credentials to use to upload data to Google Cloud Storage
-
-        :param pulumi.Input[_builtins.bool] gke_environment: If set to true, will presume that it's running inside a GKE environment,
-               default to false.
-        """
         if application_credentials is not None:
             pulumi.set(__self__, "application_credentials", application_credentials)
         if gke_environment is not None:
@@ -1962,10 +1200,6 @@ class ObjectStoreSpecConfigurationGoogleCredentialsPatchArgs:
     @_builtins.property
     @pulumi.getter(name="gkeEnvironment")
     def gke_environment(self) -> pulumi.Input[Optional[_builtins.bool]]:
-        """
-        If set to true, will presume that it's running inside a GKE environment,
-        default to false.
-        """
         return pulumi.get(self, "gke_environment")
 
     @gke_environment.setter
@@ -1974,40 +1208,16 @@ class ObjectStoreSpecConfigurationGoogleCredentialsPatchArgs:
 
 
 class ObjectStoreSpecConfigurationPatchArgsDict(TypedDict):
-    """
-    The configuration for the barman-cloud tool suite
-    """
     azure_credentials: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationAzureCredentialsPatchArgsDict']]]
     data: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationDataPatchArgsDict']]]
     destination_path: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    The path where to store the backup (i.e. s3://bucket/path/to/folder)
-    this path, with different destination folders, will be used for WALs
-    and for data
-    """
     endpoint_ca: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationEndpointCAPatchArgsDict']]]
     endpoint_url: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Endpoint to be used to upload data to the cloud,
-    overriding the automatic endpoint discovery
-    """
     google_credentials: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationGoogleCredentialsPatchArgsDict']]]
     history_tags: NotRequired[pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]]]
-    """
-    HistoryTags is a list of key value pairs that will be passed to the
-    Barman --history-tags option.
-    """
     s3_credentials: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsPatchArgsDict']]]
     server_name: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    The server name on S3, the cluster name is used if this
-    parameter is omitted
-    """
     tags: NotRequired[pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]]]
-    """
-    Tags is a list of key value pairs that will be passed to the
-    Barman --tags option.
-    """
     wal: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationWalPatchArgsDict']]]
 
 @pulumi.input_type
@@ -2024,21 +1234,6 @@ class ObjectStoreSpecConfigurationPatchArgs:
                  server_name: pulumi.Input[Optional[_builtins.str]] = None,
                  tags: pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]] = None,
                  wal: pulumi.Input[Optional['ObjectStoreSpecConfigurationWalPatchArgs']] = None):
-        """
-        The configuration for the barman-cloud tool suite
-
-        :param pulumi.Input[_builtins.str] destination_path: The path where to store the backup (i.e. s3://bucket/path/to/folder)
-               this path, with different destination folders, will be used for WALs
-               and for data
-        :param pulumi.Input[_builtins.str] endpoint_url: Endpoint to be used to upload data to the cloud,
-               overriding the automatic endpoint discovery
-        :param pulumi.Input[Mapping[str, pulumi.Input[_builtins.str]]] history_tags: HistoryTags is a list of key value pairs that will be passed to the
-               Barman --history-tags option.
-        :param pulumi.Input[_builtins.str] server_name: The server name on S3, the cluster name is used if this
-               parameter is omitted
-        :param pulumi.Input[Mapping[str, pulumi.Input[_builtins.str]]] tags: Tags is a list of key value pairs that will be passed to the
-               Barman --tags option.
-        """
         if azure_credentials is not None:
             pulumi.set(__self__, "azure_credentials", azure_credentials)
         if data is not None:
@@ -2083,11 +1278,6 @@ class ObjectStoreSpecConfigurationPatchArgs:
     @_builtins.property
     @pulumi.getter(name="destinationPath")
     def destination_path(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        The path where to store the backup (i.e. s3://bucket/path/to/folder)
-        this path, with different destination folders, will be used for WALs
-        and for data
-        """
         return pulumi.get(self, "destination_path")
 
     @destination_path.setter
@@ -2106,10 +1296,6 @@ class ObjectStoreSpecConfigurationPatchArgs:
     @_builtins.property
     @pulumi.getter(name="endpointURL")
     def endpoint_url(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Endpoint to be used to upload data to the cloud,
-        overriding the automatic endpoint discovery
-        """
         return pulumi.get(self, "endpoint_url")
 
     @endpoint_url.setter
@@ -2128,10 +1314,6 @@ class ObjectStoreSpecConfigurationPatchArgs:
     @_builtins.property
     @pulumi.getter(name="historyTags")
     def history_tags(self) -> pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]]:
-        """
-        HistoryTags is a list of key value pairs that will be passed to the
-        Barman --history-tags option.
-        """
         return pulumi.get(self, "history_tags")
 
     @history_tags.setter
@@ -2150,10 +1332,6 @@ class ObjectStoreSpecConfigurationPatchArgs:
     @_builtins.property
     @pulumi.getter(name="serverName")
     def server_name(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        The server name on S3, the cluster name is used if this
-        parameter is omitted
-        """
         return pulumi.get(self, "server_name")
 
     @server_name.setter
@@ -2163,10 +1341,6 @@ class ObjectStoreSpecConfigurationPatchArgs:
     @_builtins.property
     @pulumi.getter
     def tags(self) -> pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]]:
-        """
-        Tags is a list of key value pairs that will be passed to the
-        Barman --tags option.
-        """
         return pulumi.get(self, "tags")
 
     @tags.setter
@@ -2184,14 +1358,8 @@ class ObjectStoreSpecConfigurationPatchArgs:
 
 
 class ObjectStoreSpecConfigurationS3CredentialsArgsDict(TypedDict):
-    """
-    The credentials to use to upload data to S3
-    """
     access_key_id: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsAccessKeyIdArgsDict']]]
     inherit_from_iam_role: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
-    """
-    Use the role based authentication without providing explicitly the keys.
-    """
     region: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsRegionArgsDict']]]
     secret_access_key: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsSecretAccessKeyArgsDict']]]
     session_token: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsSessionTokenArgsDict']]]
@@ -2204,11 +1372,6 @@ class ObjectStoreSpecConfigurationS3CredentialsArgs:
                  region: pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsRegionArgs']] = None,
                  secret_access_key: pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsSecretAccessKeyArgs']] = None,
                  session_token: pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsSessionTokenArgs']] = None):
-        """
-        The credentials to use to upload data to S3
-
-        :param pulumi.Input[_builtins.bool] inherit_from_iam_role: Use the role based authentication without providing explicitly the keys.
-        """
         if access_key_id is not None:
             pulumi.set(__self__, "access_key_id", access_key_id)
         if inherit_from_iam_role is not None:
@@ -2232,9 +1395,6 @@ class ObjectStoreSpecConfigurationS3CredentialsArgs:
     @_builtins.property
     @pulumi.getter(name="inheritFromIAMRole")
     def inherit_from_iam_role(self) -> pulumi.Input[Optional[_builtins.bool]]:
-        """
-        Use the role based authentication without providing explicitly the keys.
-        """
         return pulumi.get(self, "inherit_from_iam_role")
 
     @inherit_from_iam_role.setter
@@ -2270,38 +1430,20 @@ class ObjectStoreSpecConfigurationS3CredentialsArgs:
 
 
 class ObjectStoreSpecConfigurationS3CredentialsAccessKeyIdArgsDict(TypedDict):
-    """
-    The reference to the access key id
-    """
     key: pulumi.Input[_builtins.str]
-    """
-    The key to select
-    """
     name: pulumi.Input[_builtins.str]
-    """
-    Name of the referent.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationS3CredentialsAccessKeyIdArgs:
     def __init__(__self__, *,
                  key: pulumi.Input[_builtins.str],
                  name: pulumi.Input[_builtins.str]):
-        """
-        The reference to the access key id
-
-        :param pulumi.Input[_builtins.str] key: The key to select
-        :param pulumi.Input[_builtins.str] name: Name of the referent.
-        """
         pulumi.set(__self__, "key", key)
         pulumi.set(__self__, "name", name)
 
     @_builtins.property
     @pulumi.getter
     def key(self) -> pulumi.Input[_builtins.str]:
-        """
-        The key to select
-        """
         return pulumi.get(self, "key")
 
     @key.setter
@@ -2311,9 +1453,6 @@ class ObjectStoreSpecConfigurationS3CredentialsAccessKeyIdArgs:
     @_builtins.property
     @pulumi.getter
     def name(self) -> pulumi.Input[_builtins.str]:
-        """
-        Name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -2322,29 +1461,14 @@ class ObjectStoreSpecConfigurationS3CredentialsAccessKeyIdArgs:
 
 
 class ObjectStoreSpecConfigurationS3CredentialsAccessKeyIdPatchArgsDict(TypedDict):
-    """
-    The reference to the access key id
-    """
     key: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    The key to select
-    """
     name: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Name of the referent.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationS3CredentialsAccessKeyIdPatchArgs:
     def __init__(__self__, *,
                  key: pulumi.Input[Optional[_builtins.str]] = None,
                  name: pulumi.Input[Optional[_builtins.str]] = None):
-        """
-        The reference to the access key id
-
-        :param pulumi.Input[_builtins.str] key: The key to select
-        :param pulumi.Input[_builtins.str] name: Name of the referent.
-        """
         if key is not None:
             pulumi.set(__self__, "key", key)
         if name is not None:
@@ -2353,9 +1477,6 @@ class ObjectStoreSpecConfigurationS3CredentialsAccessKeyIdPatchArgs:
     @_builtins.property
     @pulumi.getter
     def key(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        The key to select
-        """
         return pulumi.get(self, "key")
 
     @key.setter
@@ -2365,9 +1486,6 @@ class ObjectStoreSpecConfigurationS3CredentialsAccessKeyIdPatchArgs:
     @_builtins.property
     @pulumi.getter
     def name(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -2376,14 +1494,8 @@ class ObjectStoreSpecConfigurationS3CredentialsAccessKeyIdPatchArgs:
 
 
 class ObjectStoreSpecConfigurationS3CredentialsPatchArgsDict(TypedDict):
-    """
-    The credentials to use to upload data to S3
-    """
     access_key_id: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsAccessKeyIdPatchArgsDict']]]
     inherit_from_iam_role: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
-    """
-    Use the role based authentication without providing explicitly the keys.
-    """
     region: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsRegionPatchArgsDict']]]
     secret_access_key: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsSecretAccessKeyPatchArgsDict']]]
     session_token: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsSessionTokenPatchArgsDict']]]
@@ -2396,11 +1508,6 @@ class ObjectStoreSpecConfigurationS3CredentialsPatchArgs:
                  region: pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsRegionPatchArgs']] = None,
                  secret_access_key: pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsSecretAccessKeyPatchArgs']] = None,
                  session_token: pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsSessionTokenPatchArgs']] = None):
-        """
-        The credentials to use to upload data to S3
-
-        :param pulumi.Input[_builtins.bool] inherit_from_iam_role: Use the role based authentication without providing explicitly the keys.
-        """
         if access_key_id is not None:
             pulumi.set(__self__, "access_key_id", access_key_id)
         if inherit_from_iam_role is not None:
@@ -2424,9 +1531,6 @@ class ObjectStoreSpecConfigurationS3CredentialsPatchArgs:
     @_builtins.property
     @pulumi.getter(name="inheritFromIAMRole")
     def inherit_from_iam_role(self) -> pulumi.Input[Optional[_builtins.bool]]:
-        """
-        Use the role based authentication without providing explicitly the keys.
-        """
         return pulumi.get(self, "inherit_from_iam_role")
 
     @inherit_from_iam_role.setter
@@ -2462,38 +1566,20 @@ class ObjectStoreSpecConfigurationS3CredentialsPatchArgs:
 
 
 class ObjectStoreSpecConfigurationS3CredentialsRegionArgsDict(TypedDict):
-    """
-    The reference to the secret containing the region name
-    """
     key: pulumi.Input[_builtins.str]
-    """
-    The key to select
-    """
     name: pulumi.Input[_builtins.str]
-    """
-    Name of the referent.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationS3CredentialsRegionArgs:
     def __init__(__self__, *,
                  key: pulumi.Input[_builtins.str],
                  name: pulumi.Input[_builtins.str]):
-        """
-        The reference to the secret containing the region name
-
-        :param pulumi.Input[_builtins.str] key: The key to select
-        :param pulumi.Input[_builtins.str] name: Name of the referent.
-        """
         pulumi.set(__self__, "key", key)
         pulumi.set(__self__, "name", name)
 
     @_builtins.property
     @pulumi.getter
     def key(self) -> pulumi.Input[_builtins.str]:
-        """
-        The key to select
-        """
         return pulumi.get(self, "key")
 
     @key.setter
@@ -2503,9 +1589,6 @@ class ObjectStoreSpecConfigurationS3CredentialsRegionArgs:
     @_builtins.property
     @pulumi.getter
     def name(self) -> pulumi.Input[_builtins.str]:
-        """
-        Name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -2514,29 +1597,14 @@ class ObjectStoreSpecConfigurationS3CredentialsRegionArgs:
 
 
 class ObjectStoreSpecConfigurationS3CredentialsRegionPatchArgsDict(TypedDict):
-    """
-    The reference to the secret containing the region name
-    """
     key: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    The key to select
-    """
     name: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Name of the referent.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationS3CredentialsRegionPatchArgs:
     def __init__(__self__, *,
                  key: pulumi.Input[Optional[_builtins.str]] = None,
                  name: pulumi.Input[Optional[_builtins.str]] = None):
-        """
-        The reference to the secret containing the region name
-
-        :param pulumi.Input[_builtins.str] key: The key to select
-        :param pulumi.Input[_builtins.str] name: Name of the referent.
-        """
         if key is not None:
             pulumi.set(__self__, "key", key)
         if name is not None:
@@ -2545,9 +1613,6 @@ class ObjectStoreSpecConfigurationS3CredentialsRegionPatchArgs:
     @_builtins.property
     @pulumi.getter
     def key(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        The key to select
-        """
         return pulumi.get(self, "key")
 
     @key.setter
@@ -2557,9 +1622,6 @@ class ObjectStoreSpecConfigurationS3CredentialsRegionPatchArgs:
     @_builtins.property
     @pulumi.getter
     def name(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -2568,38 +1630,20 @@ class ObjectStoreSpecConfigurationS3CredentialsRegionPatchArgs:
 
 
 class ObjectStoreSpecConfigurationS3CredentialsSecretAccessKeyArgsDict(TypedDict):
-    """
-    The reference to the secret access key
-    """
     key: pulumi.Input[_builtins.str]
-    """
-    The key to select
-    """
     name: pulumi.Input[_builtins.str]
-    """
-    Name of the referent.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationS3CredentialsSecretAccessKeyArgs:
     def __init__(__self__, *,
                  key: pulumi.Input[_builtins.str],
                  name: pulumi.Input[_builtins.str]):
-        """
-        The reference to the secret access key
-
-        :param pulumi.Input[_builtins.str] key: The key to select
-        :param pulumi.Input[_builtins.str] name: Name of the referent.
-        """
         pulumi.set(__self__, "key", key)
         pulumi.set(__self__, "name", name)
 
     @_builtins.property
     @pulumi.getter
     def key(self) -> pulumi.Input[_builtins.str]:
-        """
-        The key to select
-        """
         return pulumi.get(self, "key")
 
     @key.setter
@@ -2609,9 +1653,6 @@ class ObjectStoreSpecConfigurationS3CredentialsSecretAccessKeyArgs:
     @_builtins.property
     @pulumi.getter
     def name(self) -> pulumi.Input[_builtins.str]:
-        """
-        Name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -2620,29 +1661,14 @@ class ObjectStoreSpecConfigurationS3CredentialsSecretAccessKeyArgs:
 
 
 class ObjectStoreSpecConfigurationS3CredentialsSecretAccessKeyPatchArgsDict(TypedDict):
-    """
-    The reference to the secret access key
-    """
     key: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    The key to select
-    """
     name: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Name of the referent.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationS3CredentialsSecretAccessKeyPatchArgs:
     def __init__(__self__, *,
                  key: pulumi.Input[Optional[_builtins.str]] = None,
                  name: pulumi.Input[Optional[_builtins.str]] = None):
-        """
-        The reference to the secret access key
-
-        :param pulumi.Input[_builtins.str] key: The key to select
-        :param pulumi.Input[_builtins.str] name: Name of the referent.
-        """
         if key is not None:
             pulumi.set(__self__, "key", key)
         if name is not None:
@@ -2651,9 +1677,6 @@ class ObjectStoreSpecConfigurationS3CredentialsSecretAccessKeyPatchArgs:
     @_builtins.property
     @pulumi.getter
     def key(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        The key to select
-        """
         return pulumi.get(self, "key")
 
     @key.setter
@@ -2663,9 +1686,6 @@ class ObjectStoreSpecConfigurationS3CredentialsSecretAccessKeyPatchArgs:
     @_builtins.property
     @pulumi.getter
     def name(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -2674,38 +1694,20 @@ class ObjectStoreSpecConfigurationS3CredentialsSecretAccessKeyPatchArgs:
 
 
 class ObjectStoreSpecConfigurationS3CredentialsSessionTokenArgsDict(TypedDict):
-    """
-    The references to the session key
-    """
     key: pulumi.Input[_builtins.str]
-    """
-    The key to select
-    """
     name: pulumi.Input[_builtins.str]
-    """
-    Name of the referent.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationS3CredentialsSessionTokenArgs:
     def __init__(__self__, *,
                  key: pulumi.Input[_builtins.str],
                  name: pulumi.Input[_builtins.str]):
-        """
-        The references to the session key
-
-        :param pulumi.Input[_builtins.str] key: The key to select
-        :param pulumi.Input[_builtins.str] name: Name of the referent.
-        """
         pulumi.set(__self__, "key", key)
         pulumi.set(__self__, "name", name)
 
     @_builtins.property
     @pulumi.getter
     def key(self) -> pulumi.Input[_builtins.str]:
-        """
-        The key to select
-        """
         return pulumi.get(self, "key")
 
     @key.setter
@@ -2715,9 +1717,6 @@ class ObjectStoreSpecConfigurationS3CredentialsSessionTokenArgs:
     @_builtins.property
     @pulumi.getter
     def name(self) -> pulumi.Input[_builtins.str]:
-        """
-        Name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -2726,29 +1725,14 @@ class ObjectStoreSpecConfigurationS3CredentialsSessionTokenArgs:
 
 
 class ObjectStoreSpecConfigurationS3CredentialsSessionTokenPatchArgsDict(TypedDict):
-    """
-    The references to the session key
-    """
     key: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    The key to select
-    """
     name: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Name of the referent.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationS3CredentialsSessionTokenPatchArgs:
     def __init__(__self__, *,
                  key: pulumi.Input[Optional[_builtins.str]] = None,
                  name: pulumi.Input[Optional[_builtins.str]] = None):
-        """
-        The references to the session key
-
-        :param pulumi.Input[_builtins.str] key: The key to select
-        :param pulumi.Input[_builtins.str] name: Name of the referent.
-        """
         if key is not None:
             pulumi.set(__self__, "key", key)
         if name is not None:
@@ -2757,9 +1741,6 @@ class ObjectStoreSpecConfigurationS3CredentialsSessionTokenPatchArgs:
     @_builtins.property
     @pulumi.getter
     def key(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        The key to select
-        """
         return pulumi.get(self, "key")
 
     @key.setter
@@ -2769,9 +1750,6 @@ class ObjectStoreSpecConfigurationS3CredentialsSessionTokenPatchArgs:
     @_builtins.property
     @pulumi.getter
     def name(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -2780,65 +1758,11 @@ class ObjectStoreSpecConfigurationS3CredentialsSessionTokenPatchArgs:
 
 
 class ObjectStoreSpecConfigurationWalArgsDict(TypedDict):
-    """
-    The configuration for the backup of the WAL stream.
-    When not defined, WAL files will be stored uncompressed and may be
-    unencrypted in the object store, according to the bucket default policy.
-    """
     archive_additional_command_args: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
-    """
-    Additional arguments that can be appended to the 'barman-cloud-wal-archive'
-    command-line invocation. These arguments provide flexibility to customize
-    the WAL archive process further, according to specific requirements or configurations.
-
-    Example:
-    In a scenario where specialized backup options are required, such as setting
-    a specific timeout or defining custom behavior, users can use this field
-    to specify additional command arguments.
-
-    Note:
-    It's essential to ensure that the provided arguments are valid and supported
-    by the 'barman-cloud-wal-archive' command, to avoid potential errors or unintended
-    behavior during execution.
-    """
     compression: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Compress a WAL file before sending it to the object store. Available
-    options are empty string (no compression, default), `gzip`, `bzip2`,
-    `lz4`, `snappy`, `xz`, and `zstd`.
-    """
     encryption: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Whenever to force the encryption of files (if the bucket is
-    not already configured for that).
-    Allowed options are empty string (use the bucket policy, default),
-    `AES256` and `aws:kms`
-    """
     max_parallel: NotRequired[pulumi.Input[Optional[_builtins.int]]]
-    """
-    Number of WAL files to be either archived in parallel (when the
-    PostgreSQL instance is archiving to a backup object store) or
-    restored in parallel (when a PostgreSQL standby is fetching WAL
-    files from a recovery object store). If not specified, WAL files
-    will be processed one at a time. It accepts a positive integer as a
-    value - with 1 being the minimum accepted value.
-    """
     restore_additional_command_args: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
-    """
-    Additional arguments that can be appended to the 'barman-cloud-wal-restore'
-    command-line invocation. These arguments provide flexibility to customize
-    the WAL restore process further, according to specific requirements or configurations.
-
-    Example:
-    In a scenario where specialized backup options are required, such as setting
-    a specific timeout or defining custom behavior, users can use this field
-    to specify additional command arguments.
-
-    Note:
-    It's essential to ensure that the provided arguments are valid and supported
-    by the 'barman-cloud-wal-restore' command, to avoid potential errors or unintended
-    behavior during execution.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationWalArgs:
@@ -2848,51 +1772,6 @@ class ObjectStoreSpecConfigurationWalArgs:
                  encryption: pulumi.Input[Optional[_builtins.str]] = None,
                  max_parallel: pulumi.Input[Optional[_builtins.int]] = None,
                  restore_additional_command_args: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None):
-        """
-        The configuration for the backup of the WAL stream.
-        When not defined, WAL files will be stored uncompressed and may be
-        unencrypted in the object store, according to the bucket default policy.
-
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] archive_additional_command_args: Additional arguments that can be appended to the 'barman-cloud-wal-archive'
-               command-line invocation. These arguments provide flexibility to customize
-               the WAL archive process further, according to specific requirements or configurations.
-               
-               Example:
-               In a scenario where specialized backup options are required, such as setting
-               a specific timeout or defining custom behavior, users can use this field
-               to specify additional command arguments.
-               
-               Note:
-               It's essential to ensure that the provided arguments are valid and supported
-               by the 'barman-cloud-wal-archive' command, to avoid potential errors or unintended
-               behavior during execution.
-        :param pulumi.Input[_builtins.str] compression: Compress a WAL file before sending it to the object store. Available
-               options are empty string (no compression, default), `gzip`, `bzip2`,
-               `lz4`, `snappy`, `xz`, and `zstd`.
-        :param pulumi.Input[_builtins.str] encryption: Whenever to force the encryption of files (if the bucket is
-               not already configured for that).
-               Allowed options are empty string (use the bucket policy, default),
-               `AES256` and `aws:kms`
-        :param pulumi.Input[_builtins.int] max_parallel: Number of WAL files to be either archived in parallel (when the
-               PostgreSQL instance is archiving to a backup object store) or
-               restored in parallel (when a PostgreSQL standby is fetching WAL
-               files from a recovery object store). If not specified, WAL files
-               will be processed one at a time. It accepts a positive integer as a
-               value - with 1 being the minimum accepted value.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] restore_additional_command_args: Additional arguments that can be appended to the 'barman-cloud-wal-restore'
-               command-line invocation. These arguments provide flexibility to customize
-               the WAL restore process further, according to specific requirements or configurations.
-               
-               Example:
-               In a scenario where specialized backup options are required, such as setting
-               a specific timeout or defining custom behavior, users can use this field
-               to specify additional command arguments.
-               
-               Note:
-               It's essential to ensure that the provided arguments are valid and supported
-               by the 'barman-cloud-wal-restore' command, to avoid potential errors or unintended
-               behavior during execution.
-        """
         if archive_additional_command_args is not None:
             pulumi.set(__self__, "archive_additional_command_args", archive_additional_command_args)
         if compression is not None:
@@ -2907,21 +1786,6 @@ class ObjectStoreSpecConfigurationWalArgs:
     @_builtins.property
     @pulumi.getter(name="archiveAdditionalCommandArgs")
     def archive_additional_command_args(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
-        """
-        Additional arguments that can be appended to the 'barman-cloud-wal-archive'
-        command-line invocation. These arguments provide flexibility to customize
-        the WAL archive process further, according to specific requirements or configurations.
-
-        Example:
-        In a scenario where specialized backup options are required, such as setting
-        a specific timeout or defining custom behavior, users can use this field
-        to specify additional command arguments.
-
-        Note:
-        It's essential to ensure that the provided arguments are valid and supported
-        by the 'barman-cloud-wal-archive' command, to avoid potential errors or unintended
-        behavior during execution.
-        """
         return pulumi.get(self, "archive_additional_command_args")
 
     @archive_additional_command_args.setter
@@ -2931,11 +1795,6 @@ class ObjectStoreSpecConfigurationWalArgs:
     @_builtins.property
     @pulumi.getter
     def compression(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Compress a WAL file before sending it to the object store. Available
-        options are empty string (no compression, default), `gzip`, `bzip2`,
-        `lz4`, `snappy`, `xz`, and `zstd`.
-        """
         return pulumi.get(self, "compression")
 
     @compression.setter
@@ -2945,12 +1804,6 @@ class ObjectStoreSpecConfigurationWalArgs:
     @_builtins.property
     @pulumi.getter
     def encryption(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Whenever to force the encryption of files (if the bucket is
-        not already configured for that).
-        Allowed options are empty string (use the bucket policy, default),
-        `AES256` and `aws:kms`
-        """
         return pulumi.get(self, "encryption")
 
     @encryption.setter
@@ -2960,14 +1813,6 @@ class ObjectStoreSpecConfigurationWalArgs:
     @_builtins.property
     @pulumi.getter(name="maxParallel")
     def max_parallel(self) -> pulumi.Input[Optional[_builtins.int]]:
-        """
-        Number of WAL files to be either archived in parallel (when the
-        PostgreSQL instance is archiving to a backup object store) or
-        restored in parallel (when a PostgreSQL standby is fetching WAL
-        files from a recovery object store). If not specified, WAL files
-        will be processed one at a time. It accepts a positive integer as a
-        value - with 1 being the minimum accepted value.
-        """
         return pulumi.get(self, "max_parallel")
 
     @max_parallel.setter
@@ -2977,21 +1822,6 @@ class ObjectStoreSpecConfigurationWalArgs:
     @_builtins.property
     @pulumi.getter(name="restoreAdditionalCommandArgs")
     def restore_additional_command_args(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
-        """
-        Additional arguments that can be appended to the 'barman-cloud-wal-restore'
-        command-line invocation. These arguments provide flexibility to customize
-        the WAL restore process further, according to specific requirements or configurations.
-
-        Example:
-        In a scenario where specialized backup options are required, such as setting
-        a specific timeout or defining custom behavior, users can use this field
-        to specify additional command arguments.
-
-        Note:
-        It's essential to ensure that the provided arguments are valid and supported
-        by the 'barman-cloud-wal-restore' command, to avoid potential errors or unintended
-        behavior during execution.
-        """
         return pulumi.get(self, "restore_additional_command_args")
 
     @restore_additional_command_args.setter
@@ -3000,65 +1830,11 @@ class ObjectStoreSpecConfigurationWalArgs:
 
 
 class ObjectStoreSpecConfigurationWalPatchArgsDict(TypedDict):
-    """
-    The configuration for the backup of the WAL stream.
-    When not defined, WAL files will be stored uncompressed and may be
-    unencrypted in the object store, according to the bucket default policy.
-    """
     archive_additional_command_args: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
-    """
-    Additional arguments that can be appended to the 'barman-cloud-wal-archive'
-    command-line invocation. These arguments provide flexibility to customize
-    the WAL archive process further, according to specific requirements or configurations.
-
-    Example:
-    In a scenario where specialized backup options are required, such as setting
-    a specific timeout or defining custom behavior, users can use this field
-    to specify additional command arguments.
-
-    Note:
-    It's essential to ensure that the provided arguments are valid and supported
-    by the 'barman-cloud-wal-archive' command, to avoid potential errors or unintended
-    behavior during execution.
-    """
     compression: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Compress a WAL file before sending it to the object store. Available
-    options are empty string (no compression, default), `gzip`, `bzip2`,
-    `lz4`, `snappy`, `xz`, and `zstd`.
-    """
     encryption: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Whenever to force the encryption of files (if the bucket is
-    not already configured for that).
-    Allowed options are empty string (use the bucket policy, default),
-    `AES256` and `aws:kms`
-    """
     max_parallel: NotRequired[pulumi.Input[Optional[_builtins.int]]]
-    """
-    Number of WAL files to be either archived in parallel (when the
-    PostgreSQL instance is archiving to a backup object store) or
-    restored in parallel (when a PostgreSQL standby is fetching WAL
-    files from a recovery object store). If not specified, WAL files
-    will be processed one at a time. It accepts a positive integer as a
-    value - with 1 being the minimum accepted value.
-    """
     restore_additional_command_args: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
-    """
-    Additional arguments that can be appended to the 'barman-cloud-wal-restore'
-    command-line invocation. These arguments provide flexibility to customize
-    the WAL restore process further, according to specific requirements or configurations.
-
-    Example:
-    In a scenario where specialized backup options are required, such as setting
-    a specific timeout or defining custom behavior, users can use this field
-    to specify additional command arguments.
-
-    Note:
-    It's essential to ensure that the provided arguments are valid and supported
-    by the 'barman-cloud-wal-restore' command, to avoid potential errors or unintended
-    behavior during execution.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationWalPatchArgs:
@@ -3068,51 +1844,6 @@ class ObjectStoreSpecConfigurationWalPatchArgs:
                  encryption: pulumi.Input[Optional[_builtins.str]] = None,
                  max_parallel: pulumi.Input[Optional[_builtins.int]] = None,
                  restore_additional_command_args: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None):
-        """
-        The configuration for the backup of the WAL stream.
-        When not defined, WAL files will be stored uncompressed and may be
-        unencrypted in the object store, according to the bucket default policy.
-
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] archive_additional_command_args: Additional arguments that can be appended to the 'barman-cloud-wal-archive'
-               command-line invocation. These arguments provide flexibility to customize
-               the WAL archive process further, according to specific requirements or configurations.
-               
-               Example:
-               In a scenario where specialized backup options are required, such as setting
-               a specific timeout or defining custom behavior, users can use this field
-               to specify additional command arguments.
-               
-               Note:
-               It's essential to ensure that the provided arguments are valid and supported
-               by the 'barman-cloud-wal-archive' command, to avoid potential errors or unintended
-               behavior during execution.
-        :param pulumi.Input[_builtins.str] compression: Compress a WAL file before sending it to the object store. Available
-               options are empty string (no compression, default), `gzip`, `bzip2`,
-               `lz4`, `snappy`, `xz`, and `zstd`.
-        :param pulumi.Input[_builtins.str] encryption: Whenever to force the encryption of files (if the bucket is
-               not already configured for that).
-               Allowed options are empty string (use the bucket policy, default),
-               `AES256` and `aws:kms`
-        :param pulumi.Input[_builtins.int] max_parallel: Number of WAL files to be either archived in parallel (when the
-               PostgreSQL instance is archiving to a backup object store) or
-               restored in parallel (when a PostgreSQL standby is fetching WAL
-               files from a recovery object store). If not specified, WAL files
-               will be processed one at a time. It accepts a positive integer as a
-               value - with 1 being the minimum accepted value.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] restore_additional_command_args: Additional arguments that can be appended to the 'barman-cloud-wal-restore'
-               command-line invocation. These arguments provide flexibility to customize
-               the WAL restore process further, according to specific requirements or configurations.
-               
-               Example:
-               In a scenario where specialized backup options are required, such as setting
-               a specific timeout or defining custom behavior, users can use this field
-               to specify additional command arguments.
-               
-               Note:
-               It's essential to ensure that the provided arguments are valid and supported
-               by the 'barman-cloud-wal-restore' command, to avoid potential errors or unintended
-               behavior during execution.
-        """
         if archive_additional_command_args is not None:
             pulumi.set(__self__, "archive_additional_command_args", archive_additional_command_args)
         if compression is not None:
@@ -3127,21 +1858,6 @@ class ObjectStoreSpecConfigurationWalPatchArgs:
     @_builtins.property
     @pulumi.getter(name="archiveAdditionalCommandArgs")
     def archive_additional_command_args(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
-        """
-        Additional arguments that can be appended to the 'barman-cloud-wal-archive'
-        command-line invocation. These arguments provide flexibility to customize
-        the WAL archive process further, according to specific requirements or configurations.
-
-        Example:
-        In a scenario where specialized backup options are required, such as setting
-        a specific timeout or defining custom behavior, users can use this field
-        to specify additional command arguments.
-
-        Note:
-        It's essential to ensure that the provided arguments are valid and supported
-        by the 'barman-cloud-wal-archive' command, to avoid potential errors or unintended
-        behavior during execution.
-        """
         return pulumi.get(self, "archive_additional_command_args")
 
     @archive_additional_command_args.setter
@@ -3151,11 +1867,6 @@ class ObjectStoreSpecConfigurationWalPatchArgs:
     @_builtins.property
     @pulumi.getter
     def compression(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Compress a WAL file before sending it to the object store. Available
-        options are empty string (no compression, default), `gzip`, `bzip2`,
-        `lz4`, `snappy`, `xz`, and `zstd`.
-        """
         return pulumi.get(self, "compression")
 
     @compression.setter
@@ -3165,12 +1876,6 @@ class ObjectStoreSpecConfigurationWalPatchArgs:
     @_builtins.property
     @pulumi.getter
     def encryption(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Whenever to force the encryption of files (if the bucket is
-        not already configured for that).
-        Allowed options are empty string (use the bucket policy, default),
-        `AES256` and `aws:kms`
-        """
         return pulumi.get(self, "encryption")
 
     @encryption.setter
@@ -3180,14 +1885,6 @@ class ObjectStoreSpecConfigurationWalPatchArgs:
     @_builtins.property
     @pulumi.getter(name="maxParallel")
     def max_parallel(self) -> pulumi.Input[Optional[_builtins.int]]:
-        """
-        Number of WAL files to be either archived in parallel (when the
-        PostgreSQL instance is archiving to a backup object store) or
-        restored in parallel (when a PostgreSQL standby is fetching WAL
-        files from a recovery object store). If not specified, WAL files
-        will be processed one at a time. It accepts a positive integer as a
-        value - with 1 being the minimum accepted value.
-        """
         return pulumi.get(self, "max_parallel")
 
     @max_parallel.setter
@@ -3197,21 +1894,6 @@ class ObjectStoreSpecConfigurationWalPatchArgs:
     @_builtins.property
     @pulumi.getter(name="restoreAdditionalCommandArgs")
     def restore_additional_command_args(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
-        """
-        Additional arguments that can be appended to the 'barman-cloud-wal-restore'
-        command-line invocation. These arguments provide flexibility to customize
-        the WAL restore process further, according to specific requirements or configurations.
-
-        Example:
-        In a scenario where specialized backup options are required, such as setting
-        a specific timeout or defining custom behavior, users can use this field
-        to specify additional command arguments.
-
-        Note:
-        It's essential to ensure that the provided arguments are valid and supported
-        by the 'barman-cloud-wal-restore' command, to avoid potential errors or unintended
-        behavior during execution.
-        """
         return pulumi.get(self, "restore_additional_command_args")
 
     @restore_additional_command_args.setter
@@ -3220,29 +1902,11 @@ class ObjectStoreSpecConfigurationWalPatchArgs:
 
 
 class ObjectStoreSpecInstanceSidecarConfigurationArgsDict(TypedDict):
-    """
-    The configuration for the sidecar that runs in the instance pods
-    """
     additional_container_args: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
-    """
-    AdditionalContainerArgs is an optional list of command-line arguments
-    to be passed to the sidecar container when it starts.
-    The provided arguments are appended to the container’s default arguments.
-    """
     env: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ObjectStoreSpecInstanceSidecarConfigurationEnvArgsDict']]]]]
-    """
-    The environment to be explicitly passed to the sidecar
-    """
     log_level: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    The log level for PostgreSQL instances. Valid values are: `error`, `warning`, `info` (default), `debug`, `trace`
-    """
     resources: NotRequired[pulumi.Input[Optional['ObjectStoreSpecInstanceSidecarConfigurationResourcesArgsDict']]]
     retention_policy_interval_seconds: NotRequired[pulumi.Input[Optional[_builtins.int]]]
-    """
-    The retentionCheckInterval defines the frequency at which the
-    system checks and enforces retention policies.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecInstanceSidecarConfigurationArgs:
@@ -3252,17 +1916,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationArgs:
                  log_level: pulumi.Input[Optional[_builtins.str]] = None,
                  resources: pulumi.Input[Optional['ObjectStoreSpecInstanceSidecarConfigurationResourcesArgs']] = None,
                  retention_policy_interval_seconds: pulumi.Input[Optional[_builtins.int]] = None):
-        """
-        The configuration for the sidecar that runs in the instance pods
-
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] additional_container_args: AdditionalContainerArgs is an optional list of command-line arguments
-               to be passed to the sidecar container when it starts.
-               The provided arguments are appended to the container’s default arguments.
-        :param pulumi.Input[Sequence[pulumi.Input['ObjectStoreSpecInstanceSidecarConfigurationEnvArgs']]] env: The environment to be explicitly passed to the sidecar
-        :param pulumi.Input[_builtins.str] log_level: The log level for PostgreSQL instances. Valid values are: `error`, `warning`, `info` (default), `debug`, `trace`
-        :param pulumi.Input[_builtins.int] retention_policy_interval_seconds: The retentionCheckInterval defines the frequency at which the
-               system checks and enforces retention policies.
-        """
         if additional_container_args is not None:
             pulumi.set(__self__, "additional_container_args", additional_container_args)
         if env is not None:
@@ -3277,11 +1930,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationArgs:
     @_builtins.property
     @pulumi.getter(name="additionalContainerArgs")
     def additional_container_args(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
-        """
-        AdditionalContainerArgs is an optional list of command-line arguments
-        to be passed to the sidecar container when it starts.
-        The provided arguments are appended to the container’s default arguments.
-        """
         return pulumi.get(self, "additional_container_args")
 
     @additional_container_args.setter
@@ -3291,9 +1939,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationArgs:
     @_builtins.property
     @pulumi.getter
     def env(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['ObjectStoreSpecInstanceSidecarConfigurationEnvArgs']]]]:
-        """
-        The environment to be explicitly passed to the sidecar
-        """
         return pulumi.get(self, "env")
 
     @env.setter
@@ -3303,9 +1948,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationArgs:
     @_builtins.property
     @pulumi.getter(name="logLevel")
     def log_level(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        The log level for PostgreSQL instances. Valid values are: `error`, `warning`, `info` (default), `debug`, `trace`
-        """
         return pulumi.get(self, "log_level")
 
     @log_level.setter
@@ -3324,10 +1966,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationArgs:
     @_builtins.property
     @pulumi.getter(name="retentionPolicyIntervalSeconds")
     def retention_policy_interval_seconds(self) -> pulumi.Input[Optional[_builtins.int]]:
-        """
-        The retentionCheckInterval defines the frequency at which the
-        system checks and enforces retention policies.
-        """
         return pulumi.get(self, "retention_policy_interval_seconds")
 
     @retention_policy_interval_seconds.setter
@@ -3336,26 +1974,8 @@ class ObjectStoreSpecInstanceSidecarConfigurationArgs:
 
 
 class ObjectStoreSpecInstanceSidecarConfigurationEnvArgsDict(TypedDict):
-    """
-    EnvVar represents an environment variable present in a Container.
-    """
     name: pulumi.Input[_builtins.str]
-    """
-    Name of the environment variable.
-    May consist of any printable ASCII characters except '='.
-    """
     value: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Variable references $(VAR_NAME) are expanded
-    using the previously defined environment variables in the container and
-    any service environment variables. If a variable cannot be resolved,
-    the reference in the input string will be unchanged. Double $$ are reduced
-    to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e.
-    "$$(VAR_NAME)" will produce the string literal "$(VAR_NAME)".
-    Escaped references will never be expanded, regardless of whether the variable
-    exists or not.
-    Defaults to "".
-    """
     value_from: NotRequired[pulumi.Input[Optional['ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromArgsDict']]]
 
 @pulumi.input_type
@@ -3364,21 +1984,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvArgs:
                  name: pulumi.Input[_builtins.str],
                  value: pulumi.Input[Optional[_builtins.str]] = None,
                  value_from: pulumi.Input[Optional['ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromArgs']] = None):
-        """
-        EnvVar represents an environment variable present in a Container.
-
-        :param pulumi.Input[_builtins.str] name: Name of the environment variable.
-               May consist of any printable ASCII characters except '='.
-        :param pulumi.Input[_builtins.str] value: Variable references $(VAR_NAME) are expanded
-               using the previously defined environment variables in the container and
-               any service environment variables. If a variable cannot be resolved,
-               the reference in the input string will be unchanged. Double $$ are reduced
-               to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e.
-               "$$(VAR_NAME)" will produce the string literal "$(VAR_NAME)".
-               Escaped references will never be expanded, regardless of whether the variable
-               exists or not.
-               Defaults to "".
-        """
         pulumi.set(__self__, "name", name)
         if value is not None:
             pulumi.set(__self__, "value", value)
@@ -3388,10 +1993,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvArgs:
     @_builtins.property
     @pulumi.getter
     def name(self) -> pulumi.Input[_builtins.str]:
-        """
-        Name of the environment variable.
-        May consist of any printable ASCII characters except '='.
-        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -3401,17 +2002,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvArgs:
     @_builtins.property
     @pulumi.getter
     def value(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Variable references $(VAR_NAME) are expanded
-        using the previously defined environment variables in the container and
-        any service environment variables. If a variable cannot be resolved,
-        the reference in the input string will be unchanged. Double $$ are reduced
-        to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e.
-        "$$(VAR_NAME)" will produce the string literal "$(VAR_NAME)".
-        Escaped references will never be expanded, regardless of whether the variable
-        exists or not.
-        Defaults to "".
-        """
         return pulumi.get(self, "value")
 
     @value.setter
@@ -3429,26 +2019,8 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvArgs:
 
 
 class ObjectStoreSpecInstanceSidecarConfigurationEnvPatchArgsDict(TypedDict):
-    """
-    EnvVar represents an environment variable present in a Container.
-    """
     name: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Name of the environment variable.
-    May consist of any printable ASCII characters except '='.
-    """
     value: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Variable references $(VAR_NAME) are expanded
-    using the previously defined environment variables in the container and
-    any service environment variables. If a variable cannot be resolved,
-    the reference in the input string will be unchanged. Double $$ are reduced
-    to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e.
-    "$$(VAR_NAME)" will produce the string literal "$(VAR_NAME)".
-    Escaped references will never be expanded, regardless of whether the variable
-    exists or not.
-    Defaults to "".
-    """
     value_from: NotRequired[pulumi.Input[Optional['ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromPatchArgsDict']]]
 
 @pulumi.input_type
@@ -3457,21 +2029,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvPatchArgs:
                  name: pulumi.Input[Optional[_builtins.str]] = None,
                  value: pulumi.Input[Optional[_builtins.str]] = None,
                  value_from: pulumi.Input[Optional['ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromPatchArgs']] = None):
-        """
-        EnvVar represents an environment variable present in a Container.
-
-        :param pulumi.Input[_builtins.str] name: Name of the environment variable.
-               May consist of any printable ASCII characters except '='.
-        :param pulumi.Input[_builtins.str] value: Variable references $(VAR_NAME) are expanded
-               using the previously defined environment variables in the container and
-               any service environment variables. If a variable cannot be resolved,
-               the reference in the input string will be unchanged. Double $$ are reduced
-               to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e.
-               "$$(VAR_NAME)" will produce the string literal "$(VAR_NAME)".
-               Escaped references will never be expanded, regardless of whether the variable
-               exists or not.
-               Defaults to "".
-        """
         if name is not None:
             pulumi.set(__self__, "name", name)
         if value is not None:
@@ -3482,10 +2039,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvPatchArgs:
     @_builtins.property
     @pulumi.getter
     def name(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Name of the environment variable.
-        May consist of any printable ASCII characters except '='.
-        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -3495,17 +2048,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvPatchArgs:
     @_builtins.property
     @pulumi.getter
     def value(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Variable references $(VAR_NAME) are expanded
-        using the previously defined environment variables in the container and
-        any service environment variables. If a variable cannot be resolved,
-        the reference in the input string will be unchanged. Double $$ are reduced
-        to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e.
-        "$$(VAR_NAME)" will produce the string literal "$(VAR_NAME)".
-        Escaped references will never be expanded, regardless of whether the variable
-        exists or not.
-        Defaults to "".
-        """
         return pulumi.get(self, "value")
 
     @value.setter
@@ -3523,9 +2065,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvPatchArgs:
 
 
 class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromArgsDict(TypedDict):
-    """
-    Source for the environment variable's value. Cannot be used if value is not empty.
-    """
     config_map_key_ref: NotRequired[pulumi.Input[Optional['ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromConfigMapKeyRefArgsDict']]]
     field_ref: NotRequired[pulumi.Input[Optional['ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFieldRefArgsDict']]]
     file_key_ref: NotRequired[pulumi.Input[Optional['ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFileKeyRefArgsDict']]]
@@ -3540,9 +2079,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromArgs:
                  file_key_ref: pulumi.Input[Optional['ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFileKeyRefArgs']] = None,
                  resource_field_ref: pulumi.Input[Optional['ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromResourceFieldRefArgs']] = None,
                  secret_key_ref: pulumi.Input[Optional['ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromSecretKeyRefArgs']] = None):
-        """
-        Source for the environment variable's value. Cannot be used if value is not empty.
-        """
         if config_map_key_ref is not None:
             pulumi.set(__self__, "config_map_key_ref", config_map_key_ref)
         if field_ref is not None:
@@ -3601,25 +2137,9 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromArgs:
 
 
 class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromConfigMapKeyRefArgsDict(TypedDict):
-    """
-    Selects a key of a ConfigMap.
-    """
     key: pulumi.Input[_builtins.str]
-    """
-    The key to select.
-    """
     name: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Name of the referent.
-    This field is effectively required, but due to backwards compatibility is
-    allowed to be empty. Instances of this type with an empty value here are
-    almost certainly wrong.
-    More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
-    """
     optional: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
-    """
-    Specify whether the ConfigMap or its key must be defined
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromConfigMapKeyRefArgs:
@@ -3627,17 +2147,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromConfigMapKeyRefArgs
                  key: pulumi.Input[_builtins.str],
                  name: pulumi.Input[Optional[_builtins.str]] = None,
                  optional: pulumi.Input[Optional[_builtins.bool]] = None):
-        """
-        Selects a key of a ConfigMap.
-
-        :param pulumi.Input[_builtins.str] key: The key to select.
-        :param pulumi.Input[_builtins.str] name: Name of the referent.
-               This field is effectively required, but due to backwards compatibility is
-               allowed to be empty. Instances of this type with an empty value here are
-               almost certainly wrong.
-               More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
-        :param pulumi.Input[_builtins.bool] optional: Specify whether the ConfigMap or its key must be defined
-        """
         pulumi.set(__self__, "key", key)
         if name is not None:
             pulumi.set(__self__, "name", name)
@@ -3647,9 +2156,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromConfigMapKeyRefArgs
     @_builtins.property
     @pulumi.getter
     def key(self) -> pulumi.Input[_builtins.str]:
-        """
-        The key to select.
-        """
         return pulumi.get(self, "key")
 
     @key.setter
@@ -3659,13 +2165,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromConfigMapKeyRefArgs
     @_builtins.property
     @pulumi.getter
     def name(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Name of the referent.
-        This field is effectively required, but due to backwards compatibility is
-        allowed to be empty. Instances of this type with an empty value here are
-        almost certainly wrong.
-        More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
-        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -3675,9 +2174,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromConfigMapKeyRefArgs
     @_builtins.property
     @pulumi.getter
     def optional(self) -> pulumi.Input[Optional[_builtins.bool]]:
-        """
-        Specify whether the ConfigMap or its key must be defined
-        """
         return pulumi.get(self, "optional")
 
     @optional.setter
@@ -3686,25 +2182,9 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromConfigMapKeyRefArgs
 
 
 class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromConfigMapKeyRefPatchArgsDict(TypedDict):
-    """
-    Selects a key of a ConfigMap.
-    """
     key: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    The key to select.
-    """
     name: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Name of the referent.
-    This field is effectively required, but due to backwards compatibility is
-    allowed to be empty. Instances of this type with an empty value here are
-    almost certainly wrong.
-    More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
-    """
     optional: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
-    """
-    Specify whether the ConfigMap or its key must be defined
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromConfigMapKeyRefPatchArgs:
@@ -3712,17 +2192,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromConfigMapKeyRefPatc
                  key: pulumi.Input[Optional[_builtins.str]] = None,
                  name: pulumi.Input[Optional[_builtins.str]] = None,
                  optional: pulumi.Input[Optional[_builtins.bool]] = None):
-        """
-        Selects a key of a ConfigMap.
-
-        :param pulumi.Input[_builtins.str] key: The key to select.
-        :param pulumi.Input[_builtins.str] name: Name of the referent.
-               This field is effectively required, but due to backwards compatibility is
-               allowed to be empty. Instances of this type with an empty value here are
-               almost certainly wrong.
-               More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
-        :param pulumi.Input[_builtins.bool] optional: Specify whether the ConfigMap or its key must be defined
-        """
         if key is not None:
             pulumi.set(__self__, "key", key)
         if name is not None:
@@ -3733,9 +2202,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromConfigMapKeyRefPatc
     @_builtins.property
     @pulumi.getter
     def key(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        The key to select.
-        """
         return pulumi.get(self, "key")
 
     @key.setter
@@ -3745,13 +2211,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromConfigMapKeyRefPatc
     @_builtins.property
     @pulumi.getter
     def name(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Name of the referent.
-        This field is effectively required, but due to backwards compatibility is
-        allowed to be empty. Instances of this type with an empty value here are
-        almost certainly wrong.
-        More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
-        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -3761,9 +2220,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromConfigMapKeyRefPatc
     @_builtins.property
     @pulumi.getter
     def optional(self) -> pulumi.Input[Optional[_builtins.bool]]:
-        """
-        Specify whether the ConfigMap or its key must be defined
-        """
         return pulumi.get(self, "optional")
 
     @optional.setter
@@ -3772,31 +2228,14 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromConfigMapKeyRefPatc
 
 
 class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFieldRefArgsDict(TypedDict):
-    """
-    Selects a field of the pod: supports metadata.name, metadata.namespace, `metadata.labels['<KEY>']`, `metadata.annotations['<KEY>']`,
-    spec.nodeName, spec.serviceAccountName, status.hostIP, status.podIP, status.podIPs.
-    """
     field_path: pulumi.Input[_builtins.str]
-    """
-    Path of the field to select in the specified API version.
-    """
     api_version: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Version of the schema the FieldPath is written in terms of, defaults to "v1".
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFieldRefArgs:
     def __init__(__self__, *,
                  field_path: pulumi.Input[_builtins.str],
                  api_version: pulumi.Input[Optional[_builtins.str]] = None):
-        """
-        Selects a field of the pod: supports metadata.name, metadata.namespace, `metadata.labels['<KEY>']`, `metadata.annotations['<KEY>']`,
-        spec.nodeName, spec.serviceAccountName, status.hostIP, status.podIP, status.podIPs.
-
-        :param pulumi.Input[_builtins.str] field_path: Path of the field to select in the specified API version.
-        :param pulumi.Input[_builtins.str] api_version: Version of the schema the FieldPath is written in terms of, defaults to "v1".
-        """
         pulumi.set(__self__, "field_path", field_path)
         if api_version is not None:
             pulumi.set(__self__, "api_version", api_version)
@@ -3804,9 +2243,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFieldRefArgs:
     @_builtins.property
     @pulumi.getter(name="fieldPath")
     def field_path(self) -> pulumi.Input[_builtins.str]:
-        """
-        Path of the field to select in the specified API version.
-        """
         return pulumi.get(self, "field_path")
 
     @field_path.setter
@@ -3816,9 +2252,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFieldRefArgs:
     @_builtins.property
     @pulumi.getter(name="apiVersion")
     def api_version(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Version of the schema the FieldPath is written in terms of, defaults to "v1".
-        """
         return pulumi.get(self, "api_version")
 
     @api_version.setter
@@ -3827,31 +2260,14 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFieldRefArgs:
 
 
 class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFieldRefPatchArgsDict(TypedDict):
-    """
-    Selects a field of the pod: supports metadata.name, metadata.namespace, `metadata.labels['<KEY>']`, `metadata.annotations['<KEY>']`,
-    spec.nodeName, spec.serviceAccountName, status.hostIP, status.podIP, status.podIPs.
-    """
     api_version: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Version of the schema the FieldPath is written in terms of, defaults to "v1".
-    """
     field_path: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Path of the field to select in the specified API version.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFieldRefPatchArgs:
     def __init__(__self__, *,
                  api_version: pulumi.Input[Optional[_builtins.str]] = None,
                  field_path: pulumi.Input[Optional[_builtins.str]] = None):
-        """
-        Selects a field of the pod: supports metadata.name, metadata.namespace, `metadata.labels['<KEY>']`, `metadata.annotations['<KEY>']`,
-        spec.nodeName, spec.serviceAccountName, status.hostIP, status.podIP, status.podIPs.
-
-        :param pulumi.Input[_builtins.str] api_version: Version of the schema the FieldPath is written in terms of, defaults to "v1".
-        :param pulumi.Input[_builtins.str] field_path: Path of the field to select in the specified API version.
-        """
         if api_version is not None:
             pulumi.set(__self__, "api_version", api_version)
         if field_path is not None:
@@ -3860,9 +2276,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFieldRefPatchArgs:
     @_builtins.property
     @pulumi.getter(name="apiVersion")
     def api_version(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Version of the schema the FieldPath is written in terms of, defaults to "v1".
-        """
         return pulumi.get(self, "api_version")
 
     @api_version.setter
@@ -3872,9 +2285,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFieldRefPatchArgs:
     @_builtins.property
     @pulumi.getter(name="fieldPath")
     def field_path(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Path of the field to select in the specified API version.
-        """
         return pulumi.get(self, "field_path")
 
     @field_path.setter
@@ -3883,35 +2293,10 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFieldRefPatchArgs:
 
 
 class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFileKeyRefArgsDict(TypedDict):
-    """
-    FileKeyRef selects a key of the env file.
-    Requires the EnvFiles feature gate to be enabled.
-    """
     key: pulumi.Input[_builtins.str]
-    """
-    The key within the env file. An invalid key will prevent the pod from starting.
-    The keys defined within a source may consist of any printable ASCII characters except '='.
-    During Alpha stage of the EnvFiles feature gate, the key size is limited to 128 characters.
-    """
     path: pulumi.Input[_builtins.str]
-    """
-    The path within the volume from which to select the file.
-    Must be relative and may not contain the '..' path or start with '..'.
-    """
     volume_name: pulumi.Input[_builtins.str]
-    """
-    The name of the volume mount containing the env file.
-    """
     optional: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
-    """
-    Specify whether the file or its key must be defined. If the file or key
-    does not exist, then the env var is not published.
-    If optional is set to true and the specified key does not exist,
-    the environment variable will not be set in the Pod's containers.
-
-    If optional is set to false and the specified key does not exist,
-    an error will be returned during Pod creation.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFileKeyRefArgs:
@@ -3920,24 +2305,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFileKeyRefArgs:
                  path: pulumi.Input[_builtins.str],
                  volume_name: pulumi.Input[_builtins.str],
                  optional: pulumi.Input[Optional[_builtins.bool]] = None):
-        """
-        FileKeyRef selects a key of the env file.
-        Requires the EnvFiles feature gate to be enabled.
-
-        :param pulumi.Input[_builtins.str] key: The key within the env file. An invalid key will prevent the pod from starting.
-               The keys defined within a source may consist of any printable ASCII characters except '='.
-               During Alpha stage of the EnvFiles feature gate, the key size is limited to 128 characters.
-        :param pulumi.Input[_builtins.str] path: The path within the volume from which to select the file.
-               Must be relative and may not contain the '..' path or start with '..'.
-        :param pulumi.Input[_builtins.str] volume_name: The name of the volume mount containing the env file.
-        :param pulumi.Input[_builtins.bool] optional: Specify whether the file or its key must be defined. If the file or key
-               does not exist, then the env var is not published.
-               If optional is set to true and the specified key does not exist,
-               the environment variable will not be set in the Pod's containers.
-               
-               If optional is set to false and the specified key does not exist,
-               an error will be returned during Pod creation.
-        """
         pulumi.set(__self__, "key", key)
         pulumi.set(__self__, "path", path)
         pulumi.set(__self__, "volume_name", volume_name)
@@ -3947,11 +2314,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFileKeyRefArgs:
     @_builtins.property
     @pulumi.getter
     def key(self) -> pulumi.Input[_builtins.str]:
-        """
-        The key within the env file. An invalid key will prevent the pod from starting.
-        The keys defined within a source may consist of any printable ASCII characters except '='.
-        During Alpha stage of the EnvFiles feature gate, the key size is limited to 128 characters.
-        """
         return pulumi.get(self, "key")
 
     @key.setter
@@ -3961,10 +2323,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFileKeyRefArgs:
     @_builtins.property
     @pulumi.getter
     def path(self) -> pulumi.Input[_builtins.str]:
-        """
-        The path within the volume from which to select the file.
-        Must be relative and may not contain the '..' path or start with '..'.
-        """
         return pulumi.get(self, "path")
 
     @path.setter
@@ -3974,9 +2332,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFileKeyRefArgs:
     @_builtins.property
     @pulumi.getter(name="volumeName")
     def volume_name(self) -> pulumi.Input[_builtins.str]:
-        """
-        The name of the volume mount containing the env file.
-        """
         return pulumi.get(self, "volume_name")
 
     @volume_name.setter
@@ -3986,15 +2341,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFileKeyRefArgs:
     @_builtins.property
     @pulumi.getter
     def optional(self) -> pulumi.Input[Optional[_builtins.bool]]:
-        """
-        Specify whether the file or its key must be defined. If the file or key
-        does not exist, then the env var is not published.
-        If optional is set to true and the specified key does not exist,
-        the environment variable will not be set in the Pod's containers.
-
-        If optional is set to false and the specified key does not exist,
-        an error will be returned during Pod creation.
-        """
         return pulumi.get(self, "optional")
 
     @optional.setter
@@ -4003,35 +2349,10 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFileKeyRefArgs:
 
 
 class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFileKeyRefPatchArgsDict(TypedDict):
-    """
-    FileKeyRef selects a key of the env file.
-    Requires the EnvFiles feature gate to be enabled.
-    """
     key: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    The key within the env file. An invalid key will prevent the pod from starting.
-    The keys defined within a source may consist of any printable ASCII characters except '='.
-    During Alpha stage of the EnvFiles feature gate, the key size is limited to 128 characters.
-    """
     optional: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
-    """
-    Specify whether the file or its key must be defined. If the file or key
-    does not exist, then the env var is not published.
-    If optional is set to true and the specified key does not exist,
-    the environment variable will not be set in the Pod's containers.
-
-    If optional is set to false and the specified key does not exist,
-    an error will be returned during Pod creation.
-    """
     path: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    The path within the volume from which to select the file.
-    Must be relative and may not contain the '..' path or start with '..'.
-    """
     volume_name: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    The name of the volume mount containing the env file.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFileKeyRefPatchArgs:
@@ -4040,24 +2361,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFileKeyRefPatchArgs
                  optional: pulumi.Input[Optional[_builtins.bool]] = None,
                  path: pulumi.Input[Optional[_builtins.str]] = None,
                  volume_name: pulumi.Input[Optional[_builtins.str]] = None):
-        """
-        FileKeyRef selects a key of the env file.
-        Requires the EnvFiles feature gate to be enabled.
-
-        :param pulumi.Input[_builtins.str] key: The key within the env file. An invalid key will prevent the pod from starting.
-               The keys defined within a source may consist of any printable ASCII characters except '='.
-               During Alpha stage of the EnvFiles feature gate, the key size is limited to 128 characters.
-        :param pulumi.Input[_builtins.bool] optional: Specify whether the file or its key must be defined. If the file or key
-               does not exist, then the env var is not published.
-               If optional is set to true and the specified key does not exist,
-               the environment variable will not be set in the Pod's containers.
-               
-               If optional is set to false and the specified key does not exist,
-               an error will be returned during Pod creation.
-        :param pulumi.Input[_builtins.str] path: The path within the volume from which to select the file.
-               Must be relative and may not contain the '..' path or start with '..'.
-        :param pulumi.Input[_builtins.str] volume_name: The name of the volume mount containing the env file.
-        """
         if key is not None:
             pulumi.set(__self__, "key", key)
         if optional is not None:
@@ -4070,11 +2373,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFileKeyRefPatchArgs
     @_builtins.property
     @pulumi.getter
     def key(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        The key within the env file. An invalid key will prevent the pod from starting.
-        The keys defined within a source may consist of any printable ASCII characters except '='.
-        During Alpha stage of the EnvFiles feature gate, the key size is limited to 128 characters.
-        """
         return pulumi.get(self, "key")
 
     @key.setter
@@ -4084,15 +2382,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFileKeyRefPatchArgs
     @_builtins.property
     @pulumi.getter
     def optional(self) -> pulumi.Input[Optional[_builtins.bool]]:
-        """
-        Specify whether the file or its key must be defined. If the file or key
-        does not exist, then the env var is not published.
-        If optional is set to true and the specified key does not exist,
-        the environment variable will not be set in the Pod's containers.
-
-        If optional is set to false and the specified key does not exist,
-        an error will be returned during Pod creation.
-        """
         return pulumi.get(self, "optional")
 
     @optional.setter
@@ -4102,10 +2391,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFileKeyRefPatchArgs
     @_builtins.property
     @pulumi.getter
     def path(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        The path within the volume from which to select the file.
-        Must be relative and may not contain the '..' path or start with '..'.
-        """
         return pulumi.get(self, "path")
 
     @path.setter
@@ -4115,9 +2400,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFileKeyRefPatchArgs
     @_builtins.property
     @pulumi.getter(name="volumeName")
     def volume_name(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        The name of the volume mount containing the env file.
-        """
         return pulumi.get(self, "volume_name")
 
     @volume_name.setter
@@ -4126,9 +2408,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFileKeyRefPatchArgs
 
 
 class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromPatchArgsDict(TypedDict):
-    """
-    Source for the environment variable's value. Cannot be used if value is not empty.
-    """
     config_map_key_ref: NotRequired[pulumi.Input[Optional['ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromConfigMapKeyRefPatchArgsDict']]]
     field_ref: NotRequired[pulumi.Input[Optional['ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFieldRefPatchArgsDict']]]
     file_key_ref: NotRequired[pulumi.Input[Optional['ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFileKeyRefPatchArgsDict']]]
@@ -4143,9 +2422,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromPatchArgs:
                  file_key_ref: pulumi.Input[Optional['ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromFileKeyRefPatchArgs']] = None,
                  resource_field_ref: pulumi.Input[Optional['ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromResourceFieldRefPatchArgs']] = None,
                  secret_key_ref: pulumi.Input[Optional['ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromSecretKeyRefPatchArgs']] = None):
-        """
-        Source for the environment variable's value. Cannot be used if value is not empty.
-        """
         if config_map_key_ref is not None:
             pulumi.set(__self__, "config_map_key_ref", config_map_key_ref)
         if field_ref is not None:
@@ -4204,22 +2480,9 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromPatchArgs:
 
 
 class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromResourceFieldRefArgsDict(TypedDict):
-    """
-    Selects a resource of the container: only resources limits and requests
-    (limits.cpu, limits.memory, limits.ephemeral-storage, requests.cpu, requests.memory and requests.ephemeral-storage) are currently supported.
-    """
     resource: pulumi.Input[_builtins.str]
-    """
-    Required: resource to select
-    """
     container_name: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Container name: required for volumes, optional for env vars
-    """
     divisor: NotRequired[pulumi.Input[Optional[Union[_builtins.int, _builtins.str]]]]
-    """
-    Specifies the output format of the exposed resources, defaults to "1"
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromResourceFieldRefArgs:
@@ -4227,14 +2490,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromResourceFieldRefArg
                  resource: pulumi.Input[_builtins.str],
                  container_name: pulumi.Input[Optional[_builtins.str]] = None,
                  divisor: pulumi.Input[Optional[Union[_builtins.int, _builtins.str]]] = None):
-        """
-        Selects a resource of the container: only resources limits and requests
-        (limits.cpu, limits.memory, limits.ephemeral-storage, requests.cpu, requests.memory and requests.ephemeral-storage) are currently supported.
-
-        :param pulumi.Input[_builtins.str] resource: Required: resource to select
-        :param pulumi.Input[_builtins.str] container_name: Container name: required for volumes, optional for env vars
-        :param pulumi.Input[Union[_builtins.int, _builtins.str]] divisor: Specifies the output format of the exposed resources, defaults to "1"
-        """
         pulumi.set(__self__, "resource", resource)
         if container_name is not None:
             pulumi.set(__self__, "container_name", container_name)
@@ -4244,9 +2499,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromResourceFieldRefArg
     @_builtins.property
     @pulumi.getter
     def resource(self) -> pulumi.Input[_builtins.str]:
-        """
-        Required: resource to select
-        """
         return pulumi.get(self, "resource")
 
     @resource.setter
@@ -4256,9 +2508,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromResourceFieldRefArg
     @_builtins.property
     @pulumi.getter(name="containerName")
     def container_name(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Container name: required for volumes, optional for env vars
-        """
         return pulumi.get(self, "container_name")
 
     @container_name.setter
@@ -4268,9 +2517,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromResourceFieldRefArg
     @_builtins.property
     @pulumi.getter
     def divisor(self) -> pulumi.Input[Optional[Union[_builtins.int, _builtins.str]]]:
-        """
-        Specifies the output format of the exposed resources, defaults to "1"
-        """
         return pulumi.get(self, "divisor")
 
     @divisor.setter
@@ -4279,22 +2525,9 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromResourceFieldRefArg
 
 
 class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromResourceFieldRefPatchArgsDict(TypedDict):
-    """
-    Selects a resource of the container: only resources limits and requests
-    (limits.cpu, limits.memory, limits.ephemeral-storage, requests.cpu, requests.memory and requests.ephemeral-storage) are currently supported.
-    """
     container_name: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Container name: required for volumes, optional for env vars
-    """
     divisor: NotRequired[pulumi.Input[Optional[Union[_builtins.int, _builtins.str]]]]
-    """
-    Specifies the output format of the exposed resources, defaults to "1"
-    """
     resource: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Required: resource to select
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromResourceFieldRefPatchArgs:
@@ -4302,14 +2535,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromResourceFieldRefPat
                  container_name: pulumi.Input[Optional[_builtins.str]] = None,
                  divisor: pulumi.Input[Optional[Union[_builtins.int, _builtins.str]]] = None,
                  resource: pulumi.Input[Optional[_builtins.str]] = None):
-        """
-        Selects a resource of the container: only resources limits and requests
-        (limits.cpu, limits.memory, limits.ephemeral-storage, requests.cpu, requests.memory and requests.ephemeral-storage) are currently supported.
-
-        :param pulumi.Input[_builtins.str] container_name: Container name: required for volumes, optional for env vars
-        :param pulumi.Input[Union[_builtins.int, _builtins.str]] divisor: Specifies the output format of the exposed resources, defaults to "1"
-        :param pulumi.Input[_builtins.str] resource: Required: resource to select
-        """
         if container_name is not None:
             pulumi.set(__self__, "container_name", container_name)
         if divisor is not None:
@@ -4320,9 +2545,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromResourceFieldRefPat
     @_builtins.property
     @pulumi.getter(name="containerName")
     def container_name(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Container name: required for volumes, optional for env vars
-        """
         return pulumi.get(self, "container_name")
 
     @container_name.setter
@@ -4332,9 +2554,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromResourceFieldRefPat
     @_builtins.property
     @pulumi.getter
     def divisor(self) -> pulumi.Input[Optional[Union[_builtins.int, _builtins.str]]]:
-        """
-        Specifies the output format of the exposed resources, defaults to "1"
-        """
         return pulumi.get(self, "divisor")
 
     @divisor.setter
@@ -4344,9 +2563,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromResourceFieldRefPat
     @_builtins.property
     @pulumi.getter
     def resource(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Required: resource to select
-        """
         return pulumi.get(self, "resource")
 
     @resource.setter
@@ -4355,25 +2571,9 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromResourceFieldRefPat
 
 
 class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromSecretKeyRefArgsDict(TypedDict):
-    """
-    Selects a key of a secret in the pod's namespace
-    """
     key: pulumi.Input[_builtins.str]
-    """
-    The key of the secret to select from.  Must be a valid secret key.
-    """
     name: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Name of the referent.
-    This field is effectively required, but due to backwards compatibility is
-    allowed to be empty. Instances of this type with an empty value here are
-    almost certainly wrong.
-    More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
-    """
     optional: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
-    """
-    Specify whether the Secret or its key must be defined
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromSecretKeyRefArgs:
@@ -4381,17 +2581,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromSecretKeyRefArgs:
                  key: pulumi.Input[_builtins.str],
                  name: pulumi.Input[Optional[_builtins.str]] = None,
                  optional: pulumi.Input[Optional[_builtins.bool]] = None):
-        """
-        Selects a key of a secret in the pod's namespace
-
-        :param pulumi.Input[_builtins.str] key: The key of the secret to select from.  Must be a valid secret key.
-        :param pulumi.Input[_builtins.str] name: Name of the referent.
-               This field is effectively required, but due to backwards compatibility is
-               allowed to be empty. Instances of this type with an empty value here are
-               almost certainly wrong.
-               More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
-        :param pulumi.Input[_builtins.bool] optional: Specify whether the Secret or its key must be defined
-        """
         pulumi.set(__self__, "key", key)
         if name is not None:
             pulumi.set(__self__, "name", name)
@@ -4401,9 +2590,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromSecretKeyRefArgs:
     @_builtins.property
     @pulumi.getter
     def key(self) -> pulumi.Input[_builtins.str]:
-        """
-        The key of the secret to select from.  Must be a valid secret key.
-        """
         return pulumi.get(self, "key")
 
     @key.setter
@@ -4413,13 +2599,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromSecretKeyRefArgs:
     @_builtins.property
     @pulumi.getter
     def name(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Name of the referent.
-        This field is effectively required, but due to backwards compatibility is
-        allowed to be empty. Instances of this type with an empty value here are
-        almost certainly wrong.
-        More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
-        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -4429,9 +2608,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromSecretKeyRefArgs:
     @_builtins.property
     @pulumi.getter
     def optional(self) -> pulumi.Input[Optional[_builtins.bool]]:
-        """
-        Specify whether the Secret or its key must be defined
-        """
         return pulumi.get(self, "optional")
 
     @optional.setter
@@ -4440,25 +2616,9 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromSecretKeyRefArgs:
 
 
 class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromSecretKeyRefPatchArgsDict(TypedDict):
-    """
-    Selects a key of a secret in the pod's namespace
-    """
     key: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    The key of the secret to select from.  Must be a valid secret key.
-    """
     name: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Name of the referent.
-    This field is effectively required, but due to backwards compatibility is
-    allowed to be empty. Instances of this type with an empty value here are
-    almost certainly wrong.
-    More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
-    """
     optional: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
-    """
-    Specify whether the Secret or its key must be defined
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromSecretKeyRefPatchArgs:
@@ -4466,17 +2626,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromSecretKeyRefPatchAr
                  key: pulumi.Input[Optional[_builtins.str]] = None,
                  name: pulumi.Input[Optional[_builtins.str]] = None,
                  optional: pulumi.Input[Optional[_builtins.bool]] = None):
-        """
-        Selects a key of a secret in the pod's namespace
-
-        :param pulumi.Input[_builtins.str] key: The key of the secret to select from.  Must be a valid secret key.
-        :param pulumi.Input[_builtins.str] name: Name of the referent.
-               This field is effectively required, but due to backwards compatibility is
-               allowed to be empty. Instances of this type with an empty value here are
-               almost certainly wrong.
-               More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
-        :param pulumi.Input[_builtins.bool] optional: Specify whether the Secret or its key must be defined
-        """
         if key is not None:
             pulumi.set(__self__, "key", key)
         if name is not None:
@@ -4487,9 +2636,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromSecretKeyRefPatchAr
     @_builtins.property
     @pulumi.getter
     def key(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        The key of the secret to select from.  Must be a valid secret key.
-        """
         return pulumi.get(self, "key")
 
     @key.setter
@@ -4499,13 +2645,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromSecretKeyRefPatchAr
     @_builtins.property
     @pulumi.getter
     def name(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Name of the referent.
-        This field is effectively required, but due to backwards compatibility is
-        allowed to be empty. Instances of this type with an empty value here are
-        almost certainly wrong.
-        More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
-        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -4515,9 +2654,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromSecretKeyRefPatchAr
     @_builtins.property
     @pulumi.getter
     def optional(self) -> pulumi.Input[Optional[_builtins.bool]]:
-        """
-        Specify whether the Secret or its key must be defined
-        """
         return pulumi.get(self, "optional")
 
     @optional.setter
@@ -4526,29 +2662,11 @@ class ObjectStoreSpecInstanceSidecarConfigurationEnvValueFromSecretKeyRefPatchAr
 
 
 class ObjectStoreSpecInstanceSidecarConfigurationPatchArgsDict(TypedDict):
-    """
-    The configuration for the sidecar that runs in the instance pods
-    """
     additional_container_args: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
-    """
-    AdditionalContainerArgs is an optional list of command-line arguments
-    to be passed to the sidecar container when it starts.
-    The provided arguments are appended to the container’s default arguments.
-    """
     env: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ObjectStoreSpecInstanceSidecarConfigurationEnvPatchArgsDict']]]]]
-    """
-    The environment to be explicitly passed to the sidecar
-    """
     log_level: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    The log level for PostgreSQL instances. Valid values are: `error`, `warning`, `info` (default), `debug`, `trace`
-    """
     resources: NotRequired[pulumi.Input[Optional['ObjectStoreSpecInstanceSidecarConfigurationResourcesPatchArgsDict']]]
     retention_policy_interval_seconds: NotRequired[pulumi.Input[Optional[_builtins.int]]]
-    """
-    The retentionCheckInterval defines the frequency at which the
-    system checks and enforces retention policies.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecInstanceSidecarConfigurationPatchArgs:
@@ -4558,17 +2676,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationPatchArgs:
                  log_level: pulumi.Input[Optional[_builtins.str]] = None,
                  resources: pulumi.Input[Optional['ObjectStoreSpecInstanceSidecarConfigurationResourcesPatchArgs']] = None,
                  retention_policy_interval_seconds: pulumi.Input[Optional[_builtins.int]] = None):
-        """
-        The configuration for the sidecar that runs in the instance pods
-
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] additional_container_args: AdditionalContainerArgs is an optional list of command-line arguments
-               to be passed to the sidecar container when it starts.
-               The provided arguments are appended to the container’s default arguments.
-        :param pulumi.Input[Sequence[pulumi.Input['ObjectStoreSpecInstanceSidecarConfigurationEnvPatchArgs']]] env: The environment to be explicitly passed to the sidecar
-        :param pulumi.Input[_builtins.str] log_level: The log level for PostgreSQL instances. Valid values are: `error`, `warning`, `info` (default), `debug`, `trace`
-        :param pulumi.Input[_builtins.int] retention_policy_interval_seconds: The retentionCheckInterval defines the frequency at which the
-               system checks and enforces retention policies.
-        """
         if additional_container_args is not None:
             pulumi.set(__self__, "additional_container_args", additional_container_args)
         if env is not None:
@@ -4583,11 +2690,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationPatchArgs:
     @_builtins.property
     @pulumi.getter(name="additionalContainerArgs")
     def additional_container_args(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
-        """
-        AdditionalContainerArgs is an optional list of command-line arguments
-        to be passed to the sidecar container when it starts.
-        The provided arguments are appended to the container’s default arguments.
-        """
         return pulumi.get(self, "additional_container_args")
 
     @additional_container_args.setter
@@ -4597,9 +2699,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationPatchArgs:
     @_builtins.property
     @pulumi.getter
     def env(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['ObjectStoreSpecInstanceSidecarConfigurationEnvPatchArgs']]]]:
-        """
-        The environment to be explicitly passed to the sidecar
-        """
         return pulumi.get(self, "env")
 
     @env.setter
@@ -4609,9 +2708,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationPatchArgs:
     @_builtins.property
     @pulumi.getter(name="logLevel")
     def log_level(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        The log level for PostgreSQL instances. Valid values are: `error`, `warning`, `info` (default), `debug`, `trace`
-        """
         return pulumi.get(self, "log_level")
 
     @log_level.setter
@@ -4630,10 +2726,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationPatchArgs:
     @_builtins.property
     @pulumi.getter(name="retentionPolicyIntervalSeconds")
     def retention_policy_interval_seconds(self) -> pulumi.Input[Optional[_builtins.int]]:
-        """
-        The retentionCheckInterval defines the frequency at which the
-        system checks and enforces retention policies.
-        """
         return pulumi.get(self, "retention_policy_interval_seconds")
 
     @retention_policy_interval_seconds.setter
@@ -4642,31 +2734,9 @@ class ObjectStoreSpecInstanceSidecarConfigurationPatchArgs:
 
 
 class ObjectStoreSpecInstanceSidecarConfigurationResourcesArgsDict(TypedDict):
-    """
-    Resources define cpu/memory requests and limits for the sidecar that runs in the instance pods.
-    """
     claims: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ObjectStoreSpecInstanceSidecarConfigurationResourcesClaimsArgsDict']]]]]
-    """
-    Claims lists the names of resources, defined in spec.resourceClaims,
-    that are used by this container.
-
-    This field depends on the
-    DynamicResourceAllocation feature gate.
-
-    This field is immutable. It can only be set for containers.
-    """
     limits: NotRequired[pulumi.Input[Optional[Mapping[str, pulumi.Input[Union[_builtins.int, _builtins.str]]]]]]
-    """
-    Limits describes the maximum amount of compute resources allowed.
-    More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
-    """
     requests: NotRequired[pulumi.Input[Optional[Mapping[str, pulumi.Input[Union[_builtins.int, _builtins.str]]]]]]
-    """
-    Requests describes the minimum amount of compute resources required.
-    If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
-    otherwise to an implementation-defined value. Requests cannot exceed Limits.
-    More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecInstanceSidecarConfigurationResourcesArgs:
@@ -4674,23 +2744,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationResourcesArgs:
                  claims: pulumi.Input[Optional[Sequence[pulumi.Input['ObjectStoreSpecInstanceSidecarConfigurationResourcesClaimsArgs']]]] = None,
                  limits: pulumi.Input[Optional[Mapping[str, pulumi.Input[Union[_builtins.int, _builtins.str]]]]] = None,
                  requests: pulumi.Input[Optional[Mapping[str, pulumi.Input[Union[_builtins.int, _builtins.str]]]]] = None):
-        """
-        Resources define cpu/memory requests and limits for the sidecar that runs in the instance pods.
-
-        :param pulumi.Input[Sequence[pulumi.Input['ObjectStoreSpecInstanceSidecarConfigurationResourcesClaimsArgs']]] claims: Claims lists the names of resources, defined in spec.resourceClaims,
-               that are used by this container.
-               
-               This field depends on the
-               DynamicResourceAllocation feature gate.
-               
-               This field is immutable. It can only be set for containers.
-        :param pulumi.Input[Mapping[str, pulumi.Input[Union[_builtins.int, _builtins.str]]]] limits: Limits describes the maximum amount of compute resources allowed.
-               More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
-        :param pulumi.Input[Mapping[str, pulumi.Input[Union[_builtins.int, _builtins.str]]]] requests: Requests describes the minimum amount of compute resources required.
-               If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
-               otherwise to an implementation-defined value. Requests cannot exceed Limits.
-               More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
-        """
         if claims is not None:
             pulumi.set(__self__, "claims", claims)
         if limits is not None:
@@ -4701,15 +2754,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationResourcesArgs:
     @_builtins.property
     @pulumi.getter
     def claims(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['ObjectStoreSpecInstanceSidecarConfigurationResourcesClaimsArgs']]]]:
-        """
-        Claims lists the names of resources, defined in spec.resourceClaims,
-        that are used by this container.
-
-        This field depends on the
-        DynamicResourceAllocation feature gate.
-
-        This field is immutable. It can only be set for containers.
-        """
         return pulumi.get(self, "claims")
 
     @claims.setter
@@ -4719,10 +2763,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationResourcesArgs:
     @_builtins.property
     @pulumi.getter
     def limits(self) -> pulumi.Input[Optional[Mapping[str, pulumi.Input[Union[_builtins.int, _builtins.str]]]]]:
-        """
-        Limits describes the maximum amount of compute resources allowed.
-        More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
-        """
         return pulumi.get(self, "limits")
 
     @limits.setter
@@ -4732,12 +2772,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationResourcesArgs:
     @_builtins.property
     @pulumi.getter
     def requests(self) -> pulumi.Input[Optional[Mapping[str, pulumi.Input[Union[_builtins.int, _builtins.str]]]]]:
-        """
-        Requests describes the minimum amount of compute resources required.
-        If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
-        otherwise to an implementation-defined value. Requests cannot exceed Limits.
-        More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
-        """
         return pulumi.get(self, "requests")
 
     @requests.setter
@@ -4746,37 +2780,14 @@ class ObjectStoreSpecInstanceSidecarConfigurationResourcesArgs:
 
 
 class ObjectStoreSpecInstanceSidecarConfigurationResourcesClaimsArgsDict(TypedDict):
-    """
-    ResourceClaim references one entry in PodSpec.ResourceClaims.
-    """
     name: pulumi.Input[_builtins.str]
-    """
-    Name must match the name of one entry in pod.spec.resourceClaims of
-    the Pod where this field is used. It makes that resource available
-    inside a container.
-    """
     request: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Request is the name chosen for a request in the referenced claim.
-    If empty, everything from the claim is made available, otherwise
-    only the result of this request.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecInstanceSidecarConfigurationResourcesClaimsArgs:
     def __init__(__self__, *,
                  name: pulumi.Input[_builtins.str],
                  request: pulumi.Input[Optional[_builtins.str]] = None):
-        """
-        ResourceClaim references one entry in PodSpec.ResourceClaims.
-
-        :param pulumi.Input[_builtins.str] name: Name must match the name of one entry in pod.spec.resourceClaims of
-               the Pod where this field is used. It makes that resource available
-               inside a container.
-        :param pulumi.Input[_builtins.str] request: Request is the name chosen for a request in the referenced claim.
-               If empty, everything from the claim is made available, otherwise
-               only the result of this request.
-        """
         pulumi.set(__self__, "name", name)
         if request is not None:
             pulumi.set(__self__, "request", request)
@@ -4784,11 +2795,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationResourcesClaimsArgs:
     @_builtins.property
     @pulumi.getter
     def name(self) -> pulumi.Input[_builtins.str]:
-        """
-        Name must match the name of one entry in pod.spec.resourceClaims of
-        the Pod where this field is used. It makes that resource available
-        inside a container.
-        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -4798,11 +2804,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationResourcesClaimsArgs:
     @_builtins.property
     @pulumi.getter
     def request(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Request is the name chosen for a request in the referenced claim.
-        If empty, everything from the claim is made available, otherwise
-        only the result of this request.
-        """
         return pulumi.get(self, "request")
 
     @request.setter
@@ -4811,37 +2812,14 @@ class ObjectStoreSpecInstanceSidecarConfigurationResourcesClaimsArgs:
 
 
 class ObjectStoreSpecInstanceSidecarConfigurationResourcesClaimsPatchArgsDict(TypedDict):
-    """
-    ResourceClaim references one entry in PodSpec.ResourceClaims.
-    """
     name: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Name must match the name of one entry in pod.spec.resourceClaims of
-    the Pod where this field is used. It makes that resource available
-    inside a container.
-    """
     request: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    Request is the name chosen for a request in the referenced claim.
-    If empty, everything from the claim is made available, otherwise
-    only the result of this request.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecInstanceSidecarConfigurationResourcesClaimsPatchArgs:
     def __init__(__self__, *,
                  name: pulumi.Input[Optional[_builtins.str]] = None,
                  request: pulumi.Input[Optional[_builtins.str]] = None):
-        """
-        ResourceClaim references one entry in PodSpec.ResourceClaims.
-
-        :param pulumi.Input[_builtins.str] name: Name must match the name of one entry in pod.spec.resourceClaims of
-               the Pod where this field is used. It makes that resource available
-               inside a container.
-        :param pulumi.Input[_builtins.str] request: Request is the name chosen for a request in the referenced claim.
-               If empty, everything from the claim is made available, otherwise
-               only the result of this request.
-        """
         if name is not None:
             pulumi.set(__self__, "name", name)
         if request is not None:
@@ -4850,11 +2828,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationResourcesClaimsPatchArgs:
     @_builtins.property
     @pulumi.getter
     def name(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Name must match the name of one entry in pod.spec.resourceClaims of
-        the Pod where this field is used. It makes that resource available
-        inside a container.
-        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -4864,11 +2837,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationResourcesClaimsPatchArgs:
     @_builtins.property
     @pulumi.getter
     def request(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        Request is the name chosen for a request in the referenced claim.
-        If empty, everything from the claim is made available, otherwise
-        only the result of this request.
-        """
         return pulumi.get(self, "request")
 
     @request.setter
@@ -4877,31 +2845,9 @@ class ObjectStoreSpecInstanceSidecarConfigurationResourcesClaimsPatchArgs:
 
 
 class ObjectStoreSpecInstanceSidecarConfigurationResourcesPatchArgsDict(TypedDict):
-    """
-    Resources define cpu/memory requests and limits for the sidecar that runs in the instance pods.
-    """
     claims: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ObjectStoreSpecInstanceSidecarConfigurationResourcesClaimsPatchArgsDict']]]]]
-    """
-    Claims lists the names of resources, defined in spec.resourceClaims,
-    that are used by this container.
-
-    This field depends on the
-    DynamicResourceAllocation feature gate.
-
-    This field is immutable. It can only be set for containers.
-    """
     limits: NotRequired[pulumi.Input[Optional[Mapping[str, pulumi.Input[Union[_builtins.int, _builtins.str]]]]]]
-    """
-    Limits describes the maximum amount of compute resources allowed.
-    More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
-    """
     requests: NotRequired[pulumi.Input[Optional[Mapping[str, pulumi.Input[Union[_builtins.int, _builtins.str]]]]]]
-    """
-    Requests describes the minimum amount of compute resources required.
-    If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
-    otherwise to an implementation-defined value. Requests cannot exceed Limits.
-    More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecInstanceSidecarConfigurationResourcesPatchArgs:
@@ -4909,23 +2855,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationResourcesPatchArgs:
                  claims: pulumi.Input[Optional[Sequence[pulumi.Input['ObjectStoreSpecInstanceSidecarConfigurationResourcesClaimsPatchArgs']]]] = None,
                  limits: pulumi.Input[Optional[Mapping[str, pulumi.Input[Union[_builtins.int, _builtins.str]]]]] = None,
                  requests: pulumi.Input[Optional[Mapping[str, pulumi.Input[Union[_builtins.int, _builtins.str]]]]] = None):
-        """
-        Resources define cpu/memory requests and limits for the sidecar that runs in the instance pods.
-
-        :param pulumi.Input[Sequence[pulumi.Input['ObjectStoreSpecInstanceSidecarConfigurationResourcesClaimsPatchArgs']]] claims: Claims lists the names of resources, defined in spec.resourceClaims,
-               that are used by this container.
-               
-               This field depends on the
-               DynamicResourceAllocation feature gate.
-               
-               This field is immutable. It can only be set for containers.
-        :param pulumi.Input[Mapping[str, pulumi.Input[Union[_builtins.int, _builtins.str]]]] limits: Limits describes the maximum amount of compute resources allowed.
-               More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
-        :param pulumi.Input[Mapping[str, pulumi.Input[Union[_builtins.int, _builtins.str]]]] requests: Requests describes the minimum amount of compute resources required.
-               If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
-               otherwise to an implementation-defined value. Requests cannot exceed Limits.
-               More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
-        """
         if claims is not None:
             pulumi.set(__self__, "claims", claims)
         if limits is not None:
@@ -4936,15 +2865,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationResourcesPatchArgs:
     @_builtins.property
     @pulumi.getter
     def claims(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['ObjectStoreSpecInstanceSidecarConfigurationResourcesClaimsPatchArgs']]]]:
-        """
-        Claims lists the names of resources, defined in spec.resourceClaims,
-        that are used by this container.
-
-        This field depends on the
-        DynamicResourceAllocation feature gate.
-
-        This field is immutable. It can only be set for containers.
-        """
         return pulumi.get(self, "claims")
 
     @claims.setter
@@ -4954,10 +2874,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationResourcesPatchArgs:
     @_builtins.property
     @pulumi.getter
     def limits(self) -> pulumi.Input[Optional[Mapping[str, pulumi.Input[Union[_builtins.int, _builtins.str]]]]]:
-        """
-        Limits describes the maximum amount of compute resources allowed.
-        More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
-        """
         return pulumi.get(self, "limits")
 
     @limits.setter
@@ -4967,12 +2883,6 @@ class ObjectStoreSpecInstanceSidecarConfigurationResourcesPatchArgs:
     @_builtins.property
     @pulumi.getter
     def requests(self) -> pulumi.Input[Optional[Mapping[str, pulumi.Input[Union[_builtins.int, _builtins.str]]]]]:
-        """
-        Requests describes the minimum amount of compute resources required.
-        If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
-        otherwise to an implementation-defined value. Requests cannot exceed Limits.
-        More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
-        """
         return pulumi.get(self, "requests")
 
     @requests.setter
@@ -4981,19 +2891,9 @@ class ObjectStoreSpecInstanceSidecarConfigurationResourcesPatchArgs:
 
 
 class ObjectStoreSpecPatchArgsDict(TypedDict):
-    """
-    Specification of the desired behavior of the ObjectStore.
-    More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#spec-and-status
-    """
     configuration: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationPatchArgsDict']]]
     instance_sidecar_configuration: NotRequired[pulumi.Input[Optional['ObjectStoreSpecInstanceSidecarConfigurationPatchArgsDict']]]
     retention_policy: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-    """
-    RetentionPolicy is the retention policy to be used for backups
-    and WALs (i.e. '60d'). The retention policy is expressed in the form
-    of `XXu` where `XX` is a positive integer and `u` is in `[dwm]` -
-    days, weeks, months.
-    """
 
 @pulumi.input_type
 class ObjectStoreSpecPatchArgs:
@@ -5001,15 +2901,6 @@ class ObjectStoreSpecPatchArgs:
                  configuration: pulumi.Input[Optional['ObjectStoreSpecConfigurationPatchArgs']] = None,
                  instance_sidecar_configuration: pulumi.Input[Optional['ObjectStoreSpecInstanceSidecarConfigurationPatchArgs']] = None,
                  retention_policy: pulumi.Input[Optional[_builtins.str]] = None):
-        """
-        Specification of the desired behavior of the ObjectStore.
-        More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#spec-and-status
-
-        :param pulumi.Input[_builtins.str] retention_policy: RetentionPolicy is the retention policy to be used for backups
-               and WALs (i.e. '60d'). The retention policy is expressed in the form
-               of `XXu` where `XX` is a positive integer and `u` is in `[dwm]` -
-               days, weeks, months.
-        """
         if configuration is not None:
             pulumi.set(__self__, "configuration", configuration)
         if instance_sidecar_configuration is not None:
@@ -5038,12 +2929,6 @@ class ObjectStoreSpecPatchArgs:
     @_builtins.property
     @pulumi.getter(name="retentionPolicy")
     def retention_policy(self) -> pulumi.Input[Optional[_builtins.str]]:
-        """
-        RetentionPolicy is the retention policy to be used for backups
-        and WALs (i.e. '60d'). The retention policy is expressed in the form
-        of `XXu` where `XX` is a positive integer and `u` is in `[dwm]` -
-        days, weeks, months.
-        """
         return pulumi.get(self, "retention_policy")
 
     @retention_policy.setter
@@ -5052,36 +2937,18 @@ class ObjectStoreSpecPatchArgs:
 
 
 class ObjectStoreStatusArgsDict(TypedDict):
-    """
-    Most recently observed status of the ObjectStore. This data may not be up to
-    date. Populated by the system. Read-only.
-    More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#spec-and-status
-    """
     server_recovery_window: NotRequired[pulumi.Input[Optional[Mapping[str, pulumi.Input[Mapping[str, pulumi.Input[_builtins.str]]]]]]]
-    """
-    ServerRecoveryWindow maps each server to its recovery window
-    """
 
 @pulumi.input_type
 class ObjectStoreStatusArgs:
     def __init__(__self__, *,
                  server_recovery_window: pulumi.Input[Optional[Mapping[str, pulumi.Input[Mapping[str, pulumi.Input[_builtins.str]]]]]] = None):
-        """
-        Most recently observed status of the ObjectStore. This data may not be up to
-        date. Populated by the system. Read-only.
-        More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#spec-and-status
-
-        :param pulumi.Input[Mapping[str, pulumi.Input[Mapping[str, pulumi.Input[_builtins.str]]]]] server_recovery_window: ServerRecoveryWindow maps each server to its recovery window
-        """
         if server_recovery_window is not None:
             pulumi.set(__self__, "server_recovery_window", server_recovery_window)
 
     @_builtins.property
     @pulumi.getter(name="serverRecoveryWindow")
     def server_recovery_window(self) -> pulumi.Input[Optional[Mapping[str, pulumi.Input[Mapping[str, pulumi.Input[_builtins.str]]]]]]:
-        """
-        ServerRecoveryWindow maps each server to its recovery window
-        """
         return pulumi.get(self, "server_recovery_window")
 
     @server_recovery_window.setter

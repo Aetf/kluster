@@ -49,34 +49,6 @@ __all__ = [
     'CiliumBGPClusterConfigStatusConditions',
     'CiliumBGPClusterConfigStatusConditionsPatch',
     'CiliumBGPClusterConfigStatusPatch',
-    'CiliumBGPNodeConfig',
-    'CiliumBGPNodeConfigOverride',
-    'CiliumBGPNodeConfigOverrideSpec',
-    'CiliumBGPNodeConfigOverrideSpecBgpInstances',
-    'CiliumBGPNodeConfigOverrideSpecBgpInstancesPatch',
-    'CiliumBGPNodeConfigOverrideSpecBgpInstancesPeers',
-    'CiliumBGPNodeConfigOverrideSpecBgpInstancesPeersPatch',
-    'CiliumBGPNodeConfigOverrideSpecPatch',
-    'CiliumBGPNodeConfigSpec',
-    'CiliumBGPNodeConfigSpecBgpInstances',
-    'CiliumBGPNodeConfigSpecBgpInstancesPatch',
-    'CiliumBGPNodeConfigSpecBgpInstancesPeers',
-    'CiliumBGPNodeConfigSpecBgpInstancesPeersPatch',
-    'CiliumBGPNodeConfigSpecBgpInstancesPeersPeerConfigRef',
-    'CiliumBGPNodeConfigSpecBgpInstancesPeersPeerConfigRefPatch',
-    'CiliumBGPNodeConfigSpecPatch',
-    'CiliumBGPNodeConfigStatus',
-    'CiliumBGPNodeConfigStatusBgpInstances',
-    'CiliumBGPNodeConfigStatusBgpInstancesPatch',
-    'CiliumBGPNodeConfigStatusBgpInstancesPeers',
-    'CiliumBGPNodeConfigStatusBgpInstancesPeersPatch',
-    'CiliumBGPNodeConfigStatusBgpInstancesPeersRouteCount',
-    'CiliumBGPNodeConfigStatusBgpInstancesPeersRouteCountPatch',
-    'CiliumBGPNodeConfigStatusBgpInstancesPeersTimers',
-    'CiliumBGPNodeConfigStatusBgpInstancesPeersTimersPatch',
-    'CiliumBGPNodeConfigStatusConditions',
-    'CiliumBGPNodeConfigStatusConditionsPatch',
-    'CiliumBGPNodeConfigStatusPatch',
     'CiliumBGPPeerConfig',
     'CiliumBGPPeerConfigSpec',
     'CiliumBGPPeerConfigSpecFamilies',
@@ -96,23 +68,6 @@ __all__ = [
     'CiliumBGPPeerConfigStatusConditions',
     'CiliumBGPPeerConfigStatusConditionsPatch',
     'CiliumBGPPeerConfigStatusPatch',
-    'CiliumCIDRGroup',
-    'CiliumCIDRGroupSpec',
-    'CiliumCIDRGroupSpecPatch',
-    'CiliumDatapathPlugin',
-    'CiliumDatapathPluginSpec',
-    'CiliumDatapathPluginSpecPatch',
-    'CiliumEndpointSlice',
-    'CiliumEndpointSliceEndpoints',
-    'CiliumEndpointSliceEndpointsEncryption',
-    'CiliumEndpointSliceEndpointsEncryptionPatch',
-    'CiliumEndpointSliceEndpointsNamedPorts',
-    'CiliumEndpointSliceEndpointsNamedPortsPatch',
-    'CiliumEndpointSliceEndpointsNetworking',
-    'CiliumEndpointSliceEndpointsNetworkingAddressing',
-    'CiliumEndpointSliceEndpointsNetworkingAddressingPatch',
-    'CiliumEndpointSliceEndpointsNetworkingPatch',
-    'CiliumEndpointSliceEndpointsPatch',
     'CiliumGatewayClassConfig',
     'CiliumGatewayClassConfigSpec',
     'CiliumGatewayClassConfigSpecEnvoy',
@@ -132,21 +87,6 @@ __all__ = [
     'CiliumGatewayClassConfigStatusConditions',
     'CiliumGatewayClassConfigStatusConditionsPatch',
     'CiliumGatewayClassConfigStatusPatch',
-    'CiliumL2AnnouncementPolicy',
-    'CiliumL2AnnouncementPolicySpec',
-    'CiliumL2AnnouncementPolicySpecNodeSelector',
-    'CiliumL2AnnouncementPolicySpecNodeSelectorMatchExpressions',
-    'CiliumL2AnnouncementPolicySpecNodeSelectorMatchExpressionsPatch',
-    'CiliumL2AnnouncementPolicySpecNodeSelectorPatch',
-    'CiliumL2AnnouncementPolicySpecPatch',
-    'CiliumL2AnnouncementPolicySpecServiceSelector',
-    'CiliumL2AnnouncementPolicySpecServiceSelectorMatchExpressions',
-    'CiliumL2AnnouncementPolicySpecServiceSelectorMatchExpressionsPatch',
-    'CiliumL2AnnouncementPolicySpecServiceSelectorPatch',
-    'CiliumL2AnnouncementPolicyStatus',
-    'CiliumL2AnnouncementPolicyStatusConditions',
-    'CiliumL2AnnouncementPolicyStatusConditionsPatch',
-    'CiliumL2AnnouncementPolicyStatusPatch',
     'CiliumLoadBalancerIPPool',
     'CiliumLoadBalancerIPPoolSpec',
     'CiliumLoadBalancerIPPoolSpecBlocks',
@@ -160,35 +100,10 @@ __all__ = [
     'CiliumLoadBalancerIPPoolStatusConditions',
     'CiliumLoadBalancerIPPoolStatusConditionsPatch',
     'CiliumLoadBalancerIPPoolStatusPatch',
-    'CiliumNodeConfig',
-    'CiliumNodeConfigSpec',
-    'CiliumNodeConfigSpecNodeSelector',
-    'CiliumNodeConfigSpecNodeSelectorMatchExpressions',
-    'CiliumNodeConfigSpecNodeSelectorMatchExpressionsPatch',
-    'CiliumNodeConfigSpecNodeSelectorPatch',
-    'CiliumNodeConfigSpecPatch',
-    'CiliumPodIPPool',
-    'CiliumPodIPPoolSpec',
-    'CiliumPodIPPoolSpecIpv4',
-    'CiliumPodIPPoolSpecIpv4Patch',
-    'CiliumPodIPPoolSpecIpv6',
-    'CiliumPodIPPoolSpecIpv6Patch',
-    'CiliumPodIPPoolSpecNamespaceSelector',
-    'CiliumPodIPPoolSpecNamespaceSelectorMatchExpressions',
-    'CiliumPodIPPoolSpecNamespaceSelectorMatchExpressionsPatch',
-    'CiliumPodIPPoolSpecNamespaceSelectorPatch',
-    'CiliumPodIPPoolSpecPatch',
-    'CiliumPodIPPoolSpecPodSelector',
-    'CiliumPodIPPoolSpecPodSelectorMatchExpressions',
-    'CiliumPodIPPoolSpecPodSelectorMatchExpressionsPatch',
-    'CiliumPodIPPoolSpecPodSelectorPatch',
 ]
 
 @pulumi.output_type
 class CiliumBGPAdvertisement(dict):
-    """
-    CiliumBGPAdvertisement is the Schema for the ciliumbgpadvertisements API
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -212,8 +127,6 @@ class CiliumBGPAdvertisement(dict):
                  api_version: Optional[Literal['cilium.io/v2alpha1']] = None,
                  kind: Optional[Literal['CiliumBGPAdvertisement']] = None):
         """
-        CiliumBGPAdvertisement is the Schema for the ciliumbgpadvertisements API
-
         :param 'pulumi_kubernetes.meta.v1.ObjectMetaArgs' metadata: Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
         :param Literal['cilium.io/v2alpha1'] api_version: APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
         :param Literal['CiliumBGPAdvertisement'] kind: Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
@@ -259,26 +172,16 @@ class CiliumBGPAdvertisement(dict):
 class CiliumBGPAdvertisementSpec(dict):
     def __init__(__self__, *,
                  advertisements: Sequence['outputs.CiliumBGPAdvertisementSpecAdvertisements']):
-        """
-        :param Sequence['CiliumBGPAdvertisementSpecAdvertisementsArgs'] advertisements: Advertisements is a list of BGP advertisements.
-        """
         pulumi.set(__self__, "advertisements", advertisements)
 
     @_builtins.property
     @pulumi.getter
     def advertisements(self) -> Sequence['outputs.CiliumBGPAdvertisementSpecAdvertisements']:
-        """
-        Advertisements is a list of BGP advertisements.
-        """
         return pulumi.get(self, "advertisements")
 
 
 @pulumi.output_type
 class CiliumBGPAdvertisementSpecAdvertisements(dict):
-    """
-    BGPAdvertisement defines which routes Cilium should advertise to BGP peers. Optionally, additional attributes can be
-    set to the advertised routes.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -301,12 +204,6 @@ class CiliumBGPAdvertisementSpecAdvertisements(dict):
                  attributes: Optional['outputs.CiliumBGPAdvertisementSpecAdvertisementsAttributes'] = None,
                  selector: Optional['outputs.CiliumBGPAdvertisementSpecAdvertisementsSelector'] = None,
                  service: Optional['outputs.CiliumBGPAdvertisementSpecAdvertisementsService'] = None):
-        """
-        BGPAdvertisement defines which routes Cilium should advertise to BGP peers. Optionally, additional attributes can be
-        set to the advertised routes.
-
-        :param _builtins.str advertisement_type: AdvertisementType defines type of advertisement which has to be advertised.
-        """
         pulumi.set(__self__, "advertisement_type", advertisement_type)
         if attributes is not None:
             pulumi.set(__self__, "attributes", attributes)
@@ -318,9 +215,6 @@ class CiliumBGPAdvertisementSpecAdvertisements(dict):
     @_builtins.property
     @pulumi.getter(name="advertisementType")
     def advertisement_type(self) -> _builtins.str:
-        """
-        AdvertisementType defines type of advertisement which has to be advertised.
-        """
         return pulumi.get(self, "advertisement_type")
 
     @_builtins.property
@@ -341,10 +235,6 @@ class CiliumBGPAdvertisementSpecAdvertisements(dict):
 
 @pulumi.output_type
 class CiliumBGPAdvertisementSpecAdvertisementsAttributes(dict):
-    """
-    Attributes defines additional attributes to set to the advertised routes.
-    If not specified, no additional attributes are set.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -365,13 +255,6 @@ class CiliumBGPAdvertisementSpecAdvertisementsAttributes(dict):
     def __init__(__self__, *,
                  communities: Optional['outputs.CiliumBGPAdvertisementSpecAdvertisementsAttributesCommunities'] = None,
                  local_preference: Optional[_builtins.int] = None):
-        """
-        Attributes defines additional attributes to set to the advertised routes.
-        If not specified, no additional attributes are set.
-
-        :param _builtins.int local_preference: LocalPreference sets the local preference attribute in the route.
-               If not specified, no local preference attribute is set.
-        """
         if communities is not None:
             pulumi.set(__self__, "communities", communities)
         if local_preference is not None:
@@ -385,19 +268,11 @@ class CiliumBGPAdvertisementSpecAdvertisementsAttributes(dict):
     @_builtins.property
     @pulumi.getter(name="localPreference")
     def local_preference(self) -> Optional[_builtins.int]:
-        """
-        LocalPreference sets the local preference attribute in the route.
-        If not specified, no local preference attribute is set.
-        """
         return pulumi.get(self, "local_preference")
 
 
 @pulumi.output_type
 class CiliumBGPAdvertisementSpecAdvertisementsAttributesCommunities(dict):
-    """
-    Communities sets the community attributes in the route.
-    If not specified, no community attribute is set.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -419,15 +294,6 @@ class CiliumBGPAdvertisementSpecAdvertisementsAttributesCommunities(dict):
                  large: Optional[Sequence[_builtins.str]] = None,
                  standard: Optional[Sequence[_builtins.str]] = None,
                  well_known: Optional[Sequence[_builtins.str]] = None):
-        """
-        Communities sets the community attributes in the route.
-        If not specified, no community attribute is set.
-
-        :param Sequence[_builtins.str] large: Large holds a list of the BGP Large Communities Attribute (RFC 8092) values.
-        :param Sequence[_builtins.str] standard: Standard holds a list of "standard" 32-bit BGP Communities Attribute (RFC 1997) values defined as numeric values.
-        :param Sequence[_builtins.str] well_known: WellKnown holds a list "standard" 32-bit BGP Communities Attribute (RFC 1997) values defined as
-               well-known string aliases to their numeric values.
-        """
         if large is not None:
             pulumi.set(__self__, "large", large)
         if standard is not None:
@@ -438,35 +304,21 @@ class CiliumBGPAdvertisementSpecAdvertisementsAttributesCommunities(dict):
     @_builtins.property
     @pulumi.getter
     def large(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        Large holds a list of the BGP Large Communities Attribute (RFC 8092) values.
-        """
         return pulumi.get(self, "large")
 
     @_builtins.property
     @pulumi.getter
     def standard(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        Standard holds a list of "standard" 32-bit BGP Communities Attribute (RFC 1997) values defined as numeric values.
-        """
         return pulumi.get(self, "standard")
 
     @_builtins.property
     @pulumi.getter(name="wellKnown")
     def well_known(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        WellKnown holds a list "standard" 32-bit BGP Communities Attribute (RFC 1997) values defined as
-        well-known string aliases to their numeric values.
-        """
         return pulumi.get(self, "well_known")
 
 
 @pulumi.output_type
 class CiliumBGPAdvertisementSpecAdvertisementsAttributesCommunitiesPatch(dict):
-    """
-    Communities sets the community attributes in the route.
-    If not specified, no community attribute is set.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -488,15 +340,6 @@ class CiliumBGPAdvertisementSpecAdvertisementsAttributesCommunitiesPatch(dict):
                  large: Optional[Sequence[_builtins.str]] = None,
                  standard: Optional[Sequence[_builtins.str]] = None,
                  well_known: Optional[Sequence[_builtins.str]] = None):
-        """
-        Communities sets the community attributes in the route.
-        If not specified, no community attribute is set.
-
-        :param Sequence[_builtins.str] large: Large holds a list of the BGP Large Communities Attribute (RFC 8092) values.
-        :param Sequence[_builtins.str] standard: Standard holds a list of "standard" 32-bit BGP Communities Attribute (RFC 1997) values defined as numeric values.
-        :param Sequence[_builtins.str] well_known: WellKnown holds a list "standard" 32-bit BGP Communities Attribute (RFC 1997) values defined as
-               well-known string aliases to their numeric values.
-        """
         if large is not None:
             pulumi.set(__self__, "large", large)
         if standard is not None:
@@ -507,35 +350,21 @@ class CiliumBGPAdvertisementSpecAdvertisementsAttributesCommunitiesPatch(dict):
     @_builtins.property
     @pulumi.getter
     def large(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        Large holds a list of the BGP Large Communities Attribute (RFC 8092) values.
-        """
         return pulumi.get(self, "large")
 
     @_builtins.property
     @pulumi.getter
     def standard(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        Standard holds a list of "standard" 32-bit BGP Communities Attribute (RFC 1997) values defined as numeric values.
-        """
         return pulumi.get(self, "standard")
 
     @_builtins.property
     @pulumi.getter(name="wellKnown")
     def well_known(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        WellKnown holds a list "standard" 32-bit BGP Communities Attribute (RFC 1997) values defined as
-        well-known string aliases to their numeric values.
-        """
         return pulumi.get(self, "well_known")
 
 
 @pulumi.output_type
 class CiliumBGPAdvertisementSpecAdvertisementsAttributesPatch(dict):
-    """
-    Attributes defines additional attributes to set to the advertised routes.
-    If not specified, no additional attributes are set.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -556,13 +385,6 @@ class CiliumBGPAdvertisementSpecAdvertisementsAttributesPatch(dict):
     def __init__(__self__, *,
                  communities: Optional['outputs.CiliumBGPAdvertisementSpecAdvertisementsAttributesCommunitiesPatch'] = None,
                  local_preference: Optional[_builtins.int] = None):
-        """
-        Attributes defines additional attributes to set to the advertised routes.
-        If not specified, no additional attributes are set.
-
-        :param _builtins.int local_preference: LocalPreference sets the local preference attribute in the route.
-               If not specified, no local preference attribute is set.
-        """
         if communities is not None:
             pulumi.set(__self__, "communities", communities)
         if local_preference is not None:
@@ -576,19 +398,11 @@ class CiliumBGPAdvertisementSpecAdvertisementsAttributesPatch(dict):
     @_builtins.property
     @pulumi.getter(name="localPreference")
     def local_preference(self) -> Optional[_builtins.int]:
-        """
-        LocalPreference sets the local preference attribute in the route.
-        If not specified, no local preference attribute is set.
-        """
         return pulumi.get(self, "local_preference")
 
 
 @pulumi.output_type
 class CiliumBGPAdvertisementSpecAdvertisementsPatch(dict):
-    """
-    BGPAdvertisement defines which routes Cilium should advertise to BGP peers. Optionally, additional attributes can be
-    set to the advertised routes.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -611,12 +425,6 @@ class CiliumBGPAdvertisementSpecAdvertisementsPatch(dict):
                  attributes: Optional['outputs.CiliumBGPAdvertisementSpecAdvertisementsAttributesPatch'] = None,
                  selector: Optional['outputs.CiliumBGPAdvertisementSpecAdvertisementsSelectorPatch'] = None,
                  service: Optional['outputs.CiliumBGPAdvertisementSpecAdvertisementsServicePatch'] = None):
-        """
-        BGPAdvertisement defines which routes Cilium should advertise to BGP peers. Optionally, additional attributes can be
-        set to the advertised routes.
-
-        :param _builtins.str advertisement_type: AdvertisementType defines type of advertisement which has to be advertised.
-        """
         if advertisement_type is not None:
             pulumi.set(__self__, "advertisement_type", advertisement_type)
         if attributes is not None:
@@ -629,9 +437,6 @@ class CiliumBGPAdvertisementSpecAdvertisementsPatch(dict):
     @_builtins.property
     @pulumi.getter(name="advertisementType")
     def advertisement_type(self) -> Optional[_builtins.str]:
-        """
-        AdvertisementType defines type of advertisement which has to be advertised.
-        """
         return pulumi.get(self, "advertisement_type")
 
     @_builtins.property
@@ -652,11 +457,6 @@ class CiliumBGPAdvertisementSpecAdvertisementsPatch(dict):
 
 @pulumi.output_type
 class CiliumBGPAdvertisementSpecAdvertisementsSelector(dict):
-    """
-    Selector is a label selector to select objects of the type specified by AdvertisementType.
-    For the PodCIDR AdvertisementType it is not applicable. For other advertisement types,
-    if not specified, no objects of the type specified by AdvertisementType are selected for advertisement.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -679,16 +479,6 @@ class CiliumBGPAdvertisementSpecAdvertisementsSelector(dict):
     def __init__(__self__, *,
                  match_expressions: Optional[Sequence['outputs.CiliumBGPAdvertisementSpecAdvertisementsSelectorMatchExpressions']] = None,
                  match_labels: Optional[Mapping[str, _builtins.str]] = None):
-        """
-        Selector is a label selector to select objects of the type specified by AdvertisementType.
-        For the PodCIDR AdvertisementType it is not applicable. For other advertisement types,
-        if not specified, no objects of the type specified by AdvertisementType are selected for advertisement.
-
-        :param Sequence['CiliumBGPAdvertisementSpecAdvertisementsSelectorMatchExpressionsArgs'] match_expressions: matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        :param Mapping[str, _builtins.str] match_labels: matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-               map is equivalent to an element of matchExpressions, whose key field is "key", the
-               operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
         if match_expressions is not None:
             pulumi.set(__self__, "match_expressions", match_expressions)
         if match_labels is not None:
@@ -697,44 +487,20 @@ class CiliumBGPAdvertisementSpecAdvertisementsSelector(dict):
     @_builtins.property
     @pulumi.getter(name="matchExpressions")
     def match_expressions(self) -> Optional[Sequence['outputs.CiliumBGPAdvertisementSpecAdvertisementsSelectorMatchExpressions']]:
-        """
-        matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        """
         return pulumi.get(self, "match_expressions")
 
     @_builtins.property
     @pulumi.getter(name="matchLabels")
     def match_labels(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-        map is equivalent to an element of matchExpressions, whose key field is "key", the
-        operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
         return pulumi.get(self, "match_labels")
 
 
 @pulumi.output_type
 class CiliumBGPAdvertisementSpecAdvertisementsSelectorMatchExpressions(dict):
-    """
-    A label selector requirement is a selector that contains values, a key, and an operator that
-    relates the key and values.
-    """
     def __init__(__self__, *,
                  key: _builtins.str,
                  operator: _builtins.str,
                  values: Optional[Sequence[_builtins.str]] = None):
-        """
-        A label selector requirement is a selector that contains values, a key, and an operator that
-        relates the key and values.
-
-        :param _builtins.str key: key is the label key that the selector applies to.
-        :param _builtins.str operator: operator represents a key's relationship to a set of values.
-               Valid operators are In, NotIn, Exists and DoesNotExist.
-        :param Sequence[_builtins.str] values: values is an array of string values. If the operator is In or NotIn,
-               the values array must be non-empty. If the operator is Exists or DoesNotExist,
-               the values array must be empty. This array is replaced during a strategic
-               merge patch.
-        """
         pulumi.set(__self__, "key", key)
         pulumi.set(__self__, "operator", operator)
         if values is not None:
@@ -743,54 +509,25 @@ class CiliumBGPAdvertisementSpecAdvertisementsSelectorMatchExpressions(dict):
     @_builtins.property
     @pulumi.getter
     def key(self) -> _builtins.str:
-        """
-        key is the label key that the selector applies to.
-        """
         return pulumi.get(self, "key")
 
     @_builtins.property
     @pulumi.getter
     def operator(self) -> _builtins.str:
-        """
-        operator represents a key's relationship to a set of values.
-        Valid operators are In, NotIn, Exists and DoesNotExist.
-        """
         return pulumi.get(self, "operator")
 
     @_builtins.property
     @pulumi.getter
     def values(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        values is an array of string values. If the operator is In or NotIn,
-        the values array must be non-empty. If the operator is Exists or DoesNotExist,
-        the values array must be empty. This array is replaced during a strategic
-        merge patch.
-        """
         return pulumi.get(self, "values")
 
 
 @pulumi.output_type
 class CiliumBGPAdvertisementSpecAdvertisementsSelectorMatchExpressionsPatch(dict):
-    """
-    A label selector requirement is a selector that contains values, a key, and an operator that
-    relates the key and values.
-    """
     def __init__(__self__, *,
                  key: Optional[_builtins.str] = None,
                  operator: Optional[_builtins.str] = None,
                  values: Optional[Sequence[_builtins.str]] = None):
-        """
-        A label selector requirement is a selector that contains values, a key, and an operator that
-        relates the key and values.
-
-        :param _builtins.str key: key is the label key that the selector applies to.
-        :param _builtins.str operator: operator represents a key's relationship to a set of values.
-               Valid operators are In, NotIn, Exists and DoesNotExist.
-        :param Sequence[_builtins.str] values: values is an array of string values. If the operator is In or NotIn,
-               the values array must be non-empty. If the operator is Exists or DoesNotExist,
-               the values array must be empty. This array is replaced during a strategic
-               merge patch.
-        """
         if key is not None:
             pulumi.set(__self__, "key", key)
         if operator is not None:
@@ -801,39 +538,21 @@ class CiliumBGPAdvertisementSpecAdvertisementsSelectorMatchExpressionsPatch(dict
     @_builtins.property
     @pulumi.getter
     def key(self) -> Optional[_builtins.str]:
-        """
-        key is the label key that the selector applies to.
-        """
         return pulumi.get(self, "key")
 
     @_builtins.property
     @pulumi.getter
     def operator(self) -> Optional[_builtins.str]:
-        """
-        operator represents a key's relationship to a set of values.
-        Valid operators are In, NotIn, Exists and DoesNotExist.
-        """
         return pulumi.get(self, "operator")
 
     @_builtins.property
     @pulumi.getter
     def values(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        values is an array of string values. If the operator is In or NotIn,
-        the values array must be non-empty. If the operator is Exists or DoesNotExist,
-        the values array must be empty. This array is replaced during a strategic
-        merge patch.
-        """
         return pulumi.get(self, "values")
 
 
 @pulumi.output_type
 class CiliumBGPAdvertisementSpecAdvertisementsSelectorPatch(dict):
-    """
-    Selector is a label selector to select objects of the type specified by AdvertisementType.
-    For the PodCIDR AdvertisementType it is not applicable. For other advertisement types,
-    if not specified, no objects of the type specified by AdvertisementType are selected for advertisement.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -856,16 +575,6 @@ class CiliumBGPAdvertisementSpecAdvertisementsSelectorPatch(dict):
     def __init__(__self__, *,
                  match_expressions: Optional[Sequence['outputs.CiliumBGPAdvertisementSpecAdvertisementsSelectorMatchExpressionsPatch']] = None,
                  match_labels: Optional[Mapping[str, _builtins.str]] = None):
-        """
-        Selector is a label selector to select objects of the type specified by AdvertisementType.
-        For the PodCIDR AdvertisementType it is not applicable. For other advertisement types,
-        if not specified, no objects of the type specified by AdvertisementType are selected for advertisement.
-
-        :param Sequence['CiliumBGPAdvertisementSpecAdvertisementsSelectorMatchExpressionsPatchArgs'] match_expressions: matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        :param Mapping[str, _builtins.str] match_labels: matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-               map is equivalent to an element of matchExpressions, whose key field is "key", the
-               operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
         if match_expressions is not None:
             pulumi.set(__self__, "match_expressions", match_expressions)
         if match_labels is not None:
@@ -874,27 +583,16 @@ class CiliumBGPAdvertisementSpecAdvertisementsSelectorPatch(dict):
     @_builtins.property
     @pulumi.getter(name="matchExpressions")
     def match_expressions(self) -> Optional[Sequence['outputs.CiliumBGPAdvertisementSpecAdvertisementsSelectorMatchExpressionsPatch']]:
-        """
-        matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        """
         return pulumi.get(self, "match_expressions")
 
     @_builtins.property
     @pulumi.getter(name="matchLabels")
     def match_labels(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-        map is equivalent to an element of matchExpressions, whose key field is "key", the
-        operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
         return pulumi.get(self, "match_labels")
 
 
 @pulumi.output_type
 class CiliumBGPAdvertisementSpecAdvertisementsService(dict):
-    """
-    Service defines configuration options for advertisementType service.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -918,13 +616,6 @@ class CiliumBGPAdvertisementSpecAdvertisementsService(dict):
                  addresses: Sequence[_builtins.str],
                  aggregation_length_i_pv4: Optional[_builtins.int] = None,
                  aggregation_length_i_pv6: Optional[_builtins.int] = None):
-        """
-        Service defines configuration options for advertisementType service.
-
-        :param Sequence[_builtins.str] addresses: Addresses is a list of service address types which needs to be advertised via BGP.
-        :param _builtins.int aggregation_length_i_pv4: IPv4 mask to aggregate BGP route advertisements of service
-        :param _builtins.int aggregation_length_i_pv6: IPv6 mask to aggregate BGP route advertisements of service
-        """
         pulumi.set(__self__, "addresses", addresses)
         if aggregation_length_i_pv4 is not None:
             pulumi.set(__self__, "aggregation_length_i_pv4", aggregation_length_i_pv4)
@@ -934,33 +625,21 @@ class CiliumBGPAdvertisementSpecAdvertisementsService(dict):
     @_builtins.property
     @pulumi.getter
     def addresses(self) -> Sequence[_builtins.str]:
-        """
-        Addresses is a list of service address types which needs to be advertised via BGP.
-        """
         return pulumi.get(self, "addresses")
 
     @_builtins.property
     @pulumi.getter(name="aggregationLengthIPv4")
     def aggregation_length_i_pv4(self) -> Optional[_builtins.int]:
-        """
-        IPv4 mask to aggregate BGP route advertisements of service
-        """
         return pulumi.get(self, "aggregation_length_i_pv4")
 
     @_builtins.property
     @pulumi.getter(name="aggregationLengthIPv6")
     def aggregation_length_i_pv6(self) -> Optional[_builtins.int]:
-        """
-        IPv6 mask to aggregate BGP route advertisements of service
-        """
         return pulumi.get(self, "aggregation_length_i_pv6")
 
 
 @pulumi.output_type
 class CiliumBGPAdvertisementSpecAdvertisementsServicePatch(dict):
-    """
-    Service defines configuration options for advertisementType service.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -984,13 +663,6 @@ class CiliumBGPAdvertisementSpecAdvertisementsServicePatch(dict):
                  addresses: Optional[Sequence[_builtins.str]] = None,
                  aggregation_length_i_pv4: Optional[_builtins.int] = None,
                  aggregation_length_i_pv6: Optional[_builtins.int] = None):
-        """
-        Service defines configuration options for advertisementType service.
-
-        :param Sequence[_builtins.str] addresses: Addresses is a list of service address types which needs to be advertised via BGP.
-        :param _builtins.int aggregation_length_i_pv4: IPv4 mask to aggregate BGP route advertisements of service
-        :param _builtins.int aggregation_length_i_pv6: IPv6 mask to aggregate BGP route advertisements of service
-        """
         if addresses is not None:
             pulumi.set(__self__, "addresses", addresses)
         if aggregation_length_i_pv4 is not None:
@@ -1001,25 +673,16 @@ class CiliumBGPAdvertisementSpecAdvertisementsServicePatch(dict):
     @_builtins.property
     @pulumi.getter
     def addresses(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        Addresses is a list of service address types which needs to be advertised via BGP.
-        """
         return pulumi.get(self, "addresses")
 
     @_builtins.property
     @pulumi.getter(name="aggregationLengthIPv4")
     def aggregation_length_i_pv4(self) -> Optional[_builtins.int]:
-        """
-        IPv4 mask to aggregate BGP route advertisements of service
-        """
         return pulumi.get(self, "aggregation_length_i_pv4")
 
     @_builtins.property
     @pulumi.getter(name="aggregationLengthIPv6")
     def aggregation_length_i_pv6(self) -> Optional[_builtins.int]:
-        """
-        IPv6 mask to aggregate BGP route advertisements of service
-        """
         return pulumi.get(self, "aggregation_length_i_pv6")
 
 
@@ -1027,26 +690,17 @@ class CiliumBGPAdvertisementSpecAdvertisementsServicePatch(dict):
 class CiliumBGPAdvertisementSpecPatch(dict):
     def __init__(__self__, *,
                  advertisements: Optional[Sequence['outputs.CiliumBGPAdvertisementSpecAdvertisementsPatch']] = None):
-        """
-        :param Sequence['CiliumBGPAdvertisementSpecAdvertisementsPatchArgs'] advertisements: Advertisements is a list of BGP advertisements.
-        """
         if advertisements is not None:
             pulumi.set(__self__, "advertisements", advertisements)
 
     @_builtins.property
     @pulumi.getter
     def advertisements(self) -> Optional[Sequence['outputs.CiliumBGPAdvertisementSpecAdvertisementsPatch']]:
-        """
-        Advertisements is a list of BGP advertisements.
-        """
         return pulumi.get(self, "advertisements")
 
 
 @pulumi.output_type
 class CiliumBGPClusterConfig(dict):
-    """
-    CiliumBGPClusterConfig is the Schema for the CiliumBGPClusterConfig API
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -1071,8 +725,6 @@ class CiliumBGPClusterConfig(dict):
                  kind: Optional[Literal['CiliumBGPClusterConfig']] = None,
                  status: Optional['outputs.CiliumBGPClusterConfigStatus'] = None):
         """
-        CiliumBGPClusterConfig is the Schema for the CiliumBGPClusterConfig API
-
         :param 'pulumi_kubernetes.meta.v1.ObjectMetaArgs' metadata: Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
         :param Literal['cilium.io/v2alpha1'] api_version: APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
         :param Literal['CiliumBGPClusterConfig'] kind: Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
@@ -1123,9 +775,6 @@ class CiliumBGPClusterConfig(dict):
 
 @pulumi.output_type
 class CiliumBGPClusterConfigSpec(dict):
-    """
-    Spec defines the desired cluster configuration of the BGP control plane.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -1148,12 +797,6 @@ class CiliumBGPClusterConfigSpec(dict):
     def __init__(__self__, *,
                  bgp_instances: Sequence['outputs.CiliumBGPClusterConfigSpecBgpInstances'],
                  node_selector: Optional['outputs.CiliumBGPClusterConfigSpecNodeSelector'] = None):
-        """
-        Spec defines the desired cluster configuration of the BGP control plane.
-
-        :param Sequence['CiliumBGPClusterConfigSpecBgpInstancesArgs'] bgp_instances: A list of CiliumBGPInstance(s) which instructs
-               the BGP control plane how to instantiate virtual BGP routers.
-        """
         pulumi.set(__self__, "bgp_instances", bgp_instances)
         if node_selector is not None:
             pulumi.set(__self__, "node_selector", node_selector)
@@ -1161,10 +804,6 @@ class CiliumBGPClusterConfigSpec(dict):
     @_builtins.property
     @pulumi.getter(name="bgpInstances")
     def bgp_instances(self) -> Sequence['outputs.CiliumBGPClusterConfigSpecBgpInstances']:
-        """
-        A list of CiliumBGPInstance(s) which instructs
-        the BGP control plane how to instantiate virtual BGP routers.
-        """
         return pulumi.get(self, "bgp_instances")
 
     @_builtins.property
@@ -1199,16 +838,6 @@ class CiliumBGPClusterConfigSpecBgpInstances(dict):
                  local_asn: Optional[_builtins.int] = None,
                  local_port: Optional[_builtins.int] = None,
                  peers: Optional[Sequence['outputs.CiliumBGPClusterConfigSpecBgpInstancesPeers']] = None):
-        """
-        :param _builtins.str name: Name is the name of the BGP instance. It is a unique identifier for the BGP instance
-               within the cluster configuration.
-        :param _builtins.int local_asn: LocalASN is the ASN of this BGP instance.
-               Supports extended 32bit ASNs.
-        :param _builtins.int local_port: LocalPort is the port on which the BGP daemon listens for incoming connections.
-               
-               If not specified, BGP instance will not listen for incoming connections.
-        :param Sequence['CiliumBGPClusterConfigSpecBgpInstancesPeersArgs'] peers: Peers is a list of neighboring BGP peers for this virtual router
-        """
         pulumi.set(__self__, "name", name)
         if local_asn is not None:
             pulumi.set(__self__, "local_asn", local_asn)
@@ -1220,37 +849,21 @@ class CiliumBGPClusterConfigSpecBgpInstances(dict):
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the BGP instance. It is a unique identifier for the BGP instance
-        within the cluster configuration.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter(name="localASN")
     def local_asn(self) -> Optional[_builtins.int]:
-        """
-        LocalASN is the ASN of this BGP instance.
-        Supports extended 32bit ASNs.
-        """
         return pulumi.get(self, "local_asn")
 
     @_builtins.property
     @pulumi.getter(name="localPort")
     def local_port(self) -> Optional[_builtins.int]:
-        """
-        LocalPort is the port on which the BGP daemon listens for incoming connections.
-
-        If not specified, BGP instance will not listen for incoming connections.
-        """
         return pulumi.get(self, "local_port")
 
     @_builtins.property
     @pulumi.getter
     def peers(self) -> Optional[Sequence['outputs.CiliumBGPClusterConfigSpecBgpInstancesPeers']]:
-        """
-        Peers is a list of neighboring BGP peers for this virtual router
-        """
         return pulumi.get(self, "peers")
 
 
@@ -1280,16 +893,6 @@ class CiliumBGPClusterConfigSpecBgpInstancesPatch(dict):
                  local_port: Optional[_builtins.int] = None,
                  name: Optional[_builtins.str] = None,
                  peers: Optional[Sequence['outputs.CiliumBGPClusterConfigSpecBgpInstancesPeersPatch']] = None):
-        """
-        :param _builtins.int local_asn: LocalASN is the ASN of this BGP instance.
-               Supports extended 32bit ASNs.
-        :param _builtins.int local_port: LocalPort is the port on which the BGP daemon listens for incoming connections.
-               
-               If not specified, BGP instance will not listen for incoming connections.
-        :param _builtins.str name: Name is the name of the BGP instance. It is a unique identifier for the BGP instance
-               within the cluster configuration.
-        :param Sequence['CiliumBGPClusterConfigSpecBgpInstancesPeersPatchArgs'] peers: Peers is a list of neighboring BGP peers for this virtual router
-        """
         if local_asn is not None:
             pulumi.set(__self__, "local_asn", local_asn)
         if local_port is not None:
@@ -1302,37 +905,21 @@ class CiliumBGPClusterConfigSpecBgpInstancesPatch(dict):
     @_builtins.property
     @pulumi.getter(name="localASN")
     def local_asn(self) -> Optional[_builtins.int]:
-        """
-        LocalASN is the ASN of this BGP instance.
-        Supports extended 32bit ASNs.
-        """
         return pulumi.get(self, "local_asn")
 
     @_builtins.property
     @pulumi.getter(name="localPort")
     def local_port(self) -> Optional[_builtins.int]:
-        """
-        LocalPort is the port on which the BGP daemon listens for incoming connections.
-
-        If not specified, BGP instance will not listen for incoming connections.
-        """
         return pulumi.get(self, "local_port")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the BGP instance. It is a unique identifier for the BGP instance
-        within the cluster configuration.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def peers(self) -> Optional[Sequence['outputs.CiliumBGPClusterConfigSpecBgpInstancesPeersPatch']]:
-        """
-        Peers is a list of neighboring BGP peers for this virtual router
-        """
         return pulumi.get(self, "peers")
 
 
@@ -1364,16 +951,6 @@ class CiliumBGPClusterConfigSpecBgpInstancesPeers(dict):
                  peer_asn: Optional[_builtins.int] = None,
                  peer_address: Optional[_builtins.str] = None,
                  peer_config_ref: Optional['outputs.CiliumBGPClusterConfigSpecBgpInstancesPeersPeerConfigRef'] = None):
-        """
-        :param _builtins.str name: Name is the name of the BGP peer. It is a unique identifier for the peer within the BGP instance.
-        :param _builtins.int peer_asn: PeerASN is the ASN of the peer BGP router.
-               Supports extended 32bit ASNs.
-               
-               If peerASN is 0, the BGP OPEN message validation of ASN will be disabled and
-               ASN will be determined based on peer's OPEN message.
-        :param _builtins.str peer_address: PeerAddress is the IP address of the neighbor.
-               Supports IPv4 and IPv6 addresses.
-        """
         pulumi.set(__self__, "name", name)
         if peer_asn is not None:
             pulumi.set(__self__, "peer_asn", peer_asn)
@@ -1385,30 +962,16 @@ class CiliumBGPClusterConfigSpecBgpInstancesPeers(dict):
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the BGP peer. It is a unique identifier for the peer within the BGP instance.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter(name="peerASN")
     def peer_asn(self) -> Optional[_builtins.int]:
-        """
-        PeerASN is the ASN of the peer BGP router.
-        Supports extended 32bit ASNs.
-
-        If peerASN is 0, the BGP OPEN message validation of ASN will be disabled and
-        ASN will be determined based on peer's OPEN message.
-        """
         return pulumi.get(self, "peer_asn")
 
     @_builtins.property
     @pulumi.getter(name="peerAddress")
     def peer_address(self) -> Optional[_builtins.str]:
-        """
-        PeerAddress is the IP address of the neighbor.
-        Supports IPv4 and IPv6 addresses.
-        """
         return pulumi.get(self, "peer_address")
 
     @_builtins.property
@@ -1445,16 +1008,6 @@ class CiliumBGPClusterConfigSpecBgpInstancesPeersPatch(dict):
                  peer_asn: Optional[_builtins.int] = None,
                  peer_address: Optional[_builtins.str] = None,
                  peer_config_ref: Optional['outputs.CiliumBGPClusterConfigSpecBgpInstancesPeersPeerConfigRefPatch'] = None):
-        """
-        :param _builtins.str name: Name is the name of the BGP peer. It is a unique identifier for the peer within the BGP instance.
-        :param _builtins.int peer_asn: PeerASN is the ASN of the peer BGP router.
-               Supports extended 32bit ASNs.
-               
-               If peerASN is 0, the BGP OPEN message validation of ASN will be disabled and
-               ASN will be determined based on peer's OPEN message.
-        :param _builtins.str peer_address: PeerAddress is the IP address of the neighbor.
-               Supports IPv4 and IPv6 addresses.
-        """
         if name is not None:
             pulumi.set(__self__, "name", name)
         if peer_asn is not None:
@@ -1467,30 +1020,16 @@ class CiliumBGPClusterConfigSpecBgpInstancesPeersPatch(dict):
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the BGP peer. It is a unique identifier for the peer within the BGP instance.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter(name="peerASN")
     def peer_asn(self) -> Optional[_builtins.int]:
-        """
-        PeerASN is the ASN of the peer BGP router.
-        Supports extended 32bit ASNs.
-
-        If peerASN is 0, the BGP OPEN message validation of ASN will be disabled and
-        ASN will be determined based on peer's OPEN message.
-        """
         return pulumi.get(self, "peer_asn")
 
     @_builtins.property
     @pulumi.getter(name="peerAddress")
     def peer_address(self) -> Optional[_builtins.str]:
-        """
-        PeerAddress is the IP address of the neighbor.
-        Supports IPv4 and IPv6 addresses.
-        """
         return pulumi.get(self, "peer_address")
 
     @_builtins.property
@@ -1501,25 +1040,10 @@ class CiliumBGPClusterConfigSpecBgpInstancesPeersPatch(dict):
 
 @pulumi.output_type
 class CiliumBGPClusterConfigSpecBgpInstancesPeersPeerConfigRef(dict):
-    """
-    PeerConfigRef is a reference to a peer configuration resource.
-    If not specified, the default BGP configuration is used for this peer.
-    """
     def __init__(__self__, *,
                  name: _builtins.str,
                  group: Optional[_builtins.str] = None,
                  kind: Optional[_builtins.str] = None):
-        """
-        PeerConfigRef is a reference to a peer configuration resource.
-        If not specified, the default BGP configuration is used for this peer.
-
-        :param _builtins.str name: Name is the name of the peer config resource.
-               Name refers to the name of a Kubernetes object (typically a CiliumBGPPeerConfig).
-        :param _builtins.str group: Group is the group of the peer config resource.
-               If not specified, the default of "cilium.io" is used.
-        :param _builtins.str kind: Kind is the kind of the peer config resource.
-               If not specified, the default of "CiliumBGPPeerConfig" is used.
-        """
         pulumi.set(__self__, "name", name)
         if group is not None:
             pulumi.set(__self__, "group", group)
@@ -1529,52 +1053,25 @@ class CiliumBGPClusterConfigSpecBgpInstancesPeersPeerConfigRef(dict):
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the peer config resource.
-        Name refers to the name of a Kubernetes object (typically a CiliumBGPPeerConfig).
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the peer config resource.
-        If not specified, the default of "cilium.io" is used.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is the kind of the peer config resource.
-        If not specified, the default of "CiliumBGPPeerConfig" is used.
-        """
         return pulumi.get(self, "kind")
 
 
 @pulumi.output_type
 class CiliumBGPClusterConfigSpecBgpInstancesPeersPeerConfigRefPatch(dict):
-    """
-    PeerConfigRef is a reference to a peer configuration resource.
-    If not specified, the default BGP configuration is used for this peer.
-    """
     def __init__(__self__, *,
                  group: Optional[_builtins.str] = None,
                  kind: Optional[_builtins.str] = None,
                  name: Optional[_builtins.str] = None):
-        """
-        PeerConfigRef is a reference to a peer configuration resource.
-        If not specified, the default BGP configuration is used for this peer.
-
-        :param _builtins.str group: Group is the group of the peer config resource.
-               If not specified, the default of "cilium.io" is used.
-        :param _builtins.str kind: Kind is the kind of the peer config resource.
-               If not specified, the default of "CiliumBGPPeerConfig" is used.
-        :param _builtins.str name: Name is the name of the peer config resource.
-               Name refers to the name of a Kubernetes object (typically a CiliumBGPPeerConfig).
-        """
         if group is not None:
             pulumi.set(__self__, "group", group)
         if kind is not None:
@@ -1585,38 +1082,21 @@ class CiliumBGPClusterConfigSpecBgpInstancesPeersPeerConfigRefPatch(dict):
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the peer config resource.
-        If not specified, the default of "cilium.io" is used.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is the kind of the peer config resource.
-        If not specified, the default of "CiliumBGPPeerConfig" is used.
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the peer config resource.
-        Name refers to the name of a Kubernetes object (typically a CiliumBGPPeerConfig).
-        """
         return pulumi.get(self, "name")
 
 
 @pulumi.output_type
 class CiliumBGPClusterConfigSpecNodeSelector(dict):
-    """
-    NodeSelector selects a group of nodes where this BGP Cluster
-    config applies.
-    If empty / nil this config applies to all nodes.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -1639,16 +1119,6 @@ class CiliumBGPClusterConfigSpecNodeSelector(dict):
     def __init__(__self__, *,
                  match_expressions: Optional[Sequence['outputs.CiliumBGPClusterConfigSpecNodeSelectorMatchExpressions']] = None,
                  match_labels: Optional[Mapping[str, _builtins.str]] = None):
-        """
-        NodeSelector selects a group of nodes where this BGP Cluster
-        config applies.
-        If empty / nil this config applies to all nodes.
-
-        :param Sequence['CiliumBGPClusterConfigSpecNodeSelectorMatchExpressionsArgs'] match_expressions: matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        :param Mapping[str, _builtins.str] match_labels: matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-               map is equivalent to an element of matchExpressions, whose key field is "key", the
-               operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
         if match_expressions is not None:
             pulumi.set(__self__, "match_expressions", match_expressions)
         if match_labels is not None:
@@ -1657,44 +1127,20 @@ class CiliumBGPClusterConfigSpecNodeSelector(dict):
     @_builtins.property
     @pulumi.getter(name="matchExpressions")
     def match_expressions(self) -> Optional[Sequence['outputs.CiliumBGPClusterConfigSpecNodeSelectorMatchExpressions']]:
-        """
-        matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        """
         return pulumi.get(self, "match_expressions")
 
     @_builtins.property
     @pulumi.getter(name="matchLabels")
     def match_labels(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-        map is equivalent to an element of matchExpressions, whose key field is "key", the
-        operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
         return pulumi.get(self, "match_labels")
 
 
 @pulumi.output_type
 class CiliumBGPClusterConfigSpecNodeSelectorMatchExpressions(dict):
-    """
-    A label selector requirement is a selector that contains values, a key, and an operator that
-    relates the key and values.
-    """
     def __init__(__self__, *,
                  key: _builtins.str,
                  operator: _builtins.str,
                  values: Optional[Sequence[_builtins.str]] = None):
-        """
-        A label selector requirement is a selector that contains values, a key, and an operator that
-        relates the key and values.
-
-        :param _builtins.str key: key is the label key that the selector applies to.
-        :param _builtins.str operator: operator represents a key's relationship to a set of values.
-               Valid operators are In, NotIn, Exists and DoesNotExist.
-        :param Sequence[_builtins.str] values: values is an array of string values. If the operator is In or NotIn,
-               the values array must be non-empty. If the operator is Exists or DoesNotExist,
-               the values array must be empty. This array is replaced during a strategic
-               merge patch.
-        """
         pulumi.set(__self__, "key", key)
         pulumi.set(__self__, "operator", operator)
         if values is not None:
@@ -1703,54 +1149,25 @@ class CiliumBGPClusterConfigSpecNodeSelectorMatchExpressions(dict):
     @_builtins.property
     @pulumi.getter
     def key(self) -> _builtins.str:
-        """
-        key is the label key that the selector applies to.
-        """
         return pulumi.get(self, "key")
 
     @_builtins.property
     @pulumi.getter
     def operator(self) -> _builtins.str:
-        """
-        operator represents a key's relationship to a set of values.
-        Valid operators are In, NotIn, Exists and DoesNotExist.
-        """
         return pulumi.get(self, "operator")
 
     @_builtins.property
     @pulumi.getter
     def values(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        values is an array of string values. If the operator is In or NotIn,
-        the values array must be non-empty. If the operator is Exists or DoesNotExist,
-        the values array must be empty. This array is replaced during a strategic
-        merge patch.
-        """
         return pulumi.get(self, "values")
 
 
 @pulumi.output_type
 class CiliumBGPClusterConfigSpecNodeSelectorMatchExpressionsPatch(dict):
-    """
-    A label selector requirement is a selector that contains values, a key, and an operator that
-    relates the key and values.
-    """
     def __init__(__self__, *,
                  key: Optional[_builtins.str] = None,
                  operator: Optional[_builtins.str] = None,
                  values: Optional[Sequence[_builtins.str]] = None):
-        """
-        A label selector requirement is a selector that contains values, a key, and an operator that
-        relates the key and values.
-
-        :param _builtins.str key: key is the label key that the selector applies to.
-        :param _builtins.str operator: operator represents a key's relationship to a set of values.
-               Valid operators are In, NotIn, Exists and DoesNotExist.
-        :param Sequence[_builtins.str] values: values is an array of string values. If the operator is In or NotIn,
-               the values array must be non-empty. If the operator is Exists or DoesNotExist,
-               the values array must be empty. This array is replaced during a strategic
-               merge patch.
-        """
         if key is not None:
             pulumi.set(__self__, "key", key)
         if operator is not None:
@@ -1761,39 +1178,21 @@ class CiliumBGPClusterConfigSpecNodeSelectorMatchExpressionsPatch(dict):
     @_builtins.property
     @pulumi.getter
     def key(self) -> Optional[_builtins.str]:
-        """
-        key is the label key that the selector applies to.
-        """
         return pulumi.get(self, "key")
 
     @_builtins.property
     @pulumi.getter
     def operator(self) -> Optional[_builtins.str]:
-        """
-        operator represents a key's relationship to a set of values.
-        Valid operators are In, NotIn, Exists and DoesNotExist.
-        """
         return pulumi.get(self, "operator")
 
     @_builtins.property
     @pulumi.getter
     def values(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        values is an array of string values. If the operator is In or NotIn,
-        the values array must be non-empty. If the operator is Exists or DoesNotExist,
-        the values array must be empty. This array is replaced during a strategic
-        merge patch.
-        """
         return pulumi.get(self, "values")
 
 
 @pulumi.output_type
 class CiliumBGPClusterConfigSpecNodeSelectorPatch(dict):
-    """
-    NodeSelector selects a group of nodes where this BGP Cluster
-    config applies.
-    If empty / nil this config applies to all nodes.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -1816,16 +1215,6 @@ class CiliumBGPClusterConfigSpecNodeSelectorPatch(dict):
     def __init__(__self__, *,
                  match_expressions: Optional[Sequence['outputs.CiliumBGPClusterConfigSpecNodeSelectorMatchExpressionsPatch']] = None,
                  match_labels: Optional[Mapping[str, _builtins.str]] = None):
-        """
-        NodeSelector selects a group of nodes where this BGP Cluster
-        config applies.
-        If empty / nil this config applies to all nodes.
-
-        :param Sequence['CiliumBGPClusterConfigSpecNodeSelectorMatchExpressionsPatchArgs'] match_expressions: matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        :param Mapping[str, _builtins.str] match_labels: matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-               map is equivalent to an element of matchExpressions, whose key field is "key", the
-               operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
         if match_expressions is not None:
             pulumi.set(__self__, "match_expressions", match_expressions)
         if match_labels is not None:
@@ -1834,27 +1223,16 @@ class CiliumBGPClusterConfigSpecNodeSelectorPatch(dict):
     @_builtins.property
     @pulumi.getter(name="matchExpressions")
     def match_expressions(self) -> Optional[Sequence['outputs.CiliumBGPClusterConfigSpecNodeSelectorMatchExpressionsPatch']]:
-        """
-        matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        """
         return pulumi.get(self, "match_expressions")
 
     @_builtins.property
     @pulumi.getter(name="matchLabels")
     def match_labels(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-        map is equivalent to an element of matchExpressions, whose key field is "key", the
-        operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
         return pulumi.get(self, "match_labels")
 
 
 @pulumi.output_type
 class CiliumBGPClusterConfigSpecPatch(dict):
-    """
-    Spec defines the desired cluster configuration of the BGP control plane.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -1877,12 +1255,6 @@ class CiliumBGPClusterConfigSpecPatch(dict):
     def __init__(__self__, *,
                  bgp_instances: Optional[Sequence['outputs.CiliumBGPClusterConfigSpecBgpInstancesPatch']] = None,
                  node_selector: Optional['outputs.CiliumBGPClusterConfigSpecNodeSelectorPatch'] = None):
-        """
-        Spec defines the desired cluster configuration of the BGP control plane.
-
-        :param Sequence['CiliumBGPClusterConfigSpecBgpInstancesPatchArgs'] bgp_instances: A list of CiliumBGPInstance(s) which instructs
-               the BGP control plane how to instantiate virtual BGP routers.
-        """
         if bgp_instances is not None:
             pulumi.set(__self__, "bgp_instances", bgp_instances)
         if node_selector is not None:
@@ -1891,10 +1263,6 @@ class CiliumBGPClusterConfigSpecPatch(dict):
     @_builtins.property
     @pulumi.getter(name="bgpInstances")
     def bgp_instances(self) -> Optional[Sequence['outputs.CiliumBGPClusterConfigSpecBgpInstancesPatch']]:
-        """
-        A list of CiliumBGPInstance(s) which instructs
-        the BGP control plane how to instantiate virtual BGP routers.
-        """
         return pulumi.get(self, "bgp_instances")
 
     @_builtins.property
@@ -1905,33 +1273,19 @@ class CiliumBGPClusterConfigSpecPatch(dict):
 
 @pulumi.output_type
 class CiliumBGPClusterConfigStatus(dict):
-    """
-    Status is a running status of the cluster configuration
-    """
     def __init__(__self__, *,
                  conditions: Optional[Sequence['outputs.CiliumBGPClusterConfigStatusConditions']] = None):
-        """
-        Status is a running status of the cluster configuration
-
-        :param Sequence['CiliumBGPClusterConfigStatusConditionsArgs'] conditions: The current conditions of the CiliumBGPClusterConfig
-        """
         if conditions is not None:
             pulumi.set(__self__, "conditions", conditions)
 
     @_builtins.property
     @pulumi.getter
     def conditions(self) -> Optional[Sequence['outputs.CiliumBGPClusterConfigStatusConditions']]:
-        """
-        The current conditions of the CiliumBGPClusterConfig
-        """
         return pulumi.get(self, "conditions")
 
 
 @pulumi.output_type
 class CiliumBGPClusterConfigStatusConditions(dict):
-    """
-    Condition contains details for one aspect of the current state of this API Resource.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -1958,24 +1312,6 @@ class CiliumBGPClusterConfigStatusConditions(dict):
                  status: _builtins.str,
                  type: _builtins.str,
                  observed_generation: Optional[_builtins.int] = None):
-        """
-        Condition contains details for one aspect of the current state of this API Resource.
-
-        :param _builtins.str last_transition_time: lastTransitionTime is the last time the condition transitioned from one status to another.
-               This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        :param _builtins.str message: message is a human readable message indicating details about the transition.
-               This may be an empty string.
-        :param _builtins.str reason: reason contains a programmatic identifier indicating the reason for the condition's last transition.
-               Producers of specific condition types may define expected values and meanings for this field,
-               and whether the values are considered a guaranteed API.
-               The value should be a CamelCase string.
-               This field may not be empty.
-        :param _builtins.str status: status of the condition, one of True, False, Unknown.
-        :param _builtins.str type: type of condition in CamelCase or in foo.example.com/CamelCase.
-        :param _builtins.int observed_generation: observedGeneration represents the .metadata.generation that the condition was set based upon.
-               For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-               with respect to the current state of the instance.
-        """
         pulumi.set(__self__, "last_transition_time", last_transition_time)
         pulumi.set(__self__, "message", message)
         pulumi.set(__self__, "reason", reason)
@@ -1987,65 +1323,36 @@ class CiliumBGPClusterConfigStatusConditions(dict):
     @_builtins.property
     @pulumi.getter(name="lastTransitionTime")
     def last_transition_time(self) -> _builtins.str:
-        """
-        lastTransitionTime is the last time the condition transitioned from one status to another.
-        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        """
         return pulumi.get(self, "last_transition_time")
 
     @_builtins.property
     @pulumi.getter
     def message(self) -> _builtins.str:
-        """
-        message is a human readable message indicating details about the transition.
-        This may be an empty string.
-        """
         return pulumi.get(self, "message")
 
     @_builtins.property
     @pulumi.getter
     def reason(self) -> _builtins.str:
-        """
-        reason contains a programmatic identifier indicating the reason for the condition's last transition.
-        Producers of specific condition types may define expected values and meanings for this field,
-        and whether the values are considered a guaranteed API.
-        The value should be a CamelCase string.
-        This field may not be empty.
-        """
         return pulumi.get(self, "reason")
 
     @_builtins.property
     @pulumi.getter
     def status(self) -> _builtins.str:
-        """
-        status of the condition, one of True, False, Unknown.
-        """
         return pulumi.get(self, "status")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> _builtins.str:
-        """
-        type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
         return pulumi.get(self, "type")
 
     @_builtins.property
     @pulumi.getter(name="observedGeneration")
     def observed_generation(self) -> Optional[_builtins.int]:
-        """
-        observedGeneration represents the .metadata.generation that the condition was set based upon.
-        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-        with respect to the current state of the instance.
-        """
         return pulumi.get(self, "observed_generation")
 
 
 @pulumi.output_type
 class CiliumBGPClusterConfigStatusConditionsPatch(dict):
-    """
-    Condition contains details for one aspect of the current state of this API Resource.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -2072,24 +1379,6 @@ class CiliumBGPClusterConfigStatusConditionsPatch(dict):
                  reason: Optional[_builtins.str] = None,
                  status: Optional[_builtins.str] = None,
                  type: Optional[_builtins.str] = None):
-        """
-        Condition contains details for one aspect of the current state of this API Resource.
-
-        :param _builtins.str last_transition_time: lastTransitionTime is the last time the condition transitioned from one status to another.
-               This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        :param _builtins.str message: message is a human readable message indicating details about the transition.
-               This may be an empty string.
-        :param _builtins.int observed_generation: observedGeneration represents the .metadata.generation that the condition was set based upon.
-               For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-               with respect to the current state of the instance.
-        :param _builtins.str reason: reason contains a programmatic identifier indicating the reason for the condition's last transition.
-               Producers of specific condition types may define expected values and meanings for this field,
-               and whether the values are considered a guaranteed API.
-               The value should be a CamelCase string.
-               This field may not be empty.
-        :param _builtins.str status: status of the condition, one of True, False, Unknown.
-        :param _builtins.str type: type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
         if last_transition_time is not None:
             pulumi.set(__self__, "last_transition_time", last_transition_time)
         if message is not None:
@@ -2106,2134 +1395,44 @@ class CiliumBGPClusterConfigStatusConditionsPatch(dict):
     @_builtins.property
     @pulumi.getter(name="lastTransitionTime")
     def last_transition_time(self) -> Optional[_builtins.str]:
-        """
-        lastTransitionTime is the last time the condition transitioned from one status to another.
-        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        """
         return pulumi.get(self, "last_transition_time")
 
     @_builtins.property
     @pulumi.getter
     def message(self) -> Optional[_builtins.str]:
-        """
-        message is a human readable message indicating details about the transition.
-        This may be an empty string.
-        """
         return pulumi.get(self, "message")
 
     @_builtins.property
     @pulumi.getter(name="observedGeneration")
     def observed_generation(self) -> Optional[_builtins.int]:
-        """
-        observedGeneration represents the .metadata.generation that the condition was set based upon.
-        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-        with respect to the current state of the instance.
-        """
         return pulumi.get(self, "observed_generation")
 
     @_builtins.property
     @pulumi.getter
     def reason(self) -> Optional[_builtins.str]:
-        """
-        reason contains a programmatic identifier indicating the reason for the condition's last transition.
-        Producers of specific condition types may define expected values and meanings for this field,
-        and whether the values are considered a guaranteed API.
-        The value should be a CamelCase string.
-        This field may not be empty.
-        """
         return pulumi.get(self, "reason")
 
     @_builtins.property
     @pulumi.getter
     def status(self) -> Optional[_builtins.str]:
-        """
-        status of the condition, one of True, False, Unknown.
-        """
         return pulumi.get(self, "status")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
         return pulumi.get(self, "type")
 
 
 @pulumi.output_type
 class CiliumBGPClusterConfigStatusPatch(dict):
-    """
-    Status is a running status of the cluster configuration
-    """
     def __init__(__self__, *,
                  conditions: Optional[Sequence['outputs.CiliumBGPClusterConfigStatusConditionsPatch']] = None):
-        """
-        Status is a running status of the cluster configuration
-
-        :param Sequence['CiliumBGPClusterConfigStatusConditionsPatchArgs'] conditions: The current conditions of the CiliumBGPClusterConfig
-        """
         if conditions is not None:
             pulumi.set(__self__, "conditions", conditions)
 
     @_builtins.property
     @pulumi.getter
     def conditions(self) -> Optional[Sequence['outputs.CiliumBGPClusterConfigStatusConditionsPatch']]:
-        """
-        The current conditions of the CiliumBGPClusterConfig
-        """
-        return pulumi.get(self, "conditions")
-
-
-@pulumi.output_type
-class CiliumBGPNodeConfig(dict):
-    """
-    CiliumBGPNodeConfig is node local configuration for BGP agent. Name of the object should be node name.
-    This resource will be created by Cilium operator and is read-only for the users.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "apiVersion":
-            suggest = "api_version"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumBGPNodeConfig. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumBGPNodeConfig.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumBGPNodeConfig.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 metadata: 'pulumi_kubernetes.meta.v1.outputs.ObjectMeta',
-                 spec: 'outputs.CiliumBGPNodeConfigSpec',
-                 api_version: Optional[Literal['cilium.io/v2alpha1']] = None,
-                 kind: Optional[Literal['CiliumBGPNodeConfig']] = None,
-                 status: Optional['outputs.CiliumBGPNodeConfigStatus'] = None):
-        """
-        CiliumBGPNodeConfig is node local configuration for BGP agent. Name of the object should be node name.
-        This resource will be created by Cilium operator and is read-only for the users.
-
-        :param 'pulumi_kubernetes.meta.v1.ObjectMetaArgs' metadata: Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
-        :param Literal['cilium.io/v2alpha1'] api_version: APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
-        :param Literal['CiliumBGPNodeConfig'] kind: Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
-        """
-        pulumi.set(__self__, "metadata", metadata)
-        pulumi.set(__self__, "spec", spec)
-        if api_version is not None:
-            pulumi.set(__self__, "api_version", 'cilium.io/v2alpha1')
-        if kind is not None:
-            pulumi.set(__self__, "kind", 'CiliumBGPNodeConfig')
-        if status is not None:
-            pulumi.set(__self__, "status", status)
-
-    @_builtins.property
-    @pulumi.getter
-    def metadata(self) -> 'pulumi_kubernetes.meta.v1.outputs.ObjectMeta':
-        """
-        Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
-        """
-        return pulumi.get(self, "metadata")
-
-    @_builtins.property
-    @pulumi.getter
-    def spec(self) -> 'outputs.CiliumBGPNodeConfigSpec':
-        return pulumi.get(self, "spec")
-
-    @_builtins.property
-    @pulumi.getter(name="apiVersion")
-    def api_version(self) -> Optional[Literal['cilium.io/v2alpha1']]:
-        """
-        APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
-        """
-        return pulumi.get(self, "api_version")
-
-    @_builtins.property
-    @pulumi.getter
-    def kind(self) -> Optional[Literal['CiliumBGPNodeConfig']]:
-        """
-        Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
-        """
-        return pulumi.get(self, "kind")
-
-    @_builtins.property
-    @pulumi.getter
-    def status(self) -> Optional['outputs.CiliumBGPNodeConfigStatus']:
-        return pulumi.get(self, "status")
-
-
-@pulumi.output_type
-class CiliumBGPNodeConfigOverride(dict):
-    """
-    CiliumBGPNodeConfigOverride specifies configuration overrides for a CiliumBGPNodeConfig.
-    It allows fine-tuning of BGP behavior on a per-node basis. For the override to be effective,
-    the names in CiliumBGPNodeConfigOverride and CiliumBGPNodeConfig must match exactly. This
-    matching ensures that specific node configurations are applied correctly and only where intended.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "apiVersion":
-            suggest = "api_version"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumBGPNodeConfigOverride. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumBGPNodeConfigOverride.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumBGPNodeConfigOverride.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 metadata: 'pulumi_kubernetes.meta.v1.outputs.ObjectMeta',
-                 spec: 'outputs.CiliumBGPNodeConfigOverrideSpec',
-                 api_version: Optional[Literal['cilium.io/v2alpha1']] = None,
-                 kind: Optional[Literal['CiliumBGPNodeConfigOverride']] = None):
-        """
-        CiliumBGPNodeConfigOverride specifies configuration overrides for a CiliumBGPNodeConfig.
-        It allows fine-tuning of BGP behavior on a per-node basis. For the override to be effective,
-        the names in CiliumBGPNodeConfigOverride and CiliumBGPNodeConfig must match exactly. This
-        matching ensures that specific node configurations are applied correctly and only where intended.
-
-        :param 'pulumi_kubernetes.meta.v1.ObjectMetaArgs' metadata: Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
-        :param Literal['cilium.io/v2alpha1'] api_version: APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
-        :param Literal['CiliumBGPNodeConfigOverride'] kind: Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
-        """
-        pulumi.set(__self__, "metadata", metadata)
-        pulumi.set(__self__, "spec", spec)
-        if api_version is not None:
-            pulumi.set(__self__, "api_version", 'cilium.io/v2alpha1')
-        if kind is not None:
-            pulumi.set(__self__, "kind", 'CiliumBGPNodeConfigOverride')
-
-    @_builtins.property
-    @pulumi.getter
-    def metadata(self) -> 'pulumi_kubernetes.meta.v1.outputs.ObjectMeta':
-        """
-        Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
-        """
-        return pulumi.get(self, "metadata")
-
-    @_builtins.property
-    @pulumi.getter
-    def spec(self) -> 'outputs.CiliumBGPNodeConfigOverrideSpec':
-        return pulumi.get(self, "spec")
-
-    @_builtins.property
-    @pulumi.getter(name="apiVersion")
-    def api_version(self) -> Optional[Literal['cilium.io/v2alpha1']]:
-        """
-        APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
-        """
-        return pulumi.get(self, "api_version")
-
-    @_builtins.property
-    @pulumi.getter
-    def kind(self) -> Optional[Literal['CiliumBGPNodeConfigOverride']]:
-        """
-        Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
-        """
-        return pulumi.get(self, "kind")
-
-
-@pulumi.output_type
-class CiliumBGPNodeConfigOverrideSpec(dict):
-    """
-    Spec is the specification of the desired behavior of the CiliumBGPNodeConfigOverride.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "bgpInstances":
-            suggest = "bgp_instances"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumBGPNodeConfigOverrideSpec. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumBGPNodeConfigOverrideSpec.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumBGPNodeConfigOverrideSpec.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 bgp_instances: Sequence['outputs.CiliumBGPNodeConfigOverrideSpecBgpInstances']):
-        """
-        Spec is the specification of the desired behavior of the CiliumBGPNodeConfigOverride.
-
-        :param Sequence['CiliumBGPNodeConfigOverrideSpecBgpInstancesArgs'] bgp_instances: BGPInstances is a list of BGP instances to override.
-        """
-        pulumi.set(__self__, "bgp_instances", bgp_instances)
-
-    @_builtins.property
-    @pulumi.getter(name="bgpInstances")
-    def bgp_instances(self) -> Sequence['outputs.CiliumBGPNodeConfigOverrideSpecBgpInstances']:
-        """
-        BGPInstances is a list of BGP instances to override.
-        """
-        return pulumi.get(self, "bgp_instances")
-
-
-@pulumi.output_type
-class CiliumBGPNodeConfigOverrideSpecBgpInstances(dict):
-    """
-    CiliumBGPNodeConfigInstanceOverride defines configuration options which can be overridden for a specific BGP instance.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "localASN":
-            suggest = "local_asn"
-        elif key == "localPort":
-            suggest = "local_port"
-        elif key == "routerID":
-            suggest = "router_id"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumBGPNodeConfigOverrideSpecBgpInstances. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumBGPNodeConfigOverrideSpecBgpInstances.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumBGPNodeConfigOverrideSpecBgpInstances.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 name: _builtins.str,
-                 local_asn: Optional[_builtins.int] = None,
-                 local_port: Optional[_builtins.int] = None,
-                 peers: Optional[Sequence['outputs.CiliumBGPNodeConfigOverrideSpecBgpInstancesPeers']] = None,
-                 router_id: Optional[_builtins.str] = None):
-        """
-        CiliumBGPNodeConfigInstanceOverride defines configuration options which can be overridden for a specific BGP instance.
-
-        :param _builtins.str name: Name is the name of the BGP instance for which the configuration is overridden.
-        :param _builtins.int local_asn: LocalASN is the ASN to use for this BGP instance.
-        :param _builtins.int local_port: LocalPort is port to use for this BGP instance.
-        :param Sequence['CiliumBGPNodeConfigOverrideSpecBgpInstancesPeersArgs'] peers: Peers is a list of peer configurations to override.
-        :param _builtins.str router_id: RouterID is BGP router id to use for this instance. It must be unique across all BGP instances.
-        """
-        pulumi.set(__self__, "name", name)
-        if local_asn is not None:
-            pulumi.set(__self__, "local_asn", local_asn)
-        if local_port is not None:
-            pulumi.set(__self__, "local_port", local_port)
-        if peers is not None:
-            pulumi.set(__self__, "peers", peers)
-        if router_id is not None:
-            pulumi.set(__self__, "router_id", router_id)
-
-    @_builtins.property
-    @pulumi.getter
-    def name(self) -> _builtins.str:
-        """
-        Name is the name of the BGP instance for which the configuration is overridden.
-        """
-        return pulumi.get(self, "name")
-
-    @_builtins.property
-    @pulumi.getter(name="localASN")
-    def local_asn(self) -> Optional[_builtins.int]:
-        """
-        LocalASN is the ASN to use for this BGP instance.
-        """
-        return pulumi.get(self, "local_asn")
-
-    @_builtins.property
-    @pulumi.getter(name="localPort")
-    def local_port(self) -> Optional[_builtins.int]:
-        """
-        LocalPort is port to use for this BGP instance.
-        """
-        return pulumi.get(self, "local_port")
-
-    @_builtins.property
-    @pulumi.getter
-    def peers(self) -> Optional[Sequence['outputs.CiliumBGPNodeConfigOverrideSpecBgpInstancesPeers']]:
-        """
-        Peers is a list of peer configurations to override.
-        """
-        return pulumi.get(self, "peers")
-
-    @_builtins.property
-    @pulumi.getter(name="routerID")
-    def router_id(self) -> Optional[_builtins.str]:
-        """
-        RouterID is BGP router id to use for this instance. It must be unique across all BGP instances.
-        """
-        return pulumi.get(self, "router_id")
-
-
-@pulumi.output_type
-class CiliumBGPNodeConfigOverrideSpecBgpInstancesPatch(dict):
-    """
-    CiliumBGPNodeConfigInstanceOverride defines configuration options which can be overridden for a specific BGP instance.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "localASN":
-            suggest = "local_asn"
-        elif key == "localPort":
-            suggest = "local_port"
-        elif key == "routerID":
-            suggest = "router_id"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumBGPNodeConfigOverrideSpecBgpInstancesPatch. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumBGPNodeConfigOverrideSpecBgpInstancesPatch.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumBGPNodeConfigOverrideSpecBgpInstancesPatch.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 local_asn: Optional[_builtins.int] = None,
-                 local_port: Optional[_builtins.int] = None,
-                 name: Optional[_builtins.str] = None,
-                 peers: Optional[Sequence['outputs.CiliumBGPNodeConfigOverrideSpecBgpInstancesPeersPatch']] = None,
-                 router_id: Optional[_builtins.str] = None):
-        """
-        CiliumBGPNodeConfigInstanceOverride defines configuration options which can be overridden for a specific BGP instance.
-
-        :param _builtins.int local_asn: LocalASN is the ASN to use for this BGP instance.
-        :param _builtins.int local_port: LocalPort is port to use for this BGP instance.
-        :param _builtins.str name: Name is the name of the BGP instance for which the configuration is overridden.
-        :param Sequence['CiliumBGPNodeConfigOverrideSpecBgpInstancesPeersPatchArgs'] peers: Peers is a list of peer configurations to override.
-        :param _builtins.str router_id: RouterID is BGP router id to use for this instance. It must be unique across all BGP instances.
-        """
-        if local_asn is not None:
-            pulumi.set(__self__, "local_asn", local_asn)
-        if local_port is not None:
-            pulumi.set(__self__, "local_port", local_port)
-        if name is not None:
-            pulumi.set(__self__, "name", name)
-        if peers is not None:
-            pulumi.set(__self__, "peers", peers)
-        if router_id is not None:
-            pulumi.set(__self__, "router_id", router_id)
-
-    @_builtins.property
-    @pulumi.getter(name="localASN")
-    def local_asn(self) -> Optional[_builtins.int]:
-        """
-        LocalASN is the ASN to use for this BGP instance.
-        """
-        return pulumi.get(self, "local_asn")
-
-    @_builtins.property
-    @pulumi.getter(name="localPort")
-    def local_port(self) -> Optional[_builtins.int]:
-        """
-        LocalPort is port to use for this BGP instance.
-        """
-        return pulumi.get(self, "local_port")
-
-    @_builtins.property
-    @pulumi.getter
-    def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the BGP instance for which the configuration is overridden.
-        """
-        return pulumi.get(self, "name")
-
-    @_builtins.property
-    @pulumi.getter
-    def peers(self) -> Optional[Sequence['outputs.CiliumBGPNodeConfigOverrideSpecBgpInstancesPeersPatch']]:
-        """
-        Peers is a list of peer configurations to override.
-        """
-        return pulumi.get(self, "peers")
-
-    @_builtins.property
-    @pulumi.getter(name="routerID")
-    def router_id(self) -> Optional[_builtins.str]:
-        """
-        RouterID is BGP router id to use for this instance. It must be unique across all BGP instances.
-        """
-        return pulumi.get(self, "router_id")
-
-
-@pulumi.output_type
-class CiliumBGPNodeConfigOverrideSpecBgpInstancesPeers(dict):
-    """
-    CiliumBGPNodeConfigPeerOverride defines configuration options which can be overridden for a specific peer.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "localAddress":
-            suggest = "local_address"
-        elif key == "localPort":
-            suggest = "local_port"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumBGPNodeConfigOverrideSpecBgpInstancesPeers. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumBGPNodeConfigOverrideSpecBgpInstancesPeers.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumBGPNodeConfigOverrideSpecBgpInstancesPeers.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 name: _builtins.str,
-                 local_address: Optional[_builtins.str] = None,
-                 local_port: Optional[_builtins.int] = None):
-        """
-        CiliumBGPNodeConfigPeerOverride defines configuration options which can be overridden for a specific peer.
-
-        :param _builtins.str name: Name is the name of the peer for which the configuration is overridden.
-        :param _builtins.str local_address: LocalAddress is the IP address to use for connecting to this peer.
-        :param _builtins.int local_port: LocalPort is source port to use for connecting to this peer.
-        """
-        pulumi.set(__self__, "name", name)
-        if local_address is not None:
-            pulumi.set(__self__, "local_address", local_address)
-        if local_port is not None:
-            pulumi.set(__self__, "local_port", local_port)
-
-    @_builtins.property
-    @pulumi.getter
-    def name(self) -> _builtins.str:
-        """
-        Name is the name of the peer for which the configuration is overridden.
-        """
-        return pulumi.get(self, "name")
-
-    @_builtins.property
-    @pulumi.getter(name="localAddress")
-    def local_address(self) -> Optional[_builtins.str]:
-        """
-        LocalAddress is the IP address to use for connecting to this peer.
-        """
-        return pulumi.get(self, "local_address")
-
-    @_builtins.property
-    @pulumi.getter(name="localPort")
-    def local_port(self) -> Optional[_builtins.int]:
-        """
-        LocalPort is source port to use for connecting to this peer.
-        """
-        return pulumi.get(self, "local_port")
-
-
-@pulumi.output_type
-class CiliumBGPNodeConfigOverrideSpecBgpInstancesPeersPatch(dict):
-    """
-    CiliumBGPNodeConfigPeerOverride defines configuration options which can be overridden for a specific peer.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "localAddress":
-            suggest = "local_address"
-        elif key == "localPort":
-            suggest = "local_port"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumBGPNodeConfigOverrideSpecBgpInstancesPeersPatch. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumBGPNodeConfigOverrideSpecBgpInstancesPeersPatch.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumBGPNodeConfigOverrideSpecBgpInstancesPeersPatch.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 local_address: Optional[_builtins.str] = None,
-                 local_port: Optional[_builtins.int] = None,
-                 name: Optional[_builtins.str] = None):
-        """
-        CiliumBGPNodeConfigPeerOverride defines configuration options which can be overridden for a specific peer.
-
-        :param _builtins.str local_address: LocalAddress is the IP address to use for connecting to this peer.
-        :param _builtins.int local_port: LocalPort is source port to use for connecting to this peer.
-        :param _builtins.str name: Name is the name of the peer for which the configuration is overridden.
-        """
-        if local_address is not None:
-            pulumi.set(__self__, "local_address", local_address)
-        if local_port is not None:
-            pulumi.set(__self__, "local_port", local_port)
-        if name is not None:
-            pulumi.set(__self__, "name", name)
-
-    @_builtins.property
-    @pulumi.getter(name="localAddress")
-    def local_address(self) -> Optional[_builtins.str]:
-        """
-        LocalAddress is the IP address to use for connecting to this peer.
-        """
-        return pulumi.get(self, "local_address")
-
-    @_builtins.property
-    @pulumi.getter(name="localPort")
-    def local_port(self) -> Optional[_builtins.int]:
-        """
-        LocalPort is source port to use for connecting to this peer.
-        """
-        return pulumi.get(self, "local_port")
-
-    @_builtins.property
-    @pulumi.getter
-    def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the peer for which the configuration is overridden.
-        """
-        return pulumi.get(self, "name")
-
-
-@pulumi.output_type
-class CiliumBGPNodeConfigOverrideSpecPatch(dict):
-    """
-    Spec is the specification of the desired behavior of the CiliumBGPNodeConfigOverride.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "bgpInstances":
-            suggest = "bgp_instances"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumBGPNodeConfigOverrideSpecPatch. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumBGPNodeConfigOverrideSpecPatch.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumBGPNodeConfigOverrideSpecPatch.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 bgp_instances: Optional[Sequence['outputs.CiliumBGPNodeConfigOverrideSpecBgpInstancesPatch']] = None):
-        """
-        Spec is the specification of the desired behavior of the CiliumBGPNodeConfigOverride.
-
-        :param Sequence['CiliumBGPNodeConfigOverrideSpecBgpInstancesPatchArgs'] bgp_instances: BGPInstances is a list of BGP instances to override.
-        """
-        if bgp_instances is not None:
-            pulumi.set(__self__, "bgp_instances", bgp_instances)
-
-    @_builtins.property
-    @pulumi.getter(name="bgpInstances")
-    def bgp_instances(self) -> Optional[Sequence['outputs.CiliumBGPNodeConfigOverrideSpecBgpInstancesPatch']]:
-        """
-        BGPInstances is a list of BGP instances to override.
-        """
-        return pulumi.get(self, "bgp_instances")
-
-
-@pulumi.output_type
-class CiliumBGPNodeConfigSpec(dict):
-    """
-    Spec is the specification of the desired behavior of the CiliumBGPNodeConfig.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "bgpInstances":
-            suggest = "bgp_instances"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumBGPNodeConfigSpec. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumBGPNodeConfigSpec.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumBGPNodeConfigSpec.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 bgp_instances: Sequence['outputs.CiliumBGPNodeConfigSpecBgpInstances']):
-        """
-        Spec is the specification of the desired behavior of the CiliumBGPNodeConfig.
-
-        :param Sequence['CiliumBGPNodeConfigSpecBgpInstancesArgs'] bgp_instances: BGPInstances is a list of BGP router instances on the node.
-        """
-        pulumi.set(__self__, "bgp_instances", bgp_instances)
-
-    @_builtins.property
-    @pulumi.getter(name="bgpInstances")
-    def bgp_instances(self) -> Sequence['outputs.CiliumBGPNodeConfigSpecBgpInstances']:
-        """
-        BGPInstances is a list of BGP router instances on the node.
-        """
-        return pulumi.get(self, "bgp_instances")
-
-
-@pulumi.output_type
-class CiliumBGPNodeConfigSpecBgpInstances(dict):
-    """
-    CiliumBGPNodeInstance is a single BGP router instance configuration on the node.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "localASN":
-            suggest = "local_asn"
-        elif key == "localPort":
-            suggest = "local_port"
-        elif key == "routerID":
-            suggest = "router_id"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumBGPNodeConfigSpecBgpInstances. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumBGPNodeConfigSpecBgpInstances.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumBGPNodeConfigSpecBgpInstances.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 name: _builtins.str,
-                 local_asn: Optional[_builtins.int] = None,
-                 local_port: Optional[_builtins.int] = None,
-                 peers: Optional[Sequence['outputs.CiliumBGPNodeConfigSpecBgpInstancesPeers']] = None,
-                 router_id: Optional[_builtins.str] = None):
-        """
-        CiliumBGPNodeInstance is a single BGP router instance configuration on the node.
-
-        :param _builtins.str name: Name is the name of the BGP instance. This name is used to identify the BGP instance on the node.
-        :param _builtins.int local_asn: LocalASN is the ASN of this virtual router.
-               Supports extended 32bit ASNs.
-        :param _builtins.int local_port: LocalPort is the port on which the BGP daemon listens for incoming connections.
-               
-               If not specified, BGP instance will not listen for incoming connections.
-        :param Sequence['CiliumBGPNodeConfigSpecBgpInstancesPeersArgs'] peers: Peers is a list of neighboring BGP peers for this virtual router
-        :param _builtins.str router_id: RouterID is the BGP router ID of this virtual router.
-               This configuration is derived from CiliumBGPNodeConfigOverride resource.
-               
-               If not specified, the router ID will be derived from the node local address.
-        """
-        pulumi.set(__self__, "name", name)
-        if local_asn is not None:
-            pulumi.set(__self__, "local_asn", local_asn)
-        if local_port is not None:
-            pulumi.set(__self__, "local_port", local_port)
-        if peers is not None:
-            pulumi.set(__self__, "peers", peers)
-        if router_id is not None:
-            pulumi.set(__self__, "router_id", router_id)
-
-    @_builtins.property
-    @pulumi.getter
-    def name(self) -> _builtins.str:
-        """
-        Name is the name of the BGP instance. This name is used to identify the BGP instance on the node.
-        """
-        return pulumi.get(self, "name")
-
-    @_builtins.property
-    @pulumi.getter(name="localASN")
-    def local_asn(self) -> Optional[_builtins.int]:
-        """
-        LocalASN is the ASN of this virtual router.
-        Supports extended 32bit ASNs.
-        """
-        return pulumi.get(self, "local_asn")
-
-    @_builtins.property
-    @pulumi.getter(name="localPort")
-    def local_port(self) -> Optional[_builtins.int]:
-        """
-        LocalPort is the port on which the BGP daemon listens for incoming connections.
-
-        If not specified, BGP instance will not listen for incoming connections.
-        """
-        return pulumi.get(self, "local_port")
-
-    @_builtins.property
-    @pulumi.getter
-    def peers(self) -> Optional[Sequence['outputs.CiliumBGPNodeConfigSpecBgpInstancesPeers']]:
-        """
-        Peers is a list of neighboring BGP peers for this virtual router
-        """
-        return pulumi.get(self, "peers")
-
-    @_builtins.property
-    @pulumi.getter(name="routerID")
-    def router_id(self) -> Optional[_builtins.str]:
-        """
-        RouterID is the BGP router ID of this virtual router.
-        This configuration is derived from CiliumBGPNodeConfigOverride resource.
-
-        If not specified, the router ID will be derived from the node local address.
-        """
-        return pulumi.get(self, "router_id")
-
-
-@pulumi.output_type
-class CiliumBGPNodeConfigSpecBgpInstancesPatch(dict):
-    """
-    CiliumBGPNodeInstance is a single BGP router instance configuration on the node.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "localASN":
-            suggest = "local_asn"
-        elif key == "localPort":
-            suggest = "local_port"
-        elif key == "routerID":
-            suggest = "router_id"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumBGPNodeConfigSpecBgpInstancesPatch. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumBGPNodeConfigSpecBgpInstancesPatch.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumBGPNodeConfigSpecBgpInstancesPatch.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 local_asn: Optional[_builtins.int] = None,
-                 local_port: Optional[_builtins.int] = None,
-                 name: Optional[_builtins.str] = None,
-                 peers: Optional[Sequence['outputs.CiliumBGPNodeConfigSpecBgpInstancesPeersPatch']] = None,
-                 router_id: Optional[_builtins.str] = None):
-        """
-        CiliumBGPNodeInstance is a single BGP router instance configuration on the node.
-
-        :param _builtins.int local_asn: LocalASN is the ASN of this virtual router.
-               Supports extended 32bit ASNs.
-        :param _builtins.int local_port: LocalPort is the port on which the BGP daemon listens for incoming connections.
-               
-               If not specified, BGP instance will not listen for incoming connections.
-        :param _builtins.str name: Name is the name of the BGP instance. This name is used to identify the BGP instance on the node.
-        :param Sequence['CiliumBGPNodeConfigSpecBgpInstancesPeersPatchArgs'] peers: Peers is a list of neighboring BGP peers for this virtual router
-        :param _builtins.str router_id: RouterID is the BGP router ID of this virtual router.
-               This configuration is derived from CiliumBGPNodeConfigOverride resource.
-               
-               If not specified, the router ID will be derived from the node local address.
-        """
-        if local_asn is not None:
-            pulumi.set(__self__, "local_asn", local_asn)
-        if local_port is not None:
-            pulumi.set(__self__, "local_port", local_port)
-        if name is not None:
-            pulumi.set(__self__, "name", name)
-        if peers is not None:
-            pulumi.set(__self__, "peers", peers)
-        if router_id is not None:
-            pulumi.set(__self__, "router_id", router_id)
-
-    @_builtins.property
-    @pulumi.getter(name="localASN")
-    def local_asn(self) -> Optional[_builtins.int]:
-        """
-        LocalASN is the ASN of this virtual router.
-        Supports extended 32bit ASNs.
-        """
-        return pulumi.get(self, "local_asn")
-
-    @_builtins.property
-    @pulumi.getter(name="localPort")
-    def local_port(self) -> Optional[_builtins.int]:
-        """
-        LocalPort is the port on which the BGP daemon listens for incoming connections.
-
-        If not specified, BGP instance will not listen for incoming connections.
-        """
-        return pulumi.get(self, "local_port")
-
-    @_builtins.property
-    @pulumi.getter
-    def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the BGP instance. This name is used to identify the BGP instance on the node.
-        """
-        return pulumi.get(self, "name")
-
-    @_builtins.property
-    @pulumi.getter
-    def peers(self) -> Optional[Sequence['outputs.CiliumBGPNodeConfigSpecBgpInstancesPeersPatch']]:
-        """
-        Peers is a list of neighboring BGP peers for this virtual router
-        """
-        return pulumi.get(self, "peers")
-
-    @_builtins.property
-    @pulumi.getter(name="routerID")
-    def router_id(self) -> Optional[_builtins.str]:
-        """
-        RouterID is the BGP router ID of this virtual router.
-        This configuration is derived from CiliumBGPNodeConfigOverride resource.
-
-        If not specified, the router ID will be derived from the node local address.
-        """
-        return pulumi.get(self, "router_id")
-
-
-@pulumi.output_type
-class CiliumBGPNodeConfigSpecBgpInstancesPeers(dict):
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "localAddress":
-            suggest = "local_address"
-        elif key == "peerASN":
-            suggest = "peer_asn"
-        elif key == "peerAddress":
-            suggest = "peer_address"
-        elif key == "peerConfigRef":
-            suggest = "peer_config_ref"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumBGPNodeConfigSpecBgpInstancesPeers. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumBGPNodeConfigSpecBgpInstancesPeers.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumBGPNodeConfigSpecBgpInstancesPeers.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 name: _builtins.str,
-                 local_address: Optional[_builtins.str] = None,
-                 peer_asn: Optional[_builtins.int] = None,
-                 peer_address: Optional[_builtins.str] = None,
-                 peer_config_ref: Optional['outputs.CiliumBGPNodeConfigSpecBgpInstancesPeersPeerConfigRef'] = None):
-        """
-        :param _builtins.str name: Name is the name of the BGP peer. This name is used to identify the BGP peer for the BGP instance.
-        :param _builtins.str local_address: LocalAddress is the IP address of the local interface to use for the peering session.
-               This configuration is derived from CiliumBGPNodeConfigOverride resource. If not specified, the local address will be used for setting up peering.
-        :param _builtins.int peer_asn: PeerASN is the ASN of the peer BGP router.
-               Supports extended 32bit ASNs
-        :param _builtins.str peer_address: PeerAddress is the IP address of the neighbor.
-               Supports IPv4 and IPv6 addresses.
-        """
-        pulumi.set(__self__, "name", name)
-        if local_address is not None:
-            pulumi.set(__self__, "local_address", local_address)
-        if peer_asn is not None:
-            pulumi.set(__self__, "peer_asn", peer_asn)
-        if peer_address is not None:
-            pulumi.set(__self__, "peer_address", peer_address)
-        if peer_config_ref is not None:
-            pulumi.set(__self__, "peer_config_ref", peer_config_ref)
-
-    @_builtins.property
-    @pulumi.getter
-    def name(self) -> _builtins.str:
-        """
-        Name is the name of the BGP peer. This name is used to identify the BGP peer for the BGP instance.
-        """
-        return pulumi.get(self, "name")
-
-    @_builtins.property
-    @pulumi.getter(name="localAddress")
-    def local_address(self) -> Optional[_builtins.str]:
-        """
-        LocalAddress is the IP address of the local interface to use for the peering session.
-        This configuration is derived from CiliumBGPNodeConfigOverride resource. If not specified, the local address will be used for setting up peering.
-        """
-        return pulumi.get(self, "local_address")
-
-    @_builtins.property
-    @pulumi.getter(name="peerASN")
-    def peer_asn(self) -> Optional[_builtins.int]:
-        """
-        PeerASN is the ASN of the peer BGP router.
-        Supports extended 32bit ASNs
-        """
-        return pulumi.get(self, "peer_asn")
-
-    @_builtins.property
-    @pulumi.getter(name="peerAddress")
-    def peer_address(self) -> Optional[_builtins.str]:
-        """
-        PeerAddress is the IP address of the neighbor.
-        Supports IPv4 and IPv6 addresses.
-        """
-        return pulumi.get(self, "peer_address")
-
-    @_builtins.property
-    @pulumi.getter(name="peerConfigRef")
-    def peer_config_ref(self) -> Optional['outputs.CiliumBGPNodeConfigSpecBgpInstancesPeersPeerConfigRef']:
-        return pulumi.get(self, "peer_config_ref")
-
-
-@pulumi.output_type
-class CiliumBGPNodeConfigSpecBgpInstancesPeersPatch(dict):
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "localAddress":
-            suggest = "local_address"
-        elif key == "peerASN":
-            suggest = "peer_asn"
-        elif key == "peerAddress":
-            suggest = "peer_address"
-        elif key == "peerConfigRef":
-            suggest = "peer_config_ref"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumBGPNodeConfigSpecBgpInstancesPeersPatch. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumBGPNodeConfigSpecBgpInstancesPeersPatch.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumBGPNodeConfigSpecBgpInstancesPeersPatch.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 local_address: Optional[_builtins.str] = None,
-                 name: Optional[_builtins.str] = None,
-                 peer_asn: Optional[_builtins.int] = None,
-                 peer_address: Optional[_builtins.str] = None,
-                 peer_config_ref: Optional['outputs.CiliumBGPNodeConfigSpecBgpInstancesPeersPeerConfigRefPatch'] = None):
-        """
-        :param _builtins.str local_address: LocalAddress is the IP address of the local interface to use for the peering session.
-               This configuration is derived from CiliumBGPNodeConfigOverride resource. If not specified, the local address will be used for setting up peering.
-        :param _builtins.str name: Name is the name of the BGP peer. This name is used to identify the BGP peer for the BGP instance.
-        :param _builtins.int peer_asn: PeerASN is the ASN of the peer BGP router.
-               Supports extended 32bit ASNs
-        :param _builtins.str peer_address: PeerAddress is the IP address of the neighbor.
-               Supports IPv4 and IPv6 addresses.
-        """
-        if local_address is not None:
-            pulumi.set(__self__, "local_address", local_address)
-        if name is not None:
-            pulumi.set(__self__, "name", name)
-        if peer_asn is not None:
-            pulumi.set(__self__, "peer_asn", peer_asn)
-        if peer_address is not None:
-            pulumi.set(__self__, "peer_address", peer_address)
-        if peer_config_ref is not None:
-            pulumi.set(__self__, "peer_config_ref", peer_config_ref)
-
-    @_builtins.property
-    @pulumi.getter(name="localAddress")
-    def local_address(self) -> Optional[_builtins.str]:
-        """
-        LocalAddress is the IP address of the local interface to use for the peering session.
-        This configuration is derived from CiliumBGPNodeConfigOverride resource. If not specified, the local address will be used for setting up peering.
-        """
-        return pulumi.get(self, "local_address")
-
-    @_builtins.property
-    @pulumi.getter
-    def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the BGP peer. This name is used to identify the BGP peer for the BGP instance.
-        """
-        return pulumi.get(self, "name")
-
-    @_builtins.property
-    @pulumi.getter(name="peerASN")
-    def peer_asn(self) -> Optional[_builtins.int]:
-        """
-        PeerASN is the ASN of the peer BGP router.
-        Supports extended 32bit ASNs
-        """
-        return pulumi.get(self, "peer_asn")
-
-    @_builtins.property
-    @pulumi.getter(name="peerAddress")
-    def peer_address(self) -> Optional[_builtins.str]:
-        """
-        PeerAddress is the IP address of the neighbor.
-        Supports IPv4 and IPv6 addresses.
-        """
-        return pulumi.get(self, "peer_address")
-
-    @_builtins.property
-    @pulumi.getter(name="peerConfigRef")
-    def peer_config_ref(self) -> Optional['outputs.CiliumBGPNodeConfigSpecBgpInstancesPeersPeerConfigRefPatch']:
-        return pulumi.get(self, "peer_config_ref")
-
-
-@pulumi.output_type
-class CiliumBGPNodeConfigSpecBgpInstancesPeersPeerConfigRef(dict):
-    """
-    PeerConfigRef is a reference to a peer configuration resource.
-    If not specified, the default BGP configuration is used for this peer.
-    """
-    def __init__(__self__, *,
-                 name: _builtins.str,
-                 group: Optional[_builtins.str] = None,
-                 kind: Optional[_builtins.str] = None):
-        """
-        PeerConfigRef is a reference to a peer configuration resource.
-        If not specified, the default BGP configuration is used for this peer.
-
-        :param _builtins.str name: Name is the name of the peer config resource.
-               Name refers to the name of a Kubernetes object (typically a CiliumBGPPeerConfig).
-        :param _builtins.str group: Group is the group of the peer config resource.
-               If not specified, the default of "cilium.io" is used.
-        :param _builtins.str kind: Kind is the kind of the peer config resource.
-               If not specified, the default of "CiliumBGPPeerConfig" is used.
-        """
-        pulumi.set(__self__, "name", name)
-        if group is not None:
-            pulumi.set(__self__, "group", group)
-        if kind is not None:
-            pulumi.set(__self__, "kind", kind)
-
-    @_builtins.property
-    @pulumi.getter
-    def name(self) -> _builtins.str:
-        """
-        Name is the name of the peer config resource.
-        Name refers to the name of a Kubernetes object (typically a CiliumBGPPeerConfig).
-        """
-        return pulumi.get(self, "name")
-
-    @_builtins.property
-    @pulumi.getter
-    def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the peer config resource.
-        If not specified, the default of "cilium.io" is used.
-        """
-        return pulumi.get(self, "group")
-
-    @_builtins.property
-    @pulumi.getter
-    def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is the kind of the peer config resource.
-        If not specified, the default of "CiliumBGPPeerConfig" is used.
-        """
-        return pulumi.get(self, "kind")
-
-
-@pulumi.output_type
-class CiliumBGPNodeConfigSpecBgpInstancesPeersPeerConfigRefPatch(dict):
-    """
-    PeerConfigRef is a reference to a peer configuration resource.
-    If not specified, the default BGP configuration is used for this peer.
-    """
-    def __init__(__self__, *,
-                 group: Optional[_builtins.str] = None,
-                 kind: Optional[_builtins.str] = None,
-                 name: Optional[_builtins.str] = None):
-        """
-        PeerConfigRef is a reference to a peer configuration resource.
-        If not specified, the default BGP configuration is used for this peer.
-
-        :param _builtins.str group: Group is the group of the peer config resource.
-               If not specified, the default of "cilium.io" is used.
-        :param _builtins.str kind: Kind is the kind of the peer config resource.
-               If not specified, the default of "CiliumBGPPeerConfig" is used.
-        :param _builtins.str name: Name is the name of the peer config resource.
-               Name refers to the name of a Kubernetes object (typically a CiliumBGPPeerConfig).
-        """
-        if group is not None:
-            pulumi.set(__self__, "group", group)
-        if kind is not None:
-            pulumi.set(__self__, "kind", kind)
-        if name is not None:
-            pulumi.set(__self__, "name", name)
-
-    @_builtins.property
-    @pulumi.getter
-    def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the peer config resource.
-        If not specified, the default of "cilium.io" is used.
-        """
-        return pulumi.get(self, "group")
-
-    @_builtins.property
-    @pulumi.getter
-    def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is the kind of the peer config resource.
-        If not specified, the default of "CiliumBGPPeerConfig" is used.
-        """
-        return pulumi.get(self, "kind")
-
-    @_builtins.property
-    @pulumi.getter
-    def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the peer config resource.
-        Name refers to the name of a Kubernetes object (typically a CiliumBGPPeerConfig).
-        """
-        return pulumi.get(self, "name")
-
-
-@pulumi.output_type
-class CiliumBGPNodeConfigSpecPatch(dict):
-    """
-    Spec is the specification of the desired behavior of the CiliumBGPNodeConfig.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "bgpInstances":
-            suggest = "bgp_instances"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumBGPNodeConfigSpecPatch. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumBGPNodeConfigSpecPatch.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumBGPNodeConfigSpecPatch.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 bgp_instances: Optional[Sequence['outputs.CiliumBGPNodeConfigSpecBgpInstancesPatch']] = None):
-        """
-        Spec is the specification of the desired behavior of the CiliumBGPNodeConfig.
-
-        :param Sequence['CiliumBGPNodeConfigSpecBgpInstancesPatchArgs'] bgp_instances: BGPInstances is a list of BGP router instances on the node.
-        """
-        if bgp_instances is not None:
-            pulumi.set(__self__, "bgp_instances", bgp_instances)
-
-    @_builtins.property
-    @pulumi.getter(name="bgpInstances")
-    def bgp_instances(self) -> Optional[Sequence['outputs.CiliumBGPNodeConfigSpecBgpInstancesPatch']]:
-        """
-        BGPInstances is a list of BGP router instances on the node.
-        """
-        return pulumi.get(self, "bgp_instances")
-
-
-@pulumi.output_type
-class CiliumBGPNodeConfigStatus(dict):
-    """
-    Status is the most recently observed status of the CiliumBGPNodeConfig.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "bgpInstances":
-            suggest = "bgp_instances"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumBGPNodeConfigStatus. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumBGPNodeConfigStatus.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumBGPNodeConfigStatus.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 bgp_instances: Optional[Sequence['outputs.CiliumBGPNodeConfigStatusBgpInstances']] = None,
-                 conditions: Optional[Sequence['outputs.CiliumBGPNodeConfigStatusConditions']] = None):
-        """
-        Status is the most recently observed status of the CiliumBGPNodeConfig.
-
-        :param Sequence['CiliumBGPNodeConfigStatusBgpInstancesArgs'] bgp_instances: BGPInstances is the status of the BGP instances on the node.
-        :param Sequence['CiliumBGPNodeConfigStatusConditionsArgs'] conditions: The current conditions of the CiliumBGPNodeConfig
-        """
-        if bgp_instances is not None:
-            pulumi.set(__self__, "bgp_instances", bgp_instances)
-        if conditions is not None:
-            pulumi.set(__self__, "conditions", conditions)
-
-    @_builtins.property
-    @pulumi.getter(name="bgpInstances")
-    def bgp_instances(self) -> Optional[Sequence['outputs.CiliumBGPNodeConfigStatusBgpInstances']]:
-        """
-        BGPInstances is the status of the BGP instances on the node.
-        """
-        return pulumi.get(self, "bgp_instances")
-
-    @_builtins.property
-    @pulumi.getter
-    def conditions(self) -> Optional[Sequence['outputs.CiliumBGPNodeConfigStatusConditions']]:
-        """
-        The current conditions of the CiliumBGPNodeConfig
-        """
-        return pulumi.get(self, "conditions")
-
-
-@pulumi.output_type
-class CiliumBGPNodeConfigStatusBgpInstances(dict):
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "localASN":
-            suggest = "local_asn"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumBGPNodeConfigStatusBgpInstances. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumBGPNodeConfigStatusBgpInstances.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumBGPNodeConfigStatusBgpInstances.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 name: _builtins.str,
-                 local_asn: Optional[_builtins.int] = None,
-                 peers: Optional[Sequence['outputs.CiliumBGPNodeConfigStatusBgpInstancesPeers']] = None):
-        """
-        :param _builtins.str name: Name is the name of the BGP instance. This name is used to identify the BGP instance on the node.
-        :param _builtins.int local_asn: LocalASN is the ASN of this BGP instance.
-        :param Sequence['CiliumBGPNodeConfigStatusBgpInstancesPeersArgs'] peers: PeerStatuses is the state of the BGP peers for this BGP instance.
-        """
-        pulumi.set(__self__, "name", name)
-        if local_asn is not None:
-            pulumi.set(__self__, "local_asn", local_asn)
-        if peers is not None:
-            pulumi.set(__self__, "peers", peers)
-
-    @_builtins.property
-    @pulumi.getter
-    def name(self) -> _builtins.str:
-        """
-        Name is the name of the BGP instance. This name is used to identify the BGP instance on the node.
-        """
-        return pulumi.get(self, "name")
-
-    @_builtins.property
-    @pulumi.getter(name="localASN")
-    def local_asn(self) -> Optional[_builtins.int]:
-        """
-        LocalASN is the ASN of this BGP instance.
-        """
-        return pulumi.get(self, "local_asn")
-
-    @_builtins.property
-    @pulumi.getter
-    def peers(self) -> Optional[Sequence['outputs.CiliumBGPNodeConfigStatusBgpInstancesPeers']]:
-        """
-        PeerStatuses is the state of the BGP peers for this BGP instance.
-        """
-        return pulumi.get(self, "peers")
-
-
-@pulumi.output_type
-class CiliumBGPNodeConfigStatusBgpInstancesPatch(dict):
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "localASN":
-            suggest = "local_asn"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumBGPNodeConfigStatusBgpInstancesPatch. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumBGPNodeConfigStatusBgpInstancesPatch.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumBGPNodeConfigStatusBgpInstancesPatch.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 local_asn: Optional[_builtins.int] = None,
-                 name: Optional[_builtins.str] = None,
-                 peers: Optional[Sequence['outputs.CiliumBGPNodeConfigStatusBgpInstancesPeersPatch']] = None):
-        """
-        :param _builtins.int local_asn: LocalASN is the ASN of this BGP instance.
-        :param _builtins.str name: Name is the name of the BGP instance. This name is used to identify the BGP instance on the node.
-        :param Sequence['CiliumBGPNodeConfigStatusBgpInstancesPeersPatchArgs'] peers: PeerStatuses is the state of the BGP peers for this BGP instance.
-        """
-        if local_asn is not None:
-            pulumi.set(__self__, "local_asn", local_asn)
-        if name is not None:
-            pulumi.set(__self__, "name", name)
-        if peers is not None:
-            pulumi.set(__self__, "peers", peers)
-
-    @_builtins.property
-    @pulumi.getter(name="localASN")
-    def local_asn(self) -> Optional[_builtins.int]:
-        """
-        LocalASN is the ASN of this BGP instance.
-        """
-        return pulumi.get(self, "local_asn")
-
-    @_builtins.property
-    @pulumi.getter
-    def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the BGP instance. This name is used to identify the BGP instance on the node.
-        """
-        return pulumi.get(self, "name")
-
-    @_builtins.property
-    @pulumi.getter
-    def peers(self) -> Optional[Sequence['outputs.CiliumBGPNodeConfigStatusBgpInstancesPeersPatch']]:
-        """
-        PeerStatuses is the state of the BGP peers for this BGP instance.
-        """
-        return pulumi.get(self, "peers")
-
-
-@pulumi.output_type
-class CiliumBGPNodeConfigStatusBgpInstancesPeers(dict):
-    """
-    CiliumBGPNodePeerStatus is the status of a BGP peer.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "peerAddress":
-            suggest = "peer_address"
-        elif key == "establishedTime":
-            suggest = "established_time"
-        elif key == "peerASN":
-            suggest = "peer_asn"
-        elif key == "peeringState":
-            suggest = "peering_state"
-        elif key == "routeCount":
-            suggest = "route_count"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumBGPNodeConfigStatusBgpInstancesPeers. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumBGPNodeConfigStatusBgpInstancesPeers.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumBGPNodeConfigStatusBgpInstancesPeers.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 name: _builtins.str,
-                 peer_address: _builtins.str,
-                 established_time: Optional[_builtins.str] = None,
-                 peer_asn: Optional[_builtins.int] = None,
-                 peering_state: Optional[_builtins.str] = None,
-                 route_count: Optional[Sequence['outputs.CiliumBGPNodeConfigStatusBgpInstancesPeersRouteCount']] = None,
-                 timers: Optional['outputs.CiliumBGPNodeConfigStatusBgpInstancesPeersTimers'] = None):
-        """
-        CiliumBGPNodePeerStatus is the status of a BGP peer.
-
-        :param _builtins.str name: Name is the name of the BGP peer.
-        :param _builtins.str peer_address: PeerAddress is the IP address of the neighbor.
-        :param _builtins.str established_time: EstablishedTime is the time when the peering session was established.
-               It is represented in RFC3339 form and is in UTC.
-        :param _builtins.int peer_asn: PeerASN is the ASN of the neighbor.
-        :param _builtins.str peering_state: PeeringState is last known state of the peering session.
-        :param Sequence['CiliumBGPNodeConfigStatusBgpInstancesPeersRouteCountArgs'] route_count: RouteCount is the number of routes exchanged with this peer per AFI/SAFI.
-        """
-        pulumi.set(__self__, "name", name)
-        pulumi.set(__self__, "peer_address", peer_address)
-        if established_time is not None:
-            pulumi.set(__self__, "established_time", established_time)
-        if peer_asn is not None:
-            pulumi.set(__self__, "peer_asn", peer_asn)
-        if peering_state is not None:
-            pulumi.set(__self__, "peering_state", peering_state)
-        if route_count is not None:
-            pulumi.set(__self__, "route_count", route_count)
-        if timers is not None:
-            pulumi.set(__self__, "timers", timers)
-
-    @_builtins.property
-    @pulumi.getter
-    def name(self) -> _builtins.str:
-        """
-        Name is the name of the BGP peer.
-        """
-        return pulumi.get(self, "name")
-
-    @_builtins.property
-    @pulumi.getter(name="peerAddress")
-    def peer_address(self) -> _builtins.str:
-        """
-        PeerAddress is the IP address of the neighbor.
-        """
-        return pulumi.get(self, "peer_address")
-
-    @_builtins.property
-    @pulumi.getter(name="establishedTime")
-    def established_time(self) -> Optional[_builtins.str]:
-        """
-        EstablishedTime is the time when the peering session was established.
-        It is represented in RFC3339 form and is in UTC.
-        """
-        return pulumi.get(self, "established_time")
-
-    @_builtins.property
-    @pulumi.getter(name="peerASN")
-    def peer_asn(self) -> Optional[_builtins.int]:
-        """
-        PeerASN is the ASN of the neighbor.
-        """
-        return pulumi.get(self, "peer_asn")
-
-    @_builtins.property
-    @pulumi.getter(name="peeringState")
-    def peering_state(self) -> Optional[_builtins.str]:
-        """
-        PeeringState is last known state of the peering session.
-        """
-        return pulumi.get(self, "peering_state")
-
-    @_builtins.property
-    @pulumi.getter(name="routeCount")
-    def route_count(self) -> Optional[Sequence['outputs.CiliumBGPNodeConfigStatusBgpInstancesPeersRouteCount']]:
-        """
-        RouteCount is the number of routes exchanged with this peer per AFI/SAFI.
-        """
-        return pulumi.get(self, "route_count")
-
-    @_builtins.property
-    @pulumi.getter
-    def timers(self) -> Optional['outputs.CiliumBGPNodeConfigStatusBgpInstancesPeersTimers']:
-        return pulumi.get(self, "timers")
-
-
-@pulumi.output_type
-class CiliumBGPNodeConfigStatusBgpInstancesPeersPatch(dict):
-    """
-    CiliumBGPNodePeerStatus is the status of a BGP peer.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "establishedTime":
-            suggest = "established_time"
-        elif key == "peerASN":
-            suggest = "peer_asn"
-        elif key == "peerAddress":
-            suggest = "peer_address"
-        elif key == "peeringState":
-            suggest = "peering_state"
-        elif key == "routeCount":
-            suggest = "route_count"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumBGPNodeConfigStatusBgpInstancesPeersPatch. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumBGPNodeConfigStatusBgpInstancesPeersPatch.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumBGPNodeConfigStatusBgpInstancesPeersPatch.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 established_time: Optional[_builtins.str] = None,
-                 name: Optional[_builtins.str] = None,
-                 peer_asn: Optional[_builtins.int] = None,
-                 peer_address: Optional[_builtins.str] = None,
-                 peering_state: Optional[_builtins.str] = None,
-                 route_count: Optional[Sequence['outputs.CiliumBGPNodeConfigStatusBgpInstancesPeersRouteCountPatch']] = None,
-                 timers: Optional['outputs.CiliumBGPNodeConfigStatusBgpInstancesPeersTimersPatch'] = None):
-        """
-        CiliumBGPNodePeerStatus is the status of a BGP peer.
-
-        :param _builtins.str established_time: EstablishedTime is the time when the peering session was established.
-               It is represented in RFC3339 form and is in UTC.
-        :param _builtins.str name: Name is the name of the BGP peer.
-        :param _builtins.int peer_asn: PeerASN is the ASN of the neighbor.
-        :param _builtins.str peer_address: PeerAddress is the IP address of the neighbor.
-        :param _builtins.str peering_state: PeeringState is last known state of the peering session.
-        :param Sequence['CiliumBGPNodeConfigStatusBgpInstancesPeersRouteCountPatchArgs'] route_count: RouteCount is the number of routes exchanged with this peer per AFI/SAFI.
-        """
-        if established_time is not None:
-            pulumi.set(__self__, "established_time", established_time)
-        if name is not None:
-            pulumi.set(__self__, "name", name)
-        if peer_asn is not None:
-            pulumi.set(__self__, "peer_asn", peer_asn)
-        if peer_address is not None:
-            pulumi.set(__self__, "peer_address", peer_address)
-        if peering_state is not None:
-            pulumi.set(__self__, "peering_state", peering_state)
-        if route_count is not None:
-            pulumi.set(__self__, "route_count", route_count)
-        if timers is not None:
-            pulumi.set(__self__, "timers", timers)
-
-    @_builtins.property
-    @pulumi.getter(name="establishedTime")
-    def established_time(self) -> Optional[_builtins.str]:
-        """
-        EstablishedTime is the time when the peering session was established.
-        It is represented in RFC3339 form and is in UTC.
-        """
-        return pulumi.get(self, "established_time")
-
-    @_builtins.property
-    @pulumi.getter
-    def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the BGP peer.
-        """
-        return pulumi.get(self, "name")
-
-    @_builtins.property
-    @pulumi.getter(name="peerASN")
-    def peer_asn(self) -> Optional[_builtins.int]:
-        """
-        PeerASN is the ASN of the neighbor.
-        """
-        return pulumi.get(self, "peer_asn")
-
-    @_builtins.property
-    @pulumi.getter(name="peerAddress")
-    def peer_address(self) -> Optional[_builtins.str]:
-        """
-        PeerAddress is the IP address of the neighbor.
-        """
-        return pulumi.get(self, "peer_address")
-
-    @_builtins.property
-    @pulumi.getter(name="peeringState")
-    def peering_state(self) -> Optional[_builtins.str]:
-        """
-        PeeringState is last known state of the peering session.
-        """
-        return pulumi.get(self, "peering_state")
-
-    @_builtins.property
-    @pulumi.getter(name="routeCount")
-    def route_count(self) -> Optional[Sequence['outputs.CiliumBGPNodeConfigStatusBgpInstancesPeersRouteCountPatch']]:
-        """
-        RouteCount is the number of routes exchanged with this peer per AFI/SAFI.
-        """
-        return pulumi.get(self, "route_count")
-
-    @_builtins.property
-    @pulumi.getter
-    def timers(self) -> Optional['outputs.CiliumBGPNodeConfigStatusBgpInstancesPeersTimersPatch']:
-        return pulumi.get(self, "timers")
-
-
-@pulumi.output_type
-class CiliumBGPNodeConfigStatusBgpInstancesPeersRouteCount(dict):
-    def __init__(__self__, *,
-                 afi: _builtins.str,
-                 safi: _builtins.str,
-                 advertised: Optional[_builtins.int] = None,
-                 received: Optional[_builtins.int] = None):
-        """
-        :param _builtins.str afi: Afi is the Address Family Identifier (AFI) of the family.
-        :param _builtins.str safi: Safi is the Subsequent Address Family Identifier (SAFI) of the family.
-        :param _builtins.int advertised: Advertised is the number of routes advertised to this peer.
-        :param _builtins.int received: Received is the number of routes received from this peer.
-        """
-        pulumi.set(__self__, "afi", afi)
-        pulumi.set(__self__, "safi", safi)
-        if advertised is not None:
-            pulumi.set(__self__, "advertised", advertised)
-        if received is not None:
-            pulumi.set(__self__, "received", received)
-
-    @_builtins.property
-    @pulumi.getter
-    def afi(self) -> _builtins.str:
-        """
-        Afi is the Address Family Identifier (AFI) of the family.
-        """
-        return pulumi.get(self, "afi")
-
-    @_builtins.property
-    @pulumi.getter
-    def safi(self) -> _builtins.str:
-        """
-        Safi is the Subsequent Address Family Identifier (SAFI) of the family.
-        """
-        return pulumi.get(self, "safi")
-
-    @_builtins.property
-    @pulumi.getter
-    def advertised(self) -> Optional[_builtins.int]:
-        """
-        Advertised is the number of routes advertised to this peer.
-        """
-        return pulumi.get(self, "advertised")
-
-    @_builtins.property
-    @pulumi.getter
-    def received(self) -> Optional[_builtins.int]:
-        """
-        Received is the number of routes received from this peer.
-        """
-        return pulumi.get(self, "received")
-
-
-@pulumi.output_type
-class CiliumBGPNodeConfigStatusBgpInstancesPeersRouteCountPatch(dict):
-    def __init__(__self__, *,
-                 advertised: Optional[_builtins.int] = None,
-                 afi: Optional[_builtins.str] = None,
-                 received: Optional[_builtins.int] = None,
-                 safi: Optional[_builtins.str] = None):
-        """
-        :param _builtins.int advertised: Advertised is the number of routes advertised to this peer.
-        :param _builtins.str afi: Afi is the Address Family Identifier (AFI) of the family.
-        :param _builtins.int received: Received is the number of routes received from this peer.
-        :param _builtins.str safi: Safi is the Subsequent Address Family Identifier (SAFI) of the family.
-        """
-        if advertised is not None:
-            pulumi.set(__self__, "advertised", advertised)
-        if afi is not None:
-            pulumi.set(__self__, "afi", afi)
-        if received is not None:
-            pulumi.set(__self__, "received", received)
-        if safi is not None:
-            pulumi.set(__self__, "safi", safi)
-
-    @_builtins.property
-    @pulumi.getter
-    def advertised(self) -> Optional[_builtins.int]:
-        """
-        Advertised is the number of routes advertised to this peer.
-        """
-        return pulumi.get(self, "advertised")
-
-    @_builtins.property
-    @pulumi.getter
-    def afi(self) -> Optional[_builtins.str]:
-        """
-        Afi is the Address Family Identifier (AFI) of the family.
-        """
-        return pulumi.get(self, "afi")
-
-    @_builtins.property
-    @pulumi.getter
-    def received(self) -> Optional[_builtins.int]:
-        """
-        Received is the number of routes received from this peer.
-        """
-        return pulumi.get(self, "received")
-
-    @_builtins.property
-    @pulumi.getter
-    def safi(self) -> Optional[_builtins.str]:
-        """
-        Safi is the Subsequent Address Family Identifier (SAFI) of the family.
-        """
-        return pulumi.get(self, "safi")
-
-
-@pulumi.output_type
-class CiliumBGPNodeConfigStatusBgpInstancesPeersTimers(dict):
-    """
-    Timers is the state of the negotiated BGP timers for this peer.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "appliedHoldTimeSeconds":
-            suggest = "applied_hold_time_seconds"
-        elif key == "appliedKeepaliveSeconds":
-            suggest = "applied_keepalive_seconds"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumBGPNodeConfigStatusBgpInstancesPeersTimers. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumBGPNodeConfigStatusBgpInstancesPeersTimers.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumBGPNodeConfigStatusBgpInstancesPeersTimers.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 applied_hold_time_seconds: Optional[_builtins.int] = None,
-                 applied_keepalive_seconds: Optional[_builtins.int] = None):
-        """
-        Timers is the state of the negotiated BGP timers for this peer.
-
-        :param _builtins.int applied_hold_time_seconds: AppliedHoldTimeSeconds is the negotiated hold time for this peer.
-        :param _builtins.int applied_keepalive_seconds: AppliedKeepaliveSeconds is the negotiated keepalive time for this peer.
-        """
-        if applied_hold_time_seconds is not None:
-            pulumi.set(__self__, "applied_hold_time_seconds", applied_hold_time_seconds)
-        if applied_keepalive_seconds is not None:
-            pulumi.set(__self__, "applied_keepalive_seconds", applied_keepalive_seconds)
-
-    @_builtins.property
-    @pulumi.getter(name="appliedHoldTimeSeconds")
-    def applied_hold_time_seconds(self) -> Optional[_builtins.int]:
-        """
-        AppliedHoldTimeSeconds is the negotiated hold time for this peer.
-        """
-        return pulumi.get(self, "applied_hold_time_seconds")
-
-    @_builtins.property
-    @pulumi.getter(name="appliedKeepaliveSeconds")
-    def applied_keepalive_seconds(self) -> Optional[_builtins.int]:
-        """
-        AppliedKeepaliveSeconds is the negotiated keepalive time for this peer.
-        """
-        return pulumi.get(self, "applied_keepalive_seconds")
-
-
-@pulumi.output_type
-class CiliumBGPNodeConfigStatusBgpInstancesPeersTimersPatch(dict):
-    """
-    Timers is the state of the negotiated BGP timers for this peer.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "appliedHoldTimeSeconds":
-            suggest = "applied_hold_time_seconds"
-        elif key == "appliedKeepaliveSeconds":
-            suggest = "applied_keepalive_seconds"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumBGPNodeConfigStatusBgpInstancesPeersTimersPatch. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumBGPNodeConfigStatusBgpInstancesPeersTimersPatch.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumBGPNodeConfigStatusBgpInstancesPeersTimersPatch.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 applied_hold_time_seconds: Optional[_builtins.int] = None,
-                 applied_keepalive_seconds: Optional[_builtins.int] = None):
-        """
-        Timers is the state of the negotiated BGP timers for this peer.
-
-        :param _builtins.int applied_hold_time_seconds: AppliedHoldTimeSeconds is the negotiated hold time for this peer.
-        :param _builtins.int applied_keepalive_seconds: AppliedKeepaliveSeconds is the negotiated keepalive time for this peer.
-        """
-        if applied_hold_time_seconds is not None:
-            pulumi.set(__self__, "applied_hold_time_seconds", applied_hold_time_seconds)
-        if applied_keepalive_seconds is not None:
-            pulumi.set(__self__, "applied_keepalive_seconds", applied_keepalive_seconds)
-
-    @_builtins.property
-    @pulumi.getter(name="appliedHoldTimeSeconds")
-    def applied_hold_time_seconds(self) -> Optional[_builtins.int]:
-        """
-        AppliedHoldTimeSeconds is the negotiated hold time for this peer.
-        """
-        return pulumi.get(self, "applied_hold_time_seconds")
-
-    @_builtins.property
-    @pulumi.getter(name="appliedKeepaliveSeconds")
-    def applied_keepalive_seconds(self) -> Optional[_builtins.int]:
-        """
-        AppliedKeepaliveSeconds is the negotiated keepalive time for this peer.
-        """
-        return pulumi.get(self, "applied_keepalive_seconds")
-
-
-@pulumi.output_type
-class CiliumBGPNodeConfigStatusConditions(dict):
-    """
-    Condition contains details for one aspect of the current state of this API Resource.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "lastTransitionTime":
-            suggest = "last_transition_time"
-        elif key == "observedGeneration":
-            suggest = "observed_generation"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumBGPNodeConfigStatusConditions. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumBGPNodeConfigStatusConditions.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumBGPNodeConfigStatusConditions.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 last_transition_time: _builtins.str,
-                 message: _builtins.str,
-                 reason: _builtins.str,
-                 status: _builtins.str,
-                 type: _builtins.str,
-                 observed_generation: Optional[_builtins.int] = None):
-        """
-        Condition contains details for one aspect of the current state of this API Resource.
-
-        :param _builtins.str last_transition_time: lastTransitionTime is the last time the condition transitioned from one status to another.
-               This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        :param _builtins.str message: message is a human readable message indicating details about the transition.
-               This may be an empty string.
-        :param _builtins.str reason: reason contains a programmatic identifier indicating the reason for the condition's last transition.
-               Producers of specific condition types may define expected values and meanings for this field,
-               and whether the values are considered a guaranteed API.
-               The value should be a CamelCase string.
-               This field may not be empty.
-        :param _builtins.str status: status of the condition, one of True, False, Unknown.
-        :param _builtins.str type: type of condition in CamelCase or in foo.example.com/CamelCase.
-        :param _builtins.int observed_generation: observedGeneration represents the .metadata.generation that the condition was set based upon.
-               For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-               with respect to the current state of the instance.
-        """
-        pulumi.set(__self__, "last_transition_time", last_transition_time)
-        pulumi.set(__self__, "message", message)
-        pulumi.set(__self__, "reason", reason)
-        pulumi.set(__self__, "status", status)
-        pulumi.set(__self__, "type", type)
-        if observed_generation is not None:
-            pulumi.set(__self__, "observed_generation", observed_generation)
-
-    @_builtins.property
-    @pulumi.getter(name="lastTransitionTime")
-    def last_transition_time(self) -> _builtins.str:
-        """
-        lastTransitionTime is the last time the condition transitioned from one status to another.
-        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        """
-        return pulumi.get(self, "last_transition_time")
-
-    @_builtins.property
-    @pulumi.getter
-    def message(self) -> _builtins.str:
-        """
-        message is a human readable message indicating details about the transition.
-        This may be an empty string.
-        """
-        return pulumi.get(self, "message")
-
-    @_builtins.property
-    @pulumi.getter
-    def reason(self) -> _builtins.str:
-        """
-        reason contains a programmatic identifier indicating the reason for the condition's last transition.
-        Producers of specific condition types may define expected values and meanings for this field,
-        and whether the values are considered a guaranteed API.
-        The value should be a CamelCase string.
-        This field may not be empty.
-        """
-        return pulumi.get(self, "reason")
-
-    @_builtins.property
-    @pulumi.getter
-    def status(self) -> _builtins.str:
-        """
-        status of the condition, one of True, False, Unknown.
-        """
-        return pulumi.get(self, "status")
-
-    @_builtins.property
-    @pulumi.getter
-    def type(self) -> _builtins.str:
-        """
-        type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
-        return pulumi.get(self, "type")
-
-    @_builtins.property
-    @pulumi.getter(name="observedGeneration")
-    def observed_generation(self) -> Optional[_builtins.int]:
-        """
-        observedGeneration represents the .metadata.generation that the condition was set based upon.
-        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-        with respect to the current state of the instance.
-        """
-        return pulumi.get(self, "observed_generation")
-
-
-@pulumi.output_type
-class CiliumBGPNodeConfigStatusConditionsPatch(dict):
-    """
-    Condition contains details for one aspect of the current state of this API Resource.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "lastTransitionTime":
-            suggest = "last_transition_time"
-        elif key == "observedGeneration":
-            suggest = "observed_generation"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumBGPNodeConfigStatusConditionsPatch. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumBGPNodeConfigStatusConditionsPatch.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumBGPNodeConfigStatusConditionsPatch.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 last_transition_time: Optional[_builtins.str] = None,
-                 message: Optional[_builtins.str] = None,
-                 observed_generation: Optional[_builtins.int] = None,
-                 reason: Optional[_builtins.str] = None,
-                 status: Optional[_builtins.str] = None,
-                 type: Optional[_builtins.str] = None):
-        """
-        Condition contains details for one aspect of the current state of this API Resource.
-
-        :param _builtins.str last_transition_time: lastTransitionTime is the last time the condition transitioned from one status to another.
-               This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        :param _builtins.str message: message is a human readable message indicating details about the transition.
-               This may be an empty string.
-        :param _builtins.int observed_generation: observedGeneration represents the .metadata.generation that the condition was set based upon.
-               For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-               with respect to the current state of the instance.
-        :param _builtins.str reason: reason contains a programmatic identifier indicating the reason for the condition's last transition.
-               Producers of specific condition types may define expected values and meanings for this field,
-               and whether the values are considered a guaranteed API.
-               The value should be a CamelCase string.
-               This field may not be empty.
-        :param _builtins.str status: status of the condition, one of True, False, Unknown.
-        :param _builtins.str type: type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
-        if last_transition_time is not None:
-            pulumi.set(__self__, "last_transition_time", last_transition_time)
-        if message is not None:
-            pulumi.set(__self__, "message", message)
-        if observed_generation is not None:
-            pulumi.set(__self__, "observed_generation", observed_generation)
-        if reason is not None:
-            pulumi.set(__self__, "reason", reason)
-        if status is not None:
-            pulumi.set(__self__, "status", status)
-        if type is not None:
-            pulumi.set(__self__, "type", type)
-
-    @_builtins.property
-    @pulumi.getter(name="lastTransitionTime")
-    def last_transition_time(self) -> Optional[_builtins.str]:
-        """
-        lastTransitionTime is the last time the condition transitioned from one status to another.
-        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        """
-        return pulumi.get(self, "last_transition_time")
-
-    @_builtins.property
-    @pulumi.getter
-    def message(self) -> Optional[_builtins.str]:
-        """
-        message is a human readable message indicating details about the transition.
-        This may be an empty string.
-        """
-        return pulumi.get(self, "message")
-
-    @_builtins.property
-    @pulumi.getter(name="observedGeneration")
-    def observed_generation(self) -> Optional[_builtins.int]:
-        """
-        observedGeneration represents the .metadata.generation that the condition was set based upon.
-        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-        with respect to the current state of the instance.
-        """
-        return pulumi.get(self, "observed_generation")
-
-    @_builtins.property
-    @pulumi.getter
-    def reason(self) -> Optional[_builtins.str]:
-        """
-        reason contains a programmatic identifier indicating the reason for the condition's last transition.
-        Producers of specific condition types may define expected values and meanings for this field,
-        and whether the values are considered a guaranteed API.
-        The value should be a CamelCase string.
-        This field may not be empty.
-        """
-        return pulumi.get(self, "reason")
-
-    @_builtins.property
-    @pulumi.getter
-    def status(self) -> Optional[_builtins.str]:
-        """
-        status of the condition, one of True, False, Unknown.
-        """
-        return pulumi.get(self, "status")
-
-    @_builtins.property
-    @pulumi.getter
-    def type(self) -> Optional[_builtins.str]:
-        """
-        type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
-        return pulumi.get(self, "type")
-
-
-@pulumi.output_type
-class CiliumBGPNodeConfigStatusPatch(dict):
-    """
-    Status is the most recently observed status of the CiliumBGPNodeConfig.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "bgpInstances":
-            suggest = "bgp_instances"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumBGPNodeConfigStatusPatch. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumBGPNodeConfigStatusPatch.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumBGPNodeConfigStatusPatch.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 bgp_instances: Optional[Sequence['outputs.CiliumBGPNodeConfigStatusBgpInstancesPatch']] = None,
-                 conditions: Optional[Sequence['outputs.CiliumBGPNodeConfigStatusConditionsPatch']] = None):
-        """
-        Status is the most recently observed status of the CiliumBGPNodeConfig.
-
-        :param Sequence['CiliumBGPNodeConfigStatusBgpInstancesPatchArgs'] bgp_instances: BGPInstances is the status of the BGP instances on the node.
-        :param Sequence['CiliumBGPNodeConfigStatusConditionsPatchArgs'] conditions: The current conditions of the CiliumBGPNodeConfig
-        """
-        if bgp_instances is not None:
-            pulumi.set(__self__, "bgp_instances", bgp_instances)
-        if conditions is not None:
-            pulumi.set(__self__, "conditions", conditions)
-
-    @_builtins.property
-    @pulumi.getter(name="bgpInstances")
-    def bgp_instances(self) -> Optional[Sequence['outputs.CiliumBGPNodeConfigStatusBgpInstancesPatch']]:
-        """
-        BGPInstances is the status of the BGP instances on the node.
-        """
-        return pulumi.get(self, "bgp_instances")
-
-    @_builtins.property
-    @pulumi.getter
-    def conditions(self) -> Optional[Sequence['outputs.CiliumBGPNodeConfigStatusConditionsPatch']]:
-        """
-        The current conditions of the CiliumBGPNodeConfig
-        """
         return pulumi.get(self, "conditions")
 
 
@@ -4313,9 +1512,6 @@ class CiliumBGPPeerConfig(dict):
 
 @pulumi.output_type
 class CiliumBGPPeerConfigSpec(dict):
-    """
-    Spec is the specification of the desired behavior of the CiliumBGPPeerConfig.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -4344,23 +1540,6 @@ class CiliumBGPPeerConfigSpec(dict):
                  graceful_restart: Optional['outputs.CiliumBGPPeerConfigSpecGracefulRestart'] = None,
                  timers: Optional['outputs.CiliumBGPPeerConfigSpecTimers'] = None,
                  transport: Optional['outputs.CiliumBGPPeerConfigSpecTransport'] = None):
-        """
-        Spec is the specification of the desired behavior of the CiliumBGPPeerConfig.
-
-        :param _builtins.str auth_secret_ref: AuthSecretRef is the name of the secret to use to fetch a TCP
-               authentication password for this peer.
-               
-               If not specified, no authentication is used.
-        :param _builtins.int ebgp_multihop: EBGPMultihopTTL controls the multi-hop feature for eBGP peers.
-               Its value defines the Time To Live (TTL) value used in BGP
-               packets sent to the peer.
-               
-               If not specified, EBGP multihop is disabled. This field is ignored for iBGP neighbors.
-        :param Sequence['CiliumBGPPeerConfigSpecFamiliesArgs'] families: Families, if provided, defines a set of AFI/SAFIs the speaker will
-               negotiate with it's peer.
-               
-               If not specified, the default families of IPv6/unicast and IPv4/unicast will be created.
-        """
         if auth_secret_ref is not None:
             pulumi.set(__self__, "auth_secret_ref", auth_secret_ref)
         if ebgp_multihop is not None:
@@ -4377,35 +1556,16 @@ class CiliumBGPPeerConfigSpec(dict):
     @_builtins.property
     @pulumi.getter(name="authSecretRef")
     def auth_secret_ref(self) -> Optional[_builtins.str]:
-        """
-        AuthSecretRef is the name of the secret to use to fetch a TCP
-        authentication password for this peer.
-
-        If not specified, no authentication is used.
-        """
         return pulumi.get(self, "auth_secret_ref")
 
     @_builtins.property
     @pulumi.getter(name="ebgpMultihop")
     def ebgp_multihop(self) -> Optional[_builtins.int]:
-        """
-        EBGPMultihopTTL controls the multi-hop feature for eBGP peers.
-        Its value defines the Time To Live (TTL) value used in BGP
-        packets sent to the peer.
-
-        If not specified, EBGP multihop is disabled. This field is ignored for iBGP neighbors.
-        """
         return pulumi.get(self, "ebgp_multihop")
 
     @_builtins.property
     @pulumi.getter
     def families(self) -> Optional[Sequence['outputs.CiliumBGPPeerConfigSpecFamilies']]:
-        """
-        Families, if provided, defines a set of AFI/SAFIs the speaker will
-        negotiate with it's peer.
-
-        If not specified, the default families of IPv6/unicast and IPv4/unicast will be created.
-        """
         return pulumi.get(self, "families")
 
     @_builtins.property
@@ -4426,19 +1586,10 @@ class CiliumBGPPeerConfigSpec(dict):
 
 @pulumi.output_type
 class CiliumBGPPeerConfigSpecFamilies(dict):
-    """
-    CiliumBGPFamilyWithAdverts represents a AFI/SAFI address family pair along with reference to BGP Advertisements.
-    """
     def __init__(__self__, *,
                  afi: _builtins.str,
                  safi: _builtins.str,
                  advertisements: Optional['outputs.CiliumBGPPeerConfigSpecFamiliesAdvertisements'] = None):
-        """
-        CiliumBGPFamilyWithAdverts represents a AFI/SAFI address family pair along with reference to BGP Advertisements.
-
-        :param _builtins.str afi: Afi is the Address Family Identifier (AFI) of the family.
-        :param _builtins.str safi: Safi is the Subsequent Address Family Identifier (SAFI) of the family.
-        """
         pulumi.set(__self__, "afi", afi)
         pulumi.set(__self__, "safi", safi)
         if advertisements is not None:
@@ -4447,17 +1598,11 @@ class CiliumBGPPeerConfigSpecFamilies(dict):
     @_builtins.property
     @pulumi.getter
     def afi(self) -> _builtins.str:
-        """
-        Afi is the Address Family Identifier (AFI) of the family.
-        """
         return pulumi.get(self, "afi")
 
     @_builtins.property
     @pulumi.getter
     def safi(self) -> _builtins.str:
-        """
-        Safi is the Subsequent Address Family Identifier (SAFI) of the family.
-        """
         return pulumi.get(self, "safi")
 
     @_builtins.property
@@ -4468,11 +1613,6 @@ class CiliumBGPPeerConfigSpecFamilies(dict):
 
 @pulumi.output_type
 class CiliumBGPPeerConfigSpecFamiliesAdvertisements(dict):
-    """
-    Advertisements selects group of BGP Advertisement(s) to advertise for this family.
-
-    If not specified, no advertisements are sent for this family.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -4495,16 +1635,6 @@ class CiliumBGPPeerConfigSpecFamiliesAdvertisements(dict):
     def __init__(__self__, *,
                  match_expressions: Optional[Sequence['outputs.CiliumBGPPeerConfigSpecFamiliesAdvertisementsMatchExpressions']] = None,
                  match_labels: Optional[Mapping[str, _builtins.str]] = None):
-        """
-        Advertisements selects group of BGP Advertisement(s) to advertise for this family.
-
-        If not specified, no advertisements are sent for this family.
-
-        :param Sequence['CiliumBGPPeerConfigSpecFamiliesAdvertisementsMatchExpressionsArgs'] match_expressions: matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        :param Mapping[str, _builtins.str] match_labels: matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-               map is equivalent to an element of matchExpressions, whose key field is "key", the
-               operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
         if match_expressions is not None:
             pulumi.set(__self__, "match_expressions", match_expressions)
         if match_labels is not None:
@@ -4513,44 +1643,20 @@ class CiliumBGPPeerConfigSpecFamiliesAdvertisements(dict):
     @_builtins.property
     @pulumi.getter(name="matchExpressions")
     def match_expressions(self) -> Optional[Sequence['outputs.CiliumBGPPeerConfigSpecFamiliesAdvertisementsMatchExpressions']]:
-        """
-        matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        """
         return pulumi.get(self, "match_expressions")
 
     @_builtins.property
     @pulumi.getter(name="matchLabels")
     def match_labels(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-        map is equivalent to an element of matchExpressions, whose key field is "key", the
-        operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
         return pulumi.get(self, "match_labels")
 
 
 @pulumi.output_type
 class CiliumBGPPeerConfigSpecFamiliesAdvertisementsMatchExpressions(dict):
-    """
-    A label selector requirement is a selector that contains values, a key, and an operator that
-    relates the key and values.
-    """
     def __init__(__self__, *,
                  key: _builtins.str,
                  operator: _builtins.str,
                  values: Optional[Sequence[_builtins.str]] = None):
-        """
-        A label selector requirement is a selector that contains values, a key, and an operator that
-        relates the key and values.
-
-        :param _builtins.str key: key is the label key that the selector applies to.
-        :param _builtins.str operator: operator represents a key's relationship to a set of values.
-               Valid operators are In, NotIn, Exists and DoesNotExist.
-        :param Sequence[_builtins.str] values: values is an array of string values. If the operator is In or NotIn,
-               the values array must be non-empty. If the operator is Exists or DoesNotExist,
-               the values array must be empty. This array is replaced during a strategic
-               merge patch.
-        """
         pulumi.set(__self__, "key", key)
         pulumi.set(__self__, "operator", operator)
         if values is not None:
@@ -4559,54 +1665,25 @@ class CiliumBGPPeerConfigSpecFamiliesAdvertisementsMatchExpressions(dict):
     @_builtins.property
     @pulumi.getter
     def key(self) -> _builtins.str:
-        """
-        key is the label key that the selector applies to.
-        """
         return pulumi.get(self, "key")
 
     @_builtins.property
     @pulumi.getter
     def operator(self) -> _builtins.str:
-        """
-        operator represents a key's relationship to a set of values.
-        Valid operators are In, NotIn, Exists and DoesNotExist.
-        """
         return pulumi.get(self, "operator")
 
     @_builtins.property
     @pulumi.getter
     def values(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        values is an array of string values. If the operator is In or NotIn,
-        the values array must be non-empty. If the operator is Exists or DoesNotExist,
-        the values array must be empty. This array is replaced during a strategic
-        merge patch.
-        """
         return pulumi.get(self, "values")
 
 
 @pulumi.output_type
 class CiliumBGPPeerConfigSpecFamiliesAdvertisementsMatchExpressionsPatch(dict):
-    """
-    A label selector requirement is a selector that contains values, a key, and an operator that
-    relates the key and values.
-    """
     def __init__(__self__, *,
                  key: Optional[_builtins.str] = None,
                  operator: Optional[_builtins.str] = None,
                  values: Optional[Sequence[_builtins.str]] = None):
-        """
-        A label selector requirement is a selector that contains values, a key, and an operator that
-        relates the key and values.
-
-        :param _builtins.str key: key is the label key that the selector applies to.
-        :param _builtins.str operator: operator represents a key's relationship to a set of values.
-               Valid operators are In, NotIn, Exists and DoesNotExist.
-        :param Sequence[_builtins.str] values: values is an array of string values. If the operator is In or NotIn,
-               the values array must be non-empty. If the operator is Exists or DoesNotExist,
-               the values array must be empty. This array is replaced during a strategic
-               merge patch.
-        """
         if key is not None:
             pulumi.set(__self__, "key", key)
         if operator is not None:
@@ -4617,39 +1694,21 @@ class CiliumBGPPeerConfigSpecFamiliesAdvertisementsMatchExpressionsPatch(dict):
     @_builtins.property
     @pulumi.getter
     def key(self) -> Optional[_builtins.str]:
-        """
-        key is the label key that the selector applies to.
-        """
         return pulumi.get(self, "key")
 
     @_builtins.property
     @pulumi.getter
     def operator(self) -> Optional[_builtins.str]:
-        """
-        operator represents a key's relationship to a set of values.
-        Valid operators are In, NotIn, Exists and DoesNotExist.
-        """
         return pulumi.get(self, "operator")
 
     @_builtins.property
     @pulumi.getter
     def values(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        values is an array of string values. If the operator is In or NotIn,
-        the values array must be non-empty. If the operator is Exists or DoesNotExist,
-        the values array must be empty. This array is replaced during a strategic
-        merge patch.
-        """
         return pulumi.get(self, "values")
 
 
 @pulumi.output_type
 class CiliumBGPPeerConfigSpecFamiliesAdvertisementsPatch(dict):
-    """
-    Advertisements selects group of BGP Advertisement(s) to advertise for this family.
-
-    If not specified, no advertisements are sent for this family.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -4672,16 +1731,6 @@ class CiliumBGPPeerConfigSpecFamiliesAdvertisementsPatch(dict):
     def __init__(__self__, *,
                  match_expressions: Optional[Sequence['outputs.CiliumBGPPeerConfigSpecFamiliesAdvertisementsMatchExpressionsPatch']] = None,
                  match_labels: Optional[Mapping[str, _builtins.str]] = None):
-        """
-        Advertisements selects group of BGP Advertisement(s) to advertise for this family.
-
-        If not specified, no advertisements are sent for this family.
-
-        :param Sequence['CiliumBGPPeerConfigSpecFamiliesAdvertisementsMatchExpressionsPatchArgs'] match_expressions: matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        :param Mapping[str, _builtins.str] match_labels: matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-               map is equivalent to an element of matchExpressions, whose key field is "key", the
-               operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
         if match_expressions is not None:
             pulumi.set(__self__, "match_expressions", match_expressions)
         if match_labels is not None:
@@ -4690,37 +1739,20 @@ class CiliumBGPPeerConfigSpecFamiliesAdvertisementsPatch(dict):
     @_builtins.property
     @pulumi.getter(name="matchExpressions")
     def match_expressions(self) -> Optional[Sequence['outputs.CiliumBGPPeerConfigSpecFamiliesAdvertisementsMatchExpressionsPatch']]:
-        """
-        matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        """
         return pulumi.get(self, "match_expressions")
 
     @_builtins.property
     @pulumi.getter(name="matchLabels")
     def match_labels(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-        map is equivalent to an element of matchExpressions, whose key field is "key", the
-        operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
         return pulumi.get(self, "match_labels")
 
 
 @pulumi.output_type
 class CiliumBGPPeerConfigSpecFamiliesPatch(dict):
-    """
-    CiliumBGPFamilyWithAdverts represents a AFI/SAFI address family pair along with reference to BGP Advertisements.
-    """
     def __init__(__self__, *,
                  advertisements: Optional['outputs.CiliumBGPPeerConfigSpecFamiliesAdvertisementsPatch'] = None,
                  afi: Optional[_builtins.str] = None,
                  safi: Optional[_builtins.str] = None):
-        """
-        CiliumBGPFamilyWithAdverts represents a AFI/SAFI address family pair along with reference to BGP Advertisements.
-
-        :param _builtins.str afi: Afi is the Address Family Identifier (AFI) of the family.
-        :param _builtins.str safi: Safi is the Subsequent Address Family Identifier (SAFI) of the family.
-        """
         if advertisements is not None:
             pulumi.set(__self__, "advertisements", advertisements)
         if afi is not None:
@@ -4736,28 +1768,16 @@ class CiliumBGPPeerConfigSpecFamiliesPatch(dict):
     @_builtins.property
     @pulumi.getter
     def afi(self) -> Optional[_builtins.str]:
-        """
-        Afi is the Address Family Identifier (AFI) of the family.
-        """
         return pulumi.get(self, "afi")
 
     @_builtins.property
     @pulumi.getter
     def safi(self) -> Optional[_builtins.str]:
-        """
-        Safi is the Subsequent Address Family Identifier (SAFI) of the family.
-        """
         return pulumi.get(self, "safi")
 
 
 @pulumi.output_type
 class CiliumBGPPeerConfigSpecGracefulRestart(dict):
-    """
-    GracefulRestart defines graceful restart parameters which are negotiated
-    with this peer.
-
-    If not specified, the graceful restart capability is disabled.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -4778,18 +1798,6 @@ class CiliumBGPPeerConfigSpecGracefulRestart(dict):
     def __init__(__self__, *,
                  enabled: _builtins.bool,
                  restart_time_seconds: Optional[_builtins.int] = None):
-        """
-        GracefulRestart defines graceful restart parameters which are negotiated
-        with this peer.
-
-        If not specified, the graceful restart capability is disabled.
-
-        :param _builtins.bool enabled: Enabled flag, when set enables graceful restart capability.
-        :param _builtins.int restart_time_seconds: RestartTimeSeconds is the estimated time it will take for the BGP
-               session to be re-established with peer after a restart.
-               After this period, peer will remove stale routes. This is
-               described RFC 4724 section 4.2.
-        """
         pulumi.set(__self__, "enabled", enabled)
         if restart_time_seconds is not None:
             pulumi.set(__self__, "restart_time_seconds", restart_time_seconds)
@@ -4797,31 +1805,16 @@ class CiliumBGPPeerConfigSpecGracefulRestart(dict):
     @_builtins.property
     @pulumi.getter
     def enabled(self) -> _builtins.bool:
-        """
-        Enabled flag, when set enables graceful restart capability.
-        """
         return pulumi.get(self, "enabled")
 
     @_builtins.property
     @pulumi.getter(name="restartTimeSeconds")
     def restart_time_seconds(self) -> Optional[_builtins.int]:
-        """
-        RestartTimeSeconds is the estimated time it will take for the BGP
-        session to be re-established with peer after a restart.
-        After this period, peer will remove stale routes. This is
-        described RFC 4724 section 4.2.
-        """
         return pulumi.get(self, "restart_time_seconds")
 
 
 @pulumi.output_type
 class CiliumBGPPeerConfigSpecGracefulRestartPatch(dict):
-    """
-    GracefulRestart defines graceful restart parameters which are negotiated
-    with this peer.
-
-    If not specified, the graceful restart capability is disabled.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -4842,18 +1835,6 @@ class CiliumBGPPeerConfigSpecGracefulRestartPatch(dict):
     def __init__(__self__, *,
                  enabled: Optional[_builtins.bool] = None,
                  restart_time_seconds: Optional[_builtins.int] = None):
-        """
-        GracefulRestart defines graceful restart parameters which are negotiated
-        with this peer.
-
-        If not specified, the graceful restart capability is disabled.
-
-        :param _builtins.bool enabled: Enabled flag, when set enables graceful restart capability.
-        :param _builtins.int restart_time_seconds: RestartTimeSeconds is the estimated time it will take for the BGP
-               session to be re-established with peer after a restart.
-               After this period, peer will remove stale routes. This is
-               described RFC 4724 section 4.2.
-        """
         if enabled is not None:
             pulumi.set(__self__, "enabled", enabled)
         if restart_time_seconds is not None:
@@ -4862,28 +1843,16 @@ class CiliumBGPPeerConfigSpecGracefulRestartPatch(dict):
     @_builtins.property
     @pulumi.getter
     def enabled(self) -> Optional[_builtins.bool]:
-        """
-        Enabled flag, when set enables graceful restart capability.
-        """
         return pulumi.get(self, "enabled")
 
     @_builtins.property
     @pulumi.getter(name="restartTimeSeconds")
     def restart_time_seconds(self) -> Optional[_builtins.int]:
-        """
-        RestartTimeSeconds is the estimated time it will take for the BGP
-        session to be re-established with peer after a restart.
-        After this period, peer will remove stale routes. This is
-        described RFC 4724 section 4.2.
-        """
         return pulumi.get(self, "restart_time_seconds")
 
 
 @pulumi.output_type
 class CiliumBGPPeerConfigSpecPatch(dict):
-    """
-    Spec is the specification of the desired behavior of the CiliumBGPPeerConfig.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -4912,23 +1881,6 @@ class CiliumBGPPeerConfigSpecPatch(dict):
                  graceful_restart: Optional['outputs.CiliumBGPPeerConfigSpecGracefulRestartPatch'] = None,
                  timers: Optional['outputs.CiliumBGPPeerConfigSpecTimersPatch'] = None,
                  transport: Optional['outputs.CiliumBGPPeerConfigSpecTransportPatch'] = None):
-        """
-        Spec is the specification of the desired behavior of the CiliumBGPPeerConfig.
-
-        :param _builtins.str auth_secret_ref: AuthSecretRef is the name of the secret to use to fetch a TCP
-               authentication password for this peer.
-               
-               If not specified, no authentication is used.
-        :param _builtins.int ebgp_multihop: EBGPMultihopTTL controls the multi-hop feature for eBGP peers.
-               Its value defines the Time To Live (TTL) value used in BGP
-               packets sent to the peer.
-               
-               If not specified, EBGP multihop is disabled. This field is ignored for iBGP neighbors.
-        :param Sequence['CiliumBGPPeerConfigSpecFamiliesPatchArgs'] families: Families, if provided, defines a set of AFI/SAFIs the speaker will
-               negotiate with it's peer.
-               
-               If not specified, the default families of IPv6/unicast and IPv4/unicast will be created.
-        """
         if auth_secret_ref is not None:
             pulumi.set(__self__, "auth_secret_ref", auth_secret_ref)
         if ebgp_multihop is not None:
@@ -4945,35 +1897,16 @@ class CiliumBGPPeerConfigSpecPatch(dict):
     @_builtins.property
     @pulumi.getter(name="authSecretRef")
     def auth_secret_ref(self) -> Optional[_builtins.str]:
-        """
-        AuthSecretRef is the name of the secret to use to fetch a TCP
-        authentication password for this peer.
-
-        If not specified, no authentication is used.
-        """
         return pulumi.get(self, "auth_secret_ref")
 
     @_builtins.property
     @pulumi.getter(name="ebgpMultihop")
     def ebgp_multihop(self) -> Optional[_builtins.int]:
-        """
-        EBGPMultihopTTL controls the multi-hop feature for eBGP peers.
-        Its value defines the Time To Live (TTL) value used in BGP
-        packets sent to the peer.
-
-        If not specified, EBGP multihop is disabled. This field is ignored for iBGP neighbors.
-        """
         return pulumi.get(self, "ebgp_multihop")
 
     @_builtins.property
     @pulumi.getter
     def families(self) -> Optional[Sequence['outputs.CiliumBGPPeerConfigSpecFamiliesPatch']]:
-        """
-        Families, if provided, defines a set of AFI/SAFIs the speaker will
-        negotiate with it's peer.
-
-        If not specified, the default families of IPv6/unicast and IPv4/unicast will be created.
-        """
         return pulumi.get(self, "families")
 
     @_builtins.property
@@ -4994,11 +1927,6 @@ class CiliumBGPPeerConfigSpecPatch(dict):
 
 @pulumi.output_type
 class CiliumBGPPeerConfigSpecTimers(dict):
-    """
-    Timers defines the BGP timers for the peer.
-
-    If not specified, the default timers are used.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -5024,23 +1952,6 @@ class CiliumBGPPeerConfigSpecTimers(dict):
                  connect_retry_time_seconds: Optional[_builtins.int] = None,
                  hold_time_seconds: Optional[_builtins.int] = None,
                  keep_alive_time_seconds: Optional[_builtins.int] = None):
-        """
-        Timers defines the BGP timers for the peer.
-
-        If not specified, the default timers are used.
-
-        :param _builtins.int connect_retry_time_seconds: ConnectRetryTimeSeconds defines the initial value for the BGP ConnectRetryTimer (RFC 4271, Section 8).
-               
-               If not specified, defaults to 120 seconds.
-        :param _builtins.int hold_time_seconds: HoldTimeSeconds defines the initial value for the BGP HoldTimer (RFC 4271, Section 4.2).
-               Updating this value will cause a session reset.
-               
-               If not specified, defaults to 90 seconds.
-        :param _builtins.int keep_alive_time_seconds: KeepaliveTimeSeconds defines the initial value for the BGP KeepaliveTimer (RFC 4271, Section 8).
-               It can not be larger than HoldTimeSeconds. Updating this value will cause a session reset.
-               
-               If not specified, defaults to 30 seconds.
-        """
         if connect_retry_time_seconds is not None:
             pulumi.set(__self__, "connect_retry_time_seconds", connect_retry_time_seconds)
         if hold_time_seconds is not None:
@@ -5051,43 +1962,21 @@ class CiliumBGPPeerConfigSpecTimers(dict):
     @_builtins.property
     @pulumi.getter(name="connectRetryTimeSeconds")
     def connect_retry_time_seconds(self) -> Optional[_builtins.int]:
-        """
-        ConnectRetryTimeSeconds defines the initial value for the BGP ConnectRetryTimer (RFC 4271, Section 8).
-
-        If not specified, defaults to 120 seconds.
-        """
         return pulumi.get(self, "connect_retry_time_seconds")
 
     @_builtins.property
     @pulumi.getter(name="holdTimeSeconds")
     def hold_time_seconds(self) -> Optional[_builtins.int]:
-        """
-        HoldTimeSeconds defines the initial value for the BGP HoldTimer (RFC 4271, Section 4.2).
-        Updating this value will cause a session reset.
-
-        If not specified, defaults to 90 seconds.
-        """
         return pulumi.get(self, "hold_time_seconds")
 
     @_builtins.property
     @pulumi.getter(name="keepAliveTimeSeconds")
     def keep_alive_time_seconds(self) -> Optional[_builtins.int]:
-        """
-        KeepaliveTimeSeconds defines the initial value for the BGP KeepaliveTimer (RFC 4271, Section 8).
-        It can not be larger than HoldTimeSeconds. Updating this value will cause a session reset.
-
-        If not specified, defaults to 30 seconds.
-        """
         return pulumi.get(self, "keep_alive_time_seconds")
 
 
 @pulumi.output_type
 class CiliumBGPPeerConfigSpecTimersPatch(dict):
-    """
-    Timers defines the BGP timers for the peer.
-
-    If not specified, the default timers are used.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -5113,23 +2002,6 @@ class CiliumBGPPeerConfigSpecTimersPatch(dict):
                  connect_retry_time_seconds: Optional[_builtins.int] = None,
                  hold_time_seconds: Optional[_builtins.int] = None,
                  keep_alive_time_seconds: Optional[_builtins.int] = None):
-        """
-        Timers defines the BGP timers for the peer.
-
-        If not specified, the default timers are used.
-
-        :param _builtins.int connect_retry_time_seconds: ConnectRetryTimeSeconds defines the initial value for the BGP ConnectRetryTimer (RFC 4271, Section 8).
-               
-               If not specified, defaults to 120 seconds.
-        :param _builtins.int hold_time_seconds: HoldTimeSeconds defines the initial value for the BGP HoldTimer (RFC 4271, Section 4.2).
-               Updating this value will cause a session reset.
-               
-               If not specified, defaults to 90 seconds.
-        :param _builtins.int keep_alive_time_seconds: KeepaliveTimeSeconds defines the initial value for the BGP KeepaliveTimer (RFC 4271, Section 8).
-               It can not be larger than HoldTimeSeconds. Updating this value will cause a session reset.
-               
-               If not specified, defaults to 30 seconds.
-        """
         if connect_retry_time_seconds is not None:
             pulumi.set(__self__, "connect_retry_time_seconds", connect_retry_time_seconds)
         if hold_time_seconds is not None:
@@ -5140,43 +2012,21 @@ class CiliumBGPPeerConfigSpecTimersPatch(dict):
     @_builtins.property
     @pulumi.getter(name="connectRetryTimeSeconds")
     def connect_retry_time_seconds(self) -> Optional[_builtins.int]:
-        """
-        ConnectRetryTimeSeconds defines the initial value for the BGP ConnectRetryTimer (RFC 4271, Section 8).
-
-        If not specified, defaults to 120 seconds.
-        """
         return pulumi.get(self, "connect_retry_time_seconds")
 
     @_builtins.property
     @pulumi.getter(name="holdTimeSeconds")
     def hold_time_seconds(self) -> Optional[_builtins.int]:
-        """
-        HoldTimeSeconds defines the initial value for the BGP HoldTimer (RFC 4271, Section 4.2).
-        Updating this value will cause a session reset.
-
-        If not specified, defaults to 90 seconds.
-        """
         return pulumi.get(self, "hold_time_seconds")
 
     @_builtins.property
     @pulumi.getter(name="keepAliveTimeSeconds")
     def keep_alive_time_seconds(self) -> Optional[_builtins.int]:
-        """
-        KeepaliveTimeSeconds defines the initial value for the BGP KeepaliveTimer (RFC 4271, Section 8).
-        It can not be larger than HoldTimeSeconds. Updating this value will cause a session reset.
-
-        If not specified, defaults to 30 seconds.
-        """
         return pulumi.get(self, "keep_alive_time_seconds")
 
 
 @pulumi.output_type
 class CiliumBGPPeerConfigSpecTransport(dict):
-    """
-    Transport defines the BGP transport parameters for the peer.
-
-    If not specified, the default transport parameters are used.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -5199,22 +2049,6 @@ class CiliumBGPPeerConfigSpecTransport(dict):
     def __init__(__self__, *,
                  local_port: Optional[_builtins.int] = None,
                  peer_port: Optional[_builtins.int] = None):
-        """
-        Transport defines the BGP transport parameters for the peer.
-
-        If not specified, the default transport parameters are used.
-
-        :param _builtins.int local_port: Deprecated
-               LocalPort is the local port to be used for the BGP session.
-               
-               If not specified, ephemeral port will be picked to initiate a connection.
-               
-               This field is deprecated and will be removed in a future release.
-               Local port configuration is unnecessary and is not recommended.
-        :param _builtins.int peer_port: PeerPort is the peer port to be used for the BGP session.
-               
-               If not specified, defaults to TCP port 179.
-        """
         if local_port is not None:
             pulumi.set(__self__, "local_port", local_port)
         if peer_port is not None:
@@ -5223,35 +2057,16 @@ class CiliumBGPPeerConfigSpecTransport(dict):
     @_builtins.property
     @pulumi.getter(name="localPort")
     def local_port(self) -> Optional[_builtins.int]:
-        """
-        Deprecated
-        LocalPort is the local port to be used for the BGP session.
-
-        If not specified, ephemeral port will be picked to initiate a connection.
-
-        This field is deprecated and will be removed in a future release.
-        Local port configuration is unnecessary and is not recommended.
-        """
         return pulumi.get(self, "local_port")
 
     @_builtins.property
     @pulumi.getter(name="peerPort")
     def peer_port(self) -> Optional[_builtins.int]:
-        """
-        PeerPort is the peer port to be used for the BGP session.
-
-        If not specified, defaults to TCP port 179.
-        """
         return pulumi.get(self, "peer_port")
 
 
 @pulumi.output_type
 class CiliumBGPPeerConfigSpecTransportPatch(dict):
-    """
-    Transport defines the BGP transport parameters for the peer.
-
-    If not specified, the default transport parameters are used.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -5274,22 +2089,6 @@ class CiliumBGPPeerConfigSpecTransportPatch(dict):
     def __init__(__self__, *,
                  local_port: Optional[_builtins.int] = None,
                  peer_port: Optional[_builtins.int] = None):
-        """
-        Transport defines the BGP transport parameters for the peer.
-
-        If not specified, the default transport parameters are used.
-
-        :param _builtins.int local_port: Deprecated
-               LocalPort is the local port to be used for the BGP session.
-               
-               If not specified, ephemeral port will be picked to initiate a connection.
-               
-               This field is deprecated and will be removed in a future release.
-               Local port configuration is unnecessary and is not recommended.
-        :param _builtins.int peer_port: PeerPort is the peer port to be used for the BGP session.
-               
-               If not specified, defaults to TCP port 179.
-        """
         if local_port is not None:
             pulumi.set(__self__, "local_port", local_port)
         if peer_port is not None:
@@ -5298,57 +2097,29 @@ class CiliumBGPPeerConfigSpecTransportPatch(dict):
     @_builtins.property
     @pulumi.getter(name="localPort")
     def local_port(self) -> Optional[_builtins.int]:
-        """
-        Deprecated
-        LocalPort is the local port to be used for the BGP session.
-
-        If not specified, ephemeral port will be picked to initiate a connection.
-
-        This field is deprecated and will be removed in a future release.
-        Local port configuration is unnecessary and is not recommended.
-        """
         return pulumi.get(self, "local_port")
 
     @_builtins.property
     @pulumi.getter(name="peerPort")
     def peer_port(self) -> Optional[_builtins.int]:
-        """
-        PeerPort is the peer port to be used for the BGP session.
-
-        If not specified, defaults to TCP port 179.
-        """
         return pulumi.get(self, "peer_port")
 
 
 @pulumi.output_type
 class CiliumBGPPeerConfigStatus(dict):
-    """
-    Status is the running status of the CiliumBGPPeerConfig
-    """
     def __init__(__self__, *,
                  conditions: Optional[Sequence['outputs.CiliumBGPPeerConfigStatusConditions']] = None):
-        """
-        Status is the running status of the CiliumBGPPeerConfig
-
-        :param Sequence['CiliumBGPPeerConfigStatusConditionsArgs'] conditions: The current conditions of the CiliumBGPPeerConfig
-        """
         if conditions is not None:
             pulumi.set(__self__, "conditions", conditions)
 
     @_builtins.property
     @pulumi.getter
     def conditions(self) -> Optional[Sequence['outputs.CiliumBGPPeerConfigStatusConditions']]:
-        """
-        The current conditions of the CiliumBGPPeerConfig
-        """
         return pulumi.get(self, "conditions")
 
 
 @pulumi.output_type
 class CiliumBGPPeerConfigStatusConditions(dict):
-    """
-    Condition contains details for one aspect of the current state of this API Resource.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -5375,24 +2146,6 @@ class CiliumBGPPeerConfigStatusConditions(dict):
                  status: _builtins.str,
                  type: _builtins.str,
                  observed_generation: Optional[_builtins.int] = None):
-        """
-        Condition contains details for one aspect of the current state of this API Resource.
-
-        :param _builtins.str last_transition_time: lastTransitionTime is the last time the condition transitioned from one status to another.
-               This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        :param _builtins.str message: message is a human readable message indicating details about the transition.
-               This may be an empty string.
-        :param _builtins.str reason: reason contains a programmatic identifier indicating the reason for the condition's last transition.
-               Producers of specific condition types may define expected values and meanings for this field,
-               and whether the values are considered a guaranteed API.
-               The value should be a CamelCase string.
-               This field may not be empty.
-        :param _builtins.str status: status of the condition, one of True, False, Unknown.
-        :param _builtins.str type: type of condition in CamelCase or in foo.example.com/CamelCase.
-        :param _builtins.int observed_generation: observedGeneration represents the .metadata.generation that the condition was set based upon.
-               For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-               with respect to the current state of the instance.
-        """
         pulumi.set(__self__, "last_transition_time", last_transition_time)
         pulumi.set(__self__, "message", message)
         pulumi.set(__self__, "reason", reason)
@@ -5404,65 +2157,36 @@ class CiliumBGPPeerConfigStatusConditions(dict):
     @_builtins.property
     @pulumi.getter(name="lastTransitionTime")
     def last_transition_time(self) -> _builtins.str:
-        """
-        lastTransitionTime is the last time the condition transitioned from one status to another.
-        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        """
         return pulumi.get(self, "last_transition_time")
 
     @_builtins.property
     @pulumi.getter
     def message(self) -> _builtins.str:
-        """
-        message is a human readable message indicating details about the transition.
-        This may be an empty string.
-        """
         return pulumi.get(self, "message")
 
     @_builtins.property
     @pulumi.getter
     def reason(self) -> _builtins.str:
-        """
-        reason contains a programmatic identifier indicating the reason for the condition's last transition.
-        Producers of specific condition types may define expected values and meanings for this field,
-        and whether the values are considered a guaranteed API.
-        The value should be a CamelCase string.
-        This field may not be empty.
-        """
         return pulumi.get(self, "reason")
 
     @_builtins.property
     @pulumi.getter
     def status(self) -> _builtins.str:
-        """
-        status of the condition, one of True, False, Unknown.
-        """
         return pulumi.get(self, "status")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> _builtins.str:
-        """
-        type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
         return pulumi.get(self, "type")
 
     @_builtins.property
     @pulumi.getter(name="observedGeneration")
     def observed_generation(self) -> Optional[_builtins.int]:
-        """
-        observedGeneration represents the .metadata.generation that the condition was set based upon.
-        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-        with respect to the current state of the instance.
-        """
         return pulumi.get(self, "observed_generation")
 
 
 @pulumi.output_type
 class CiliumBGPPeerConfigStatusConditionsPatch(dict):
-    """
-    Condition contains details for one aspect of the current state of this API Resource.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -5489,24 +2213,6 @@ class CiliumBGPPeerConfigStatusConditionsPatch(dict):
                  reason: Optional[_builtins.str] = None,
                  status: Optional[_builtins.str] = None,
                  type: Optional[_builtins.str] = None):
-        """
-        Condition contains details for one aspect of the current state of this API Resource.
-
-        :param _builtins.str last_transition_time: lastTransitionTime is the last time the condition transitioned from one status to another.
-               This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        :param _builtins.str message: message is a human readable message indicating details about the transition.
-               This may be an empty string.
-        :param _builtins.int observed_generation: observedGeneration represents the .metadata.generation that the condition was set based upon.
-               For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-               with respect to the current state of the instance.
-        :param _builtins.str reason: reason contains a programmatic identifier indicating the reason for the condition's last transition.
-               Producers of specific condition types may define expected values and meanings for this field,
-               and whether the values are considered a guaranteed API.
-               The value should be a CamelCase string.
-               This field may not be empty.
-        :param _builtins.str status: status of the condition, one of True, False, Unknown.
-        :param _builtins.str type: type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
         if last_transition_time is not None:
             pulumi.set(__self__, "last_transition_time", last_transition_time)
         if message is not None:
@@ -5523,1027 +2229,49 @@ class CiliumBGPPeerConfigStatusConditionsPatch(dict):
     @_builtins.property
     @pulumi.getter(name="lastTransitionTime")
     def last_transition_time(self) -> Optional[_builtins.str]:
-        """
-        lastTransitionTime is the last time the condition transitioned from one status to another.
-        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        """
         return pulumi.get(self, "last_transition_time")
 
     @_builtins.property
     @pulumi.getter
     def message(self) -> Optional[_builtins.str]:
-        """
-        message is a human readable message indicating details about the transition.
-        This may be an empty string.
-        """
         return pulumi.get(self, "message")
 
     @_builtins.property
     @pulumi.getter(name="observedGeneration")
     def observed_generation(self) -> Optional[_builtins.int]:
-        """
-        observedGeneration represents the .metadata.generation that the condition was set based upon.
-        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-        with respect to the current state of the instance.
-        """
         return pulumi.get(self, "observed_generation")
 
     @_builtins.property
     @pulumi.getter
     def reason(self) -> Optional[_builtins.str]:
-        """
-        reason contains a programmatic identifier indicating the reason for the condition's last transition.
-        Producers of specific condition types may define expected values and meanings for this field,
-        and whether the values are considered a guaranteed API.
-        The value should be a CamelCase string.
-        This field may not be empty.
-        """
         return pulumi.get(self, "reason")
 
     @_builtins.property
     @pulumi.getter
     def status(self) -> Optional[_builtins.str]:
-        """
-        status of the condition, one of True, False, Unknown.
-        """
         return pulumi.get(self, "status")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
         return pulumi.get(self, "type")
 
 
 @pulumi.output_type
 class CiliumBGPPeerConfigStatusPatch(dict):
-    """
-    Status is the running status of the CiliumBGPPeerConfig
-    """
     def __init__(__self__, *,
                  conditions: Optional[Sequence['outputs.CiliumBGPPeerConfigStatusConditionsPatch']] = None):
-        """
-        Status is the running status of the CiliumBGPPeerConfig
-
-        :param Sequence['CiliumBGPPeerConfigStatusConditionsPatchArgs'] conditions: The current conditions of the CiliumBGPPeerConfig
-        """
         if conditions is not None:
             pulumi.set(__self__, "conditions", conditions)
 
     @_builtins.property
     @pulumi.getter
     def conditions(self) -> Optional[Sequence['outputs.CiliumBGPPeerConfigStatusConditionsPatch']]:
-        """
-        The current conditions of the CiliumBGPPeerConfig
-        """
         return pulumi.get(self, "conditions")
 
 
 @pulumi.output_type
-class CiliumCIDRGroup(dict):
-    """
-    CiliumCIDRGroup is a list of external CIDRs (i.e: CIDRs selecting peers
-    outside the clusters) that can be referenced as a single entity from
-    CiliumNetworkPolicies.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "apiVersion":
-            suggest = "api_version"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumCIDRGroup. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumCIDRGroup.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumCIDRGroup.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 spec: 'outputs.CiliumCIDRGroupSpec',
-                 api_version: Optional[Literal['cilium.io/v2alpha1']] = None,
-                 kind: Optional[Literal['CiliumCIDRGroup']] = None,
-                 metadata: Optional['pulumi_kubernetes.meta.v1.outputs.ObjectMeta'] = None):
-        """
-        CiliumCIDRGroup is a list of external CIDRs (i.e: CIDRs selecting peers
-        outside the clusters) that can be referenced as a single entity from
-        CiliumNetworkPolicies.
-
-        :param Literal['cilium.io/v2alpha1'] api_version: APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
-        :param Literal['CiliumCIDRGroup'] kind: Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
-        :param 'pulumi_kubernetes.meta.v1.ObjectMetaArgs' metadata: Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
-        """
-        pulumi.set(__self__, "spec", spec)
-        if api_version is not None:
-            pulumi.set(__self__, "api_version", 'cilium.io/v2alpha1')
-        if kind is not None:
-            pulumi.set(__self__, "kind", 'CiliumCIDRGroup')
-        if metadata is not None:
-            pulumi.set(__self__, "metadata", metadata)
-
-    @_builtins.property
-    @pulumi.getter
-    def spec(self) -> 'outputs.CiliumCIDRGroupSpec':
-        return pulumi.get(self, "spec")
-
-    @_builtins.property
-    @pulumi.getter(name="apiVersion")
-    def api_version(self) -> Optional[Literal['cilium.io/v2alpha1']]:
-        """
-        APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
-        """
-        return pulumi.get(self, "api_version")
-
-    @_builtins.property
-    @pulumi.getter
-    def kind(self) -> Optional[Literal['CiliumCIDRGroup']]:
-        """
-        Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
-        """
-        return pulumi.get(self, "kind")
-
-    @_builtins.property
-    @pulumi.getter
-    def metadata(self) -> Optional['pulumi_kubernetes.meta.v1.outputs.ObjectMeta']:
-        """
-        Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
-        """
-        return pulumi.get(self, "metadata")
-
-
-@pulumi.output_type
-class CiliumCIDRGroupSpec(dict):
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "externalCIDRs":
-            suggest = "external_cidrs"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumCIDRGroupSpec. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumCIDRGroupSpec.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumCIDRGroupSpec.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 external_cidrs: Sequence[_builtins.str]):
-        """
-        :param Sequence[_builtins.str] external_cidrs: ExternalCIDRs is a list of CIDRs selecting peers outside the clusters.
-        """
-        pulumi.set(__self__, "external_cidrs", external_cidrs)
-
-    @_builtins.property
-    @pulumi.getter(name="externalCIDRs")
-    def external_cidrs(self) -> Sequence[_builtins.str]:
-        """
-        ExternalCIDRs is a list of CIDRs selecting peers outside the clusters.
-        """
-        return pulumi.get(self, "external_cidrs")
-
-
-@pulumi.output_type
-class CiliumCIDRGroupSpecPatch(dict):
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "externalCIDRs":
-            suggest = "external_cidrs"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumCIDRGroupSpecPatch. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumCIDRGroupSpecPatch.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumCIDRGroupSpecPatch.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 external_cidrs: Optional[Sequence[_builtins.str]] = None):
-        """
-        :param Sequence[_builtins.str] external_cidrs: ExternalCIDRs is a list of CIDRs selecting peers outside the clusters.
-        """
-        if external_cidrs is not None:
-            pulumi.set(__self__, "external_cidrs", external_cidrs)
-
-    @_builtins.property
-    @pulumi.getter(name="externalCIDRs")
-    def external_cidrs(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        ExternalCIDRs is a list of CIDRs selecting peers outside the clusters.
-        """
-        return pulumi.get(self, "external_cidrs")
-
-
-@pulumi.output_type
-class CiliumDatapathPlugin(dict):
-    """
-    A CiliumDatapathPlugin registers a datapath plugin with Cilium and contains
-    information about its status and how Cilium should interact with it.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "apiVersion":
-            suggest = "api_version"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumDatapathPlugin. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumDatapathPlugin.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumDatapathPlugin.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 spec: 'outputs.CiliumDatapathPluginSpec',
-                 api_version: Optional[Literal['cilium.io/v2alpha1']] = None,
-                 kind: Optional[Literal['CiliumDatapathPlugin']] = None,
-                 metadata: Optional['pulumi_kubernetes.meta.v1.outputs.ObjectMeta'] = None):
-        """
-        A CiliumDatapathPlugin registers a datapath plugin with Cilium and contains
-        information about its status and how Cilium should interact with it.
-
-        :param Literal['cilium.io/v2alpha1'] api_version: APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
-        :param Literal['CiliumDatapathPlugin'] kind: Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
-        :param 'pulumi_kubernetes.meta.v1.ObjectMetaArgs' metadata: Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
-        """
-        pulumi.set(__self__, "spec", spec)
-        if api_version is not None:
-            pulumi.set(__self__, "api_version", 'cilium.io/v2alpha1')
-        if kind is not None:
-            pulumi.set(__self__, "kind", 'CiliumDatapathPlugin')
-        if metadata is not None:
-            pulumi.set(__self__, "metadata", metadata)
-
-    @_builtins.property
-    @pulumi.getter
-    def spec(self) -> 'outputs.CiliumDatapathPluginSpec':
-        return pulumi.get(self, "spec")
-
-    @_builtins.property
-    @pulumi.getter(name="apiVersion")
-    def api_version(self) -> Optional[Literal['cilium.io/v2alpha1']]:
-        """
-        APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
-        """
-        return pulumi.get(self, "api_version")
-
-    @_builtins.property
-    @pulumi.getter
-    def kind(self) -> Optional[Literal['CiliumDatapathPlugin']]:
-        """
-        Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
-        """
-        return pulumi.get(self, "kind")
-
-    @_builtins.property
-    @pulumi.getter
-    def metadata(self) -> Optional['pulumi_kubernetes.meta.v1.outputs.ObjectMeta']:
-        """
-        Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
-        """
-        return pulumi.get(self, "metadata")
-
-
-@pulumi.output_type
-class CiliumDatapathPluginSpec(dict):
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "attachmentPolicy":
-            suggest = "attachment_policy"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumDatapathPluginSpec. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumDatapathPluginSpec.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumDatapathPluginSpec.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 attachment_policy: _builtins.str,
-                 version: _builtins.str):
-        """
-        :param _builtins.str attachment_policy: AttachmentPolicy dictates how Cilium behaves when it cannot talk to
-               a plugin.
-        :param _builtins.str version: Version is an opaque string used to indicate the datapath plugin version.
-               Update this when deploying a new version of a datapath plugin to trigger a datapath
-               reinitialization.
-        """
-        pulumi.set(__self__, "attachment_policy", attachment_policy)
-        pulumi.set(__self__, "version", version)
-
-    @_builtins.property
-    @pulumi.getter(name="attachmentPolicy")
-    def attachment_policy(self) -> _builtins.str:
-        """
-        AttachmentPolicy dictates how Cilium behaves when it cannot talk to
-        a plugin.
-        """
-        return pulumi.get(self, "attachment_policy")
-
-    @_builtins.property
-    @pulumi.getter
-    def version(self) -> _builtins.str:
-        """
-        Version is an opaque string used to indicate the datapath plugin version.
-        Update this when deploying a new version of a datapath plugin to trigger a datapath
-        reinitialization.
-        """
-        return pulumi.get(self, "version")
-
-
-@pulumi.output_type
-class CiliumDatapathPluginSpecPatch(dict):
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "attachmentPolicy":
-            suggest = "attachment_policy"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumDatapathPluginSpecPatch. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumDatapathPluginSpecPatch.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumDatapathPluginSpecPatch.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 attachment_policy: Optional[_builtins.str] = None,
-                 version: Optional[_builtins.str] = None):
-        """
-        :param _builtins.str attachment_policy: AttachmentPolicy dictates how Cilium behaves when it cannot talk to
-               a plugin.
-        :param _builtins.str version: Version is an opaque string used to indicate the datapath plugin version.
-               Update this when deploying a new version of a datapath plugin to trigger a datapath
-               reinitialization.
-        """
-        if attachment_policy is not None:
-            pulumi.set(__self__, "attachment_policy", attachment_policy)
-        if version is not None:
-            pulumi.set(__self__, "version", version)
-
-    @_builtins.property
-    @pulumi.getter(name="attachmentPolicy")
-    def attachment_policy(self) -> Optional[_builtins.str]:
-        """
-        AttachmentPolicy dictates how Cilium behaves when it cannot talk to
-        a plugin.
-        """
-        return pulumi.get(self, "attachment_policy")
-
-    @_builtins.property
-    @pulumi.getter
-    def version(self) -> Optional[_builtins.str]:
-        """
-        Version is an opaque string used to indicate the datapath plugin version.
-        Update this when deploying a new version of a datapath plugin to trigger a datapath
-        reinitialization.
-        """
-        return pulumi.get(self, "version")
-
-
-@pulumi.output_type
-class CiliumEndpointSlice(dict):
-    """
-    CiliumEndpointSlice contains a group of CoreCiliumendpoints.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "apiVersion":
-            suggest = "api_version"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumEndpointSlice. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumEndpointSlice.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumEndpointSlice.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 endpoints: Sequence['outputs.CiliumEndpointSliceEndpoints'],
-                 metadata: 'pulumi_kubernetes.meta.v1.outputs.ObjectMeta',
-                 api_version: Optional[Literal['cilium.io/v2alpha1']] = None,
-                 kind: Optional[Literal['CiliumEndpointSlice']] = None,
-                 namespace: Optional[_builtins.str] = None):
-        """
-        CiliumEndpointSlice contains a group of CoreCiliumendpoints.
-
-        :param Sequence['CiliumEndpointSliceEndpointsArgs'] endpoints: Endpoints is a list of coreCEPs packed in a CiliumEndpointSlice
-        :param 'pulumi_kubernetes.meta.v1.ObjectMetaArgs' metadata: Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
-        :param Literal['cilium.io/v2alpha1'] api_version: APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
-        :param Literal['CiliumEndpointSlice'] kind: Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
-        :param _builtins.str namespace: Namespace indicate as CiliumEndpointSlice namespace.
-               All the CiliumEndpoints within the same namespace are put together
-               in CiliumEndpointSlice.
-        """
-        pulumi.set(__self__, "endpoints", endpoints)
-        pulumi.set(__self__, "metadata", metadata)
-        if api_version is not None:
-            pulumi.set(__self__, "api_version", 'cilium.io/v2alpha1')
-        if kind is not None:
-            pulumi.set(__self__, "kind", 'CiliumEndpointSlice')
-        if namespace is not None:
-            pulumi.set(__self__, "namespace", namespace)
-
-    @_builtins.property
-    @pulumi.getter
-    def endpoints(self) -> Sequence['outputs.CiliumEndpointSliceEndpoints']:
-        """
-        Endpoints is a list of coreCEPs packed in a CiliumEndpointSlice
-        """
-        return pulumi.get(self, "endpoints")
-
-    @_builtins.property
-    @pulumi.getter
-    def metadata(self) -> 'pulumi_kubernetes.meta.v1.outputs.ObjectMeta':
-        """
-        Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
-        """
-        return pulumi.get(self, "metadata")
-
-    @_builtins.property
-    @pulumi.getter(name="apiVersion")
-    def api_version(self) -> Optional[Literal['cilium.io/v2alpha1']]:
-        """
-        APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
-        """
-        return pulumi.get(self, "api_version")
-
-    @_builtins.property
-    @pulumi.getter
-    def kind(self) -> Optional[Literal['CiliumEndpointSlice']]:
-        """
-        Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
-        """
-        return pulumi.get(self, "kind")
-
-    @_builtins.property
-    @pulumi.getter
-    def namespace(self) -> Optional[_builtins.str]:
-        """
-        Namespace indicate as CiliumEndpointSlice namespace.
-        All the CiliumEndpoints within the same namespace are put together
-        in CiliumEndpointSlice.
-        """
-        return pulumi.get(self, "namespace")
-
-
-@pulumi.output_type
-class CiliumEndpointSliceEndpoints(dict):
-    """
-    CoreCiliumEndpoint is slim version of status of CiliumEndpoint.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "named-ports":
-            suggest = "named_ports"
-        elif key == "pod-uid":
-            suggest = "pod_uid"
-        elif key == "service-account":
-            suggest = "service_account"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumEndpointSliceEndpoints. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumEndpointSliceEndpoints.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumEndpointSliceEndpoints.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 encryption: Optional['outputs.CiliumEndpointSliceEndpointsEncryption'] = None,
-                 id: Optional[_builtins.int] = None,
-                 name: Optional[_builtins.str] = None,
-                 named_ports: Optional[Sequence['outputs.CiliumEndpointSliceEndpointsNamedPorts']] = None,
-                 networking: Optional['outputs.CiliumEndpointSliceEndpointsNetworking'] = None,
-                 pod_uid: Optional[_builtins.str] = None,
-                 service_account: Optional[_builtins.str] = None):
-        """
-        CoreCiliumEndpoint is slim version of status of CiliumEndpoint.
-
-        :param _builtins.int id: IdentityID is the numeric identity of the endpoint
-        :param _builtins.str name: Name indicate as CiliumEndpoint name.
-        :param Sequence['CiliumEndpointSliceEndpointsNamedPortsArgs'] named_ports: NamedPorts List of named Layer 4 port and protocol pairs which will be used in Network
-               Policy specs.
-               
-               swagger:model NamedPorts
-        :param _builtins.str pod_uid: PodUID is the UID of the Pod that owns this endpoint.
-        :param _builtins.str service_account: ServiceAccount is the service account of the endpoint.
-        """
-        if encryption is not None:
-            pulumi.set(__self__, "encryption", encryption)
-        if id is not None:
-            pulumi.set(__self__, "id", id)
-        if name is not None:
-            pulumi.set(__self__, "name", name)
-        if named_ports is not None:
-            pulumi.set(__self__, "named_ports", named_ports)
-        if networking is not None:
-            pulumi.set(__self__, "networking", networking)
-        if pod_uid is not None:
-            pulumi.set(__self__, "pod_uid", pod_uid)
-        if service_account is not None:
-            pulumi.set(__self__, "service_account", service_account)
-
-    @_builtins.property
-    @pulumi.getter
-    def encryption(self) -> Optional['outputs.CiliumEndpointSliceEndpointsEncryption']:
-        return pulumi.get(self, "encryption")
-
-    @_builtins.property
-    @pulumi.getter
-    def id(self) -> Optional[_builtins.int]:
-        """
-        IdentityID is the numeric identity of the endpoint
-        """
-        return pulumi.get(self, "id")
-
-    @_builtins.property
-    @pulumi.getter
-    def name(self) -> Optional[_builtins.str]:
-        """
-        Name indicate as CiliumEndpoint name.
-        """
-        return pulumi.get(self, "name")
-
-    @_builtins.property
-    @pulumi.getter(name="named-ports")
-    def named_ports(self) -> Optional[Sequence['outputs.CiliumEndpointSliceEndpointsNamedPorts']]:
-        """
-        NamedPorts List of named Layer 4 port and protocol pairs which will be used in Network
-        Policy specs.
-
-        swagger:model NamedPorts
-        """
-        return pulumi.get(self, "named_ports")
-
-    @_builtins.property
-    @pulumi.getter
-    def networking(self) -> Optional['outputs.CiliumEndpointSliceEndpointsNetworking']:
-        return pulumi.get(self, "networking")
-
-    @_builtins.property
-    @pulumi.getter(name="pod-uid")
-    def pod_uid(self) -> Optional[_builtins.str]:
-        """
-        PodUID is the UID of the Pod that owns this endpoint.
-        """
-        return pulumi.get(self, "pod_uid")
-
-    @_builtins.property
-    @pulumi.getter(name="service-account")
-    def service_account(self) -> Optional[_builtins.str]:
-        """
-        ServiceAccount is the service account of the endpoint.
-        """
-        return pulumi.get(self, "service_account")
-
-
-@pulumi.output_type
-class CiliumEndpointSliceEndpointsEncryption(dict):
-    """
-    EncryptionSpec defines the encryption relevant configuration of a node.
-    """
-    def __init__(__self__, *,
-                 key: Optional[_builtins.int] = None):
-        """
-        EncryptionSpec defines the encryption relevant configuration of a node.
-
-        :param _builtins.int key: Key is the index to the key to use for encryption or 0 if encryption is
-               disabled.
-        """
-        if key is not None:
-            pulumi.set(__self__, "key", key)
-
-    @_builtins.property
-    @pulumi.getter
-    def key(self) -> Optional[_builtins.int]:
-        """
-        Key is the index to the key to use for encryption or 0 if encryption is
-        disabled.
-        """
-        return pulumi.get(self, "key")
-
-
-@pulumi.output_type
-class CiliumEndpointSliceEndpointsEncryptionPatch(dict):
-    """
-    EncryptionSpec defines the encryption relevant configuration of a node.
-    """
-    def __init__(__self__, *,
-                 key: Optional[_builtins.int] = None):
-        """
-        EncryptionSpec defines the encryption relevant configuration of a node.
-
-        :param _builtins.int key: Key is the index to the key to use for encryption or 0 if encryption is
-               disabled.
-        """
-        if key is not None:
-            pulumi.set(__self__, "key", key)
-
-    @_builtins.property
-    @pulumi.getter
-    def key(self) -> Optional[_builtins.int]:
-        """
-        Key is the index to the key to use for encryption or 0 if encryption is
-        disabled.
-        """
-        return pulumi.get(self, "key")
-
-
-@pulumi.output_type
-class CiliumEndpointSliceEndpointsNamedPorts(dict):
-    """
-    Port Layer 4 port / protocol pair
-
-    swagger:model Port
-    """
-    def __init__(__self__, *,
-                 name: Optional[_builtins.str] = None,
-                 port: Optional[_builtins.int] = None,
-                 protocol: Optional[_builtins.str] = None):
-        """
-        Port Layer 4 port / protocol pair
-
-        swagger:model Port
-
-        :param _builtins.str name: Optional layer 4 port name
-        :param _builtins.int port: Layer 4 port number
-        :param _builtins.str protocol: Layer 4 protocol
-               Enum: ["TCP","UDP","SCTP","ICMP","ICMPV6","ANY"]
-        """
-        if name is not None:
-            pulumi.set(__self__, "name", name)
-        if port is not None:
-            pulumi.set(__self__, "port", port)
-        if protocol is not None:
-            pulumi.set(__self__, "protocol", protocol)
-
-    @_builtins.property
-    @pulumi.getter
-    def name(self) -> Optional[_builtins.str]:
-        """
-        Optional layer 4 port name
-        """
-        return pulumi.get(self, "name")
-
-    @_builtins.property
-    @pulumi.getter
-    def port(self) -> Optional[_builtins.int]:
-        """
-        Layer 4 port number
-        """
-        return pulumi.get(self, "port")
-
-    @_builtins.property
-    @pulumi.getter
-    def protocol(self) -> Optional[_builtins.str]:
-        """
-        Layer 4 protocol
-        Enum: ["TCP","UDP","SCTP","ICMP","ICMPV6","ANY"]
-        """
-        return pulumi.get(self, "protocol")
-
-
-@pulumi.output_type
-class CiliumEndpointSliceEndpointsNamedPortsPatch(dict):
-    """
-    Port Layer 4 port / protocol pair
-
-    swagger:model Port
-    """
-    def __init__(__self__, *,
-                 name: Optional[_builtins.str] = None,
-                 port: Optional[_builtins.int] = None,
-                 protocol: Optional[_builtins.str] = None):
-        """
-        Port Layer 4 port / protocol pair
-
-        swagger:model Port
-
-        :param _builtins.str name: Optional layer 4 port name
-        :param _builtins.int port: Layer 4 port number
-        :param _builtins.str protocol: Layer 4 protocol
-               Enum: ["TCP","UDP","SCTP","ICMP","ICMPV6","ANY"]
-        """
-        if name is not None:
-            pulumi.set(__self__, "name", name)
-        if port is not None:
-            pulumi.set(__self__, "port", port)
-        if protocol is not None:
-            pulumi.set(__self__, "protocol", protocol)
-
-    @_builtins.property
-    @pulumi.getter
-    def name(self) -> Optional[_builtins.str]:
-        """
-        Optional layer 4 port name
-        """
-        return pulumi.get(self, "name")
-
-    @_builtins.property
-    @pulumi.getter
-    def port(self) -> Optional[_builtins.int]:
-        """
-        Layer 4 port number
-        """
-        return pulumi.get(self, "port")
-
-    @_builtins.property
-    @pulumi.getter
-    def protocol(self) -> Optional[_builtins.str]:
-        """
-        Layer 4 protocol
-        Enum: ["TCP","UDP","SCTP","ICMP","ICMPV6","ANY"]
-        """
-        return pulumi.get(self, "protocol")
-
-
-@pulumi.output_type
-class CiliumEndpointSliceEndpointsNetworking(dict):
-    """
-    EndpointNetworking is the addressing information of an endpoint.
-    """
-    def __init__(__self__, *,
-                 addressing: Sequence['outputs.CiliumEndpointSliceEndpointsNetworkingAddressing'],
-                 node: Optional[_builtins.str] = None):
-        """
-        EndpointNetworking is the addressing information of an endpoint.
-
-        :param Sequence['CiliumEndpointSliceEndpointsNetworkingAddressingArgs'] addressing: IP4/6 addresses assigned to this Endpoint
-        :param _builtins.str node: NodeIP is the IP of the node the endpoint is running on. The IP must
-               be reachable between nodes.
-        """
-        pulumi.set(__self__, "addressing", addressing)
-        if node is not None:
-            pulumi.set(__self__, "node", node)
-
-    @_builtins.property
-    @pulumi.getter
-    def addressing(self) -> Sequence['outputs.CiliumEndpointSliceEndpointsNetworkingAddressing']:
-        """
-        IP4/6 addresses assigned to this Endpoint
-        """
-        return pulumi.get(self, "addressing")
-
-    @_builtins.property
-    @pulumi.getter
-    def node(self) -> Optional[_builtins.str]:
-        """
-        NodeIP is the IP of the node the endpoint is running on. The IP must
-        be reachable between nodes.
-        """
-        return pulumi.get(self, "node")
-
-
-@pulumi.output_type
-class CiliumEndpointSliceEndpointsNetworkingAddressing(dict):
-    """
-    AddressPair is a pair of IPv4 and/or IPv6 address.
-    """
-    def __init__(__self__, *,
-                 ipv4: Optional[_builtins.str] = None,
-                 ipv6: Optional[_builtins.str] = None):
-        """
-        AddressPair is a pair of IPv4 and/or IPv6 address.
-        """
-        if ipv4 is not None:
-            pulumi.set(__self__, "ipv4", ipv4)
-        if ipv6 is not None:
-            pulumi.set(__self__, "ipv6", ipv6)
-
-    @_builtins.property
-    @pulumi.getter
-    def ipv4(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "ipv4")
-
-    @_builtins.property
-    @pulumi.getter
-    def ipv6(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "ipv6")
-
-
-@pulumi.output_type
-class CiliumEndpointSliceEndpointsNetworkingAddressingPatch(dict):
-    """
-    AddressPair is a pair of IPv4 and/or IPv6 address.
-    """
-    def __init__(__self__, *,
-                 ipv4: Optional[_builtins.str] = None,
-                 ipv6: Optional[_builtins.str] = None):
-        """
-        AddressPair is a pair of IPv4 and/or IPv6 address.
-        """
-        if ipv4 is not None:
-            pulumi.set(__self__, "ipv4", ipv4)
-        if ipv6 is not None:
-            pulumi.set(__self__, "ipv6", ipv6)
-
-    @_builtins.property
-    @pulumi.getter
-    def ipv4(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "ipv4")
-
-    @_builtins.property
-    @pulumi.getter
-    def ipv6(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "ipv6")
-
-
-@pulumi.output_type
-class CiliumEndpointSliceEndpointsNetworkingPatch(dict):
-    """
-    EndpointNetworking is the addressing information of an endpoint.
-    """
-    def __init__(__self__, *,
-                 addressing: Optional[Sequence['outputs.CiliumEndpointSliceEndpointsNetworkingAddressingPatch']] = None,
-                 node: Optional[_builtins.str] = None):
-        """
-        EndpointNetworking is the addressing information of an endpoint.
-
-        :param Sequence['CiliumEndpointSliceEndpointsNetworkingAddressingPatchArgs'] addressing: IP4/6 addresses assigned to this Endpoint
-        :param _builtins.str node: NodeIP is the IP of the node the endpoint is running on. The IP must
-               be reachable between nodes.
-        """
-        if addressing is not None:
-            pulumi.set(__self__, "addressing", addressing)
-        if node is not None:
-            pulumi.set(__self__, "node", node)
-
-    @_builtins.property
-    @pulumi.getter
-    def addressing(self) -> Optional[Sequence['outputs.CiliumEndpointSliceEndpointsNetworkingAddressingPatch']]:
-        """
-        IP4/6 addresses assigned to this Endpoint
-        """
-        return pulumi.get(self, "addressing")
-
-    @_builtins.property
-    @pulumi.getter
-    def node(self) -> Optional[_builtins.str]:
-        """
-        NodeIP is the IP of the node the endpoint is running on. The IP must
-        be reachable between nodes.
-        """
-        return pulumi.get(self, "node")
-
-
-@pulumi.output_type
-class CiliumEndpointSliceEndpointsPatch(dict):
-    """
-    CoreCiliumEndpoint is slim version of status of CiliumEndpoint.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "named-ports":
-            suggest = "named_ports"
-        elif key == "pod-uid":
-            suggest = "pod_uid"
-        elif key == "service-account":
-            suggest = "service_account"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumEndpointSliceEndpointsPatch. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumEndpointSliceEndpointsPatch.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumEndpointSliceEndpointsPatch.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 encryption: Optional['outputs.CiliumEndpointSliceEndpointsEncryptionPatch'] = None,
-                 id: Optional[_builtins.int] = None,
-                 name: Optional[_builtins.str] = None,
-                 named_ports: Optional[Sequence['outputs.CiliumEndpointSliceEndpointsNamedPortsPatch']] = None,
-                 networking: Optional['outputs.CiliumEndpointSliceEndpointsNetworkingPatch'] = None,
-                 pod_uid: Optional[_builtins.str] = None,
-                 service_account: Optional[_builtins.str] = None):
-        """
-        CoreCiliumEndpoint is slim version of status of CiliumEndpoint.
-
-        :param _builtins.int id: IdentityID is the numeric identity of the endpoint
-        :param _builtins.str name: Name indicate as CiliumEndpoint name.
-        :param Sequence['CiliumEndpointSliceEndpointsNamedPortsPatchArgs'] named_ports: NamedPorts List of named Layer 4 port and protocol pairs which will be used in Network
-               Policy specs.
-               
-               swagger:model NamedPorts
-        :param _builtins.str pod_uid: PodUID is the UID of the Pod that owns this endpoint.
-        :param _builtins.str service_account: ServiceAccount is the service account of the endpoint.
-        """
-        if encryption is not None:
-            pulumi.set(__self__, "encryption", encryption)
-        if id is not None:
-            pulumi.set(__self__, "id", id)
-        if name is not None:
-            pulumi.set(__self__, "name", name)
-        if named_ports is not None:
-            pulumi.set(__self__, "named_ports", named_ports)
-        if networking is not None:
-            pulumi.set(__self__, "networking", networking)
-        if pod_uid is not None:
-            pulumi.set(__self__, "pod_uid", pod_uid)
-        if service_account is not None:
-            pulumi.set(__self__, "service_account", service_account)
-
-    @_builtins.property
-    @pulumi.getter
-    def encryption(self) -> Optional['outputs.CiliumEndpointSliceEndpointsEncryptionPatch']:
-        return pulumi.get(self, "encryption")
-
-    @_builtins.property
-    @pulumi.getter
-    def id(self) -> Optional[_builtins.int]:
-        """
-        IdentityID is the numeric identity of the endpoint
-        """
-        return pulumi.get(self, "id")
-
-    @_builtins.property
-    @pulumi.getter
-    def name(self) -> Optional[_builtins.str]:
-        """
-        Name indicate as CiliumEndpoint name.
-        """
-        return pulumi.get(self, "name")
-
-    @_builtins.property
-    @pulumi.getter(name="named-ports")
-    def named_ports(self) -> Optional[Sequence['outputs.CiliumEndpointSliceEndpointsNamedPortsPatch']]:
-        """
-        NamedPorts List of named Layer 4 port and protocol pairs which will be used in Network
-        Policy specs.
-
-        swagger:model NamedPorts
-        """
-        return pulumi.get(self, "named_ports")
-
-    @_builtins.property
-    @pulumi.getter
-    def networking(self) -> Optional['outputs.CiliumEndpointSliceEndpointsNetworkingPatch']:
-        return pulumi.get(self, "networking")
-
-    @_builtins.property
-    @pulumi.getter(name="pod-uid")
-    def pod_uid(self) -> Optional[_builtins.str]:
-        """
-        PodUID is the UID of the Pod that owns this endpoint.
-        """
-        return pulumi.get(self, "pod_uid")
-
-    @_builtins.property
-    @pulumi.getter(name="service-account")
-    def service_account(self) -> Optional[_builtins.str]:
-        """
-        ServiceAccount is the service account of the endpoint.
-        """
-        return pulumi.get(self, "service_account")
-
-
-@pulumi.output_type
 class CiliumGatewayClassConfig(dict):
-    """
-    CiliumGatewayClassConfig is a Kubernetes third-party resource which
-    is used to configure Gateways owned by GatewayClass.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -6568,9 +2296,6 @@ class CiliumGatewayClassConfig(dict):
                  spec: Optional['outputs.CiliumGatewayClassConfigSpec'] = None,
                  status: Optional['outputs.CiliumGatewayClassConfigStatus'] = None):
         """
-        CiliumGatewayClassConfig is a Kubernetes third-party resource which
-        is used to configure Gateways owned by GatewayClass.
-
         :param 'pulumi_kubernetes.meta.v1.ObjectMetaArgs' metadata: Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
         :param Literal['cilium.io/v2alpha1'] api_version: APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
         :param Literal['CiliumGatewayClassConfig'] kind: Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
@@ -6622,9 +2347,6 @@ class CiliumGatewayClassConfig(dict):
 
 @pulumi.output_type
 class CiliumGatewayClassConfigSpec(dict):
-    """
-    Spec is a human-readable of a GatewayClass configuration.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -6648,11 +2370,6 @@ class CiliumGatewayClassConfigSpec(dict):
                  http_options: Optional['outputs.CiliumGatewayClassConfigSpecHttpOptions'] = None,
                  service: Optional['outputs.CiliumGatewayClassConfigSpecService'] = None,
                  telemetry: Optional['outputs.CiliumGatewayClassConfigSpecTelemetry'] = None):
-        """
-        Spec is a human-readable of a GatewayClass configuration.
-
-        :param _builtins.str description: Description helps describe a GatewayClass configuration with more details.
-        """
         if description is not None:
             pulumi.set(__self__, "description", description)
         if envoy is not None:
@@ -6667,9 +2384,6 @@ class CiliumGatewayClassConfigSpec(dict):
     @_builtins.property
     @pulumi.getter
     def description(self) -> Optional[_builtins.str]:
-        """
-        Description helps describe a GatewayClass configuration with more details.
-        """
         return pulumi.get(self, "description")
 
     @_builtins.property
@@ -6695,10 +2409,6 @@ class CiliumGatewayClassConfigSpec(dict):
 
 @pulumi.output_type
 class CiliumGatewayClassConfigSpecEnvoy(dict):
-    """
-    Envoy specifies proxy configuration options.
-    These settings control Envoy-specific behavior that is not part of the Gateway API standard.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -6718,32 +2428,17 @@ class CiliumGatewayClassConfigSpecEnvoy(dict):
 
     def __init__(__self__, *,
                  server_header_transformation: Optional[_builtins.str] = None):
-        """
-        Envoy specifies proxy configuration options.
-        These settings control Envoy-specific behavior that is not part of the Gateway API standard.
-
-        :param _builtins.str server_header_transformation: ServerHeaderTransformation controls the HTTP "Server" response header.
-               Defaults to OVERWRITE.
-        """
         if server_header_transformation is not None:
             pulumi.set(__self__, "server_header_transformation", server_header_transformation)
 
     @_builtins.property
     @pulumi.getter(name="serverHeaderTransformation")
     def server_header_transformation(self) -> Optional[_builtins.str]:
-        """
-        ServerHeaderTransformation controls the HTTP "Server" response header.
-        Defaults to OVERWRITE.
-        """
         return pulumi.get(self, "server_header_transformation")
 
 
 @pulumi.output_type
 class CiliumGatewayClassConfigSpecEnvoyPatch(dict):
-    """
-    Envoy specifies proxy configuration options.
-    These settings control Envoy-specific behavior that is not part of the Gateway API standard.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -6763,31 +2458,17 @@ class CiliumGatewayClassConfigSpecEnvoyPatch(dict):
 
     def __init__(__self__, *,
                  server_header_transformation: Optional[_builtins.str] = None):
-        """
-        Envoy specifies proxy configuration options.
-        These settings control Envoy-specific behavior that is not part of the Gateway API standard.
-
-        :param _builtins.str server_header_transformation: ServerHeaderTransformation controls the HTTP "Server" response header.
-               Defaults to OVERWRITE.
-        """
         if server_header_transformation is not None:
             pulumi.set(__self__, "server_header_transformation", server_header_transformation)
 
     @_builtins.property
     @pulumi.getter(name="serverHeaderTransformation")
     def server_header_transformation(self) -> Optional[_builtins.str]:
-        """
-        ServerHeaderTransformation controls the HTTP "Server" response header.
-        Defaults to OVERWRITE.
-        """
         return pulumi.get(self, "server_header_transformation")
 
 
 @pulumi.output_type
 class CiliumGatewayClassConfigSpecHttpOptions(dict):
-    """
-    HTTPOptions specifies HTTP connection manager options.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -6807,9 +2488,6 @@ class CiliumGatewayClassConfigSpecHttpOptions(dict):
 
     def __init__(__self__, *,
                  grpc_web_translation: Optional['outputs.CiliumGatewayClassConfigSpecHttpOptionsGrpcWebTranslation'] = None):
-        """
-        HTTPOptions specifies HTTP connection manager options.
-        """
         if grpc_web_translation is not None:
             pulumi.set(__self__, "grpc_web_translation", grpc_web_translation)
 
@@ -6821,57 +2499,32 @@ class CiliumGatewayClassConfigSpecHttpOptions(dict):
 
 @pulumi.output_type
 class CiliumGatewayClassConfigSpecHttpOptionsGrpcWebTranslation(dict):
-    """
-    GRPCWebTranslation controls Envoy's gRPC-web to gRPC request translation.
-    """
     def __init__(__self__, *,
                  enabled: Optional[_builtins.bool] = None):
-        """
-        GRPCWebTranslation controls Envoy's gRPC-web to gRPC request translation.
-
-        :param _builtins.bool enabled: Enabled controls Envoy's gRPC-web to gRPC request translation.
-        """
         if enabled is not None:
             pulumi.set(__self__, "enabled", enabled)
 
     @_builtins.property
     @pulumi.getter
     def enabled(self) -> Optional[_builtins.bool]:
-        """
-        Enabled controls Envoy's gRPC-web to gRPC request translation.
-        """
         return pulumi.get(self, "enabled")
 
 
 @pulumi.output_type
 class CiliumGatewayClassConfigSpecHttpOptionsGrpcWebTranslationPatch(dict):
-    """
-    GRPCWebTranslation controls Envoy's gRPC-web to gRPC request translation.
-    """
     def __init__(__self__, *,
                  enabled: Optional[_builtins.bool] = None):
-        """
-        GRPCWebTranslation controls Envoy's gRPC-web to gRPC request translation.
-
-        :param _builtins.bool enabled: Enabled controls Envoy's gRPC-web to gRPC request translation.
-        """
         if enabled is not None:
             pulumi.set(__self__, "enabled", enabled)
 
     @_builtins.property
     @pulumi.getter
     def enabled(self) -> Optional[_builtins.bool]:
-        """
-        Enabled controls Envoy's gRPC-web to gRPC request translation.
-        """
         return pulumi.get(self, "enabled")
 
 
 @pulumi.output_type
 class CiliumGatewayClassConfigSpecHttpOptionsPatch(dict):
-    """
-    HTTPOptions specifies HTTP connection manager options.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -6891,9 +2544,6 @@ class CiliumGatewayClassConfigSpecHttpOptionsPatch(dict):
 
     def __init__(__self__, *,
                  grpc_web_translation: Optional['outputs.CiliumGatewayClassConfigSpecHttpOptionsGrpcWebTranslationPatch'] = None):
-        """
-        HTTPOptions specifies HTTP connection manager options.
-        """
         if grpc_web_translation is not None:
             pulumi.set(__self__, "grpc_web_translation", grpc_web_translation)
 
@@ -6905,9 +2555,6 @@ class CiliumGatewayClassConfigSpecHttpOptionsPatch(dict):
 
 @pulumi.output_type
 class CiliumGatewayClassConfigSpecPatch(dict):
-    """
-    Spec is a human-readable of a GatewayClass configuration.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -6931,11 +2578,6 @@ class CiliumGatewayClassConfigSpecPatch(dict):
                  http_options: Optional['outputs.CiliumGatewayClassConfigSpecHttpOptionsPatch'] = None,
                  service: Optional['outputs.CiliumGatewayClassConfigSpecServicePatch'] = None,
                  telemetry: Optional['outputs.CiliumGatewayClassConfigSpecTelemetryPatch'] = None):
-        """
-        Spec is a human-readable of a GatewayClass configuration.
-
-        :param _builtins.str description: Description helps describe a GatewayClass configuration with more details.
-        """
         if description is not None:
             pulumi.set(__self__, "description", description)
         if envoy is not None:
@@ -6950,9 +2592,6 @@ class CiliumGatewayClassConfigSpecPatch(dict):
     @_builtins.property
     @pulumi.getter
     def description(self) -> Optional[_builtins.str]:
-        """
-        Description helps describe a GatewayClass configuration with more details.
-        """
         return pulumi.get(self, "description")
 
     @_builtins.property
@@ -6978,10 +2617,6 @@ class CiliumGatewayClassConfigSpecPatch(dict):
 
 @pulumi.output_type
 class CiliumGatewayClassConfigSpecService(dict):
-    """
-    Service specifies the configuration for the generated Service.
-    Note that not all fields from upstream Service.Spec are supported
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -7023,22 +2658,6 @@ class CiliumGatewayClassConfigSpecService(dict):
                  load_balancer_source_ranges_policy: Optional[_builtins.str] = None,
                  traffic_distribution: Optional[_builtins.str] = None,
                  type: Optional[_builtins.str] = None):
-        """
-        Service specifies the configuration for the generated Service.
-        Note that not all fields from upstream Service.Spec are supported
-
-        :param _builtins.bool allocate_load_balancer_node_ports: Sets the Service.Spec.AllocateLoadBalancerNodePorts in generated Service objects to the given value.
-        :param _builtins.str external_traffic_policy: Sets the Service.Spec.ExternalTrafficPolicy in generated Service objects to the given value.
-        :param Sequence[_builtins.str] ip_families: Sets the Service.Spec.IPFamilies in generated Service objects to the given value.
-        :param _builtins.str ip_family_policy: Sets the Service.Spec.IPFamilyPolicy in generated Service objects to the given value.
-        :param _builtins.str load_balancer_class: Sets the Service.Spec.LoadBalancerClass in generated Service objects to the given value.
-        :param Sequence[_builtins.str] load_balancer_source_ranges: Sets the Service.Spec.LoadBalancerSourceRanges in generated Service objects to the given value.
-        :param _builtins.str load_balancer_source_ranges_policy: LoadBalancerSourceRangesPolicy defines the policy for the LoadBalancerSourceRanges if the incoming traffic
-               is allowed or denied.
-        :param _builtins.str traffic_distribution: Sets the Service.Spec.TrafficDistribution in generated Service objects to the given value.
-        :param _builtins.str type: Sets the Service.Spec.Type in generated Service objects to the given value.
-               Only LoadBalancer and NodePort are supported.
-        """
         if allocate_load_balancer_node_ports is not None:
             pulumi.set(__self__, "allocate_load_balancer_node_ports", allocate_load_balancer_node_ports)
         if external_traffic_policy is not None:
@@ -7061,84 +2680,51 @@ class CiliumGatewayClassConfigSpecService(dict):
     @_builtins.property
     @pulumi.getter(name="allocateLoadBalancerNodePorts")
     def allocate_load_balancer_node_ports(self) -> Optional[_builtins.bool]:
-        """
-        Sets the Service.Spec.AllocateLoadBalancerNodePorts in generated Service objects to the given value.
-        """
         return pulumi.get(self, "allocate_load_balancer_node_ports")
 
     @_builtins.property
     @pulumi.getter(name="externalTrafficPolicy")
     def external_traffic_policy(self) -> Optional[_builtins.str]:
-        """
-        Sets the Service.Spec.ExternalTrafficPolicy in generated Service objects to the given value.
-        """
         return pulumi.get(self, "external_traffic_policy")
 
     @_builtins.property
     @pulumi.getter(name="ipFamilies")
     def ip_families(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        Sets the Service.Spec.IPFamilies in generated Service objects to the given value.
-        """
         return pulumi.get(self, "ip_families")
 
     @_builtins.property
     @pulumi.getter(name="ipFamilyPolicy")
     def ip_family_policy(self) -> Optional[_builtins.str]:
-        """
-        Sets the Service.Spec.IPFamilyPolicy in generated Service objects to the given value.
-        """
         return pulumi.get(self, "ip_family_policy")
 
     @_builtins.property
     @pulumi.getter(name="loadBalancerClass")
     def load_balancer_class(self) -> Optional[_builtins.str]:
-        """
-        Sets the Service.Spec.LoadBalancerClass in generated Service objects to the given value.
-        """
         return pulumi.get(self, "load_balancer_class")
 
     @_builtins.property
     @pulumi.getter(name="loadBalancerSourceRanges")
     def load_balancer_source_ranges(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        Sets the Service.Spec.LoadBalancerSourceRanges in generated Service objects to the given value.
-        """
         return pulumi.get(self, "load_balancer_source_ranges")
 
     @_builtins.property
     @pulumi.getter(name="loadBalancerSourceRangesPolicy")
     def load_balancer_source_ranges_policy(self) -> Optional[_builtins.str]:
-        """
-        LoadBalancerSourceRangesPolicy defines the policy for the LoadBalancerSourceRanges if the incoming traffic
-        is allowed or denied.
-        """
         return pulumi.get(self, "load_balancer_source_ranges_policy")
 
     @_builtins.property
     @pulumi.getter(name="trafficDistribution")
     def traffic_distribution(self) -> Optional[_builtins.str]:
-        """
-        Sets the Service.Spec.TrafficDistribution in generated Service objects to the given value.
-        """
         return pulumi.get(self, "traffic_distribution")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        Sets the Service.Spec.Type in generated Service objects to the given value.
-        Only LoadBalancer and NodePort are supported.
-        """
         return pulumi.get(self, "type")
 
 
 @pulumi.output_type
 class CiliumGatewayClassConfigSpecServicePatch(dict):
-    """
-    Service specifies the configuration for the generated Service.
-    Note that not all fields from upstream Service.Spec are supported
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -7180,22 +2766,6 @@ class CiliumGatewayClassConfigSpecServicePatch(dict):
                  load_balancer_source_ranges_policy: Optional[_builtins.str] = None,
                  traffic_distribution: Optional[_builtins.str] = None,
                  type: Optional[_builtins.str] = None):
-        """
-        Service specifies the configuration for the generated Service.
-        Note that not all fields from upstream Service.Spec are supported
-
-        :param _builtins.bool allocate_load_balancer_node_ports: Sets the Service.Spec.AllocateLoadBalancerNodePorts in generated Service objects to the given value.
-        :param _builtins.str external_traffic_policy: Sets the Service.Spec.ExternalTrafficPolicy in generated Service objects to the given value.
-        :param Sequence[_builtins.str] ip_families: Sets the Service.Spec.IPFamilies in generated Service objects to the given value.
-        :param _builtins.str ip_family_policy: Sets the Service.Spec.IPFamilyPolicy in generated Service objects to the given value.
-        :param _builtins.str load_balancer_class: Sets the Service.Spec.LoadBalancerClass in generated Service objects to the given value.
-        :param Sequence[_builtins.str] load_balancer_source_ranges: Sets the Service.Spec.LoadBalancerSourceRanges in generated Service objects to the given value.
-        :param _builtins.str load_balancer_source_ranges_policy: LoadBalancerSourceRangesPolicy defines the policy for the LoadBalancerSourceRanges if the incoming traffic
-               is allowed or denied.
-        :param _builtins.str traffic_distribution: Sets the Service.Spec.TrafficDistribution in generated Service objects to the given value.
-        :param _builtins.str type: Sets the Service.Spec.Type in generated Service objects to the given value.
-               Only LoadBalancer and NodePort are supported.
-        """
         if allocate_load_balancer_node_ports is not None:
             pulumi.set(__self__, "allocate_load_balancer_node_ports", allocate_load_balancer_node_ports)
         if external_traffic_policy is not None:
@@ -7218,84 +2788,51 @@ class CiliumGatewayClassConfigSpecServicePatch(dict):
     @_builtins.property
     @pulumi.getter(name="allocateLoadBalancerNodePorts")
     def allocate_load_balancer_node_ports(self) -> Optional[_builtins.bool]:
-        """
-        Sets the Service.Spec.AllocateLoadBalancerNodePorts in generated Service objects to the given value.
-        """
         return pulumi.get(self, "allocate_load_balancer_node_ports")
 
     @_builtins.property
     @pulumi.getter(name="externalTrafficPolicy")
     def external_traffic_policy(self) -> Optional[_builtins.str]:
-        """
-        Sets the Service.Spec.ExternalTrafficPolicy in generated Service objects to the given value.
-        """
         return pulumi.get(self, "external_traffic_policy")
 
     @_builtins.property
     @pulumi.getter(name="ipFamilies")
     def ip_families(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        Sets the Service.Spec.IPFamilies in generated Service objects to the given value.
-        """
         return pulumi.get(self, "ip_families")
 
     @_builtins.property
     @pulumi.getter(name="ipFamilyPolicy")
     def ip_family_policy(self) -> Optional[_builtins.str]:
-        """
-        Sets the Service.Spec.IPFamilyPolicy in generated Service objects to the given value.
-        """
         return pulumi.get(self, "ip_family_policy")
 
     @_builtins.property
     @pulumi.getter(name="loadBalancerClass")
     def load_balancer_class(self) -> Optional[_builtins.str]:
-        """
-        Sets the Service.Spec.LoadBalancerClass in generated Service objects to the given value.
-        """
         return pulumi.get(self, "load_balancer_class")
 
     @_builtins.property
     @pulumi.getter(name="loadBalancerSourceRanges")
     def load_balancer_source_ranges(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        Sets the Service.Spec.LoadBalancerSourceRanges in generated Service objects to the given value.
-        """
         return pulumi.get(self, "load_balancer_source_ranges")
 
     @_builtins.property
     @pulumi.getter(name="loadBalancerSourceRangesPolicy")
     def load_balancer_source_ranges_policy(self) -> Optional[_builtins.str]:
-        """
-        LoadBalancerSourceRangesPolicy defines the policy for the LoadBalancerSourceRanges if the incoming traffic
-        is allowed or denied.
-        """
         return pulumi.get(self, "load_balancer_source_ranges_policy")
 
     @_builtins.property
     @pulumi.getter(name="trafficDistribution")
     def traffic_distribution(self) -> Optional[_builtins.str]:
-        """
-        Sets the Service.Spec.TrafficDistribution in generated Service objects to the given value.
-        """
         return pulumi.get(self, "traffic_distribution")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        Sets the Service.Spec.Type in generated Service objects to the given value.
-        Only LoadBalancer and NodePort are supported.
-        """
         return pulumi.get(self, "type")
 
 
 @pulumi.output_type
 class CiliumGatewayClassConfigSpecTelemetry(dict):
-    """
-    Telemetry specifies observability options for Gateways using this
-    GatewayClass configuration.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -7315,65 +2852,22 @@ class CiliumGatewayClassConfigSpecTelemetry(dict):
 
     def __init__(__self__, *,
                  access_logs: Optional[Sequence['outputs.CiliumGatewayClassConfigSpecTelemetryAccessLogs']] = None):
-        """
-        Telemetry specifies observability options for Gateways using this
-        GatewayClass configuration.
-
-        :param Sequence['CiliumGatewayClassConfigSpecTelemetryAccessLogsArgs'] access_logs: AccessLogs configures Envoy access logging for generated Gateway
-               listeners.
-        """
         if access_logs is not None:
             pulumi.set(__self__, "access_logs", access_logs)
 
     @_builtins.property
     @pulumi.getter(name="accessLogs")
     def access_logs(self) -> Optional[Sequence['outputs.CiliumGatewayClassConfigSpecTelemetryAccessLogs']]:
-        """
-        AccessLogs configures Envoy access logging for generated Gateway
-        listeners.
-        """
         return pulumi.get(self, "access_logs")
 
 
 @pulumi.output_type
 class CiliumGatewayClassConfigSpecTelemetryAccessLogs(dict):
-    """
-    AccessLogs defines an Envoy access log configuration, including its output
-    format and the generated proxy components that should emit it.
-    Access logs are currently written to Envoy stdout.
-    """
     def __init__(__self__, *,
                  format: _builtins.str,
                  json: Optional[Mapping[str, _builtins.str]] = None,
                  targets: Optional[Sequence[_builtins.str]] = None,
                  text: Optional[_builtins.str] = None):
-        """
-        AccessLogs defines an Envoy access log configuration, including its output
-        format and the generated proxy components that should emit it.
-        Access logs are currently written to Envoy stdout.
-
-        :param _builtins.str format: Format specifies the access log output format.
-        :param Mapping[str, _builtins.str] json: JSON maps access log field names to Envoy command operators.
-               It is used when Format is "JSON".
-               For available format specifiers, see the Envoy documentation:
-               - https://www.envoyproxy.io/docs/envoy/latest/configuration/observability/access_log/usage
-                 Note: Always refer to the documentation matching the specific Envoy version you are running.
-                 The following Cilium-specific formatters are also supported:
-               - %CILIUM_GATEWAY_NAME% -- replaced with the Gateway resource name.
-               - %CILIUM_GATEWAY_NAMESPACE% -- replaced with the Gateway resource namespace.
-        :param Sequence[_builtins.str] targets: Targets specifies the generated Envoy proxy components where access logs
-               are emitted. If omitted, access logs are emitted for HTTP traffic only.
-               HTTP targets Envoy HTTP connection managers. TCP targets Envoy TCP proxies,
-               including TLS passthrough.
-        :param _builtins.str text: Text specifies the Envoy access log format string.
-               It is used when Format is "Text".
-               For available format specifiers, see the Envoy documentation:
-               - https://www.envoyproxy.io/docs/envoy/latest/configuration/observability/access_log/usage
-                 Note: Always refer to the documentation matching the specific Envoy version you are running.
-                 The following Cilium-specific formatters are also supported:
-               - %CILIUM_GATEWAY_NAME% -- replaced with the Gateway resource name.
-               - %CILIUM_GATEWAY_NAMESPACE% -- replaced with the Gateway resource namespace.
-        """
         pulumi.set(__self__, "format", format)
         if json is not None:
             pulumi.set(__self__, "json", json)
@@ -7385,92 +2879,31 @@ class CiliumGatewayClassConfigSpecTelemetryAccessLogs(dict):
     @_builtins.property
     @pulumi.getter
     def format(self) -> _builtins.str:
-        """
-        Format specifies the access log output format.
-        """
         return pulumi.get(self, "format")
 
     @_builtins.property
     @pulumi.getter
     def json(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        JSON maps access log field names to Envoy command operators.
-        It is used when Format is "JSON".
-        For available format specifiers, see the Envoy documentation:
-        - https://www.envoyproxy.io/docs/envoy/latest/configuration/observability/access_log/usage
-          Note: Always refer to the documentation matching the specific Envoy version you are running.
-          The following Cilium-specific formatters are also supported:
-        - %CILIUM_GATEWAY_NAME% -- replaced with the Gateway resource name.
-        - %CILIUM_GATEWAY_NAMESPACE% -- replaced with the Gateway resource namespace.
-        """
         return pulumi.get(self, "json")
 
     @_builtins.property
     @pulumi.getter
     def targets(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        Targets specifies the generated Envoy proxy components where access logs
-        are emitted. If omitted, access logs are emitted for HTTP traffic only.
-        HTTP targets Envoy HTTP connection managers. TCP targets Envoy TCP proxies,
-        including TLS passthrough.
-        """
         return pulumi.get(self, "targets")
 
     @_builtins.property
     @pulumi.getter
     def text(self) -> Optional[_builtins.str]:
-        """
-        Text specifies the Envoy access log format string.
-        It is used when Format is "Text".
-        For available format specifiers, see the Envoy documentation:
-        - https://www.envoyproxy.io/docs/envoy/latest/configuration/observability/access_log/usage
-          Note: Always refer to the documentation matching the specific Envoy version you are running.
-          The following Cilium-specific formatters are also supported:
-        - %CILIUM_GATEWAY_NAME% -- replaced with the Gateway resource name.
-        - %CILIUM_GATEWAY_NAMESPACE% -- replaced with the Gateway resource namespace.
-        """
         return pulumi.get(self, "text")
 
 
 @pulumi.output_type
 class CiliumGatewayClassConfigSpecTelemetryAccessLogsPatch(dict):
-    """
-    AccessLogs defines an Envoy access log configuration, including its output
-    format and the generated proxy components that should emit it.
-    Access logs are currently written to Envoy stdout.
-    """
     def __init__(__self__, *,
                  format: Optional[_builtins.str] = None,
                  json: Optional[Mapping[str, _builtins.str]] = None,
                  targets: Optional[Sequence[_builtins.str]] = None,
                  text: Optional[_builtins.str] = None):
-        """
-        AccessLogs defines an Envoy access log configuration, including its output
-        format and the generated proxy components that should emit it.
-        Access logs are currently written to Envoy stdout.
-
-        :param _builtins.str format: Format specifies the access log output format.
-        :param Mapping[str, _builtins.str] json: JSON maps access log field names to Envoy command operators.
-               It is used when Format is "JSON".
-               For available format specifiers, see the Envoy documentation:
-               - https://www.envoyproxy.io/docs/envoy/latest/configuration/observability/access_log/usage
-                 Note: Always refer to the documentation matching the specific Envoy version you are running.
-                 The following Cilium-specific formatters are also supported:
-               - %CILIUM_GATEWAY_NAME% -- replaced with the Gateway resource name.
-               - %CILIUM_GATEWAY_NAMESPACE% -- replaced with the Gateway resource namespace.
-        :param Sequence[_builtins.str] targets: Targets specifies the generated Envoy proxy components where access logs
-               are emitted. If omitted, access logs are emitted for HTTP traffic only.
-               HTTP targets Envoy HTTP connection managers. TCP targets Envoy TCP proxies,
-               including TLS passthrough.
-        :param _builtins.str text: Text specifies the Envoy access log format string.
-               It is used when Format is "Text".
-               For available format specifiers, see the Envoy documentation:
-               - https://www.envoyproxy.io/docs/envoy/latest/configuration/observability/access_log/usage
-                 Note: Always refer to the documentation matching the specific Envoy version you are running.
-                 The following Cilium-specific formatters are also supported:
-               - %CILIUM_GATEWAY_NAME% -- replaced with the Gateway resource name.
-               - %CILIUM_GATEWAY_NAMESPACE% -- replaced with the Gateway resource namespace.
-        """
         if format is not None:
             pulumi.set(__self__, "format", format)
         if json is not None:
@@ -7483,59 +2916,26 @@ class CiliumGatewayClassConfigSpecTelemetryAccessLogsPatch(dict):
     @_builtins.property
     @pulumi.getter
     def format(self) -> Optional[_builtins.str]:
-        """
-        Format specifies the access log output format.
-        """
         return pulumi.get(self, "format")
 
     @_builtins.property
     @pulumi.getter
     def json(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        JSON maps access log field names to Envoy command operators.
-        It is used when Format is "JSON".
-        For available format specifiers, see the Envoy documentation:
-        - https://www.envoyproxy.io/docs/envoy/latest/configuration/observability/access_log/usage
-          Note: Always refer to the documentation matching the specific Envoy version you are running.
-          The following Cilium-specific formatters are also supported:
-        - %CILIUM_GATEWAY_NAME% -- replaced with the Gateway resource name.
-        - %CILIUM_GATEWAY_NAMESPACE% -- replaced with the Gateway resource namespace.
-        """
         return pulumi.get(self, "json")
 
     @_builtins.property
     @pulumi.getter
     def targets(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        Targets specifies the generated Envoy proxy components where access logs
-        are emitted. If omitted, access logs are emitted for HTTP traffic only.
-        HTTP targets Envoy HTTP connection managers. TCP targets Envoy TCP proxies,
-        including TLS passthrough.
-        """
         return pulumi.get(self, "targets")
 
     @_builtins.property
     @pulumi.getter
     def text(self) -> Optional[_builtins.str]:
-        """
-        Text specifies the Envoy access log format string.
-        It is used when Format is "Text".
-        For available format specifiers, see the Envoy documentation:
-        - https://www.envoyproxy.io/docs/envoy/latest/configuration/observability/access_log/usage
-          Note: Always refer to the documentation matching the specific Envoy version you are running.
-          The following Cilium-specific formatters are also supported:
-        - %CILIUM_GATEWAY_NAME% -- replaced with the Gateway resource name.
-        - %CILIUM_GATEWAY_NAMESPACE% -- replaced with the Gateway resource namespace.
-        """
         return pulumi.get(self, "text")
 
 
 @pulumi.output_type
 class CiliumGatewayClassConfigSpecTelemetryPatch(dict):
-    """
-    Telemetry specifies observability options for Gateways using this
-    GatewayClass configuration.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -7555,55 +2955,30 @@ class CiliumGatewayClassConfigSpecTelemetryPatch(dict):
 
     def __init__(__self__, *,
                  access_logs: Optional[Sequence['outputs.CiliumGatewayClassConfigSpecTelemetryAccessLogsPatch']] = None):
-        """
-        Telemetry specifies observability options for Gateways using this
-        GatewayClass configuration.
-
-        :param Sequence['CiliumGatewayClassConfigSpecTelemetryAccessLogsPatchArgs'] access_logs: AccessLogs configures Envoy access logging for generated Gateway
-               listeners.
-        """
         if access_logs is not None:
             pulumi.set(__self__, "access_logs", access_logs)
 
     @_builtins.property
     @pulumi.getter(name="accessLogs")
     def access_logs(self) -> Optional[Sequence['outputs.CiliumGatewayClassConfigSpecTelemetryAccessLogsPatch']]:
-        """
-        AccessLogs configures Envoy access logging for generated Gateway
-        listeners.
-        """
         return pulumi.get(self, "access_logs")
 
 
 @pulumi.output_type
 class CiliumGatewayClassConfigStatus(dict):
-    """
-    Status is the status of the policy.
-    """
     def __init__(__self__, *,
                  conditions: Optional[Sequence['outputs.CiliumGatewayClassConfigStatusConditions']] = None):
-        """
-        Status is the status of the policy.
-
-        :param Sequence['CiliumGatewayClassConfigStatusConditionsArgs'] conditions: Current service state
-        """
         if conditions is not None:
             pulumi.set(__self__, "conditions", conditions)
 
     @_builtins.property
     @pulumi.getter
     def conditions(self) -> Optional[Sequence['outputs.CiliumGatewayClassConfigStatusConditions']]:
-        """
-        Current service state
-        """
         return pulumi.get(self, "conditions")
 
 
 @pulumi.output_type
 class CiliumGatewayClassConfigStatusConditions(dict):
-    """
-    Condition contains details for one aspect of the current state of this API Resource.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -7630,24 +3005,6 @@ class CiliumGatewayClassConfigStatusConditions(dict):
                  status: _builtins.str,
                  type: _builtins.str,
                  observed_generation: Optional[_builtins.int] = None):
-        """
-        Condition contains details for one aspect of the current state of this API Resource.
-
-        :param _builtins.str last_transition_time: lastTransitionTime is the last time the condition transitioned from one status to another.
-               This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        :param _builtins.str message: message is a human readable message indicating details about the transition.
-               This may be an empty string.
-        :param _builtins.str reason: reason contains a programmatic identifier indicating the reason for the condition's last transition.
-               Producers of specific condition types may define expected values and meanings for this field,
-               and whether the values are considered a guaranteed API.
-               The value should be a CamelCase string.
-               This field may not be empty.
-        :param _builtins.str status: status of the condition, one of True, False, Unknown.
-        :param _builtins.str type: type of condition in CamelCase or in foo.example.com/CamelCase.
-        :param _builtins.int observed_generation: observedGeneration represents the .metadata.generation that the condition was set based upon.
-               For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-               with respect to the current state of the instance.
-        """
         pulumi.set(__self__, "last_transition_time", last_transition_time)
         pulumi.set(__self__, "message", message)
         pulumi.set(__self__, "reason", reason)
@@ -7659,65 +3016,36 @@ class CiliumGatewayClassConfigStatusConditions(dict):
     @_builtins.property
     @pulumi.getter(name="lastTransitionTime")
     def last_transition_time(self) -> _builtins.str:
-        """
-        lastTransitionTime is the last time the condition transitioned from one status to another.
-        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        """
         return pulumi.get(self, "last_transition_time")
 
     @_builtins.property
     @pulumi.getter
     def message(self) -> _builtins.str:
-        """
-        message is a human readable message indicating details about the transition.
-        This may be an empty string.
-        """
         return pulumi.get(self, "message")
 
     @_builtins.property
     @pulumi.getter
     def reason(self) -> _builtins.str:
-        """
-        reason contains a programmatic identifier indicating the reason for the condition's last transition.
-        Producers of specific condition types may define expected values and meanings for this field,
-        and whether the values are considered a guaranteed API.
-        The value should be a CamelCase string.
-        This field may not be empty.
-        """
         return pulumi.get(self, "reason")
 
     @_builtins.property
     @pulumi.getter
     def status(self) -> _builtins.str:
-        """
-        status of the condition, one of True, False, Unknown.
-        """
         return pulumi.get(self, "status")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> _builtins.str:
-        """
-        type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
         return pulumi.get(self, "type")
 
     @_builtins.property
     @pulumi.getter(name="observedGeneration")
     def observed_generation(self) -> Optional[_builtins.int]:
-        """
-        observedGeneration represents the .metadata.generation that the condition was set based upon.
-        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-        with respect to the current state of the instance.
-        """
         return pulumi.get(self, "observed_generation")
 
 
 @pulumi.output_type
 class CiliumGatewayClassConfigStatusConditionsPatch(dict):
-    """
-    Condition contains details for one aspect of the current state of this API Resource.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -7744,24 +3072,6 @@ class CiliumGatewayClassConfigStatusConditionsPatch(dict):
                  reason: Optional[_builtins.str] = None,
                  status: Optional[_builtins.str] = None,
                  type: Optional[_builtins.str] = None):
-        """
-        Condition contains details for one aspect of the current state of this API Resource.
-
-        :param _builtins.str last_transition_time: lastTransitionTime is the last time the condition transitioned from one status to another.
-               This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        :param _builtins.str message: message is a human readable message indicating details about the transition.
-               This may be an empty string.
-        :param _builtins.int observed_generation: observedGeneration represents the .metadata.generation that the condition was set based upon.
-               For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-               with respect to the current state of the instance.
-        :param _builtins.str reason: reason contains a programmatic identifier indicating the reason for the condition's last transition.
-               Producers of specific condition types may define expected values and meanings for this field,
-               and whether the values are considered a guaranteed API.
-               The value should be a CamelCase string.
-               This field may not be empty.
-        :param _builtins.str status: status of the condition, one of True, False, Unknown.
-        :param _builtins.str type: type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
         if last_transition_time is not None:
             pulumi.set(__self__, "last_transition_time", last_transition_time)
         if message is not None:
@@ -7778,1146 +3088,49 @@ class CiliumGatewayClassConfigStatusConditionsPatch(dict):
     @_builtins.property
     @pulumi.getter(name="lastTransitionTime")
     def last_transition_time(self) -> Optional[_builtins.str]:
-        """
-        lastTransitionTime is the last time the condition transitioned from one status to another.
-        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        """
         return pulumi.get(self, "last_transition_time")
 
     @_builtins.property
     @pulumi.getter
     def message(self) -> Optional[_builtins.str]:
-        """
-        message is a human readable message indicating details about the transition.
-        This may be an empty string.
-        """
         return pulumi.get(self, "message")
 
     @_builtins.property
     @pulumi.getter(name="observedGeneration")
     def observed_generation(self) -> Optional[_builtins.int]:
-        """
-        observedGeneration represents the .metadata.generation that the condition was set based upon.
-        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-        with respect to the current state of the instance.
-        """
         return pulumi.get(self, "observed_generation")
 
     @_builtins.property
     @pulumi.getter
     def reason(self) -> Optional[_builtins.str]:
-        """
-        reason contains a programmatic identifier indicating the reason for the condition's last transition.
-        Producers of specific condition types may define expected values and meanings for this field,
-        and whether the values are considered a guaranteed API.
-        The value should be a CamelCase string.
-        This field may not be empty.
-        """
         return pulumi.get(self, "reason")
 
     @_builtins.property
     @pulumi.getter
     def status(self) -> Optional[_builtins.str]:
-        """
-        status of the condition, one of True, False, Unknown.
-        """
         return pulumi.get(self, "status")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
         return pulumi.get(self, "type")
 
 
 @pulumi.output_type
 class CiliumGatewayClassConfigStatusPatch(dict):
-    """
-    Status is the status of the policy.
-    """
     def __init__(__self__, *,
                  conditions: Optional[Sequence['outputs.CiliumGatewayClassConfigStatusConditionsPatch']] = None):
-        """
-        Status is the status of the policy.
-
-        :param Sequence['CiliumGatewayClassConfigStatusConditionsPatchArgs'] conditions: Current service state
-        """
         if conditions is not None:
             pulumi.set(__self__, "conditions", conditions)
 
     @_builtins.property
     @pulumi.getter
     def conditions(self) -> Optional[Sequence['outputs.CiliumGatewayClassConfigStatusConditionsPatch']]:
-        """
-        Current service state
-        """
-        return pulumi.get(self, "conditions")
-
-
-@pulumi.output_type
-class CiliumL2AnnouncementPolicy(dict):
-    """
-    CiliumL2AnnouncementPolicy is a Kubernetes third-party resource which
-    is used to defined which nodes should announce what services on the
-    L2 network.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "apiVersion":
-            suggest = "api_version"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumL2AnnouncementPolicy. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumL2AnnouncementPolicy.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumL2AnnouncementPolicy.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 metadata: 'pulumi_kubernetes.meta.v1.outputs.ObjectMeta',
-                 api_version: Optional[Literal['cilium.io/v2alpha1']] = None,
-                 kind: Optional[Literal['CiliumL2AnnouncementPolicy']] = None,
-                 spec: Optional['outputs.CiliumL2AnnouncementPolicySpec'] = None,
-                 status: Optional['outputs.CiliumL2AnnouncementPolicyStatus'] = None):
-        """
-        CiliumL2AnnouncementPolicy is a Kubernetes third-party resource which
-        is used to defined which nodes should announce what services on the
-        L2 network.
-
-        :param 'pulumi_kubernetes.meta.v1.ObjectMetaArgs' metadata: Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
-        :param Literal['cilium.io/v2alpha1'] api_version: APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
-        :param Literal['CiliumL2AnnouncementPolicy'] kind: Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
-        """
-        pulumi.set(__self__, "metadata", metadata)
-        if api_version is not None:
-            pulumi.set(__self__, "api_version", 'cilium.io/v2alpha1')
-        if kind is not None:
-            pulumi.set(__self__, "kind", 'CiliumL2AnnouncementPolicy')
-        if spec is not None:
-            pulumi.set(__self__, "spec", spec)
-        if status is not None:
-            pulumi.set(__self__, "status", status)
-
-    @_builtins.property
-    @pulumi.getter
-    def metadata(self) -> 'pulumi_kubernetes.meta.v1.outputs.ObjectMeta':
-        """
-        Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
-        """
-        return pulumi.get(self, "metadata")
-
-    @_builtins.property
-    @pulumi.getter(name="apiVersion")
-    def api_version(self) -> Optional[Literal['cilium.io/v2alpha1']]:
-        """
-        APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
-        """
-        return pulumi.get(self, "api_version")
-
-    @_builtins.property
-    @pulumi.getter
-    def kind(self) -> Optional[Literal['CiliumL2AnnouncementPolicy']]:
-        """
-        Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
-        """
-        return pulumi.get(self, "kind")
-
-    @_builtins.property
-    @pulumi.getter
-    def spec(self) -> Optional['outputs.CiliumL2AnnouncementPolicySpec']:
-        return pulumi.get(self, "spec")
-
-    @_builtins.property
-    @pulumi.getter
-    def status(self) -> Optional['outputs.CiliumL2AnnouncementPolicyStatus']:
-        return pulumi.get(self, "status")
-
-
-@pulumi.output_type
-class CiliumL2AnnouncementPolicySpec(dict):
-    """
-    Spec is a human readable description of a L2 announcement policy
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "externalIPs":
-            suggest = "external_ips"
-        elif key == "loadBalancerIPs":
-            suggest = "load_balancer_ips"
-        elif key == "nodeSelector":
-            suggest = "node_selector"
-        elif key == "serviceSelector":
-            suggest = "service_selector"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumL2AnnouncementPolicySpec. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumL2AnnouncementPolicySpec.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumL2AnnouncementPolicySpec.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 external_ips: Optional[_builtins.bool] = None,
-                 interfaces: Optional[Sequence[_builtins.str]] = None,
-                 load_balancer_ips: Optional[_builtins.bool] = None,
-                 node_selector: Optional['outputs.CiliumL2AnnouncementPolicySpecNodeSelector'] = None,
-                 service_selector: Optional['outputs.CiliumL2AnnouncementPolicySpecServiceSelector'] = None):
-        """
-        Spec is a human readable description of a L2 announcement policy
-
-        :param _builtins.bool external_ips: If true, the external IPs of the services are announced
-        :param Sequence[_builtins.str] interfaces: A list of regular expressions that express which network interface(s) should be used
-               to announce the services over. If nil, all network interfaces are used.
-        :param _builtins.bool load_balancer_ips: If true, the loadbalancer IPs of the services are announced
-               
-               If nil this policy applies to all services.
-        """
-        if external_ips is not None:
-            pulumi.set(__self__, "external_ips", external_ips)
-        if interfaces is not None:
-            pulumi.set(__self__, "interfaces", interfaces)
-        if load_balancer_ips is not None:
-            pulumi.set(__self__, "load_balancer_ips", load_balancer_ips)
-        if node_selector is not None:
-            pulumi.set(__self__, "node_selector", node_selector)
-        if service_selector is not None:
-            pulumi.set(__self__, "service_selector", service_selector)
-
-    @_builtins.property
-    @pulumi.getter(name="externalIPs")
-    def external_ips(self) -> Optional[_builtins.bool]:
-        """
-        If true, the external IPs of the services are announced
-        """
-        return pulumi.get(self, "external_ips")
-
-    @_builtins.property
-    @pulumi.getter
-    def interfaces(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        A list of regular expressions that express which network interface(s) should be used
-        to announce the services over. If nil, all network interfaces are used.
-        """
-        return pulumi.get(self, "interfaces")
-
-    @_builtins.property
-    @pulumi.getter(name="loadBalancerIPs")
-    def load_balancer_ips(self) -> Optional[_builtins.bool]:
-        """
-        If true, the loadbalancer IPs of the services are announced
-
-        If nil this policy applies to all services.
-        """
-        return pulumi.get(self, "load_balancer_ips")
-
-    @_builtins.property
-    @pulumi.getter(name="nodeSelector")
-    def node_selector(self) -> Optional['outputs.CiliumL2AnnouncementPolicySpecNodeSelector']:
-        return pulumi.get(self, "node_selector")
-
-    @_builtins.property
-    @pulumi.getter(name="serviceSelector")
-    def service_selector(self) -> Optional['outputs.CiliumL2AnnouncementPolicySpecServiceSelector']:
-        return pulumi.get(self, "service_selector")
-
-
-@pulumi.output_type
-class CiliumL2AnnouncementPolicySpecNodeSelector(dict):
-    """
-    NodeSelector selects a group of nodes which will announce the IPs for
-    the services selected by the service selector.
-
-    If nil this policy applies to all nodes.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "matchExpressions":
-            suggest = "match_expressions"
-        elif key == "matchLabels":
-            suggest = "match_labels"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumL2AnnouncementPolicySpecNodeSelector. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumL2AnnouncementPolicySpecNodeSelector.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumL2AnnouncementPolicySpecNodeSelector.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 match_expressions: Optional[Sequence['outputs.CiliumL2AnnouncementPolicySpecNodeSelectorMatchExpressions']] = None,
-                 match_labels: Optional[Mapping[str, _builtins.str]] = None):
-        """
-        NodeSelector selects a group of nodes which will announce the IPs for
-        the services selected by the service selector.
-
-        If nil this policy applies to all nodes.
-
-        :param Sequence['CiliumL2AnnouncementPolicySpecNodeSelectorMatchExpressionsArgs'] match_expressions: matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        :param Mapping[str, _builtins.str] match_labels: matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-               map is equivalent to an element of matchExpressions, whose key field is "key", the
-               operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
-        if match_expressions is not None:
-            pulumi.set(__self__, "match_expressions", match_expressions)
-        if match_labels is not None:
-            pulumi.set(__self__, "match_labels", match_labels)
-
-    @_builtins.property
-    @pulumi.getter(name="matchExpressions")
-    def match_expressions(self) -> Optional[Sequence['outputs.CiliumL2AnnouncementPolicySpecNodeSelectorMatchExpressions']]:
-        """
-        matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        """
-        return pulumi.get(self, "match_expressions")
-
-    @_builtins.property
-    @pulumi.getter(name="matchLabels")
-    def match_labels(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-        map is equivalent to an element of matchExpressions, whose key field is "key", the
-        operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
-        return pulumi.get(self, "match_labels")
-
-
-@pulumi.output_type
-class CiliumL2AnnouncementPolicySpecNodeSelectorMatchExpressions(dict):
-    """
-    A label selector requirement is a selector that contains values, a key, and an operator that
-    relates the key and values.
-    """
-    def __init__(__self__, *,
-                 key: _builtins.str,
-                 operator: _builtins.str,
-                 values: Optional[Sequence[_builtins.str]] = None):
-        """
-        A label selector requirement is a selector that contains values, a key, and an operator that
-        relates the key and values.
-
-        :param _builtins.str key: key is the label key that the selector applies to.
-        :param _builtins.str operator: operator represents a key's relationship to a set of values.
-               Valid operators are In, NotIn, Exists and DoesNotExist.
-        :param Sequence[_builtins.str] values: values is an array of string values. If the operator is In or NotIn,
-               the values array must be non-empty. If the operator is Exists or DoesNotExist,
-               the values array must be empty. This array is replaced during a strategic
-               merge patch.
-        """
-        pulumi.set(__self__, "key", key)
-        pulumi.set(__self__, "operator", operator)
-        if values is not None:
-            pulumi.set(__self__, "values", values)
-
-    @_builtins.property
-    @pulumi.getter
-    def key(self) -> _builtins.str:
-        """
-        key is the label key that the selector applies to.
-        """
-        return pulumi.get(self, "key")
-
-    @_builtins.property
-    @pulumi.getter
-    def operator(self) -> _builtins.str:
-        """
-        operator represents a key's relationship to a set of values.
-        Valid operators are In, NotIn, Exists and DoesNotExist.
-        """
-        return pulumi.get(self, "operator")
-
-    @_builtins.property
-    @pulumi.getter
-    def values(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        values is an array of string values. If the operator is In or NotIn,
-        the values array must be non-empty. If the operator is Exists or DoesNotExist,
-        the values array must be empty. This array is replaced during a strategic
-        merge patch.
-        """
-        return pulumi.get(self, "values")
-
-
-@pulumi.output_type
-class CiliumL2AnnouncementPolicySpecNodeSelectorMatchExpressionsPatch(dict):
-    """
-    A label selector requirement is a selector that contains values, a key, and an operator that
-    relates the key and values.
-    """
-    def __init__(__self__, *,
-                 key: Optional[_builtins.str] = None,
-                 operator: Optional[_builtins.str] = None,
-                 values: Optional[Sequence[_builtins.str]] = None):
-        """
-        A label selector requirement is a selector that contains values, a key, and an operator that
-        relates the key and values.
-
-        :param _builtins.str key: key is the label key that the selector applies to.
-        :param _builtins.str operator: operator represents a key's relationship to a set of values.
-               Valid operators are In, NotIn, Exists and DoesNotExist.
-        :param Sequence[_builtins.str] values: values is an array of string values. If the operator is In or NotIn,
-               the values array must be non-empty. If the operator is Exists or DoesNotExist,
-               the values array must be empty. This array is replaced during a strategic
-               merge patch.
-        """
-        if key is not None:
-            pulumi.set(__self__, "key", key)
-        if operator is not None:
-            pulumi.set(__self__, "operator", operator)
-        if values is not None:
-            pulumi.set(__self__, "values", values)
-
-    @_builtins.property
-    @pulumi.getter
-    def key(self) -> Optional[_builtins.str]:
-        """
-        key is the label key that the selector applies to.
-        """
-        return pulumi.get(self, "key")
-
-    @_builtins.property
-    @pulumi.getter
-    def operator(self) -> Optional[_builtins.str]:
-        """
-        operator represents a key's relationship to a set of values.
-        Valid operators are In, NotIn, Exists and DoesNotExist.
-        """
-        return pulumi.get(self, "operator")
-
-    @_builtins.property
-    @pulumi.getter
-    def values(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        values is an array of string values. If the operator is In or NotIn,
-        the values array must be non-empty. If the operator is Exists or DoesNotExist,
-        the values array must be empty. This array is replaced during a strategic
-        merge patch.
-        """
-        return pulumi.get(self, "values")
-
-
-@pulumi.output_type
-class CiliumL2AnnouncementPolicySpecNodeSelectorPatch(dict):
-    """
-    NodeSelector selects a group of nodes which will announce the IPs for
-    the services selected by the service selector.
-
-    If nil this policy applies to all nodes.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "matchExpressions":
-            suggest = "match_expressions"
-        elif key == "matchLabels":
-            suggest = "match_labels"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumL2AnnouncementPolicySpecNodeSelectorPatch. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumL2AnnouncementPolicySpecNodeSelectorPatch.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumL2AnnouncementPolicySpecNodeSelectorPatch.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 match_expressions: Optional[Sequence['outputs.CiliumL2AnnouncementPolicySpecNodeSelectorMatchExpressionsPatch']] = None,
-                 match_labels: Optional[Mapping[str, _builtins.str]] = None):
-        """
-        NodeSelector selects a group of nodes which will announce the IPs for
-        the services selected by the service selector.
-
-        If nil this policy applies to all nodes.
-
-        :param Sequence['CiliumL2AnnouncementPolicySpecNodeSelectorMatchExpressionsPatchArgs'] match_expressions: matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        :param Mapping[str, _builtins.str] match_labels: matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-               map is equivalent to an element of matchExpressions, whose key field is "key", the
-               operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
-        if match_expressions is not None:
-            pulumi.set(__self__, "match_expressions", match_expressions)
-        if match_labels is not None:
-            pulumi.set(__self__, "match_labels", match_labels)
-
-    @_builtins.property
-    @pulumi.getter(name="matchExpressions")
-    def match_expressions(self) -> Optional[Sequence['outputs.CiliumL2AnnouncementPolicySpecNodeSelectorMatchExpressionsPatch']]:
-        """
-        matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        """
-        return pulumi.get(self, "match_expressions")
-
-    @_builtins.property
-    @pulumi.getter(name="matchLabels")
-    def match_labels(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-        map is equivalent to an element of matchExpressions, whose key field is "key", the
-        operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
-        return pulumi.get(self, "match_labels")
-
-
-@pulumi.output_type
-class CiliumL2AnnouncementPolicySpecPatch(dict):
-    """
-    Spec is a human readable description of a L2 announcement policy
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "externalIPs":
-            suggest = "external_ips"
-        elif key == "loadBalancerIPs":
-            suggest = "load_balancer_ips"
-        elif key == "nodeSelector":
-            suggest = "node_selector"
-        elif key == "serviceSelector":
-            suggest = "service_selector"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumL2AnnouncementPolicySpecPatch. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumL2AnnouncementPolicySpecPatch.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumL2AnnouncementPolicySpecPatch.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 external_ips: Optional[_builtins.bool] = None,
-                 interfaces: Optional[Sequence[_builtins.str]] = None,
-                 load_balancer_ips: Optional[_builtins.bool] = None,
-                 node_selector: Optional['outputs.CiliumL2AnnouncementPolicySpecNodeSelectorPatch'] = None,
-                 service_selector: Optional['outputs.CiliumL2AnnouncementPolicySpecServiceSelectorPatch'] = None):
-        """
-        Spec is a human readable description of a L2 announcement policy
-
-        :param _builtins.bool external_ips: If true, the external IPs of the services are announced
-        :param Sequence[_builtins.str] interfaces: A list of regular expressions that express which network interface(s) should be used
-               to announce the services over. If nil, all network interfaces are used.
-        :param _builtins.bool load_balancer_ips: If true, the loadbalancer IPs of the services are announced
-               
-               If nil this policy applies to all services.
-        """
-        if external_ips is not None:
-            pulumi.set(__self__, "external_ips", external_ips)
-        if interfaces is not None:
-            pulumi.set(__self__, "interfaces", interfaces)
-        if load_balancer_ips is not None:
-            pulumi.set(__self__, "load_balancer_ips", load_balancer_ips)
-        if node_selector is not None:
-            pulumi.set(__self__, "node_selector", node_selector)
-        if service_selector is not None:
-            pulumi.set(__self__, "service_selector", service_selector)
-
-    @_builtins.property
-    @pulumi.getter(name="externalIPs")
-    def external_ips(self) -> Optional[_builtins.bool]:
-        """
-        If true, the external IPs of the services are announced
-        """
-        return pulumi.get(self, "external_ips")
-
-    @_builtins.property
-    @pulumi.getter
-    def interfaces(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        A list of regular expressions that express which network interface(s) should be used
-        to announce the services over. If nil, all network interfaces are used.
-        """
-        return pulumi.get(self, "interfaces")
-
-    @_builtins.property
-    @pulumi.getter(name="loadBalancerIPs")
-    def load_balancer_ips(self) -> Optional[_builtins.bool]:
-        """
-        If true, the loadbalancer IPs of the services are announced
-
-        If nil this policy applies to all services.
-        """
-        return pulumi.get(self, "load_balancer_ips")
-
-    @_builtins.property
-    @pulumi.getter(name="nodeSelector")
-    def node_selector(self) -> Optional['outputs.CiliumL2AnnouncementPolicySpecNodeSelectorPatch']:
-        return pulumi.get(self, "node_selector")
-
-    @_builtins.property
-    @pulumi.getter(name="serviceSelector")
-    def service_selector(self) -> Optional['outputs.CiliumL2AnnouncementPolicySpecServiceSelectorPatch']:
-        return pulumi.get(self, "service_selector")
-
-
-@pulumi.output_type
-class CiliumL2AnnouncementPolicySpecServiceSelector(dict):
-    """
-    ServiceSelector selects a set of services which will be announced over L2 networks.
-    The loadBalancerClass for a service must be nil or specify a supported class, e.g.
-    "io.cilium/l2-announcer". Refer to the following document for additional details
-    regarding load balancer classes:
-
-      https://kubernetes.io/docs/concepts/services-networking/service/#load-balancer-class
-
-    If nil this policy applies to all services.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "matchExpressions":
-            suggest = "match_expressions"
-        elif key == "matchLabels":
-            suggest = "match_labels"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumL2AnnouncementPolicySpecServiceSelector. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumL2AnnouncementPolicySpecServiceSelector.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumL2AnnouncementPolicySpecServiceSelector.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 match_expressions: Optional[Sequence['outputs.CiliumL2AnnouncementPolicySpecServiceSelectorMatchExpressions']] = None,
-                 match_labels: Optional[Mapping[str, _builtins.str]] = None):
-        """
-        ServiceSelector selects a set of services which will be announced over L2 networks.
-        The loadBalancerClass for a service must be nil or specify a supported class, e.g.
-        "io.cilium/l2-announcer". Refer to the following document for additional details
-        regarding load balancer classes:
-
-          https://kubernetes.io/docs/concepts/services-networking/service/#load-balancer-class
-
-        If nil this policy applies to all services.
-
-        :param Sequence['CiliumL2AnnouncementPolicySpecServiceSelectorMatchExpressionsArgs'] match_expressions: matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        :param Mapping[str, _builtins.str] match_labels: matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-               map is equivalent to an element of matchExpressions, whose key field is "key", the
-               operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
-        if match_expressions is not None:
-            pulumi.set(__self__, "match_expressions", match_expressions)
-        if match_labels is not None:
-            pulumi.set(__self__, "match_labels", match_labels)
-
-    @_builtins.property
-    @pulumi.getter(name="matchExpressions")
-    def match_expressions(self) -> Optional[Sequence['outputs.CiliumL2AnnouncementPolicySpecServiceSelectorMatchExpressions']]:
-        """
-        matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        """
-        return pulumi.get(self, "match_expressions")
-
-    @_builtins.property
-    @pulumi.getter(name="matchLabels")
-    def match_labels(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-        map is equivalent to an element of matchExpressions, whose key field is "key", the
-        operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
-        return pulumi.get(self, "match_labels")
-
-
-@pulumi.output_type
-class CiliumL2AnnouncementPolicySpecServiceSelectorMatchExpressions(dict):
-    """
-    A label selector requirement is a selector that contains values, a key, and an operator that
-    relates the key and values.
-    """
-    def __init__(__self__, *,
-                 key: _builtins.str,
-                 operator: _builtins.str,
-                 values: Optional[Sequence[_builtins.str]] = None):
-        """
-        A label selector requirement is a selector that contains values, a key, and an operator that
-        relates the key and values.
-
-        :param _builtins.str key: key is the label key that the selector applies to.
-        :param _builtins.str operator: operator represents a key's relationship to a set of values.
-               Valid operators are In, NotIn, Exists and DoesNotExist.
-        :param Sequence[_builtins.str] values: values is an array of string values. If the operator is In or NotIn,
-               the values array must be non-empty. If the operator is Exists or DoesNotExist,
-               the values array must be empty. This array is replaced during a strategic
-               merge patch.
-        """
-        pulumi.set(__self__, "key", key)
-        pulumi.set(__self__, "operator", operator)
-        if values is not None:
-            pulumi.set(__self__, "values", values)
-
-    @_builtins.property
-    @pulumi.getter
-    def key(self) -> _builtins.str:
-        """
-        key is the label key that the selector applies to.
-        """
-        return pulumi.get(self, "key")
-
-    @_builtins.property
-    @pulumi.getter
-    def operator(self) -> _builtins.str:
-        """
-        operator represents a key's relationship to a set of values.
-        Valid operators are In, NotIn, Exists and DoesNotExist.
-        """
-        return pulumi.get(self, "operator")
-
-    @_builtins.property
-    @pulumi.getter
-    def values(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        values is an array of string values. If the operator is In or NotIn,
-        the values array must be non-empty. If the operator is Exists or DoesNotExist,
-        the values array must be empty. This array is replaced during a strategic
-        merge patch.
-        """
-        return pulumi.get(self, "values")
-
-
-@pulumi.output_type
-class CiliumL2AnnouncementPolicySpecServiceSelectorMatchExpressionsPatch(dict):
-    """
-    A label selector requirement is a selector that contains values, a key, and an operator that
-    relates the key and values.
-    """
-    def __init__(__self__, *,
-                 key: Optional[_builtins.str] = None,
-                 operator: Optional[_builtins.str] = None,
-                 values: Optional[Sequence[_builtins.str]] = None):
-        """
-        A label selector requirement is a selector that contains values, a key, and an operator that
-        relates the key and values.
-
-        :param _builtins.str key: key is the label key that the selector applies to.
-        :param _builtins.str operator: operator represents a key's relationship to a set of values.
-               Valid operators are In, NotIn, Exists and DoesNotExist.
-        :param Sequence[_builtins.str] values: values is an array of string values. If the operator is In or NotIn,
-               the values array must be non-empty. If the operator is Exists or DoesNotExist,
-               the values array must be empty. This array is replaced during a strategic
-               merge patch.
-        """
-        if key is not None:
-            pulumi.set(__self__, "key", key)
-        if operator is not None:
-            pulumi.set(__self__, "operator", operator)
-        if values is not None:
-            pulumi.set(__self__, "values", values)
-
-    @_builtins.property
-    @pulumi.getter
-    def key(self) -> Optional[_builtins.str]:
-        """
-        key is the label key that the selector applies to.
-        """
-        return pulumi.get(self, "key")
-
-    @_builtins.property
-    @pulumi.getter
-    def operator(self) -> Optional[_builtins.str]:
-        """
-        operator represents a key's relationship to a set of values.
-        Valid operators are In, NotIn, Exists and DoesNotExist.
-        """
-        return pulumi.get(self, "operator")
-
-    @_builtins.property
-    @pulumi.getter
-    def values(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        values is an array of string values. If the operator is In or NotIn,
-        the values array must be non-empty. If the operator is Exists or DoesNotExist,
-        the values array must be empty. This array is replaced during a strategic
-        merge patch.
-        """
-        return pulumi.get(self, "values")
-
-
-@pulumi.output_type
-class CiliumL2AnnouncementPolicySpecServiceSelectorPatch(dict):
-    """
-    ServiceSelector selects a set of services which will be announced over L2 networks.
-    The loadBalancerClass for a service must be nil or specify a supported class, e.g.
-    "io.cilium/l2-announcer". Refer to the following document for additional details
-    regarding load balancer classes:
-
-      https://kubernetes.io/docs/concepts/services-networking/service/#load-balancer-class
-
-    If nil this policy applies to all services.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "matchExpressions":
-            suggest = "match_expressions"
-        elif key == "matchLabels":
-            suggest = "match_labels"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumL2AnnouncementPolicySpecServiceSelectorPatch. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumL2AnnouncementPolicySpecServiceSelectorPatch.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumL2AnnouncementPolicySpecServiceSelectorPatch.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 match_expressions: Optional[Sequence['outputs.CiliumL2AnnouncementPolicySpecServiceSelectorMatchExpressionsPatch']] = None,
-                 match_labels: Optional[Mapping[str, _builtins.str]] = None):
-        """
-        ServiceSelector selects a set of services which will be announced over L2 networks.
-        The loadBalancerClass for a service must be nil or specify a supported class, e.g.
-        "io.cilium/l2-announcer". Refer to the following document for additional details
-        regarding load balancer classes:
-
-          https://kubernetes.io/docs/concepts/services-networking/service/#load-balancer-class
-
-        If nil this policy applies to all services.
-
-        :param Sequence['CiliumL2AnnouncementPolicySpecServiceSelectorMatchExpressionsPatchArgs'] match_expressions: matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        :param Mapping[str, _builtins.str] match_labels: matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-               map is equivalent to an element of matchExpressions, whose key field is "key", the
-               operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
-        if match_expressions is not None:
-            pulumi.set(__self__, "match_expressions", match_expressions)
-        if match_labels is not None:
-            pulumi.set(__self__, "match_labels", match_labels)
-
-    @_builtins.property
-    @pulumi.getter(name="matchExpressions")
-    def match_expressions(self) -> Optional[Sequence['outputs.CiliumL2AnnouncementPolicySpecServiceSelectorMatchExpressionsPatch']]:
-        """
-        matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        """
-        return pulumi.get(self, "match_expressions")
-
-    @_builtins.property
-    @pulumi.getter(name="matchLabels")
-    def match_labels(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-        map is equivalent to an element of matchExpressions, whose key field is "key", the
-        operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
-        return pulumi.get(self, "match_labels")
-
-
-@pulumi.output_type
-class CiliumL2AnnouncementPolicyStatus(dict):
-    """
-    Status is the status of the policy.
-    """
-    def __init__(__self__, *,
-                 conditions: Optional[Sequence['outputs.CiliumL2AnnouncementPolicyStatusConditions']] = None):
-        """
-        Status is the status of the policy.
-
-        :param Sequence['CiliumL2AnnouncementPolicyStatusConditionsArgs'] conditions: Current service state
-        """
-        if conditions is not None:
-            pulumi.set(__self__, "conditions", conditions)
-
-    @_builtins.property
-    @pulumi.getter
-    def conditions(self) -> Optional[Sequence['outputs.CiliumL2AnnouncementPolicyStatusConditions']]:
-        """
-        Current service state
-        """
-        return pulumi.get(self, "conditions")
-
-
-@pulumi.output_type
-class CiliumL2AnnouncementPolicyStatusConditions(dict):
-    """
-    Condition contains details for one aspect of the current state of this API Resource.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "lastTransitionTime":
-            suggest = "last_transition_time"
-        elif key == "observedGeneration":
-            suggest = "observed_generation"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumL2AnnouncementPolicyStatusConditions. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumL2AnnouncementPolicyStatusConditions.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumL2AnnouncementPolicyStatusConditions.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 last_transition_time: _builtins.str,
-                 message: _builtins.str,
-                 reason: _builtins.str,
-                 status: _builtins.str,
-                 type: _builtins.str,
-                 observed_generation: Optional[_builtins.int] = None):
-        """
-        Condition contains details for one aspect of the current state of this API Resource.
-
-        :param _builtins.str last_transition_time: lastTransitionTime is the last time the condition transitioned from one status to another.
-               This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        :param _builtins.str message: message is a human readable message indicating details about the transition.
-               This may be an empty string.
-        :param _builtins.str reason: reason contains a programmatic identifier indicating the reason for the condition's last transition.
-               Producers of specific condition types may define expected values and meanings for this field,
-               and whether the values are considered a guaranteed API.
-               The value should be a CamelCase string.
-               This field may not be empty.
-        :param _builtins.str status: status of the condition, one of True, False, Unknown.
-        :param _builtins.str type: type of condition in CamelCase or in foo.example.com/CamelCase.
-        :param _builtins.int observed_generation: observedGeneration represents the .metadata.generation that the condition was set based upon.
-               For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-               with respect to the current state of the instance.
-        """
-        pulumi.set(__self__, "last_transition_time", last_transition_time)
-        pulumi.set(__self__, "message", message)
-        pulumi.set(__self__, "reason", reason)
-        pulumi.set(__self__, "status", status)
-        pulumi.set(__self__, "type", type)
-        if observed_generation is not None:
-            pulumi.set(__self__, "observed_generation", observed_generation)
-
-    @_builtins.property
-    @pulumi.getter(name="lastTransitionTime")
-    def last_transition_time(self) -> _builtins.str:
-        """
-        lastTransitionTime is the last time the condition transitioned from one status to another.
-        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        """
-        return pulumi.get(self, "last_transition_time")
-
-    @_builtins.property
-    @pulumi.getter
-    def message(self) -> _builtins.str:
-        """
-        message is a human readable message indicating details about the transition.
-        This may be an empty string.
-        """
-        return pulumi.get(self, "message")
-
-    @_builtins.property
-    @pulumi.getter
-    def reason(self) -> _builtins.str:
-        """
-        reason contains a programmatic identifier indicating the reason for the condition's last transition.
-        Producers of specific condition types may define expected values and meanings for this field,
-        and whether the values are considered a guaranteed API.
-        The value should be a CamelCase string.
-        This field may not be empty.
-        """
-        return pulumi.get(self, "reason")
-
-    @_builtins.property
-    @pulumi.getter
-    def status(self) -> _builtins.str:
-        """
-        status of the condition, one of True, False, Unknown.
-        """
-        return pulumi.get(self, "status")
-
-    @_builtins.property
-    @pulumi.getter
-    def type(self) -> _builtins.str:
-        """
-        type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
-        return pulumi.get(self, "type")
-
-    @_builtins.property
-    @pulumi.getter(name="observedGeneration")
-    def observed_generation(self) -> Optional[_builtins.int]:
-        """
-        observedGeneration represents the .metadata.generation that the condition was set based upon.
-        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-        with respect to the current state of the instance.
-        """
-        return pulumi.get(self, "observed_generation")
-
-
-@pulumi.output_type
-class CiliumL2AnnouncementPolicyStatusConditionsPatch(dict):
-    """
-    Condition contains details for one aspect of the current state of this API Resource.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "lastTransitionTime":
-            suggest = "last_transition_time"
-        elif key == "observedGeneration":
-            suggest = "observed_generation"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumL2AnnouncementPolicyStatusConditionsPatch. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumL2AnnouncementPolicyStatusConditionsPatch.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumL2AnnouncementPolicyStatusConditionsPatch.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 last_transition_time: Optional[_builtins.str] = None,
-                 message: Optional[_builtins.str] = None,
-                 observed_generation: Optional[_builtins.int] = None,
-                 reason: Optional[_builtins.str] = None,
-                 status: Optional[_builtins.str] = None,
-                 type: Optional[_builtins.str] = None):
-        """
-        Condition contains details for one aspect of the current state of this API Resource.
-
-        :param _builtins.str last_transition_time: lastTransitionTime is the last time the condition transitioned from one status to another.
-               This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        :param _builtins.str message: message is a human readable message indicating details about the transition.
-               This may be an empty string.
-        :param _builtins.int observed_generation: observedGeneration represents the .metadata.generation that the condition was set based upon.
-               For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-               with respect to the current state of the instance.
-        :param _builtins.str reason: reason contains a programmatic identifier indicating the reason for the condition's last transition.
-               Producers of specific condition types may define expected values and meanings for this field,
-               and whether the values are considered a guaranteed API.
-               The value should be a CamelCase string.
-               This field may not be empty.
-        :param _builtins.str status: status of the condition, one of True, False, Unknown.
-        :param _builtins.str type: type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
-        if last_transition_time is not None:
-            pulumi.set(__self__, "last_transition_time", last_transition_time)
-        if message is not None:
-            pulumi.set(__self__, "message", message)
-        if observed_generation is not None:
-            pulumi.set(__self__, "observed_generation", observed_generation)
-        if reason is not None:
-            pulumi.set(__self__, "reason", reason)
-        if status is not None:
-            pulumi.set(__self__, "status", status)
-        if type is not None:
-            pulumi.set(__self__, "type", type)
-
-    @_builtins.property
-    @pulumi.getter(name="lastTransitionTime")
-    def last_transition_time(self) -> Optional[_builtins.str]:
-        """
-        lastTransitionTime is the last time the condition transitioned from one status to another.
-        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        """
-        return pulumi.get(self, "last_transition_time")
-
-    @_builtins.property
-    @pulumi.getter
-    def message(self) -> Optional[_builtins.str]:
-        """
-        message is a human readable message indicating details about the transition.
-        This may be an empty string.
-        """
-        return pulumi.get(self, "message")
-
-    @_builtins.property
-    @pulumi.getter(name="observedGeneration")
-    def observed_generation(self) -> Optional[_builtins.int]:
-        """
-        observedGeneration represents the .metadata.generation that the condition was set based upon.
-        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-        with respect to the current state of the instance.
-        """
-        return pulumi.get(self, "observed_generation")
-
-    @_builtins.property
-    @pulumi.getter
-    def reason(self) -> Optional[_builtins.str]:
-        """
-        reason contains a programmatic identifier indicating the reason for the condition's last transition.
-        Producers of specific condition types may define expected values and meanings for this field,
-        and whether the values are considered a guaranteed API.
-        The value should be a CamelCase string.
-        This field may not be empty.
-        """
-        return pulumi.get(self, "reason")
-
-    @_builtins.property
-    @pulumi.getter
-    def status(self) -> Optional[_builtins.str]:
-        """
-        status of the condition, one of True, False, Unknown.
-        """
-        return pulumi.get(self, "status")
-
-    @_builtins.property
-    @pulumi.getter
-    def type(self) -> Optional[_builtins.str]:
-        """
-        type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
-        return pulumi.get(self, "type")
-
-
-@pulumi.output_type
-class CiliumL2AnnouncementPolicyStatusPatch(dict):
-    """
-    Status is the status of the policy.
-    """
-    def __init__(__self__, *,
-                 conditions: Optional[Sequence['outputs.CiliumL2AnnouncementPolicyStatusConditionsPatch']] = None):
-        """
-        Status is the status of the policy.
-
-        :param Sequence['CiliumL2AnnouncementPolicyStatusConditionsPatchArgs'] conditions: Current service state
-        """
-        if conditions is not None:
-            pulumi.set(__self__, "conditions", conditions)
-
-    @_builtins.property
-    @pulumi.getter
-    def conditions(self) -> Optional[Sequence['outputs.CiliumL2AnnouncementPolicyStatusConditionsPatch']]:
-        """
-        Current service state
-        """
         return pulumi.get(self, "conditions")
 
 
 @pulumi.output_type
 class CiliumLoadBalancerIPPool(dict):
-    """
-    CiliumLoadBalancerIPPool is a Kubernetes third-party resource which
-    is used to defined pools of IPs which the operator can use to allocate
-    and advertise IPs for Services of type LoadBalancer.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -8942,10 +3155,6 @@ class CiliumLoadBalancerIPPool(dict):
                  kind: Optional[Literal['CiliumLoadBalancerIPPool']] = None,
                  status: Optional['outputs.CiliumLoadBalancerIPPoolStatus'] = None):
         """
-        CiliumLoadBalancerIPPool is a Kubernetes third-party resource which
-        is used to defined pools of IPs which the operator can use to allocate
-        and advertise IPs for Services of type LoadBalancer.
-
         :param 'pulumi_kubernetes.meta.v1.ObjectMetaArgs' metadata: Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
         :param Literal['cilium.io/v2alpha1'] api_version: APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
         :param Literal['CiliumLoadBalancerIPPool'] kind: Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
@@ -8996,10 +3205,6 @@ class CiliumLoadBalancerIPPool(dict):
 
 @pulumi.output_type
 class CiliumLoadBalancerIPPoolSpec(dict):
-    """
-    Spec is a human readable description for a BGP load balancer
-    ip pool.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -9024,17 +3229,6 @@ class CiliumLoadBalancerIPPoolSpec(dict):
                  blocks: Optional[Sequence['outputs.CiliumLoadBalancerIPPoolSpecBlocks']] = None,
                  disabled: Optional[_builtins.bool] = None,
                  service_selector: Optional['outputs.CiliumLoadBalancerIPPoolSpecServiceSelector'] = None):
-        """
-        Spec is a human readable description for a BGP load balancer
-        ip pool.
-
-        :param _builtins.str allow_first_last_ips: AllowFirstLastIPs, if set to `Yes` or undefined means that the first and last IPs of each CIDR will be allocatable.
-               If `No`, these IPs will be reserved. This field is ignored for /{31,32} and /{127,128} CIDRs since
-               reserving the first and last IPs would make the CIDRs unusable.
-        :param Sequence['CiliumLoadBalancerIPPoolSpecBlocksArgs'] blocks: Blocks is a list of CIDRs comprising this IP Pool
-        :param _builtins.bool disabled: Disabled, if set to true means that no new IPs will be allocated from this pool.
-               Existing allocations will not be removed from services.
-        """
         if allow_first_last_ips is not None:
             pulumi.set(__self__, "allow_first_last_ips", allow_first_last_ips)
         if blocks is not None:
@@ -9047,28 +3241,16 @@ class CiliumLoadBalancerIPPoolSpec(dict):
     @_builtins.property
     @pulumi.getter(name="allowFirstLastIPs")
     def allow_first_last_ips(self) -> Optional[_builtins.str]:
-        """
-        AllowFirstLastIPs, if set to `Yes` or undefined means that the first and last IPs of each CIDR will be allocatable.
-        If `No`, these IPs will be reserved. This field is ignored for /{31,32} and /{127,128} CIDRs since
-        reserving the first and last IPs would make the CIDRs unusable.
-        """
         return pulumi.get(self, "allow_first_last_ips")
 
     @_builtins.property
     @pulumi.getter
     def blocks(self) -> Optional[Sequence['outputs.CiliumLoadBalancerIPPoolSpecBlocks']]:
-        """
-        Blocks is a list of CIDRs comprising this IP Pool
-        """
         return pulumi.get(self, "blocks")
 
     @_builtins.property
     @pulumi.getter
     def disabled(self) -> Optional[_builtins.bool]:
-        """
-        Disabled, if set to true means that no new IPs will be allocated from this pool.
-        Existing allocations will not be removed from services.
-        """
         return pulumi.get(self, "disabled")
 
     @_builtins.property
@@ -9079,16 +3261,10 @@ class CiliumLoadBalancerIPPoolSpec(dict):
 
 @pulumi.output_type
 class CiliumLoadBalancerIPPoolSpecBlocks(dict):
-    """
-    CiliumLoadBalancerIPPoolIPBlock describes a single IP block.
-    """
     def __init__(__self__, *,
                  cidr: Optional[_builtins.str] = None,
                  start: Optional[_builtins.str] = None,
                  stop: Optional[_builtins.str] = None):
-        """
-        CiliumLoadBalancerIPPoolIPBlock describes a single IP block.
-        """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
         if start is not None:
@@ -9114,16 +3290,10 @@ class CiliumLoadBalancerIPPoolSpecBlocks(dict):
 
 @pulumi.output_type
 class CiliumLoadBalancerIPPoolSpecBlocksPatch(dict):
-    """
-    CiliumLoadBalancerIPPoolIPBlock describes a single IP block.
-    """
     def __init__(__self__, *,
                  cidr: Optional[_builtins.str] = None,
                  start: Optional[_builtins.str] = None,
                  stop: Optional[_builtins.str] = None):
-        """
-        CiliumLoadBalancerIPPoolIPBlock describes a single IP block.
-        """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
         if start is not None:
@@ -9149,10 +3319,6 @@ class CiliumLoadBalancerIPPoolSpecBlocksPatch(dict):
 
 @pulumi.output_type
 class CiliumLoadBalancerIPPoolSpecPatch(dict):
-    """
-    Spec is a human readable description for a BGP load balancer
-    ip pool.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -9177,17 +3343,6 @@ class CiliumLoadBalancerIPPoolSpecPatch(dict):
                  blocks: Optional[Sequence['outputs.CiliumLoadBalancerIPPoolSpecBlocksPatch']] = None,
                  disabled: Optional[_builtins.bool] = None,
                  service_selector: Optional['outputs.CiliumLoadBalancerIPPoolSpecServiceSelectorPatch'] = None):
-        """
-        Spec is a human readable description for a BGP load balancer
-        ip pool.
-
-        :param _builtins.str allow_first_last_ips: AllowFirstLastIPs, if set to `Yes` or undefined means that the first and last IPs of each CIDR will be allocatable.
-               If `No`, these IPs will be reserved. This field is ignored for /{31,32} and /{127,128} CIDRs since
-               reserving the first and last IPs would make the CIDRs unusable.
-        :param Sequence['CiliumLoadBalancerIPPoolSpecBlocksPatchArgs'] blocks: Blocks is a list of CIDRs comprising this IP Pool
-        :param _builtins.bool disabled: Disabled, if set to true means that no new IPs will be allocated from this pool.
-               Existing allocations will not be removed from services.
-        """
         if allow_first_last_ips is not None:
             pulumi.set(__self__, "allow_first_last_ips", allow_first_last_ips)
         if blocks is not None:
@@ -9200,28 +3355,16 @@ class CiliumLoadBalancerIPPoolSpecPatch(dict):
     @_builtins.property
     @pulumi.getter(name="allowFirstLastIPs")
     def allow_first_last_ips(self) -> Optional[_builtins.str]:
-        """
-        AllowFirstLastIPs, if set to `Yes` or undefined means that the first and last IPs of each CIDR will be allocatable.
-        If `No`, these IPs will be reserved. This field is ignored for /{31,32} and /{127,128} CIDRs since
-        reserving the first and last IPs would make the CIDRs unusable.
-        """
         return pulumi.get(self, "allow_first_last_ips")
 
     @_builtins.property
     @pulumi.getter
     def blocks(self) -> Optional[Sequence['outputs.CiliumLoadBalancerIPPoolSpecBlocksPatch']]:
-        """
-        Blocks is a list of CIDRs comprising this IP Pool
-        """
         return pulumi.get(self, "blocks")
 
     @_builtins.property
     @pulumi.getter
     def disabled(self) -> Optional[_builtins.bool]:
-        """
-        Disabled, if set to true means that no new IPs will be allocated from this pool.
-        Existing allocations will not be removed from services.
-        """
         return pulumi.get(self, "disabled")
 
     @_builtins.property
@@ -9232,9 +3375,6 @@ class CiliumLoadBalancerIPPoolSpecPatch(dict):
 
 @pulumi.output_type
 class CiliumLoadBalancerIPPoolSpecServiceSelector(dict):
-    """
-    ServiceSelector selects a set of services which are eligible to receive IPs from this
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -9257,14 +3397,6 @@ class CiliumLoadBalancerIPPoolSpecServiceSelector(dict):
     def __init__(__self__, *,
                  match_expressions: Optional[Sequence['outputs.CiliumLoadBalancerIPPoolSpecServiceSelectorMatchExpressions']] = None,
                  match_labels: Optional[Mapping[str, _builtins.str]] = None):
-        """
-        ServiceSelector selects a set of services which are eligible to receive IPs from this
-
-        :param Sequence['CiliumLoadBalancerIPPoolSpecServiceSelectorMatchExpressionsArgs'] match_expressions: matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        :param Mapping[str, _builtins.str] match_labels: matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-               map is equivalent to an element of matchExpressions, whose key field is "key", the
-               operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
         if match_expressions is not None:
             pulumi.set(__self__, "match_expressions", match_expressions)
         if match_labels is not None:
@@ -9273,44 +3405,20 @@ class CiliumLoadBalancerIPPoolSpecServiceSelector(dict):
     @_builtins.property
     @pulumi.getter(name="matchExpressions")
     def match_expressions(self) -> Optional[Sequence['outputs.CiliumLoadBalancerIPPoolSpecServiceSelectorMatchExpressions']]:
-        """
-        matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        """
         return pulumi.get(self, "match_expressions")
 
     @_builtins.property
     @pulumi.getter(name="matchLabels")
     def match_labels(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-        map is equivalent to an element of matchExpressions, whose key field is "key", the
-        operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
         return pulumi.get(self, "match_labels")
 
 
 @pulumi.output_type
 class CiliumLoadBalancerIPPoolSpecServiceSelectorMatchExpressions(dict):
-    """
-    A label selector requirement is a selector that contains values, a key, and an operator that
-    relates the key and values.
-    """
     def __init__(__self__, *,
                  key: _builtins.str,
                  operator: _builtins.str,
                  values: Optional[Sequence[_builtins.str]] = None):
-        """
-        A label selector requirement is a selector that contains values, a key, and an operator that
-        relates the key and values.
-
-        :param _builtins.str key: key is the label key that the selector applies to.
-        :param _builtins.str operator: operator represents a key's relationship to a set of values.
-               Valid operators are In, NotIn, Exists and DoesNotExist.
-        :param Sequence[_builtins.str] values: values is an array of string values. If the operator is In or NotIn,
-               the values array must be non-empty. If the operator is Exists or DoesNotExist,
-               the values array must be empty. This array is replaced during a strategic
-               merge patch.
-        """
         pulumi.set(__self__, "key", key)
         pulumi.set(__self__, "operator", operator)
         if values is not None:
@@ -9319,54 +3427,25 @@ class CiliumLoadBalancerIPPoolSpecServiceSelectorMatchExpressions(dict):
     @_builtins.property
     @pulumi.getter
     def key(self) -> _builtins.str:
-        """
-        key is the label key that the selector applies to.
-        """
         return pulumi.get(self, "key")
 
     @_builtins.property
     @pulumi.getter
     def operator(self) -> _builtins.str:
-        """
-        operator represents a key's relationship to a set of values.
-        Valid operators are In, NotIn, Exists and DoesNotExist.
-        """
         return pulumi.get(self, "operator")
 
     @_builtins.property
     @pulumi.getter
     def values(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        values is an array of string values. If the operator is In or NotIn,
-        the values array must be non-empty. If the operator is Exists or DoesNotExist,
-        the values array must be empty. This array is replaced during a strategic
-        merge patch.
-        """
         return pulumi.get(self, "values")
 
 
 @pulumi.output_type
 class CiliumLoadBalancerIPPoolSpecServiceSelectorMatchExpressionsPatch(dict):
-    """
-    A label selector requirement is a selector that contains values, a key, and an operator that
-    relates the key and values.
-    """
     def __init__(__self__, *,
                  key: Optional[_builtins.str] = None,
                  operator: Optional[_builtins.str] = None,
                  values: Optional[Sequence[_builtins.str]] = None):
-        """
-        A label selector requirement is a selector that contains values, a key, and an operator that
-        relates the key and values.
-
-        :param _builtins.str key: key is the label key that the selector applies to.
-        :param _builtins.str operator: operator represents a key's relationship to a set of values.
-               Valid operators are In, NotIn, Exists and DoesNotExist.
-        :param Sequence[_builtins.str] values: values is an array of string values. If the operator is In or NotIn,
-               the values array must be non-empty. If the operator is Exists or DoesNotExist,
-               the values array must be empty. This array is replaced during a strategic
-               merge patch.
-        """
         if key is not None:
             pulumi.set(__self__, "key", key)
         if operator is not None:
@@ -9377,37 +3456,21 @@ class CiliumLoadBalancerIPPoolSpecServiceSelectorMatchExpressionsPatch(dict):
     @_builtins.property
     @pulumi.getter
     def key(self) -> Optional[_builtins.str]:
-        """
-        key is the label key that the selector applies to.
-        """
         return pulumi.get(self, "key")
 
     @_builtins.property
     @pulumi.getter
     def operator(self) -> Optional[_builtins.str]:
-        """
-        operator represents a key's relationship to a set of values.
-        Valid operators are In, NotIn, Exists and DoesNotExist.
-        """
         return pulumi.get(self, "operator")
 
     @_builtins.property
     @pulumi.getter
     def values(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        values is an array of string values. If the operator is In or NotIn,
-        the values array must be non-empty. If the operator is Exists or DoesNotExist,
-        the values array must be empty. This array is replaced during a strategic
-        merge patch.
-        """
         return pulumi.get(self, "values")
 
 
 @pulumi.output_type
 class CiliumLoadBalancerIPPoolSpecServiceSelectorPatch(dict):
-    """
-    ServiceSelector selects a set of services which are eligible to receive IPs from this
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -9430,14 +3493,6 @@ class CiliumLoadBalancerIPPoolSpecServiceSelectorPatch(dict):
     def __init__(__self__, *,
                  match_expressions: Optional[Sequence['outputs.CiliumLoadBalancerIPPoolSpecServiceSelectorMatchExpressionsPatch']] = None,
                  match_labels: Optional[Mapping[str, _builtins.str]] = None):
-        """
-        ServiceSelector selects a set of services which are eligible to receive IPs from this
-
-        :param Sequence['CiliumLoadBalancerIPPoolSpecServiceSelectorMatchExpressionsPatchArgs'] match_expressions: matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        :param Mapping[str, _builtins.str] match_labels: matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-               map is equivalent to an element of matchExpressions, whose key field is "key", the
-               operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
         if match_expressions is not None:
             pulumi.set(__self__, "match_expressions", match_expressions)
         if match_labels is not None:
@@ -9446,59 +3501,29 @@ class CiliumLoadBalancerIPPoolSpecServiceSelectorPatch(dict):
     @_builtins.property
     @pulumi.getter(name="matchExpressions")
     def match_expressions(self) -> Optional[Sequence['outputs.CiliumLoadBalancerIPPoolSpecServiceSelectorMatchExpressionsPatch']]:
-        """
-        matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        """
         return pulumi.get(self, "match_expressions")
 
     @_builtins.property
     @pulumi.getter(name="matchLabels")
     def match_labels(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-        map is equivalent to an element of matchExpressions, whose key field is "key", the
-        operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
         return pulumi.get(self, "match_labels")
 
 
 @pulumi.output_type
 class CiliumLoadBalancerIPPoolStatus(dict):
-    """
-    Status is the status of the IP Pool.
-
-    It might be possible for users to define overlapping IP Pools, we can't validate or enforce non-overlapping pools
-    during object creation. The Cilium operator will do this validation and update the status to reflect the ability
-    to allocate IPs from this pool.
-    """
     def __init__(__self__, *,
                  conditions: Optional[Sequence['outputs.CiliumLoadBalancerIPPoolStatusConditions']] = None):
-        """
-        Status is the status of the IP Pool.
-
-        It might be possible for users to define overlapping IP Pools, we can't validate or enforce non-overlapping pools
-        during object creation. The Cilium operator will do this validation and update the status to reflect the ability
-        to allocate IPs from this pool.
-
-        :param Sequence['CiliumLoadBalancerIPPoolStatusConditionsArgs'] conditions: Current service state
-        """
         if conditions is not None:
             pulumi.set(__self__, "conditions", conditions)
 
     @_builtins.property
     @pulumi.getter
     def conditions(self) -> Optional[Sequence['outputs.CiliumLoadBalancerIPPoolStatusConditions']]:
-        """
-        Current service state
-        """
         return pulumi.get(self, "conditions")
 
 
 @pulumi.output_type
 class CiliumLoadBalancerIPPoolStatusConditions(dict):
-    """
-    Condition contains details for one aspect of the current state of this API Resource.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -9525,24 +3550,6 @@ class CiliumLoadBalancerIPPoolStatusConditions(dict):
                  status: _builtins.str,
                  type: _builtins.str,
                  observed_generation: Optional[_builtins.int] = None):
-        """
-        Condition contains details for one aspect of the current state of this API Resource.
-
-        :param _builtins.str last_transition_time: lastTransitionTime is the last time the condition transitioned from one status to another.
-               This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        :param _builtins.str message: message is a human readable message indicating details about the transition.
-               This may be an empty string.
-        :param _builtins.str reason: reason contains a programmatic identifier indicating the reason for the condition's last transition.
-               Producers of specific condition types may define expected values and meanings for this field,
-               and whether the values are considered a guaranteed API.
-               The value should be a CamelCase string.
-               This field may not be empty.
-        :param _builtins.str status: status of the condition, one of True, False, Unknown.
-        :param _builtins.str type: type of condition in CamelCase or in foo.example.com/CamelCase.
-        :param _builtins.int observed_generation: observedGeneration represents the .metadata.generation that the condition was set based upon.
-               For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-               with respect to the current state of the instance.
-        """
         pulumi.set(__self__, "last_transition_time", last_transition_time)
         pulumi.set(__self__, "message", message)
         pulumi.set(__self__, "reason", reason)
@@ -9554,65 +3561,36 @@ class CiliumLoadBalancerIPPoolStatusConditions(dict):
     @_builtins.property
     @pulumi.getter(name="lastTransitionTime")
     def last_transition_time(self) -> _builtins.str:
-        """
-        lastTransitionTime is the last time the condition transitioned from one status to another.
-        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        """
         return pulumi.get(self, "last_transition_time")
 
     @_builtins.property
     @pulumi.getter
     def message(self) -> _builtins.str:
-        """
-        message is a human readable message indicating details about the transition.
-        This may be an empty string.
-        """
         return pulumi.get(self, "message")
 
     @_builtins.property
     @pulumi.getter
     def reason(self) -> _builtins.str:
-        """
-        reason contains a programmatic identifier indicating the reason for the condition's last transition.
-        Producers of specific condition types may define expected values and meanings for this field,
-        and whether the values are considered a guaranteed API.
-        The value should be a CamelCase string.
-        This field may not be empty.
-        """
         return pulumi.get(self, "reason")
 
     @_builtins.property
     @pulumi.getter
     def status(self) -> _builtins.str:
-        """
-        status of the condition, one of True, False, Unknown.
-        """
         return pulumi.get(self, "status")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> _builtins.str:
-        """
-        type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
         return pulumi.get(self, "type")
 
     @_builtins.property
     @pulumi.getter(name="observedGeneration")
     def observed_generation(self) -> Optional[_builtins.int]:
-        """
-        observedGeneration represents the .metadata.generation that the condition was set based upon.
-        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-        with respect to the current state of the instance.
-        """
         return pulumi.get(self, "observed_generation")
 
 
 @pulumi.output_type
 class CiliumLoadBalancerIPPoolStatusConditionsPatch(dict):
-    """
-    Condition contains details for one aspect of the current state of this API Resource.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -9639,24 +3617,6 @@ class CiliumLoadBalancerIPPoolStatusConditionsPatch(dict):
                  reason: Optional[_builtins.str] = None,
                  status: Optional[_builtins.str] = None,
                  type: Optional[_builtins.str] = None):
-        """
-        Condition contains details for one aspect of the current state of this API Resource.
-
-        :param _builtins.str last_transition_time: lastTransitionTime is the last time the condition transitioned from one status to another.
-               This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        :param _builtins.str message: message is a human readable message indicating details about the transition.
-               This may be an empty string.
-        :param _builtins.int observed_generation: observedGeneration represents the .metadata.generation that the condition was set based upon.
-               For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-               with respect to the current state of the instance.
-        :param _builtins.str reason: reason contains a programmatic identifier indicating the reason for the condition's last transition.
-               Producers of specific condition types may define expected values and meanings for this field,
-               and whether the values are considered a guaranteed API.
-               The value should be a CamelCase string.
-               This field may not be empty.
-        :param _builtins.str status: status of the condition, one of True, False, Unknown.
-        :param _builtins.str type: type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
         if last_transition_time is not None:
             pulumi.set(__self__, "last_transition_time", last_transition_time)
         if message is not None:
@@ -9673,1527 +3633,44 @@ class CiliumLoadBalancerIPPoolStatusConditionsPatch(dict):
     @_builtins.property
     @pulumi.getter(name="lastTransitionTime")
     def last_transition_time(self) -> Optional[_builtins.str]:
-        """
-        lastTransitionTime is the last time the condition transitioned from one status to another.
-        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        """
         return pulumi.get(self, "last_transition_time")
 
     @_builtins.property
     @pulumi.getter
     def message(self) -> Optional[_builtins.str]:
-        """
-        message is a human readable message indicating details about the transition.
-        This may be an empty string.
-        """
         return pulumi.get(self, "message")
 
     @_builtins.property
     @pulumi.getter(name="observedGeneration")
     def observed_generation(self) -> Optional[_builtins.int]:
-        """
-        observedGeneration represents the .metadata.generation that the condition was set based upon.
-        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-        with respect to the current state of the instance.
-        """
         return pulumi.get(self, "observed_generation")
 
     @_builtins.property
     @pulumi.getter
     def reason(self) -> Optional[_builtins.str]:
-        """
-        reason contains a programmatic identifier indicating the reason for the condition's last transition.
-        Producers of specific condition types may define expected values and meanings for this field,
-        and whether the values are considered a guaranteed API.
-        The value should be a CamelCase string.
-        This field may not be empty.
-        """
         return pulumi.get(self, "reason")
 
     @_builtins.property
     @pulumi.getter
     def status(self) -> Optional[_builtins.str]:
-        """
-        status of the condition, one of True, False, Unknown.
-        """
         return pulumi.get(self, "status")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
         return pulumi.get(self, "type")
 
 
 @pulumi.output_type
 class CiliumLoadBalancerIPPoolStatusPatch(dict):
-    """
-    Status is the status of the IP Pool.
-
-    It might be possible for users to define overlapping IP Pools, we can't validate or enforce non-overlapping pools
-    during object creation. The Cilium operator will do this validation and update the status to reflect the ability
-    to allocate IPs from this pool.
-    """
     def __init__(__self__, *,
                  conditions: Optional[Sequence['outputs.CiliumLoadBalancerIPPoolStatusConditionsPatch']] = None):
-        """
-        Status is the status of the IP Pool.
-
-        It might be possible for users to define overlapping IP Pools, we can't validate or enforce non-overlapping pools
-        during object creation. The Cilium operator will do this validation and update the status to reflect the ability
-        to allocate IPs from this pool.
-
-        :param Sequence['CiliumLoadBalancerIPPoolStatusConditionsPatchArgs'] conditions: Current service state
-        """
         if conditions is not None:
             pulumi.set(__self__, "conditions", conditions)
 
     @_builtins.property
     @pulumi.getter
     def conditions(self) -> Optional[Sequence['outputs.CiliumLoadBalancerIPPoolStatusConditionsPatch']]:
-        """
-        Current service state
-        """
         return pulumi.get(self, "conditions")
-
-
-@pulumi.output_type
-class CiliumNodeConfig(dict):
-    """
-    CiliumNodeConfig is a list of configuration key-value pairs. It is applied to
-    nodes indicated by a label selector.
-
-    If multiple overrides apply to the same node, they will be ordered by name
-    with later Overrides overwriting any conflicting keys.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "apiVersion":
-            suggest = "api_version"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumNodeConfig. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumNodeConfig.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumNodeConfig.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 spec: 'outputs.CiliumNodeConfigSpec',
-                 api_version: Optional[Literal['cilium.io/v2alpha1']] = None,
-                 kind: Optional[Literal['CiliumNodeConfig']] = None,
-                 metadata: Optional['pulumi_kubernetes.meta.v1.outputs.ObjectMeta'] = None):
-        """
-        CiliumNodeConfig is a list of configuration key-value pairs. It is applied to
-        nodes indicated by a label selector.
-
-        If multiple overrides apply to the same node, they will be ordered by name
-        with later Overrides overwriting any conflicting keys.
-
-        :param Literal['cilium.io/v2alpha1'] api_version: APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
-        :param Literal['CiliumNodeConfig'] kind: Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
-        :param 'pulumi_kubernetes.meta.v1.ObjectMetaArgs' metadata: Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
-        """
-        pulumi.set(__self__, "spec", spec)
-        if api_version is not None:
-            pulumi.set(__self__, "api_version", 'cilium.io/v2alpha1')
-        if kind is not None:
-            pulumi.set(__self__, "kind", 'CiliumNodeConfig')
-        if metadata is not None:
-            pulumi.set(__self__, "metadata", metadata)
-
-    @_builtins.property
-    @pulumi.getter
-    def spec(self) -> 'outputs.CiliumNodeConfigSpec':
-        return pulumi.get(self, "spec")
-
-    @_builtins.property
-    @pulumi.getter(name="apiVersion")
-    def api_version(self) -> Optional[Literal['cilium.io/v2alpha1']]:
-        """
-        APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
-        """
-        return pulumi.get(self, "api_version")
-
-    @_builtins.property
-    @pulumi.getter
-    def kind(self) -> Optional[Literal['CiliumNodeConfig']]:
-        """
-        Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
-        """
-        return pulumi.get(self, "kind")
-
-    @_builtins.property
-    @pulumi.getter
-    def metadata(self) -> Optional['pulumi_kubernetes.meta.v1.outputs.ObjectMeta']:
-        """
-        Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
-        """
-        return pulumi.get(self, "metadata")
-
-
-@pulumi.output_type
-class CiliumNodeConfigSpec(dict):
-    """
-    Spec is the desired Cilium configuration overrides for a given node
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "nodeSelector":
-            suggest = "node_selector"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumNodeConfigSpec. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumNodeConfigSpec.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumNodeConfigSpec.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 defaults: Mapping[str, _builtins.str],
-                 node_selector: 'outputs.CiliumNodeConfigSpecNodeSelector'):
-        """
-        Spec is the desired Cilium configuration overrides for a given node
-
-        :param Mapping[str, _builtins.str] defaults: Defaults is treated the same as the cilium-config ConfigMap - a set
-               of key-value pairs parsed by the agent and operator processes.
-               Each key must be a valid config-map data field (i.e. a-z, A-Z, -, _, and .)
-        """
-        pulumi.set(__self__, "defaults", defaults)
-        pulumi.set(__self__, "node_selector", node_selector)
-
-    @_builtins.property
-    @pulumi.getter
-    def defaults(self) -> Mapping[str, _builtins.str]:
-        """
-        Defaults is treated the same as the cilium-config ConfigMap - a set
-        of key-value pairs parsed by the agent and operator processes.
-        Each key must be a valid config-map data field (i.e. a-z, A-Z, -, _, and .)
-        """
-        return pulumi.get(self, "defaults")
-
-    @_builtins.property
-    @pulumi.getter(name="nodeSelector")
-    def node_selector(self) -> 'outputs.CiliumNodeConfigSpecNodeSelector':
-        return pulumi.get(self, "node_selector")
-
-
-@pulumi.output_type
-class CiliumNodeConfigSpecNodeSelector(dict):
-    """
-    NodeSelector is a label selector that determines to which nodes
-    this configuration applies.
-    If not supplied, then this config applies to no nodes. If
-    empty, then it applies to all nodes.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "matchExpressions":
-            suggest = "match_expressions"
-        elif key == "matchLabels":
-            suggest = "match_labels"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumNodeConfigSpecNodeSelector. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumNodeConfigSpecNodeSelector.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumNodeConfigSpecNodeSelector.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 match_expressions: Optional[Sequence['outputs.CiliumNodeConfigSpecNodeSelectorMatchExpressions']] = None,
-                 match_labels: Optional[Mapping[str, _builtins.str]] = None):
-        """
-        NodeSelector is a label selector that determines to which nodes
-        this configuration applies.
-        If not supplied, then this config applies to no nodes. If
-        empty, then it applies to all nodes.
-
-        :param Sequence['CiliumNodeConfigSpecNodeSelectorMatchExpressionsArgs'] match_expressions: matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        :param Mapping[str, _builtins.str] match_labels: matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-               map is equivalent to an element of matchExpressions, whose key field is "key", the
-               operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
-        if match_expressions is not None:
-            pulumi.set(__self__, "match_expressions", match_expressions)
-        if match_labels is not None:
-            pulumi.set(__self__, "match_labels", match_labels)
-
-    @_builtins.property
-    @pulumi.getter(name="matchExpressions")
-    def match_expressions(self) -> Optional[Sequence['outputs.CiliumNodeConfigSpecNodeSelectorMatchExpressions']]:
-        """
-        matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        """
-        return pulumi.get(self, "match_expressions")
-
-    @_builtins.property
-    @pulumi.getter(name="matchLabels")
-    def match_labels(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-        map is equivalent to an element of matchExpressions, whose key field is "key", the
-        operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
-        return pulumi.get(self, "match_labels")
-
-
-@pulumi.output_type
-class CiliumNodeConfigSpecNodeSelectorMatchExpressions(dict):
-    """
-    A label selector requirement is a selector that contains values, a key, and an operator that
-    relates the key and values.
-    """
-    def __init__(__self__, *,
-                 key: _builtins.str,
-                 operator: _builtins.str,
-                 values: Optional[Sequence[_builtins.str]] = None):
-        """
-        A label selector requirement is a selector that contains values, a key, and an operator that
-        relates the key and values.
-
-        :param _builtins.str key: key is the label key that the selector applies to.
-        :param _builtins.str operator: operator represents a key's relationship to a set of values.
-               Valid operators are In, NotIn, Exists and DoesNotExist.
-        :param Sequence[_builtins.str] values: values is an array of string values. If the operator is In or NotIn,
-               the values array must be non-empty. If the operator is Exists or DoesNotExist,
-               the values array must be empty. This array is replaced during a strategic
-               merge patch.
-        """
-        pulumi.set(__self__, "key", key)
-        pulumi.set(__self__, "operator", operator)
-        if values is not None:
-            pulumi.set(__self__, "values", values)
-
-    @_builtins.property
-    @pulumi.getter
-    def key(self) -> _builtins.str:
-        """
-        key is the label key that the selector applies to.
-        """
-        return pulumi.get(self, "key")
-
-    @_builtins.property
-    @pulumi.getter
-    def operator(self) -> _builtins.str:
-        """
-        operator represents a key's relationship to a set of values.
-        Valid operators are In, NotIn, Exists and DoesNotExist.
-        """
-        return pulumi.get(self, "operator")
-
-    @_builtins.property
-    @pulumi.getter
-    def values(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        values is an array of string values. If the operator is In or NotIn,
-        the values array must be non-empty. If the operator is Exists or DoesNotExist,
-        the values array must be empty. This array is replaced during a strategic
-        merge patch.
-        """
-        return pulumi.get(self, "values")
-
-
-@pulumi.output_type
-class CiliumNodeConfigSpecNodeSelectorMatchExpressionsPatch(dict):
-    """
-    A label selector requirement is a selector that contains values, a key, and an operator that
-    relates the key and values.
-    """
-    def __init__(__self__, *,
-                 key: Optional[_builtins.str] = None,
-                 operator: Optional[_builtins.str] = None,
-                 values: Optional[Sequence[_builtins.str]] = None):
-        """
-        A label selector requirement is a selector that contains values, a key, and an operator that
-        relates the key and values.
-
-        :param _builtins.str key: key is the label key that the selector applies to.
-        :param _builtins.str operator: operator represents a key's relationship to a set of values.
-               Valid operators are In, NotIn, Exists and DoesNotExist.
-        :param Sequence[_builtins.str] values: values is an array of string values. If the operator is In or NotIn,
-               the values array must be non-empty. If the operator is Exists or DoesNotExist,
-               the values array must be empty. This array is replaced during a strategic
-               merge patch.
-        """
-        if key is not None:
-            pulumi.set(__self__, "key", key)
-        if operator is not None:
-            pulumi.set(__self__, "operator", operator)
-        if values is not None:
-            pulumi.set(__self__, "values", values)
-
-    @_builtins.property
-    @pulumi.getter
-    def key(self) -> Optional[_builtins.str]:
-        """
-        key is the label key that the selector applies to.
-        """
-        return pulumi.get(self, "key")
-
-    @_builtins.property
-    @pulumi.getter
-    def operator(self) -> Optional[_builtins.str]:
-        """
-        operator represents a key's relationship to a set of values.
-        Valid operators are In, NotIn, Exists and DoesNotExist.
-        """
-        return pulumi.get(self, "operator")
-
-    @_builtins.property
-    @pulumi.getter
-    def values(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        values is an array of string values. If the operator is In or NotIn,
-        the values array must be non-empty. If the operator is Exists or DoesNotExist,
-        the values array must be empty. This array is replaced during a strategic
-        merge patch.
-        """
-        return pulumi.get(self, "values")
-
-
-@pulumi.output_type
-class CiliumNodeConfigSpecNodeSelectorPatch(dict):
-    """
-    NodeSelector is a label selector that determines to which nodes
-    this configuration applies.
-    If not supplied, then this config applies to no nodes. If
-    empty, then it applies to all nodes.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "matchExpressions":
-            suggest = "match_expressions"
-        elif key == "matchLabels":
-            suggest = "match_labels"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumNodeConfigSpecNodeSelectorPatch. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumNodeConfigSpecNodeSelectorPatch.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumNodeConfigSpecNodeSelectorPatch.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 match_expressions: Optional[Sequence['outputs.CiliumNodeConfigSpecNodeSelectorMatchExpressionsPatch']] = None,
-                 match_labels: Optional[Mapping[str, _builtins.str]] = None):
-        """
-        NodeSelector is a label selector that determines to which nodes
-        this configuration applies.
-        If not supplied, then this config applies to no nodes. If
-        empty, then it applies to all nodes.
-
-        :param Sequence['CiliumNodeConfigSpecNodeSelectorMatchExpressionsPatchArgs'] match_expressions: matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        :param Mapping[str, _builtins.str] match_labels: matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-               map is equivalent to an element of matchExpressions, whose key field is "key", the
-               operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
-        if match_expressions is not None:
-            pulumi.set(__self__, "match_expressions", match_expressions)
-        if match_labels is not None:
-            pulumi.set(__self__, "match_labels", match_labels)
-
-    @_builtins.property
-    @pulumi.getter(name="matchExpressions")
-    def match_expressions(self) -> Optional[Sequence['outputs.CiliumNodeConfigSpecNodeSelectorMatchExpressionsPatch']]:
-        """
-        matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        """
-        return pulumi.get(self, "match_expressions")
-
-    @_builtins.property
-    @pulumi.getter(name="matchLabels")
-    def match_labels(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-        map is equivalent to an element of matchExpressions, whose key field is "key", the
-        operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
-        return pulumi.get(self, "match_labels")
-
-
-@pulumi.output_type
-class CiliumNodeConfigSpecPatch(dict):
-    """
-    Spec is the desired Cilium configuration overrides for a given node
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "nodeSelector":
-            suggest = "node_selector"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumNodeConfigSpecPatch. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumNodeConfigSpecPatch.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumNodeConfigSpecPatch.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 defaults: Optional[Mapping[str, _builtins.str]] = None,
-                 node_selector: Optional['outputs.CiliumNodeConfigSpecNodeSelectorPatch'] = None):
-        """
-        Spec is the desired Cilium configuration overrides for a given node
-
-        :param Mapping[str, _builtins.str] defaults: Defaults is treated the same as the cilium-config ConfigMap - a set
-               of key-value pairs parsed by the agent and operator processes.
-               Each key must be a valid config-map data field (i.e. a-z, A-Z, -, _, and .)
-        """
-        if defaults is not None:
-            pulumi.set(__self__, "defaults", defaults)
-        if node_selector is not None:
-            pulumi.set(__self__, "node_selector", node_selector)
-
-    @_builtins.property
-    @pulumi.getter
-    def defaults(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        Defaults is treated the same as the cilium-config ConfigMap - a set
-        of key-value pairs parsed by the agent and operator processes.
-        Each key must be a valid config-map data field (i.e. a-z, A-Z, -, _, and .)
-        """
-        return pulumi.get(self, "defaults")
-
-    @_builtins.property
-    @pulumi.getter(name="nodeSelector")
-    def node_selector(self) -> Optional['outputs.CiliumNodeConfigSpecNodeSelectorPatch']:
-        return pulumi.get(self, "node_selector")
-
-
-@pulumi.output_type
-class CiliumPodIPPool(dict):
-    """
-    CiliumPodIPPool defines an IP pool that can be used for pooled IPAM (i.e. the multi-pool IPAM
-    mode).
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "apiVersion":
-            suggest = "api_version"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumPodIPPool. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumPodIPPool.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumPodIPPool.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 spec: 'outputs.CiliumPodIPPoolSpec',
-                 api_version: Optional[Literal['cilium.io/v2alpha1']] = None,
-                 kind: Optional[Literal['CiliumPodIPPool']] = None,
-                 metadata: Optional['pulumi_kubernetes.meta.v1.outputs.ObjectMeta'] = None):
-        """
-        CiliumPodIPPool defines an IP pool that can be used for pooled IPAM (i.e. the multi-pool IPAM
-        mode).
-
-        :param Literal['cilium.io/v2alpha1'] api_version: APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
-        :param Literal['CiliumPodIPPool'] kind: Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
-        :param 'pulumi_kubernetes.meta.v1.ObjectMetaArgs' metadata: Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
-        """
-        pulumi.set(__self__, "spec", spec)
-        if api_version is not None:
-            pulumi.set(__self__, "api_version", 'cilium.io/v2alpha1')
-        if kind is not None:
-            pulumi.set(__self__, "kind", 'CiliumPodIPPool')
-        if metadata is not None:
-            pulumi.set(__self__, "metadata", metadata)
-
-    @_builtins.property
-    @pulumi.getter
-    def spec(self) -> 'outputs.CiliumPodIPPoolSpec':
-        return pulumi.get(self, "spec")
-
-    @_builtins.property
-    @pulumi.getter(name="apiVersion")
-    def api_version(self) -> Optional[Literal['cilium.io/v2alpha1']]:
-        """
-        APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
-        """
-        return pulumi.get(self, "api_version")
-
-    @_builtins.property
-    @pulumi.getter
-    def kind(self) -> Optional[Literal['CiliumPodIPPool']]:
-        """
-        Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
-        """
-        return pulumi.get(self, "kind")
-
-    @_builtins.property
-    @pulumi.getter
-    def metadata(self) -> Optional['pulumi_kubernetes.meta.v1.outputs.ObjectMeta']:
-        """
-        Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
-        """
-        return pulumi.get(self, "metadata")
-
-
-@pulumi.output_type
-class CiliumPodIPPoolSpec(dict):
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "allowFirstIP":
-            suggest = "allow_first_ip"
-        elif key == "allowLastIP":
-            suggest = "allow_last_ip"
-        elif key == "namespaceSelector":
-            suggest = "namespace_selector"
-        elif key == "podSelector":
-            suggest = "pod_selector"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumPodIPPoolSpec. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumPodIPPoolSpec.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumPodIPPoolSpec.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 allow_first_ip: Optional[_builtins.bool] = None,
-                 allow_last_ip: Optional[_builtins.bool] = None,
-                 ipv4: Optional['outputs.CiliumPodIPPoolSpecIpv4'] = None,
-                 ipv6: Optional['outputs.CiliumPodIPPoolSpecIpv6'] = None,
-                 namespace_selector: Optional['outputs.CiliumPodIPPoolSpecNamespaceSelector'] = None,
-                 pod_selector: Optional['outputs.CiliumPodIPPoolSpecPodSelector'] = None):
-        """
-        :param _builtins.bool allow_first_ip: AllowFirstIP allows the first IP of each allocated CIDR to be used. If
-               unset or false, this IP is reserved. This field is ignored for /{31,32}
-               and /{127,128} CIDRs since reserving the first and last IPs would make
-               the CIDRs unusable. This field is immutable.
-        :param _builtins.bool allow_last_ip: AllowLastIP allows the last IP of each allocated CIDR to be used. If
-               unset or false, this IP is reserved. This field is ignored for /{31,32}
-               and /{127,128} CIDRs since reserving the first and last IPs would make
-               the CIDRs unusable. This field is immutable.
-        """
-        if allow_first_ip is not None:
-            pulumi.set(__self__, "allow_first_ip", allow_first_ip)
-        if allow_last_ip is not None:
-            pulumi.set(__self__, "allow_last_ip", allow_last_ip)
-        if ipv4 is not None:
-            pulumi.set(__self__, "ipv4", ipv4)
-        if ipv6 is not None:
-            pulumi.set(__self__, "ipv6", ipv6)
-        if namespace_selector is not None:
-            pulumi.set(__self__, "namespace_selector", namespace_selector)
-        if pod_selector is not None:
-            pulumi.set(__self__, "pod_selector", pod_selector)
-
-    @_builtins.property
-    @pulumi.getter(name="allowFirstIP")
-    def allow_first_ip(self) -> Optional[_builtins.bool]:
-        """
-        AllowFirstIP allows the first IP of each allocated CIDR to be used. If
-        unset or false, this IP is reserved. This field is ignored for /{31,32}
-        and /{127,128} CIDRs since reserving the first and last IPs would make
-        the CIDRs unusable. This field is immutable.
-        """
-        return pulumi.get(self, "allow_first_ip")
-
-    @_builtins.property
-    @pulumi.getter(name="allowLastIP")
-    def allow_last_ip(self) -> Optional[_builtins.bool]:
-        """
-        AllowLastIP allows the last IP of each allocated CIDR to be used. If
-        unset or false, this IP is reserved. This field is ignored for /{31,32}
-        and /{127,128} CIDRs since reserving the first and last IPs would make
-        the CIDRs unusable. This field is immutable.
-        """
-        return pulumi.get(self, "allow_last_ip")
-
-    @_builtins.property
-    @pulumi.getter
-    def ipv4(self) -> Optional['outputs.CiliumPodIPPoolSpecIpv4']:
-        return pulumi.get(self, "ipv4")
-
-    @_builtins.property
-    @pulumi.getter
-    def ipv6(self) -> Optional['outputs.CiliumPodIPPoolSpecIpv6']:
-        return pulumi.get(self, "ipv6")
-
-    @_builtins.property
-    @pulumi.getter(name="namespaceSelector")
-    def namespace_selector(self) -> Optional['outputs.CiliumPodIPPoolSpecNamespaceSelector']:
-        return pulumi.get(self, "namespace_selector")
-
-    @_builtins.property
-    @pulumi.getter(name="podSelector")
-    def pod_selector(self) -> Optional['outputs.CiliumPodIPPoolSpecPodSelector']:
-        return pulumi.get(self, "pod_selector")
-
-
-@pulumi.output_type
-class CiliumPodIPPoolSpecIpv4(dict):
-    """
-    IPv4 specifies the IPv4 CIDRs and mask sizes of the pool
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "maskSize":
-            suggest = "mask_size"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumPodIPPoolSpecIpv4. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumPodIPPoolSpecIpv4.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumPodIPPoolSpecIpv4.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 cidrs: Sequence[_builtins.str],
-                 mask_size: _builtins.int):
-        """
-        IPv4 specifies the IPv4 CIDRs and mask sizes of the pool
-
-        :param Sequence[_builtins.str] cidrs: CIDRs is a list of IPv4 CIDRs that are part of the pool.
-        :param _builtins.int mask_size: MaskSize is the mask size of the pool.
-        """
-        pulumi.set(__self__, "cidrs", cidrs)
-        pulumi.set(__self__, "mask_size", mask_size)
-
-    @_builtins.property
-    @pulumi.getter
-    def cidrs(self) -> Sequence[_builtins.str]:
-        """
-        CIDRs is a list of IPv4 CIDRs that are part of the pool.
-        """
-        return pulumi.get(self, "cidrs")
-
-    @_builtins.property
-    @pulumi.getter(name="maskSize")
-    def mask_size(self) -> _builtins.int:
-        """
-        MaskSize is the mask size of the pool.
-        """
-        return pulumi.get(self, "mask_size")
-
-
-@pulumi.output_type
-class CiliumPodIPPoolSpecIpv4Patch(dict):
-    """
-    IPv4 specifies the IPv4 CIDRs and mask sizes of the pool
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "maskSize":
-            suggest = "mask_size"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumPodIPPoolSpecIpv4Patch. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumPodIPPoolSpecIpv4Patch.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumPodIPPoolSpecIpv4Patch.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 cidrs: Optional[Sequence[_builtins.str]] = None,
-                 mask_size: Optional[_builtins.int] = None):
-        """
-        IPv4 specifies the IPv4 CIDRs and mask sizes of the pool
-
-        :param Sequence[_builtins.str] cidrs: CIDRs is a list of IPv4 CIDRs that are part of the pool.
-        :param _builtins.int mask_size: MaskSize is the mask size of the pool.
-        """
-        if cidrs is not None:
-            pulumi.set(__self__, "cidrs", cidrs)
-        if mask_size is not None:
-            pulumi.set(__self__, "mask_size", mask_size)
-
-    @_builtins.property
-    @pulumi.getter
-    def cidrs(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        CIDRs is a list of IPv4 CIDRs that are part of the pool.
-        """
-        return pulumi.get(self, "cidrs")
-
-    @_builtins.property
-    @pulumi.getter(name="maskSize")
-    def mask_size(self) -> Optional[_builtins.int]:
-        """
-        MaskSize is the mask size of the pool.
-        """
-        return pulumi.get(self, "mask_size")
-
-
-@pulumi.output_type
-class CiliumPodIPPoolSpecIpv6(dict):
-    """
-    IPv6 specifies the IPv6 CIDRs and mask sizes of the pool
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "maskSize":
-            suggest = "mask_size"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumPodIPPoolSpecIpv6. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumPodIPPoolSpecIpv6.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumPodIPPoolSpecIpv6.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 cidrs: Sequence[_builtins.str],
-                 mask_size: _builtins.int):
-        """
-        IPv6 specifies the IPv6 CIDRs and mask sizes of the pool
-
-        :param Sequence[_builtins.str] cidrs: CIDRs is a list of IPv6 CIDRs that are part of the pool.
-        :param _builtins.int mask_size: MaskSize is the mask size of the pool.
-        """
-        pulumi.set(__self__, "cidrs", cidrs)
-        pulumi.set(__self__, "mask_size", mask_size)
-
-    @_builtins.property
-    @pulumi.getter
-    def cidrs(self) -> Sequence[_builtins.str]:
-        """
-        CIDRs is a list of IPv6 CIDRs that are part of the pool.
-        """
-        return pulumi.get(self, "cidrs")
-
-    @_builtins.property
-    @pulumi.getter(name="maskSize")
-    def mask_size(self) -> _builtins.int:
-        """
-        MaskSize is the mask size of the pool.
-        """
-        return pulumi.get(self, "mask_size")
-
-
-@pulumi.output_type
-class CiliumPodIPPoolSpecIpv6Patch(dict):
-    """
-    IPv6 specifies the IPv6 CIDRs and mask sizes of the pool
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "maskSize":
-            suggest = "mask_size"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumPodIPPoolSpecIpv6Patch. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumPodIPPoolSpecIpv6Patch.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumPodIPPoolSpecIpv6Patch.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 cidrs: Optional[Sequence[_builtins.str]] = None,
-                 mask_size: Optional[_builtins.int] = None):
-        """
-        IPv6 specifies the IPv6 CIDRs and mask sizes of the pool
-
-        :param Sequence[_builtins.str] cidrs: CIDRs is a list of IPv6 CIDRs that are part of the pool.
-        :param _builtins.int mask_size: MaskSize is the mask size of the pool.
-        """
-        if cidrs is not None:
-            pulumi.set(__self__, "cidrs", cidrs)
-        if mask_size is not None:
-            pulumi.set(__self__, "mask_size", mask_size)
-
-    @_builtins.property
-    @pulumi.getter
-    def cidrs(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        CIDRs is a list of IPv6 CIDRs that are part of the pool.
-        """
-        return pulumi.get(self, "cidrs")
-
-    @_builtins.property
-    @pulumi.getter(name="maskSize")
-    def mask_size(self) -> Optional[_builtins.int]:
-        """
-        MaskSize is the mask size of the pool.
-        """
-        return pulumi.get(self, "mask_size")
-
-
-@pulumi.output_type
-class CiliumPodIPPoolSpecNamespaceSelector(dict):
-    """
-    NamespaceSelector selects the set of Namespaces that are eligible to use
-    this pool. If both PodSelector and NamespaceSelector are specified, a Pod
-    must match both selectors to be eligible for IP allocation from this pool.
-
-    If NamespaceSelector is empty, the pool can be used by Pods in any namespace
-    (subject to PodSelector constraints).
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "matchExpressions":
-            suggest = "match_expressions"
-        elif key == "matchLabels":
-            suggest = "match_labels"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumPodIPPoolSpecNamespaceSelector. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumPodIPPoolSpecNamespaceSelector.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumPodIPPoolSpecNamespaceSelector.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 match_expressions: Optional[Sequence['outputs.CiliumPodIPPoolSpecNamespaceSelectorMatchExpressions']] = None,
-                 match_labels: Optional[Mapping[str, _builtins.str]] = None):
-        """
-        NamespaceSelector selects the set of Namespaces that are eligible to use
-        this pool. If both PodSelector and NamespaceSelector are specified, a Pod
-        must match both selectors to be eligible for IP allocation from this pool.
-
-        If NamespaceSelector is empty, the pool can be used by Pods in any namespace
-        (subject to PodSelector constraints).
-
-        :param Sequence['CiliumPodIPPoolSpecNamespaceSelectorMatchExpressionsArgs'] match_expressions: matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        :param Mapping[str, _builtins.str] match_labels: matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-               map is equivalent to an element of matchExpressions, whose key field is "key", the
-               operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
-        if match_expressions is not None:
-            pulumi.set(__self__, "match_expressions", match_expressions)
-        if match_labels is not None:
-            pulumi.set(__self__, "match_labels", match_labels)
-
-    @_builtins.property
-    @pulumi.getter(name="matchExpressions")
-    def match_expressions(self) -> Optional[Sequence['outputs.CiliumPodIPPoolSpecNamespaceSelectorMatchExpressions']]:
-        """
-        matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        """
-        return pulumi.get(self, "match_expressions")
-
-    @_builtins.property
-    @pulumi.getter(name="matchLabels")
-    def match_labels(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-        map is equivalent to an element of matchExpressions, whose key field is "key", the
-        operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
-        return pulumi.get(self, "match_labels")
-
-
-@pulumi.output_type
-class CiliumPodIPPoolSpecNamespaceSelectorMatchExpressions(dict):
-    """
-    A label selector requirement is a selector that contains values, a key, and an operator that
-    relates the key and values.
-    """
-    def __init__(__self__, *,
-                 key: _builtins.str,
-                 operator: _builtins.str,
-                 values: Optional[Sequence[_builtins.str]] = None):
-        """
-        A label selector requirement is a selector that contains values, a key, and an operator that
-        relates the key and values.
-
-        :param _builtins.str key: key is the label key that the selector applies to.
-        :param _builtins.str operator: operator represents a key's relationship to a set of values.
-               Valid operators are In, NotIn, Exists and DoesNotExist.
-        :param Sequence[_builtins.str] values: values is an array of string values. If the operator is In or NotIn,
-               the values array must be non-empty. If the operator is Exists or DoesNotExist,
-               the values array must be empty. This array is replaced during a strategic
-               merge patch.
-        """
-        pulumi.set(__self__, "key", key)
-        pulumi.set(__self__, "operator", operator)
-        if values is not None:
-            pulumi.set(__self__, "values", values)
-
-    @_builtins.property
-    @pulumi.getter
-    def key(self) -> _builtins.str:
-        """
-        key is the label key that the selector applies to.
-        """
-        return pulumi.get(self, "key")
-
-    @_builtins.property
-    @pulumi.getter
-    def operator(self) -> _builtins.str:
-        """
-        operator represents a key's relationship to a set of values.
-        Valid operators are In, NotIn, Exists and DoesNotExist.
-        """
-        return pulumi.get(self, "operator")
-
-    @_builtins.property
-    @pulumi.getter
-    def values(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        values is an array of string values. If the operator is In or NotIn,
-        the values array must be non-empty. If the operator is Exists or DoesNotExist,
-        the values array must be empty. This array is replaced during a strategic
-        merge patch.
-        """
-        return pulumi.get(self, "values")
-
-
-@pulumi.output_type
-class CiliumPodIPPoolSpecNamespaceSelectorMatchExpressionsPatch(dict):
-    """
-    A label selector requirement is a selector that contains values, a key, and an operator that
-    relates the key and values.
-    """
-    def __init__(__self__, *,
-                 key: Optional[_builtins.str] = None,
-                 operator: Optional[_builtins.str] = None,
-                 values: Optional[Sequence[_builtins.str]] = None):
-        """
-        A label selector requirement is a selector that contains values, a key, and an operator that
-        relates the key and values.
-
-        :param _builtins.str key: key is the label key that the selector applies to.
-        :param _builtins.str operator: operator represents a key's relationship to a set of values.
-               Valid operators are In, NotIn, Exists and DoesNotExist.
-        :param Sequence[_builtins.str] values: values is an array of string values. If the operator is In or NotIn,
-               the values array must be non-empty. If the operator is Exists or DoesNotExist,
-               the values array must be empty. This array is replaced during a strategic
-               merge patch.
-        """
-        if key is not None:
-            pulumi.set(__self__, "key", key)
-        if operator is not None:
-            pulumi.set(__self__, "operator", operator)
-        if values is not None:
-            pulumi.set(__self__, "values", values)
-
-    @_builtins.property
-    @pulumi.getter
-    def key(self) -> Optional[_builtins.str]:
-        """
-        key is the label key that the selector applies to.
-        """
-        return pulumi.get(self, "key")
-
-    @_builtins.property
-    @pulumi.getter
-    def operator(self) -> Optional[_builtins.str]:
-        """
-        operator represents a key's relationship to a set of values.
-        Valid operators are In, NotIn, Exists and DoesNotExist.
-        """
-        return pulumi.get(self, "operator")
-
-    @_builtins.property
-    @pulumi.getter
-    def values(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        values is an array of string values. If the operator is In or NotIn,
-        the values array must be non-empty. If the operator is Exists or DoesNotExist,
-        the values array must be empty. This array is replaced during a strategic
-        merge patch.
-        """
-        return pulumi.get(self, "values")
-
-
-@pulumi.output_type
-class CiliumPodIPPoolSpecNamespaceSelectorPatch(dict):
-    """
-    NamespaceSelector selects the set of Namespaces that are eligible to use
-    this pool. If both PodSelector and NamespaceSelector are specified, a Pod
-    must match both selectors to be eligible for IP allocation from this pool.
-
-    If NamespaceSelector is empty, the pool can be used by Pods in any namespace
-    (subject to PodSelector constraints).
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "matchExpressions":
-            suggest = "match_expressions"
-        elif key == "matchLabels":
-            suggest = "match_labels"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumPodIPPoolSpecNamespaceSelectorPatch. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumPodIPPoolSpecNamespaceSelectorPatch.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumPodIPPoolSpecNamespaceSelectorPatch.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 match_expressions: Optional[Sequence['outputs.CiliumPodIPPoolSpecNamespaceSelectorMatchExpressionsPatch']] = None,
-                 match_labels: Optional[Mapping[str, _builtins.str]] = None):
-        """
-        NamespaceSelector selects the set of Namespaces that are eligible to use
-        this pool. If both PodSelector and NamespaceSelector are specified, a Pod
-        must match both selectors to be eligible for IP allocation from this pool.
-
-        If NamespaceSelector is empty, the pool can be used by Pods in any namespace
-        (subject to PodSelector constraints).
-
-        :param Sequence['CiliumPodIPPoolSpecNamespaceSelectorMatchExpressionsPatchArgs'] match_expressions: matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        :param Mapping[str, _builtins.str] match_labels: matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-               map is equivalent to an element of matchExpressions, whose key field is "key", the
-               operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
-        if match_expressions is not None:
-            pulumi.set(__self__, "match_expressions", match_expressions)
-        if match_labels is not None:
-            pulumi.set(__self__, "match_labels", match_labels)
-
-    @_builtins.property
-    @pulumi.getter(name="matchExpressions")
-    def match_expressions(self) -> Optional[Sequence['outputs.CiliumPodIPPoolSpecNamespaceSelectorMatchExpressionsPatch']]:
-        """
-        matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        """
-        return pulumi.get(self, "match_expressions")
-
-    @_builtins.property
-    @pulumi.getter(name="matchLabels")
-    def match_labels(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-        map is equivalent to an element of matchExpressions, whose key field is "key", the
-        operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
-        return pulumi.get(self, "match_labels")
-
-
-@pulumi.output_type
-class CiliumPodIPPoolSpecPatch(dict):
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "allowFirstIP":
-            suggest = "allow_first_ip"
-        elif key == "allowLastIP":
-            suggest = "allow_last_ip"
-        elif key == "namespaceSelector":
-            suggest = "namespace_selector"
-        elif key == "podSelector":
-            suggest = "pod_selector"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumPodIPPoolSpecPatch. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumPodIPPoolSpecPatch.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumPodIPPoolSpecPatch.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 allow_first_ip: Optional[_builtins.bool] = None,
-                 allow_last_ip: Optional[_builtins.bool] = None,
-                 ipv4: Optional['outputs.CiliumPodIPPoolSpecIpv4Patch'] = None,
-                 ipv6: Optional['outputs.CiliumPodIPPoolSpecIpv6Patch'] = None,
-                 namespace_selector: Optional['outputs.CiliumPodIPPoolSpecNamespaceSelectorPatch'] = None,
-                 pod_selector: Optional['outputs.CiliumPodIPPoolSpecPodSelectorPatch'] = None):
-        """
-        :param _builtins.bool allow_first_ip: AllowFirstIP allows the first IP of each allocated CIDR to be used. If
-               unset or false, this IP is reserved. This field is ignored for /{31,32}
-               and /{127,128} CIDRs since reserving the first and last IPs would make
-               the CIDRs unusable. This field is immutable.
-        :param _builtins.bool allow_last_ip: AllowLastIP allows the last IP of each allocated CIDR to be used. If
-               unset or false, this IP is reserved. This field is ignored for /{31,32}
-               and /{127,128} CIDRs since reserving the first and last IPs would make
-               the CIDRs unusable. This field is immutable.
-        """
-        if allow_first_ip is not None:
-            pulumi.set(__self__, "allow_first_ip", allow_first_ip)
-        if allow_last_ip is not None:
-            pulumi.set(__self__, "allow_last_ip", allow_last_ip)
-        if ipv4 is not None:
-            pulumi.set(__self__, "ipv4", ipv4)
-        if ipv6 is not None:
-            pulumi.set(__self__, "ipv6", ipv6)
-        if namespace_selector is not None:
-            pulumi.set(__self__, "namespace_selector", namespace_selector)
-        if pod_selector is not None:
-            pulumi.set(__self__, "pod_selector", pod_selector)
-
-    @_builtins.property
-    @pulumi.getter(name="allowFirstIP")
-    def allow_first_ip(self) -> Optional[_builtins.bool]:
-        """
-        AllowFirstIP allows the first IP of each allocated CIDR to be used. If
-        unset or false, this IP is reserved. This field is ignored for /{31,32}
-        and /{127,128} CIDRs since reserving the first and last IPs would make
-        the CIDRs unusable. This field is immutable.
-        """
-        return pulumi.get(self, "allow_first_ip")
-
-    @_builtins.property
-    @pulumi.getter(name="allowLastIP")
-    def allow_last_ip(self) -> Optional[_builtins.bool]:
-        """
-        AllowLastIP allows the last IP of each allocated CIDR to be used. If
-        unset or false, this IP is reserved. This field is ignored for /{31,32}
-        and /{127,128} CIDRs since reserving the first and last IPs would make
-        the CIDRs unusable. This field is immutable.
-        """
-        return pulumi.get(self, "allow_last_ip")
-
-    @_builtins.property
-    @pulumi.getter
-    def ipv4(self) -> Optional['outputs.CiliumPodIPPoolSpecIpv4Patch']:
-        return pulumi.get(self, "ipv4")
-
-    @_builtins.property
-    @pulumi.getter
-    def ipv6(self) -> Optional['outputs.CiliumPodIPPoolSpecIpv6Patch']:
-        return pulumi.get(self, "ipv6")
-
-    @_builtins.property
-    @pulumi.getter(name="namespaceSelector")
-    def namespace_selector(self) -> Optional['outputs.CiliumPodIPPoolSpecNamespaceSelectorPatch']:
-        return pulumi.get(self, "namespace_selector")
-
-    @_builtins.property
-    @pulumi.getter(name="podSelector")
-    def pod_selector(self) -> Optional['outputs.CiliumPodIPPoolSpecPodSelectorPatch']:
-        return pulumi.get(self, "pod_selector")
-
-
-@pulumi.output_type
-class CiliumPodIPPoolSpecPodSelector(dict):
-    """
-    PodSelector selects the set of Pods that are eligible to receive IPs from
-    this pool when neither the Pod nor its Namespace specify an explicit
-    `ipam.cilium.io/*` annotation.
-
-    The selector can match on regular Pod labels and on the following synthetic
-    labels that Cilium adds for convenience:
-
-    io.kubernetes.pod.namespace – the Pod's namespace
-    io.kubernetes.pod.name      – the Pod's name
-
-    A single Pod must not match more than one pool for the same IP family.
-    If multiple pools match, IP allocation fails for that Pod and a warning event
-    is emitted in the namespace of the Pod.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "matchExpressions":
-            suggest = "match_expressions"
-        elif key == "matchLabels":
-            suggest = "match_labels"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumPodIPPoolSpecPodSelector. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumPodIPPoolSpecPodSelector.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumPodIPPoolSpecPodSelector.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 match_expressions: Optional[Sequence['outputs.CiliumPodIPPoolSpecPodSelectorMatchExpressions']] = None,
-                 match_labels: Optional[Mapping[str, _builtins.str]] = None):
-        """
-        PodSelector selects the set of Pods that are eligible to receive IPs from
-        this pool when neither the Pod nor its Namespace specify an explicit
-        `ipam.cilium.io/*` annotation.
-
-        The selector can match on regular Pod labels and on the following synthetic
-        labels that Cilium adds for convenience:
-
-        io.kubernetes.pod.namespace – the Pod's namespace
-        io.kubernetes.pod.name      – the Pod's name
-
-        A single Pod must not match more than one pool for the same IP family.
-        If multiple pools match, IP allocation fails for that Pod and a warning event
-        is emitted in the namespace of the Pod.
-
-        :param Sequence['CiliumPodIPPoolSpecPodSelectorMatchExpressionsArgs'] match_expressions: matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        :param Mapping[str, _builtins.str] match_labels: matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-               map is equivalent to an element of matchExpressions, whose key field is "key", the
-               operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
-        if match_expressions is not None:
-            pulumi.set(__self__, "match_expressions", match_expressions)
-        if match_labels is not None:
-            pulumi.set(__self__, "match_labels", match_labels)
-
-    @_builtins.property
-    @pulumi.getter(name="matchExpressions")
-    def match_expressions(self) -> Optional[Sequence['outputs.CiliumPodIPPoolSpecPodSelectorMatchExpressions']]:
-        """
-        matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        """
-        return pulumi.get(self, "match_expressions")
-
-    @_builtins.property
-    @pulumi.getter(name="matchLabels")
-    def match_labels(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-        map is equivalent to an element of matchExpressions, whose key field is "key", the
-        operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
-        return pulumi.get(self, "match_labels")
-
-
-@pulumi.output_type
-class CiliumPodIPPoolSpecPodSelectorMatchExpressions(dict):
-    """
-    A label selector requirement is a selector that contains values, a key, and an operator that
-    relates the key and values.
-    """
-    def __init__(__self__, *,
-                 key: _builtins.str,
-                 operator: _builtins.str,
-                 values: Optional[Sequence[_builtins.str]] = None):
-        """
-        A label selector requirement is a selector that contains values, a key, and an operator that
-        relates the key and values.
-
-        :param _builtins.str key: key is the label key that the selector applies to.
-        :param _builtins.str operator: operator represents a key's relationship to a set of values.
-               Valid operators are In, NotIn, Exists and DoesNotExist.
-        :param Sequence[_builtins.str] values: values is an array of string values. If the operator is In or NotIn,
-               the values array must be non-empty. If the operator is Exists or DoesNotExist,
-               the values array must be empty. This array is replaced during a strategic
-               merge patch.
-        """
-        pulumi.set(__self__, "key", key)
-        pulumi.set(__self__, "operator", operator)
-        if values is not None:
-            pulumi.set(__self__, "values", values)
-
-    @_builtins.property
-    @pulumi.getter
-    def key(self) -> _builtins.str:
-        """
-        key is the label key that the selector applies to.
-        """
-        return pulumi.get(self, "key")
-
-    @_builtins.property
-    @pulumi.getter
-    def operator(self) -> _builtins.str:
-        """
-        operator represents a key's relationship to a set of values.
-        Valid operators are In, NotIn, Exists and DoesNotExist.
-        """
-        return pulumi.get(self, "operator")
-
-    @_builtins.property
-    @pulumi.getter
-    def values(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        values is an array of string values. If the operator is In or NotIn,
-        the values array must be non-empty. If the operator is Exists or DoesNotExist,
-        the values array must be empty. This array is replaced during a strategic
-        merge patch.
-        """
-        return pulumi.get(self, "values")
-
-
-@pulumi.output_type
-class CiliumPodIPPoolSpecPodSelectorMatchExpressionsPatch(dict):
-    """
-    A label selector requirement is a selector that contains values, a key, and an operator that
-    relates the key and values.
-    """
-    def __init__(__self__, *,
-                 key: Optional[_builtins.str] = None,
-                 operator: Optional[_builtins.str] = None,
-                 values: Optional[Sequence[_builtins.str]] = None):
-        """
-        A label selector requirement is a selector that contains values, a key, and an operator that
-        relates the key and values.
-
-        :param _builtins.str key: key is the label key that the selector applies to.
-        :param _builtins.str operator: operator represents a key's relationship to a set of values.
-               Valid operators are In, NotIn, Exists and DoesNotExist.
-        :param Sequence[_builtins.str] values: values is an array of string values. If the operator is In or NotIn,
-               the values array must be non-empty. If the operator is Exists or DoesNotExist,
-               the values array must be empty. This array is replaced during a strategic
-               merge patch.
-        """
-        if key is not None:
-            pulumi.set(__self__, "key", key)
-        if operator is not None:
-            pulumi.set(__self__, "operator", operator)
-        if values is not None:
-            pulumi.set(__self__, "values", values)
-
-    @_builtins.property
-    @pulumi.getter
-    def key(self) -> Optional[_builtins.str]:
-        """
-        key is the label key that the selector applies to.
-        """
-        return pulumi.get(self, "key")
-
-    @_builtins.property
-    @pulumi.getter
-    def operator(self) -> Optional[_builtins.str]:
-        """
-        operator represents a key's relationship to a set of values.
-        Valid operators are In, NotIn, Exists and DoesNotExist.
-        """
-        return pulumi.get(self, "operator")
-
-    @_builtins.property
-    @pulumi.getter
-    def values(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        values is an array of string values. If the operator is In or NotIn,
-        the values array must be non-empty. If the operator is Exists or DoesNotExist,
-        the values array must be empty. This array is replaced during a strategic
-        merge patch.
-        """
-        return pulumi.get(self, "values")
-
-
-@pulumi.output_type
-class CiliumPodIPPoolSpecPodSelectorPatch(dict):
-    """
-    PodSelector selects the set of Pods that are eligible to receive IPs from
-    this pool when neither the Pod nor its Namespace specify an explicit
-    `ipam.cilium.io/*` annotation.
-
-    The selector can match on regular Pod labels and on the following synthetic
-    labels that Cilium adds for convenience:
-
-    io.kubernetes.pod.namespace – the Pod's namespace
-    io.kubernetes.pod.name      – the Pod's name
-
-    A single Pod must not match more than one pool for the same IP family.
-    If multiple pools match, IP allocation fails for that Pod and a warning event
-    is emitted in the namespace of the Pod.
-    """
-    @staticmethod
-    def __key_warning(key: str):
-        suggest = None
-        if key == "matchExpressions":
-            suggest = "match_expressions"
-        elif key == "matchLabels":
-            suggest = "match_labels"
-
-        if suggest:
-            pulumi.log.warn(f"Key '{key}' not found in CiliumPodIPPoolSpecPodSelectorPatch. Access the value via the '{suggest}' property getter instead.")
-
-    def __getitem__(self, key: str) -> Any:
-        CiliumPodIPPoolSpecPodSelectorPatch.__key_warning(key)
-        return super().__getitem__(key)
-
-    def get(self, key: str, default = None) -> Any:
-        CiliumPodIPPoolSpecPodSelectorPatch.__key_warning(key)
-        return super().get(key, default)
-
-    def __init__(__self__, *,
-                 match_expressions: Optional[Sequence['outputs.CiliumPodIPPoolSpecPodSelectorMatchExpressionsPatch']] = None,
-                 match_labels: Optional[Mapping[str, _builtins.str]] = None):
-        """
-        PodSelector selects the set of Pods that are eligible to receive IPs from
-        this pool when neither the Pod nor its Namespace specify an explicit
-        `ipam.cilium.io/*` annotation.
-
-        The selector can match on regular Pod labels and on the following synthetic
-        labels that Cilium adds for convenience:
-
-        io.kubernetes.pod.namespace – the Pod's namespace
-        io.kubernetes.pod.name      – the Pod's name
-
-        A single Pod must not match more than one pool for the same IP family.
-        If multiple pools match, IP allocation fails for that Pod and a warning event
-        is emitted in the namespace of the Pod.
-
-        :param Sequence['CiliumPodIPPoolSpecPodSelectorMatchExpressionsPatchArgs'] match_expressions: matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        :param Mapping[str, _builtins.str] match_labels: matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-               map is equivalent to an element of matchExpressions, whose key field is "key", the
-               operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
-        if match_expressions is not None:
-            pulumi.set(__self__, "match_expressions", match_expressions)
-        if match_labels is not None:
-            pulumi.set(__self__, "match_labels", match_labels)
-
-    @_builtins.property
-    @pulumi.getter(name="matchExpressions")
-    def match_expressions(self) -> Optional[Sequence['outputs.CiliumPodIPPoolSpecPodSelectorMatchExpressionsPatch']]:
-        """
-        matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        """
-        return pulumi.get(self, "match_expressions")
-
-    @_builtins.property
-    @pulumi.getter(name="matchLabels")
-    def match_labels(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-        map is equivalent to an element of matchExpressions, whose key field is "key", the
-        operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
-        return pulumi.get(self, "match_labels")
 
 

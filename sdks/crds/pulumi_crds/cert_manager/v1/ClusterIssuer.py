@@ -99,11 +99,7 @@ class ClusterIssuer(pulumi.CustomResource):
                  spec: pulumi.Input[Optional[Union['ClusterIssuerSpecArgs', 'ClusterIssuerSpecArgsDict', 'outputs.ClusterIssuerSpec']]] = None,
                  __props__=None):
         """
-        A ClusterIssuer represents a certificate issuing authority which can be
-        referenced as part of `issuerRef` fields.
-        It is similar to an Issuer, however it is cluster-scoped and therefore can
-        be referenced by resources that exist in *any* namespace, not just the same
-        namespace as the referent.
+        Create a ClusterIssuer resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
@@ -118,11 +114,7 @@ class ClusterIssuer(pulumi.CustomResource):
                  args: ClusterIssuerInitArgs,
                  opts: Optional[pulumi.ResourceOptions] = None):
         """
-        A ClusterIssuer represents a certificate issuing authority which can be
-        referenced as part of `issuerRef` fields.
-        It is similar to an Issuer, however it is cluster-scoped and therefore can
-        be referenced by resources that exist in *any* namespace, not just the same
-        namespace as the referent.
+        Create a ClusterIssuer resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param ClusterIssuerInitArgs args: The arguments to use to populate this resource's properties.

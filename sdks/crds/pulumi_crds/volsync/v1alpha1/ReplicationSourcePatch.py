@@ -106,8 +106,7 @@ class ReplicationSourcePatch(pulumi.CustomResource):
         Conflicts will result in an error by default, but can be forced using the "pulumi.com/patchForce" annotation. See the
         [Server-Side Apply Docs](https://www.pulumi.com/registry/packages/kubernetes/how-to-guides/managing-resources-with-server-side-apply/) for
         additional information about using Server-Side Apply to manage Kubernetes resources with Pulumi.
-        A ReplicationSource is a VolSync resource that you can use to define the source PVC and replication mover type,
-        enabling you to replicate or synchronize PVC data to a remote location.
+
 
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
@@ -128,8 +127,7 @@ class ReplicationSourcePatch(pulumi.CustomResource):
         Conflicts will result in an error by default, but can be forced using the "pulumi.com/patchForce" annotation. See the
         [Server-Side Apply Docs](https://www.pulumi.com/registry/packages/kubernetes/how-to-guides/managing-resources-with-server-side-apply/) for
         additional information about using Server-Side Apply to manage Kubernetes resources with Pulumi.
-        A ReplicationSource is a VolSync resource that you can use to define the source PVC and replication mover type,
-        enabling you to replicate or synchronize PVC data to a remote location.
+
 
         :param str resource_name: The name of the resource.
         :param ReplicationSourcePatchArgs args: The arguments to use to populate this resource's properties.

@@ -106,26 +106,7 @@ class GatewayClassPatch(pulumi.CustomResource):
         Conflicts will result in an error by default, but can be forced using the "pulumi.com/patchForce" annotation. See the
         [Server-Side Apply Docs](https://www.pulumi.com/registry/packages/kubernetes/how-to-guides/managing-resources-with-server-side-apply/) for
         additional information about using Server-Side Apply to manage Kubernetes resources with Pulumi.
-        GatewayClass describes a class of Gateways available to the user for creating
-        Gateway resources.
 
-        It is recommended that this resource be used as a template for Gateways. This
-        means that a Gateway is based on the state of the GatewayClass at the time it
-        was created and changes to the GatewayClass or associated parameters are not
-        propagated down to existing Gateways. This recommendation is intended to
-        limit the blast radius of changes to GatewayClass or associated parameters.
-        If implementations choose to propagate GatewayClass changes to existing
-        Gateways, that MUST be clearly documented by the implementation.
-
-        Whenever one or more Gateways are using a GatewayClass, implementations SHOULD
-        add the `gateway-exists-finalizer.gateway.networking.k8s.io` finalizer on the
-        associated GatewayClass. This ensures that a GatewayClass associated with a
-        Gateway is not deleted while in use.
-
-        GatewayClass is a Cluster level resource.
-
-        A GatewayClass name SHOULD be compliant with RFC 1035, consisting of a maximum of 63 lower case alphanumeric
-        characters or hyphens ('-'), and MUST start and end with an alphanumeric character.
 
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
@@ -146,26 +127,7 @@ class GatewayClassPatch(pulumi.CustomResource):
         Conflicts will result in an error by default, but can be forced using the "pulumi.com/patchForce" annotation. See the
         [Server-Side Apply Docs](https://www.pulumi.com/registry/packages/kubernetes/how-to-guides/managing-resources-with-server-side-apply/) for
         additional information about using Server-Side Apply to manage Kubernetes resources with Pulumi.
-        GatewayClass describes a class of Gateways available to the user for creating
-        Gateway resources.
 
-        It is recommended that this resource be used as a template for Gateways. This
-        means that a Gateway is based on the state of the GatewayClass at the time it
-        was created and changes to the GatewayClass or associated parameters are not
-        propagated down to existing Gateways. This recommendation is intended to
-        limit the blast radius of changes to GatewayClass or associated parameters.
-        If implementations choose to propagate GatewayClass changes to existing
-        Gateways, that MUST be clearly documented by the implementation.
-
-        Whenever one or more Gateways are using a GatewayClass, implementations SHOULD
-        add the `gateway-exists-finalizer.gateway.networking.k8s.io` finalizer on the
-        associated GatewayClass. This ensures that a GatewayClass associated with a
-        Gateway is not deleted while in use.
-
-        GatewayClass is a Cluster level resource.
-
-        A GatewayClass name SHOULD be compliant with RFC 1035, consisting of a maximum of 63 lower case alphanumeric
-        characters or hyphens ('-'), and MUST start and end with an alphanumeric character.
 
         :param str resource_name: The name of the resource.
         :param GatewayClassPatchArgs args: The arguments to use to populate this resource's properties.

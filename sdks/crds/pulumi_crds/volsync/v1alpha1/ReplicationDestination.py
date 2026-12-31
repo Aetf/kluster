@@ -100,8 +100,7 @@ class ReplicationDestination(pulumi.CustomResource):
                  spec: pulumi.Input[Optional[Union['ReplicationDestinationSpecArgs', 'ReplicationDestinationSpecArgsDict', 'outputs.ReplicationDestinationSpec']]] = None,
                  __props__=None):
         """
-        A ReplicationDestination is a VolSync resource that you can use to define the destination of a VolSync replication
-        or synchronization.
+        Create a ReplicationDestination resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
@@ -116,8 +115,7 @@ class ReplicationDestination(pulumi.CustomResource):
                  args: Optional[ReplicationDestinationInitArgs] = None,
                  opts: Optional[pulumi.ResourceOptions] = None):
         """
-        A ReplicationDestination is a VolSync resource that you can use to define the destination of a VolSync replication
-        or synchronization.
+        Create a ReplicationDestination resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param ReplicationDestinationInitArgs args: The arguments to use to populate this resource's properties.

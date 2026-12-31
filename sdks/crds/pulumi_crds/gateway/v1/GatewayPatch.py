@@ -106,10 +106,7 @@ class GatewayPatch(pulumi.CustomResource):
         Conflicts will result in an error by default, but can be forced using the "pulumi.com/patchForce" annotation. See the
         [Server-Side Apply Docs](https://www.pulumi.com/registry/packages/kubernetes/how-to-guides/managing-resources-with-server-side-apply/) for
         additional information about using Server-Side Apply to manage Kubernetes resources with Pulumi.
-        Gateway represents an instance of a service-traffic handling infrastructure
-        by binding Listeners to a set of IP addresses.
-        A Gateway name SHOULD be compliant with RFC 1035, consisting of a maximum of 63 lower case alphanumeric
-        characters or hyphens ('-'), and MUST start and end with an alphanumeric character.
+
 
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
@@ -130,10 +127,7 @@ class GatewayPatch(pulumi.CustomResource):
         Conflicts will result in an error by default, but can be forced using the "pulumi.com/patchForce" annotation. See the
         [Server-Side Apply Docs](https://www.pulumi.com/registry/packages/kubernetes/how-to-guides/managing-resources-with-server-side-apply/) for
         additional information about using Server-Side Apply to manage Kubernetes resources with Pulumi.
-        Gateway represents an instance of a service-traffic handling infrastructure
-        by binding Listeners to a set of IP addresses.
-        A Gateway name SHOULD be compliant with RFC 1035, consisting of a maximum of 63 lower case alphanumeric
-        characters or hyphens ('-'), and MUST start and end with an alphanumeric character.
+
 
         :param str resource_name: The name of the resource.
         :param GatewayPatchArgs args: The arguments to use to populate this resource's properties.

@@ -106,10 +106,7 @@ class CertificatePatch(pulumi.CustomResource):
         Conflicts will result in an error by default, but can be forced using the "pulumi.com/patchForce" annotation. See the
         [Server-Side Apply Docs](https://www.pulumi.com/registry/packages/kubernetes/how-to-guides/managing-resources-with-server-side-apply/) for
         additional information about using Server-Side Apply to manage Kubernetes resources with Pulumi.
-        A Certificate resource should be created to ensure an up to date and signed
-        X.509 certificate is stored in the Kubernetes Secret resource named in `spec.secretName`.
 
-        The stored certificate will be renewed before it expires (as configured by `spec.renewBefore`).
 
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
@@ -130,10 +127,7 @@ class CertificatePatch(pulumi.CustomResource):
         Conflicts will result in an error by default, but can be forced using the "pulumi.com/patchForce" annotation. See the
         [Server-Side Apply Docs](https://www.pulumi.com/registry/packages/kubernetes/how-to-guides/managing-resources-with-server-side-apply/) for
         additional information about using Server-Side Apply to manage Kubernetes resources with Pulumi.
-        A Certificate resource should be created to ensure an up to date and signed
-        X.509 certificate is stored in the Kubernetes Secret resource named in `spec.secretName`.
 
-        The stored certificate will be renewed before it expires (as configured by `spec.renewBefore`).
 
         :param str resource_name: The name of the resource.
         :param CertificatePatchArgs args: The arguments to use to populate this resource's properties.

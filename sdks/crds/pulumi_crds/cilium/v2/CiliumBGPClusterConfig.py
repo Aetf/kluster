@@ -98,7 +98,7 @@ class CiliumBGPClusterConfig(pulumi.CustomResource):
                  spec: pulumi.Input[Optional[Union['CiliumBGPClusterConfigSpecArgs', 'CiliumBGPClusterConfigSpecArgsDict', 'outputs.CiliumBGPClusterConfigSpec']]] = None,
                  __props__=None):
         """
-        CiliumBGPClusterConfig is the Schema for the CiliumBGPClusterConfig API
+        Create a CiliumBGPClusterConfig resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
@@ -113,7 +113,7 @@ class CiliumBGPClusterConfig(pulumi.CustomResource):
                  args: CiliumBGPClusterConfigInitArgs,
                  opts: Optional[pulumi.ResourceOptions] = None):
         """
-        CiliumBGPClusterConfig is the Schema for the CiliumBGPClusterConfig API
+        Create a CiliumBGPClusterConfig resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param CiliumBGPClusterConfigInitArgs args: The arguments to use to populate this resource's properties.

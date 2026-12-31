@@ -100,8 +100,7 @@ class ReplicationSource(pulumi.CustomResource):
                  spec: pulumi.Input[Optional[Union['ReplicationSourceSpecArgs', 'ReplicationSourceSpecArgsDict', 'outputs.ReplicationSourceSpec']]] = None,
                  __props__=None):
         """
-        A ReplicationSource is a VolSync resource that you can use to define the source PVC and replication mover type,
-        enabling you to replicate or synchronize PVC data to a remote location.
+        Create a ReplicationSource resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
@@ -116,8 +115,7 @@ class ReplicationSource(pulumi.CustomResource):
                  args: Optional[ReplicationSourceInitArgs] = None,
                  opts: Optional[pulumi.ResourceOptions] = None):
         """
-        A ReplicationSource is a VolSync resource that you can use to define the source PVC and replication mover type,
-        enabling you to replicate or synchronize PVC data to a remote location.
+        Create a ReplicationSource resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param ReplicationSourceInitArgs args: The arguments to use to populate this resource's properties.

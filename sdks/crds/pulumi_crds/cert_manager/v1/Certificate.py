@@ -100,10 +100,7 @@ class Certificate(pulumi.CustomResource):
                  spec: pulumi.Input[Optional[Union['CertificateSpecArgs', 'CertificateSpecArgsDict', 'outputs.CertificateSpec']]] = None,
                  __props__=None):
         """
-        A Certificate resource should be created to ensure an up to date and signed
-        X.509 certificate is stored in the Kubernetes Secret resource named in `spec.secretName`.
-
-        The stored certificate will be renewed before it expires (as configured by `spec.renewBefore`).
+        Create a Certificate resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
@@ -118,10 +115,7 @@ class Certificate(pulumi.CustomResource):
                  args: Optional[CertificateInitArgs] = None,
                  opts: Optional[pulumi.ResourceOptions] = None):
         """
-        A Certificate resource should be created to ensure an up to date and signed
-        X.509 certificate is stored in the Kubernetes Secret resource named in `spec.secretName`.
-
-        The stored certificate will be renewed before it expires (as configured by `spec.renewBefore`).
+        Create a Certificate resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param CertificateInitArgs args: The arguments to use to populate this resource's properties.

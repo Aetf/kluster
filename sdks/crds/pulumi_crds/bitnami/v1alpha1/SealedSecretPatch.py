@@ -106,9 +106,7 @@ class SealedSecretPatch(pulumi.CustomResource):
         Conflicts will result in an error by default, but can be forced using the "pulumi.com/patchForce" annotation. See the
         [Server-Side Apply Docs](https://www.pulumi.com/registry/packages/kubernetes/how-to-guides/managing-resources-with-server-side-apply/) for
         additional information about using Server-Side Apply to manage Kubernetes resources with Pulumi.
-        SealedSecret is the K8s representation of a "sealed Secret" - a
-        regular k8s Secret that has been sealed (encrypted) using the
-        controller's key.
+
 
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
@@ -129,9 +127,7 @@ class SealedSecretPatch(pulumi.CustomResource):
         Conflicts will result in an error by default, but can be forced using the "pulumi.com/patchForce" annotation. See the
         [Server-Side Apply Docs](https://www.pulumi.com/registry/packages/kubernetes/how-to-guides/managing-resources-with-server-side-apply/) for
         additional information about using Server-Side Apply to manage Kubernetes resources with Pulumi.
-        SealedSecret is the K8s representation of a "sealed Secret" - a
-        regular k8s Secret that has been sealed (encrypted) using the
-        controller's key.
+
 
         :param str resource_name: The name of the resource.
         :param SealedSecretPatchArgs args: The arguments to use to populate this resource's properties.

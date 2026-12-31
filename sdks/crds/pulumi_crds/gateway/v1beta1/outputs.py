@@ -223,10 +223,6 @@ __all__ = [
 
 @pulumi.output_type
 class Gateway(dict):
-    """
-    Gateway represents an instance of a service-traffic handling infrastructure
-    by binding Listeners to a set of IP addresses.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -251,9 +247,6 @@ class Gateway(dict):
                  metadata: Optional['pulumi_kubernetes.meta.v1.outputs.ObjectMeta'] = None,
                  status: Optional['outputs.GatewayStatus'] = None):
         """
-        Gateway represents an instance of a service-traffic handling infrastructure
-        by binding Listeners to a set of IP addresses.
-
         :param Literal['gateway.networking.k8s.io/v1beta1'] api_version: APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
         :param Literal['Gateway'] kind: Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
         :param 'pulumi_kubernetes.meta.v1.ObjectMetaArgs' metadata: Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
@@ -305,25 +298,6 @@ class Gateway(dict):
 
 @pulumi.output_type
 class GatewayClass(dict):
-    """
-    GatewayClass describes a class of Gateways available to the user for creating
-    Gateway resources.
-
-    It is recommended that this resource be used as a template for Gateways. This
-    means that a Gateway is based on the state of the GatewayClass at the time it
-    was created and changes to the GatewayClass or associated parameters are not
-    propagated down to existing Gateways. This recommendation is intended to
-    limit the blast radius of changes to GatewayClass or associated parameters.
-    If implementations choose to propagate GatewayClass changes to existing
-    Gateways, that MUST be clearly documented by the implementation.
-
-    Whenever one or more Gateways are using a GatewayClass, implementations SHOULD
-    add the `gateway-exists-finalizer.gateway.networking.k8s.io` finalizer on the
-    associated GatewayClass. This ensures that a GatewayClass associated with a
-    Gateway is not deleted while in use.
-
-    GatewayClass is a Cluster level resource.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -348,24 +322,6 @@ class GatewayClass(dict):
                  metadata: Optional['pulumi_kubernetes.meta.v1.outputs.ObjectMeta'] = None,
                  status: Optional['outputs.GatewayClassStatus'] = None):
         """
-        GatewayClass describes a class of Gateways available to the user for creating
-        Gateway resources.
-
-        It is recommended that this resource be used as a template for Gateways. This
-        means that a Gateway is based on the state of the GatewayClass at the time it
-        was created and changes to the GatewayClass or associated parameters are not
-        propagated down to existing Gateways. This recommendation is intended to
-        limit the blast radius of changes to GatewayClass or associated parameters.
-        If implementations choose to propagate GatewayClass changes to existing
-        Gateways, that MUST be clearly documented by the implementation.
-
-        Whenever one or more Gateways are using a GatewayClass, implementations SHOULD
-        add the `gateway-exists-finalizer.gateway.networking.k8s.io` finalizer on the
-        associated GatewayClass. This ensures that a GatewayClass associated with a
-        Gateway is not deleted while in use.
-
-        GatewayClass is a Cluster level resource.
-
         :param Literal['gateway.networking.k8s.io/v1beta1'] api_version: APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
         :param Literal['GatewayClass'] kind: Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
         :param 'pulumi_kubernetes.meta.v1.ObjectMetaArgs' metadata: Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
@@ -417,9 +373,6 @@ class GatewayClass(dict):
 
 @pulumi.output_type
 class GatewayClassSpec(dict):
-    """
-    Spec defines the desired state of GatewayClass.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -443,19 +396,6 @@ class GatewayClassSpec(dict):
                  controller_name: _builtins.str,
                  description: Optional[_builtins.str] = None,
                  parameters_ref: Optional['outputs.GatewayClassSpecParametersRef'] = None):
-        """
-        Spec defines the desired state of GatewayClass.
-
-        :param _builtins.str controller_name: ControllerName is the name of the controller that is managing Gateways of
-               this class. The value of this field MUST be a domain prefixed path.
-               
-               Example: "example.net/gateway-controller".
-               
-               This field is not mutable and cannot be empty.
-               
-               Support: Core
-        :param _builtins.str description: Description helps describe a GatewayClass with more details.
-        """
         pulumi.set(__self__, "controller_name", controller_name)
         if description is not None:
             pulumi.set(__self__, "description", description)
@@ -465,24 +405,11 @@ class GatewayClassSpec(dict):
     @_builtins.property
     @pulumi.getter(name="controllerName")
     def controller_name(self) -> _builtins.str:
-        """
-        ControllerName is the name of the controller that is managing Gateways of
-        this class. The value of this field MUST be a domain prefixed path.
-
-        Example: "example.net/gateway-controller".
-
-        This field is not mutable and cannot be empty.
-
-        Support: Core
-        """
         return pulumi.get(self, "controller_name")
 
     @_builtins.property
     @pulumi.getter
     def description(self) -> Optional[_builtins.str]:
-        """
-        Description helps describe a GatewayClass with more details.
-        """
         return pulumi.get(self, "description")
 
     @_builtins.property
@@ -493,58 +420,11 @@ class GatewayClassSpec(dict):
 
 @pulumi.output_type
 class GatewayClassSpecParametersRef(dict):
-    """
-    ParametersRef is a reference to a resource that contains the configuration
-    parameters corresponding to the GatewayClass. This is optional if the
-    controller does not require any additional configuration.
-
-    ParametersRef can reference a standard Kubernetes resource, i.e. ConfigMap,
-    or an implementation-specific custom resource. The resource can be
-    cluster-scoped or namespace-scoped.
-
-    If the referent cannot be found, refers to an unsupported kind, or when
-    the data within that resource is malformed, the GatewayClass SHOULD be
-    rejected with the "Accepted" status condition set to "False" and an
-    "InvalidParameters" reason.
-
-    A Gateway for this GatewayClass may provide its own `parametersRef`. When both are specified,
-    the merging behavior is implementation specific.
-    It is generally recommended that GatewayClass provides defaults that can be overridden by a Gateway.
-
-    Support: Implementation-specific
-    """
     def __init__(__self__, *,
                  group: _builtins.str,
                  kind: _builtins.str,
                  name: _builtins.str,
                  namespace: Optional[_builtins.str] = None):
-        """
-        ParametersRef is a reference to a resource that contains the configuration
-        parameters corresponding to the GatewayClass. This is optional if the
-        controller does not require any additional configuration.
-
-        ParametersRef can reference a standard Kubernetes resource, i.e. ConfigMap,
-        or an implementation-specific custom resource. The resource can be
-        cluster-scoped or namespace-scoped.
-
-        If the referent cannot be found, refers to an unsupported kind, or when
-        the data within that resource is malformed, the GatewayClass SHOULD be
-        rejected with the "Accepted" status condition set to "False" and an
-        "InvalidParameters" reason.
-
-        A Gateway for this GatewayClass may provide its own `parametersRef`. When both are specified,
-        the merging behavior is implementation specific.
-        It is generally recommended that GatewayClass provides defaults that can be overridden by a Gateway.
-
-        Support: Implementation-specific
-
-        :param _builtins.str group: Group is the group of the referent.
-        :param _builtins.str kind: Kind is kind of the referent.
-        :param _builtins.str name: Name is the name of the referent.
-        :param _builtins.str namespace: Namespace is the namespace of the referent.
-               This field is required when referring to a Namespace-scoped resource and
-               MUST be unset when referring to a Cluster-scoped resource.
-        """
         pulumi.set(__self__, "group", group)
         pulumi.set(__self__, "kind", kind)
         pulumi.set(__self__, "name", name)
@@ -554,92 +434,31 @@ class GatewayClassSpecParametersRef(dict):
     @_builtins.property
     @pulumi.getter
     def group(self) -> _builtins.str:
-        """
-        Group is the group of the referent.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> _builtins.str:
-        """
-        Kind is kind of the referent.
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def namespace(self) -> Optional[_builtins.str]:
-        """
-        Namespace is the namespace of the referent.
-        This field is required when referring to a Namespace-scoped resource and
-        MUST be unset when referring to a Cluster-scoped resource.
-        """
         return pulumi.get(self, "namespace")
 
 
 @pulumi.output_type
 class GatewayClassSpecParametersRefPatch(dict):
-    """
-    ParametersRef is a reference to a resource that contains the configuration
-    parameters corresponding to the GatewayClass. This is optional if the
-    controller does not require any additional configuration.
-
-    ParametersRef can reference a standard Kubernetes resource, i.e. ConfigMap,
-    or an implementation-specific custom resource. The resource can be
-    cluster-scoped or namespace-scoped.
-
-    If the referent cannot be found, refers to an unsupported kind, or when
-    the data within that resource is malformed, the GatewayClass SHOULD be
-    rejected with the "Accepted" status condition set to "False" and an
-    "InvalidParameters" reason.
-
-    A Gateway for this GatewayClass may provide its own `parametersRef`. When both are specified,
-    the merging behavior is implementation specific.
-    It is generally recommended that GatewayClass provides defaults that can be overridden by a Gateway.
-
-    Support: Implementation-specific
-    """
     def __init__(__self__, *,
                  group: Optional[_builtins.str] = None,
                  kind: Optional[_builtins.str] = None,
                  name: Optional[_builtins.str] = None,
                  namespace: Optional[_builtins.str] = None):
-        """
-        ParametersRef is a reference to a resource that contains the configuration
-        parameters corresponding to the GatewayClass. This is optional if the
-        controller does not require any additional configuration.
-
-        ParametersRef can reference a standard Kubernetes resource, i.e. ConfigMap,
-        or an implementation-specific custom resource. The resource can be
-        cluster-scoped or namespace-scoped.
-
-        If the referent cannot be found, refers to an unsupported kind, or when
-        the data within that resource is malformed, the GatewayClass SHOULD be
-        rejected with the "Accepted" status condition set to "False" and an
-        "InvalidParameters" reason.
-
-        A Gateway for this GatewayClass may provide its own `parametersRef`. When both are specified,
-        the merging behavior is implementation specific.
-        It is generally recommended that GatewayClass provides defaults that can be overridden by a Gateway.
-
-        Support: Implementation-specific
-
-        :param _builtins.str group: Group is the group of the referent.
-        :param _builtins.str kind: Kind is kind of the referent.
-        :param _builtins.str name: Name is the name of the referent.
-        :param _builtins.str namespace: Namespace is the namespace of the referent.
-               This field is required when referring to a Namespace-scoped resource and
-               MUST be unset when referring to a Cluster-scoped resource.
-        """
         if group is not None:
             pulumi.set(__self__, "group", group)
         if kind is not None:
@@ -652,43 +471,26 @@ class GatewayClassSpecParametersRefPatch(dict):
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the referent.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is kind of the referent.
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def namespace(self) -> Optional[_builtins.str]:
-        """
-        Namespace is the namespace of the referent.
-        This field is required when referring to a Namespace-scoped resource and
-        MUST be unset when referring to a Cluster-scoped resource.
-        """
         return pulumi.get(self, "namespace")
 
 
 @pulumi.output_type
 class GatewayClassSpecPatch(dict):
-    """
-    Spec defines the desired state of GatewayClass.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -712,19 +514,6 @@ class GatewayClassSpecPatch(dict):
                  controller_name: Optional[_builtins.str] = None,
                  description: Optional[_builtins.str] = None,
                  parameters_ref: Optional['outputs.GatewayClassSpecParametersRefPatch'] = None):
-        """
-        Spec defines the desired state of GatewayClass.
-
-        :param _builtins.str controller_name: ControllerName is the name of the controller that is managing Gateways of
-               this class. The value of this field MUST be a domain prefixed path.
-               
-               Example: "example.net/gateway-controller".
-               
-               This field is not mutable and cannot be empty.
-               
-               Support: Core
-        :param _builtins.str description: Description helps describe a GatewayClass with more details.
-        """
         if controller_name is not None:
             pulumi.set(__self__, "controller_name", controller_name)
         if description is not None:
@@ -735,24 +524,11 @@ class GatewayClassSpecPatch(dict):
     @_builtins.property
     @pulumi.getter(name="controllerName")
     def controller_name(self) -> Optional[_builtins.str]:
-        """
-        ControllerName is the name of the controller that is managing Gateways of
-        this class. The value of this field MUST be a domain prefixed path.
-
-        Example: "example.net/gateway-controller".
-
-        This field is not mutable and cannot be empty.
-
-        Support: Core
-        """
         return pulumi.get(self, "controller_name")
 
     @_builtins.property
     @pulumi.getter
     def description(self) -> Optional[_builtins.str]:
-        """
-        Description helps describe a GatewayClass with more details.
-        """
         return pulumi.get(self, "description")
 
     @_builtins.property
@@ -763,12 +539,6 @@ class GatewayClassSpecPatch(dict):
 
 @pulumi.output_type
 class GatewayClassStatus(dict):
-    """
-    Status defines the current state of GatewayClass.
-
-    Implementations MUST populate status on all GatewayClass resources which
-    specify their controller name.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -789,20 +559,6 @@ class GatewayClassStatus(dict):
     def __init__(__self__, *,
                  conditions: Optional[Sequence['outputs.GatewayClassStatusConditions']] = None,
                  supported_features: Optional[Sequence['outputs.GatewayClassStatusSupportedFeatures']] = None):
-        """
-        Status defines the current state of GatewayClass.
-
-        Implementations MUST populate status on all GatewayClass resources which
-        specify their controller name.
-
-        :param Sequence['GatewayClassStatusConditionsArgs'] conditions: Conditions is the current status from the controller for
-               this GatewayClass.
-               
-               Controllers should prefer to publish conditions using values
-               of GatewayClassConditionType for the type of each Condition.
-        :param Sequence['GatewayClassStatusSupportedFeaturesArgs'] supported_features: SupportedFeatures is the set of features the GatewayClass support.
-               It MUST be sorted in ascending alphabetical order by the Name key.
-        """
         if conditions is not None:
             pulumi.set(__self__, "conditions", conditions)
         if supported_features is not None:
@@ -811,30 +567,16 @@ class GatewayClassStatus(dict):
     @_builtins.property
     @pulumi.getter
     def conditions(self) -> Optional[Sequence['outputs.GatewayClassStatusConditions']]:
-        """
-        Conditions is the current status from the controller for
-        this GatewayClass.
-
-        Controllers should prefer to publish conditions using values
-        of GatewayClassConditionType for the type of each Condition.
-        """
         return pulumi.get(self, "conditions")
 
     @_builtins.property
     @pulumi.getter(name="supportedFeatures")
     def supported_features(self) -> Optional[Sequence['outputs.GatewayClassStatusSupportedFeatures']]:
-        """
-        SupportedFeatures is the set of features the GatewayClass support.
-        It MUST be sorted in ascending alphabetical order by the Name key.
-        """
         return pulumi.get(self, "supported_features")
 
 
 @pulumi.output_type
 class GatewayClassStatusConditions(dict):
-    """
-    Condition contains details for one aspect of the current state of this API Resource.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -861,24 +603,6 @@ class GatewayClassStatusConditions(dict):
                  status: _builtins.str,
                  type: _builtins.str,
                  observed_generation: Optional[_builtins.int] = None):
-        """
-        Condition contains details for one aspect of the current state of this API Resource.
-
-        :param _builtins.str last_transition_time: lastTransitionTime is the last time the condition transitioned from one status to another.
-               This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        :param _builtins.str message: message is a human readable message indicating details about the transition.
-               This may be an empty string.
-        :param _builtins.str reason: reason contains a programmatic identifier indicating the reason for the condition's last transition.
-               Producers of specific condition types may define expected values and meanings for this field,
-               and whether the values are considered a guaranteed API.
-               The value should be a CamelCase string.
-               This field may not be empty.
-        :param _builtins.str status: status of the condition, one of True, False, Unknown.
-        :param _builtins.str type: type of condition in CamelCase or in foo.example.com/CamelCase.
-        :param _builtins.int observed_generation: observedGeneration represents the .metadata.generation that the condition was set based upon.
-               For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-               with respect to the current state of the instance.
-        """
         pulumi.set(__self__, "last_transition_time", last_transition_time)
         pulumi.set(__self__, "message", message)
         pulumi.set(__self__, "reason", reason)
@@ -890,65 +614,36 @@ class GatewayClassStatusConditions(dict):
     @_builtins.property
     @pulumi.getter(name="lastTransitionTime")
     def last_transition_time(self) -> _builtins.str:
-        """
-        lastTransitionTime is the last time the condition transitioned from one status to another.
-        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        """
         return pulumi.get(self, "last_transition_time")
 
     @_builtins.property
     @pulumi.getter
     def message(self) -> _builtins.str:
-        """
-        message is a human readable message indicating details about the transition.
-        This may be an empty string.
-        """
         return pulumi.get(self, "message")
 
     @_builtins.property
     @pulumi.getter
     def reason(self) -> _builtins.str:
-        """
-        reason contains a programmatic identifier indicating the reason for the condition's last transition.
-        Producers of specific condition types may define expected values and meanings for this field,
-        and whether the values are considered a guaranteed API.
-        The value should be a CamelCase string.
-        This field may not be empty.
-        """
         return pulumi.get(self, "reason")
 
     @_builtins.property
     @pulumi.getter
     def status(self) -> _builtins.str:
-        """
-        status of the condition, one of True, False, Unknown.
-        """
         return pulumi.get(self, "status")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> _builtins.str:
-        """
-        type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
         return pulumi.get(self, "type")
 
     @_builtins.property
     @pulumi.getter(name="observedGeneration")
     def observed_generation(self) -> Optional[_builtins.int]:
-        """
-        observedGeneration represents the .metadata.generation that the condition was set based upon.
-        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-        with respect to the current state of the instance.
-        """
         return pulumi.get(self, "observed_generation")
 
 
 @pulumi.output_type
 class GatewayClassStatusConditionsPatch(dict):
-    """
-    Condition contains details for one aspect of the current state of this API Resource.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -975,24 +670,6 @@ class GatewayClassStatusConditionsPatch(dict):
                  reason: Optional[_builtins.str] = None,
                  status: Optional[_builtins.str] = None,
                  type: Optional[_builtins.str] = None):
-        """
-        Condition contains details for one aspect of the current state of this API Resource.
-
-        :param _builtins.str last_transition_time: lastTransitionTime is the last time the condition transitioned from one status to another.
-               This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        :param _builtins.str message: message is a human readable message indicating details about the transition.
-               This may be an empty string.
-        :param _builtins.int observed_generation: observedGeneration represents the .metadata.generation that the condition was set based upon.
-               For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-               with respect to the current state of the instance.
-        :param _builtins.str reason: reason contains a programmatic identifier indicating the reason for the condition's last transition.
-               Producers of specific condition types may define expected values and meanings for this field,
-               and whether the values are considered a guaranteed API.
-               The value should be a CamelCase string.
-               This field may not be empty.
-        :param _builtins.str status: status of the condition, one of True, False, Unknown.
-        :param _builtins.str type: type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
         if last_transition_time is not None:
             pulumi.set(__self__, "last_transition_time", last_transition_time)
         if message is not None:
@@ -1009,68 +686,36 @@ class GatewayClassStatusConditionsPatch(dict):
     @_builtins.property
     @pulumi.getter(name="lastTransitionTime")
     def last_transition_time(self) -> Optional[_builtins.str]:
-        """
-        lastTransitionTime is the last time the condition transitioned from one status to another.
-        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        """
         return pulumi.get(self, "last_transition_time")
 
     @_builtins.property
     @pulumi.getter
     def message(self) -> Optional[_builtins.str]:
-        """
-        message is a human readable message indicating details about the transition.
-        This may be an empty string.
-        """
         return pulumi.get(self, "message")
 
     @_builtins.property
     @pulumi.getter(name="observedGeneration")
     def observed_generation(self) -> Optional[_builtins.int]:
-        """
-        observedGeneration represents the .metadata.generation that the condition was set based upon.
-        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-        with respect to the current state of the instance.
-        """
         return pulumi.get(self, "observed_generation")
 
     @_builtins.property
     @pulumi.getter
     def reason(self) -> Optional[_builtins.str]:
-        """
-        reason contains a programmatic identifier indicating the reason for the condition's last transition.
-        Producers of specific condition types may define expected values and meanings for this field,
-        and whether the values are considered a guaranteed API.
-        The value should be a CamelCase string.
-        This field may not be empty.
-        """
         return pulumi.get(self, "reason")
 
     @_builtins.property
     @pulumi.getter
     def status(self) -> Optional[_builtins.str]:
-        """
-        status of the condition, one of True, False, Unknown.
-        """
         return pulumi.get(self, "status")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
         return pulumi.get(self, "type")
 
 
 @pulumi.output_type
 class GatewayClassStatusPatch(dict):
-    """
-    Status defines the current state of GatewayClass.
-
-    Implementations MUST populate status on all GatewayClass resources which
-    specify their controller name.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -1091,20 +736,6 @@ class GatewayClassStatusPatch(dict):
     def __init__(__self__, *,
                  conditions: Optional[Sequence['outputs.GatewayClassStatusConditionsPatch']] = None,
                  supported_features: Optional[Sequence['outputs.GatewayClassStatusSupportedFeaturesPatch']] = None):
-        """
-        Status defines the current state of GatewayClass.
-
-        Implementations MUST populate status on all GatewayClass resources which
-        specify their controller name.
-
-        :param Sequence['GatewayClassStatusConditionsPatchArgs'] conditions: Conditions is the current status from the controller for
-               this GatewayClass.
-               
-               Controllers should prefer to publish conditions using values
-               of GatewayClassConditionType for the type of each Condition.
-        :param Sequence['GatewayClassStatusSupportedFeaturesPatchArgs'] supported_features: SupportedFeatures is the set of features the GatewayClass support.
-               It MUST be sorted in ascending alphabetical order by the Name key.
-        """
         if conditions is not None:
             pulumi.set(__self__, "conditions", conditions)
         if supported_features is not None:
@@ -1113,22 +744,11 @@ class GatewayClassStatusPatch(dict):
     @_builtins.property
     @pulumi.getter
     def conditions(self) -> Optional[Sequence['outputs.GatewayClassStatusConditionsPatch']]:
-        """
-        Conditions is the current status from the controller for
-        this GatewayClass.
-
-        Controllers should prefer to publish conditions using values
-        of GatewayClassConditionType for the type of each Condition.
-        """
         return pulumi.get(self, "conditions")
 
     @_builtins.property
     @pulumi.getter(name="supportedFeatures")
     def supported_features(self) -> Optional[Sequence['outputs.GatewayClassStatusSupportedFeaturesPatch']]:
-        """
-        SupportedFeatures is the set of features the GatewayClass support.
-        It MUST be sorted in ascending alphabetical order by the Name key.
-        """
         return pulumi.get(self, "supported_features")
 
 
@@ -1136,19 +756,11 @@ class GatewayClassStatusPatch(dict):
 class GatewayClassStatusSupportedFeatures(dict):
     def __init__(__self__, *,
                  name: _builtins.str):
-        """
-        :param _builtins.str name: FeatureName is used to describe distinct features that are covered by
-               conformance tests.
-        """
         pulumi.set(__self__, "name", name)
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        FeatureName is used to describe distinct features that are covered by
-        conformance tests.
-        """
         return pulumi.get(self, "name")
 
 
@@ -1156,28 +768,17 @@ class GatewayClassStatusSupportedFeatures(dict):
 class GatewayClassStatusSupportedFeaturesPatch(dict):
     def __init__(__self__, *,
                  name: Optional[_builtins.str] = None):
-        """
-        :param _builtins.str name: FeatureName is used to describe distinct features that are covered by
-               conformance tests.
-        """
         if name is not None:
             pulumi.set(__self__, "name", name)
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        FeatureName is used to describe distinct features that are covered by
-        conformance tests.
-        """
         return pulumi.get(self, "name")
 
 
 @pulumi.output_type
 class GatewaySpec(dict):
-    """
-    Spec defines the desired state of Gateway.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -1207,216 +808,6 @@ class GatewaySpec(dict):
                  default_scope: Optional[_builtins.str] = None,
                  infrastructure: Optional['outputs.GatewaySpecInfrastructure'] = None,
                  tls: Optional['outputs.GatewaySpecTls'] = None):
-        """
-        Spec defines the desired state of Gateway.
-
-        :param _builtins.str gateway_class_name: GatewayClassName used for this Gateway. This is the name of a
-               GatewayClass resource.
-        :param Sequence['GatewaySpecListenersArgs'] listeners: Listeners associated with this Gateway. Listeners define
-               logical endpoints that are bound on this Gateway's addresses.
-               At least one Listener MUST be specified.
-               
-               ## Distinct Listeners
-               
-               Each Listener in a set of Listeners (for example, in a single Gateway)
-               MUST be _distinct_, in that a traffic flow MUST be able to be assigned to
-               exactly one listener. (This section uses "set of Listeners" rather than
-               "Listeners in a single Gateway" because implementations MAY merge configuration
-               from multiple Gateways onto a single data plane, and these rules _also_
-               apply in that case).
-               
-               Practically, this means that each listener in a set MUST have a unique
-               combination of Port, Protocol, and, if supported by the protocol, Hostname.
-               
-               Some combinations of port, protocol, and TLS settings are considered
-               Core support and MUST be supported by implementations based on the objects
-               they support:
-               
-               HTTPRoute
-               
-               1. HTTPRoute, Port: 80, Protocol: HTTP
-               2. HTTPRoute, Port: 443, Protocol: HTTPS, TLS Mode: Terminate, TLS keypair provided
-               
-               TLSRoute
-               
-               1. TLSRoute, Port: 443, Protocol: TLS, TLS Mode: Passthrough
-               
-               "Distinct" Listeners have the following property:
-               
-               **The implementation can match inbound requests to a single distinct
-               Listener**.
-               
-               When multiple Listeners share values for fields (for
-               example, two Listeners with the same Port value), the implementation
-               can match requests to only one of the Listeners using other
-               Listener fields.
-               
-               When multiple listeners have the same value for the Protocol field, then
-               each of the Listeners with matching Protocol values MUST have different
-               values for other fields.
-               
-               The set of fields that MUST be different for a Listener differs per protocol.
-               The following rules define the rules for what fields MUST be considered for
-               Listeners to be distinct with each protocol currently defined in the
-               Gateway API spec.
-               
-               The set of listeners that all share a protocol value MUST have _different_
-               values for _at least one_ of these fields to be distinct:
-               
-               * **HTTP, HTTPS, TLS**: Port, Hostname
-               * **TCP, UDP**: Port
-               
-               One **very** important rule to call out involves what happens when an
-               implementation:
-               
-               * Supports TCP protocol Listeners, as well as HTTP, HTTPS, or TLS protocol
-                 Listeners, and
-               * sees HTTP, HTTPS, or TLS protocols with the same `port` as one with TCP
-                 Protocol.
-               
-               In this case all the Listeners that share a port with the
-               TCP Listener are not distinct and so MUST NOT be accepted.
-               
-               If an implementation does not support TCP Protocol Listeners, then the
-               previous rule does not apply, and the TCP Listeners SHOULD NOT be
-               accepted.
-               
-               Note that the `tls` field is not used for determining if a listener is distinct, because
-               Listeners that _only_ differ on TLS config will still conflict in all cases.
-               
-               ### Listeners that are distinct only by Hostname
-               
-               When the Listeners are distinct based only on Hostname, inbound request
-               hostnames MUST match from the most specific to least specific Hostname
-               values to choose the correct Listener and its associated set of Routes.
-               
-               Exact matches MUST be processed before wildcard matches, and wildcard
-               matches MUST be processed before fallback (empty Hostname value)
-               matches. For example, `"foo.example.com"` takes precedence over
-               `"*.example.com"`, and `"*.example.com"` takes precedence over `""`.
-               
-               Additionally, if there are multiple wildcard entries, more specific
-               wildcard entries must be processed before less specific wildcard entries.
-               For example, `"*.foo.example.com"` takes precedence over `"*.example.com"`.
-               
-               The precise definition here is that the higher the number of dots in the
-               hostname to the right of the wildcard character, the higher the precedence.
-               
-               The wildcard character will match any number of characters _and dots_ to
-               the left, however, so `"*.example.com"` will match both
-               `"foo.bar.example.com"` _and_ `"bar.example.com"`.
-               
-               ## Handling indistinct Listeners
-               
-               If a set of Listeners contains Listeners that are not distinct, then those
-               Listeners are _Conflicted_, and the implementation MUST set the "Conflicted"
-               condition in the Listener Status to "True".
-               
-               The words "indistinct" and "conflicted" are considered equivalent for the
-               purpose of this documentation.
-               
-               Implementations MAY choose to accept a Gateway with some Conflicted
-               Listeners only if they only accept the partial Listener set that contains
-               no Conflicted Listeners.
-               
-               Specifically, an implementation MAY accept a partial Listener set subject to
-               the following rules:
-               
-               * The implementation MUST NOT pick one conflicting Listener as the winner.
-                 ALL indistinct Listeners must not be accepted for processing.
-               * At least one distinct Listener MUST be present, or else the Gateway effectively
-                 contains _no_ Listeners, and must be rejected from processing as a whole.
-               
-               The implementation MUST set a "ListenersNotValid" condition on the
-               Gateway Status when the Gateway contains Conflicted Listeners whether or
-               not they accept the Gateway. That Condition SHOULD clearly
-               indicate in the Message which Listeners are conflicted, and which are
-               Accepted. Additionally, the Listener status for those listeners SHOULD
-               indicate which Listeners are conflicted and not Accepted.
-               
-               ## General Listener behavior
-               
-               Note that, for all distinct Listeners, requests SHOULD match at most one Listener.
-               For example, if Listeners are defined for "foo.example.com" and "*.example.com", a
-               request to "foo.example.com" SHOULD only be routed using routes attached
-               to the "foo.example.com" Listener (and not the "*.example.com" Listener).
-               
-               If traffic to a Gateway does not match any Listener's hostname (or if
-               the Listener does not specify a hostname and the request does not match
-               any attached Route), the request MUST be rejected. The specific mechanism
-               for rejection depends on the protocol: HTTP returns a 404 status code,
-               while gRPC returns an Unimplemented status code.
-               
-               This concept is known as "Listener Isolation", and it is an Extended feature
-               of Gateway API. Implementations that do not support Listener Isolation MUST
-               clearly document this, and MUST NOT claim support for the
-               `GatewayHTTPListenerIsolation` feature.
-               
-               Implementations that _do_ support Listener Isolation SHOULD claim support
-               for the Extended `GatewayHTTPListenerIsolation` feature and pass the associated
-               conformance tests.
-               
-               ## Compatible Listeners
-               
-               A Gateway's Listeners are considered _compatible_ if:
-               
-               1. They are distinct.
-               2. The implementation can serve them in compliance with the Addresses
-                  requirement that all Listeners are available on all assigned
-                  addresses.
-               
-               Compatible combinations in Extended support are expected to vary across
-               implementations. A combination that is compatible for one implementation
-               may not be compatible for another.
-               
-               For example, an implementation that cannot serve both TCP and UDP listeners
-               on the same address, or cannot mix HTTPS and generic TLS listens on the same port
-               would not consider those cases compatible, even though they are distinct.
-               
-               Implementations MAY merge separate Gateways onto a single set of
-               Addresses if all Listeners across all Gateways are compatible.
-               
-               In a future release the MinItems=1 requirement MAY be dropped.
-               
-               Support: Core
-        :param Sequence['GatewaySpecAddressesArgs'] addresses: Addresses requested for this Gateway. This is optional and behavior can
-               depend on the implementation. If a value is set in the spec and the
-               requested address is invalid or unavailable, the implementation MUST
-               indicate this in an associated entry in GatewayStatus.Conditions.
-               
-               The Addresses field represents a request for the address(es) on the
-               "outside of the Gateway", that traffic bound for this Gateway will use.
-               This could be the IP address or hostname of an external load balancer or
-               other networking infrastructure, or some other address that traffic will
-               be sent to.
-               
-               If no Addresses are specified, the implementation MAY schedule the
-               Gateway in an implementation-specific manner, assigning an appropriate
-               set of Addresses.
-               
-               The implementation MUST bind all Listeners to every GatewayAddress that
-               it assigns to the Gateway and add a corresponding entry in
-               GatewayStatus.Addresses.
-               
-               Support: Extended
-        :param _builtins.str default_scope: DefaultScope, when set, configures the Gateway as a default Gateway,
-               meaning it will dynamically and implicitly have Routes (e.g. HTTPRoute)
-               attached to it, according to the scope configured here.
-               
-               If unset (the default) or set to None, the Gateway will not act as a
-               default Gateway; if set, the Gateway will claim any Route with a
-               matching scope set in its UseDefaultGateway field, subject to the usual
-               rules about which routes the Gateway can attach to.
-               
-               Think carefully before using this functionality! While the normal rules
-               about which Route can apply are still enforced, it is simply easier for
-               the wrong Route to be accidentally attached to this Gateway in this
-               configuration. If the Gateway operator is not also the operator in
-               control of the scope (e.g. namespace) with tight controls and checks on
-               what kind of workloads and Routes get added in that scope, we strongly
-               recommend not using this just because it seems convenient, and instead
-               stick to direct Route attachment.
-        """
         pulumi.set(__self__, "gateway_class_name", gateway_class_name)
         pulumi.set(__self__, "listeners", listeners)
         if addresses is not None:
@@ -1433,211 +824,16 @@ class GatewaySpec(dict):
     @_builtins.property
     @pulumi.getter(name="gatewayClassName")
     def gateway_class_name(self) -> _builtins.str:
-        """
-        GatewayClassName used for this Gateway. This is the name of a
-        GatewayClass resource.
-        """
         return pulumi.get(self, "gateway_class_name")
 
     @_builtins.property
     @pulumi.getter
     def listeners(self) -> Sequence['outputs.GatewaySpecListeners']:
-        """
-        Listeners associated with this Gateway. Listeners define
-        logical endpoints that are bound on this Gateway's addresses.
-        At least one Listener MUST be specified.
-
-        ## Distinct Listeners
-
-        Each Listener in a set of Listeners (for example, in a single Gateway)
-        MUST be _distinct_, in that a traffic flow MUST be able to be assigned to
-        exactly one listener. (This section uses "set of Listeners" rather than
-        "Listeners in a single Gateway" because implementations MAY merge configuration
-        from multiple Gateways onto a single data plane, and these rules _also_
-        apply in that case).
-
-        Practically, this means that each listener in a set MUST have a unique
-        combination of Port, Protocol, and, if supported by the protocol, Hostname.
-
-        Some combinations of port, protocol, and TLS settings are considered
-        Core support and MUST be supported by implementations based on the objects
-        they support:
-
-        HTTPRoute
-
-        1. HTTPRoute, Port: 80, Protocol: HTTP
-        2. HTTPRoute, Port: 443, Protocol: HTTPS, TLS Mode: Terminate, TLS keypair provided
-
-        TLSRoute
-
-        1. TLSRoute, Port: 443, Protocol: TLS, TLS Mode: Passthrough
-
-        "Distinct" Listeners have the following property:
-
-        **The implementation can match inbound requests to a single distinct
-        Listener**.
-
-        When multiple Listeners share values for fields (for
-        example, two Listeners with the same Port value), the implementation
-        can match requests to only one of the Listeners using other
-        Listener fields.
-
-        When multiple listeners have the same value for the Protocol field, then
-        each of the Listeners with matching Protocol values MUST have different
-        values for other fields.
-
-        The set of fields that MUST be different for a Listener differs per protocol.
-        The following rules define the rules for what fields MUST be considered for
-        Listeners to be distinct with each protocol currently defined in the
-        Gateway API spec.
-
-        The set of listeners that all share a protocol value MUST have _different_
-        values for _at least one_ of these fields to be distinct:
-
-        * **HTTP, HTTPS, TLS**: Port, Hostname
-        * **TCP, UDP**: Port
-
-        One **very** important rule to call out involves what happens when an
-        implementation:
-
-        * Supports TCP protocol Listeners, as well as HTTP, HTTPS, or TLS protocol
-          Listeners, and
-        * sees HTTP, HTTPS, or TLS protocols with the same `port` as one with TCP
-          Protocol.
-
-        In this case all the Listeners that share a port with the
-        TCP Listener are not distinct and so MUST NOT be accepted.
-
-        If an implementation does not support TCP Protocol Listeners, then the
-        previous rule does not apply, and the TCP Listeners SHOULD NOT be
-        accepted.
-
-        Note that the `tls` field is not used for determining if a listener is distinct, because
-        Listeners that _only_ differ on TLS config will still conflict in all cases.
-
-        ### Listeners that are distinct only by Hostname
-
-        When the Listeners are distinct based only on Hostname, inbound request
-        hostnames MUST match from the most specific to least specific Hostname
-        values to choose the correct Listener and its associated set of Routes.
-
-        Exact matches MUST be processed before wildcard matches, and wildcard
-        matches MUST be processed before fallback (empty Hostname value)
-        matches. For example, `"foo.example.com"` takes precedence over
-        `"*.example.com"`, and `"*.example.com"` takes precedence over `""`.
-
-        Additionally, if there are multiple wildcard entries, more specific
-        wildcard entries must be processed before less specific wildcard entries.
-        For example, `"*.foo.example.com"` takes precedence over `"*.example.com"`.
-
-        The precise definition here is that the higher the number of dots in the
-        hostname to the right of the wildcard character, the higher the precedence.
-
-        The wildcard character will match any number of characters _and dots_ to
-        the left, however, so `"*.example.com"` will match both
-        `"foo.bar.example.com"` _and_ `"bar.example.com"`.
-
-        ## Handling indistinct Listeners
-
-        If a set of Listeners contains Listeners that are not distinct, then those
-        Listeners are _Conflicted_, and the implementation MUST set the "Conflicted"
-        condition in the Listener Status to "True".
-
-        The words "indistinct" and "conflicted" are considered equivalent for the
-        purpose of this documentation.
-
-        Implementations MAY choose to accept a Gateway with some Conflicted
-        Listeners only if they only accept the partial Listener set that contains
-        no Conflicted Listeners.
-
-        Specifically, an implementation MAY accept a partial Listener set subject to
-        the following rules:
-
-        * The implementation MUST NOT pick one conflicting Listener as the winner.
-          ALL indistinct Listeners must not be accepted for processing.
-        * At least one distinct Listener MUST be present, or else the Gateway effectively
-          contains _no_ Listeners, and must be rejected from processing as a whole.
-
-        The implementation MUST set a "ListenersNotValid" condition on the
-        Gateway Status when the Gateway contains Conflicted Listeners whether or
-        not they accept the Gateway. That Condition SHOULD clearly
-        indicate in the Message which Listeners are conflicted, and which are
-        Accepted. Additionally, the Listener status for those listeners SHOULD
-        indicate which Listeners are conflicted and not Accepted.
-
-        ## General Listener behavior
-
-        Note that, for all distinct Listeners, requests SHOULD match at most one Listener.
-        For example, if Listeners are defined for "foo.example.com" and "*.example.com", a
-        request to "foo.example.com" SHOULD only be routed using routes attached
-        to the "foo.example.com" Listener (and not the "*.example.com" Listener).
-
-        If traffic to a Gateway does not match any Listener's hostname (or if
-        the Listener does not specify a hostname and the request does not match
-        any attached Route), the request MUST be rejected. The specific mechanism
-        for rejection depends on the protocol: HTTP returns a 404 status code,
-        while gRPC returns an Unimplemented status code.
-
-        This concept is known as "Listener Isolation", and it is an Extended feature
-        of Gateway API. Implementations that do not support Listener Isolation MUST
-        clearly document this, and MUST NOT claim support for the
-        `GatewayHTTPListenerIsolation` feature.
-
-        Implementations that _do_ support Listener Isolation SHOULD claim support
-        for the Extended `GatewayHTTPListenerIsolation` feature and pass the associated
-        conformance tests.
-
-        ## Compatible Listeners
-
-        A Gateway's Listeners are considered _compatible_ if:
-
-        1. They are distinct.
-        2. The implementation can serve them in compliance with the Addresses
-           requirement that all Listeners are available on all assigned
-           addresses.
-
-        Compatible combinations in Extended support are expected to vary across
-        implementations. A combination that is compatible for one implementation
-        may not be compatible for another.
-
-        For example, an implementation that cannot serve both TCP and UDP listeners
-        on the same address, or cannot mix HTTPS and generic TLS listens on the same port
-        would not consider those cases compatible, even though they are distinct.
-
-        Implementations MAY merge separate Gateways onto a single set of
-        Addresses if all Listeners across all Gateways are compatible.
-
-        In a future release the MinItems=1 requirement MAY be dropped.
-
-        Support: Core
-        """
         return pulumi.get(self, "listeners")
 
     @_builtins.property
     @pulumi.getter
     def addresses(self) -> Optional[Sequence['outputs.GatewaySpecAddresses']]:
-        """
-        Addresses requested for this Gateway. This is optional and behavior can
-        depend on the implementation. If a value is set in the spec and the
-        requested address is invalid or unavailable, the implementation MUST
-        indicate this in an associated entry in GatewayStatus.Conditions.
-
-        The Addresses field represents a request for the address(es) on the
-        "outside of the Gateway", that traffic bound for this Gateway will use.
-        This could be the IP address or hostname of an external load balancer or
-        other networking infrastructure, or some other address that traffic will
-        be sent to.
-
-        If no Addresses are specified, the implementation MAY schedule the
-        Gateway in an implementation-specific manner, assigning an appropriate
-        set of Addresses.
-
-        The implementation MUST bind all Listeners to every GatewayAddress that
-        it assigns to the Gateway and add a corresponding entry in
-        GatewayStatus.Addresses.
-
-        Support: Extended
-        """
         return pulumi.get(self, "addresses")
 
     @_builtins.property
@@ -1648,25 +844,6 @@ class GatewaySpec(dict):
     @_builtins.property
     @pulumi.getter(name="defaultScope")
     def default_scope(self) -> Optional[_builtins.str]:
-        """
-        DefaultScope, when set, configures the Gateway as a default Gateway,
-        meaning it will dynamically and implicitly have Routes (e.g. HTTPRoute)
-        attached to it, according to the scope configured here.
-
-        If unset (the default) or set to None, the Gateway will not act as a
-        default Gateway; if set, the Gateway will claim any Route with a
-        matching scope set in its UseDefaultGateway field, subject to the usual
-        rules about which routes the Gateway can attach to.
-
-        Think carefully before using this functionality! While the normal rules
-        about which Route can apply are still enforced, it is simply easier for
-        the wrong Route to be accidentally attached to this Gateway in this
-        configuration. If the Gateway operator is not also the operator in
-        control of the scope (e.g. namespace) with tight controls and checks on
-        what kind of workloads and Routes get added in that scope, we strongly
-        recommend not using this just because it seems convenient, and instead
-        stick to direct Route attachment.
-        """
         return pulumi.get(self, "default_scope")
 
     @_builtins.property
@@ -1682,24 +859,9 @@ class GatewaySpec(dict):
 
 @pulumi.output_type
 class GatewaySpecAddresses(dict):
-    """
-    GatewaySpecAddress describes an address that can be bound to a Gateway.
-    """
     def __init__(__self__, *,
                  type: Optional[_builtins.str] = None,
                  value: Optional[_builtins.str] = None):
-        """
-        GatewaySpecAddress describes an address that can be bound to a Gateway.
-
-        :param _builtins.str type: Type of the address.
-        :param _builtins.str value: When a value is unspecified, an implementation SHOULD automatically
-               assign an address matching the requested type if possible.
-               
-               If an implementation does not support an empty value, they MUST set the
-               "Programmed" condition in status to False with a reason of "AddressNotAssigned".
-               
-               Examples: `1.2.3.4`, `128::1`, `my-ip-address`.
-        """
         if type is not None:
             pulumi.set(__self__, "type", type)
         if value is not None:
@@ -1708,46 +870,19 @@ class GatewaySpecAddresses(dict):
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        Type of the address.
-        """
         return pulumi.get(self, "type")
 
     @_builtins.property
     @pulumi.getter
     def value(self) -> Optional[_builtins.str]:
-        """
-        When a value is unspecified, an implementation SHOULD automatically
-        assign an address matching the requested type if possible.
-
-        If an implementation does not support an empty value, they MUST set the
-        "Programmed" condition in status to False with a reason of "AddressNotAssigned".
-
-        Examples: `1.2.3.4`, `128::1`, `my-ip-address`.
-        """
         return pulumi.get(self, "value")
 
 
 @pulumi.output_type
 class GatewaySpecAddressesPatch(dict):
-    """
-    GatewaySpecAddress describes an address that can be bound to a Gateway.
-    """
     def __init__(__self__, *,
                  type: Optional[_builtins.str] = None,
                  value: Optional[_builtins.str] = None):
-        """
-        GatewaySpecAddress describes an address that can be bound to a Gateway.
-
-        :param _builtins.str type: Type of the address.
-        :param _builtins.str value: When a value is unspecified, an implementation SHOULD automatically
-               assign an address matching the requested type if possible.
-               
-               If an implementation does not support an empty value, they MUST set the
-               "Programmed" condition in status to False with a reason of "AddressNotAssigned".
-               
-               Examples: `1.2.3.4`, `128::1`, `my-ip-address`.
-        """
         if type is not None:
             pulumi.set(__self__, "type", type)
         if value is not None:
@@ -1756,38 +891,18 @@ class GatewaySpecAddressesPatch(dict):
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        Type of the address.
-        """
         return pulumi.get(self, "type")
 
     @_builtins.property
     @pulumi.getter
     def value(self) -> Optional[_builtins.str]:
-        """
-        When a value is unspecified, an implementation SHOULD automatically
-        assign an address matching the requested type if possible.
-
-        If an implementation does not support an empty value, they MUST set the
-        "Programmed" condition in status to False with a reason of "AddressNotAssigned".
-
-        Examples: `1.2.3.4`, `128::1`, `my-ip-address`.
-        """
         return pulumi.get(self, "value")
 
 
 @pulumi.output_type
 class GatewaySpecAllowedListeners(dict):
-    """
-    AllowedListeners defines which ListenerSets can be attached to this Gateway.
-    The default value is to allow no ListenerSets.
-    """
     def __init__(__self__, *,
                  namespaces: Optional['outputs.GatewaySpecAllowedListenersNamespaces'] = None):
-        """
-        AllowedListeners defines which ListenerSets can be attached to this Gateway.
-        The default value is to allow no ListenerSets.
-        """
         if namespaces is not None:
             pulumi.set(__self__, "namespaces", namespaces)
 
@@ -1799,10 +914,6 @@ class GatewaySpecAllowedListeners(dict):
 
 @pulumi.output_type
 class GatewaySpecAllowedListenersNamespaces(dict):
-    """
-    Namespaces defines which namespaces ListenerSets can be attached to this Gateway.
-    The default value is to allow no ListenerSets.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -1823,20 +934,6 @@ class GatewaySpecAllowedListenersNamespaces(dict):
     def __init__(__self__, *,
                  from_: Optional[_builtins.str] = None,
                  selector: Optional['outputs.GatewaySpecAllowedListenersNamespacesSelector'] = None):
-        """
-        Namespaces defines which namespaces ListenerSets can be attached to this Gateway.
-        The default value is to allow no ListenerSets.
-
-        :param _builtins.str from_: From indicates where ListenerSets can attach to this Gateway. Possible
-               values are:
-               
-               * Same: Only ListenerSets in the same namespace may be attached to this Gateway.
-               * Selector: ListenerSets in namespaces selected by the selector may be attached to this Gateway.
-               * All: ListenerSets in all namespaces may be attached to this Gateway.
-               * None: Only listeners defined in the Gateway's spec are allowed
-               
-               The default value None
-        """
         if from_ is not None:
             pulumi.set(__self__, "from_", from_)
         if selector is not None:
@@ -1845,17 +942,6 @@ class GatewaySpecAllowedListenersNamespaces(dict):
     @_builtins.property
     @pulumi.getter(name="from")
     def from_(self) -> Optional[_builtins.str]:
-        """
-        From indicates where ListenerSets can attach to this Gateway. Possible
-        values are:
-
-        * Same: Only ListenerSets in the same namespace may be attached to this Gateway.
-        * Selector: ListenerSets in namespaces selected by the selector may be attached to this Gateway.
-        * All: ListenerSets in all namespaces may be attached to this Gateway.
-        * None: Only listeners defined in the Gateway's spec are allowed
-
-        The default value None
-        """
         return pulumi.get(self, "from_")
 
     @_builtins.property
@@ -1866,10 +952,6 @@ class GatewaySpecAllowedListenersNamespaces(dict):
 
 @pulumi.output_type
 class GatewaySpecAllowedListenersNamespacesPatch(dict):
-    """
-    Namespaces defines which namespaces ListenerSets can be attached to this Gateway.
-    The default value is to allow no ListenerSets.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -1890,20 +972,6 @@ class GatewaySpecAllowedListenersNamespacesPatch(dict):
     def __init__(__self__, *,
                  from_: Optional[_builtins.str] = None,
                  selector: Optional['outputs.GatewaySpecAllowedListenersNamespacesSelectorPatch'] = None):
-        """
-        Namespaces defines which namespaces ListenerSets can be attached to this Gateway.
-        The default value is to allow no ListenerSets.
-
-        :param _builtins.str from_: From indicates where ListenerSets can attach to this Gateway. Possible
-               values are:
-               
-               * Same: Only ListenerSets in the same namespace may be attached to this Gateway.
-               * Selector: ListenerSets in namespaces selected by the selector may be attached to this Gateway.
-               * All: ListenerSets in all namespaces may be attached to this Gateway.
-               * None: Only listeners defined in the Gateway's spec are allowed
-               
-               The default value None
-        """
         if from_ is not None:
             pulumi.set(__self__, "from_", from_)
         if selector is not None:
@@ -1912,17 +980,6 @@ class GatewaySpecAllowedListenersNamespacesPatch(dict):
     @_builtins.property
     @pulumi.getter(name="from")
     def from_(self) -> Optional[_builtins.str]:
-        """
-        From indicates where ListenerSets can attach to this Gateway. Possible
-        values are:
-
-        * Same: Only ListenerSets in the same namespace may be attached to this Gateway.
-        * Selector: ListenerSets in namespaces selected by the selector may be attached to this Gateway.
-        * All: ListenerSets in all namespaces may be attached to this Gateway.
-        * None: Only listeners defined in the Gateway's spec are allowed
-
-        The default value None
-        """
         return pulumi.get(self, "from_")
 
     @_builtins.property
@@ -1933,11 +990,6 @@ class GatewaySpecAllowedListenersNamespacesPatch(dict):
 
 @pulumi.output_type
 class GatewaySpecAllowedListenersNamespacesSelector(dict):
-    """
-    Selector must be specified when From is set to "Selector". In that case,
-    only ListenerSets in Namespaces matching this Selector will be selected by this
-    Gateway. This field is ignored for other values of "From".
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -1960,16 +1012,6 @@ class GatewaySpecAllowedListenersNamespacesSelector(dict):
     def __init__(__self__, *,
                  match_expressions: Optional[Sequence['outputs.GatewaySpecAllowedListenersNamespacesSelectorMatchExpressions']] = None,
                  match_labels: Optional[Mapping[str, _builtins.str]] = None):
-        """
-        Selector must be specified when From is set to "Selector". In that case,
-        only ListenerSets in Namespaces matching this Selector will be selected by this
-        Gateway. This field is ignored for other values of "From".
-
-        :param Sequence['GatewaySpecAllowedListenersNamespacesSelectorMatchExpressionsArgs'] match_expressions: matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        :param Mapping[str, _builtins.str] match_labels: matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-               map is equivalent to an element of matchExpressions, whose key field is "key", the
-               operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
         if match_expressions is not None:
             pulumi.set(__self__, "match_expressions", match_expressions)
         if match_labels is not None:
@@ -1978,44 +1020,20 @@ class GatewaySpecAllowedListenersNamespacesSelector(dict):
     @_builtins.property
     @pulumi.getter(name="matchExpressions")
     def match_expressions(self) -> Optional[Sequence['outputs.GatewaySpecAllowedListenersNamespacesSelectorMatchExpressions']]:
-        """
-        matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        """
         return pulumi.get(self, "match_expressions")
 
     @_builtins.property
     @pulumi.getter(name="matchLabels")
     def match_labels(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-        map is equivalent to an element of matchExpressions, whose key field is "key", the
-        operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
         return pulumi.get(self, "match_labels")
 
 
 @pulumi.output_type
 class GatewaySpecAllowedListenersNamespacesSelectorMatchExpressions(dict):
-    """
-    A label selector requirement is a selector that contains values, a key, and an operator that
-    relates the key and values.
-    """
     def __init__(__self__, *,
                  key: _builtins.str,
                  operator: _builtins.str,
                  values: Optional[Sequence[_builtins.str]] = None):
-        """
-        A label selector requirement is a selector that contains values, a key, and an operator that
-        relates the key and values.
-
-        :param _builtins.str key: key is the label key that the selector applies to.
-        :param _builtins.str operator: operator represents a key's relationship to a set of values.
-               Valid operators are In, NotIn, Exists and DoesNotExist.
-        :param Sequence[_builtins.str] values: values is an array of string values. If the operator is In or NotIn,
-               the values array must be non-empty. If the operator is Exists or DoesNotExist,
-               the values array must be empty. This array is replaced during a strategic
-               merge patch.
-        """
         pulumi.set(__self__, "key", key)
         pulumi.set(__self__, "operator", operator)
         if values is not None:
@@ -2024,54 +1042,25 @@ class GatewaySpecAllowedListenersNamespacesSelectorMatchExpressions(dict):
     @_builtins.property
     @pulumi.getter
     def key(self) -> _builtins.str:
-        """
-        key is the label key that the selector applies to.
-        """
         return pulumi.get(self, "key")
 
     @_builtins.property
     @pulumi.getter
     def operator(self) -> _builtins.str:
-        """
-        operator represents a key's relationship to a set of values.
-        Valid operators are In, NotIn, Exists and DoesNotExist.
-        """
         return pulumi.get(self, "operator")
 
     @_builtins.property
     @pulumi.getter
     def values(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        values is an array of string values. If the operator is In or NotIn,
-        the values array must be non-empty. If the operator is Exists or DoesNotExist,
-        the values array must be empty. This array is replaced during a strategic
-        merge patch.
-        """
         return pulumi.get(self, "values")
 
 
 @pulumi.output_type
 class GatewaySpecAllowedListenersNamespacesSelectorMatchExpressionsPatch(dict):
-    """
-    A label selector requirement is a selector that contains values, a key, and an operator that
-    relates the key and values.
-    """
     def __init__(__self__, *,
                  key: Optional[_builtins.str] = None,
                  operator: Optional[_builtins.str] = None,
                  values: Optional[Sequence[_builtins.str]] = None):
-        """
-        A label selector requirement is a selector that contains values, a key, and an operator that
-        relates the key and values.
-
-        :param _builtins.str key: key is the label key that the selector applies to.
-        :param _builtins.str operator: operator represents a key's relationship to a set of values.
-               Valid operators are In, NotIn, Exists and DoesNotExist.
-        :param Sequence[_builtins.str] values: values is an array of string values. If the operator is In or NotIn,
-               the values array must be non-empty. If the operator is Exists or DoesNotExist,
-               the values array must be empty. This array is replaced during a strategic
-               merge patch.
-        """
         if key is not None:
             pulumi.set(__self__, "key", key)
         if operator is not None:
@@ -2082,39 +1071,21 @@ class GatewaySpecAllowedListenersNamespacesSelectorMatchExpressionsPatch(dict):
     @_builtins.property
     @pulumi.getter
     def key(self) -> Optional[_builtins.str]:
-        """
-        key is the label key that the selector applies to.
-        """
         return pulumi.get(self, "key")
 
     @_builtins.property
     @pulumi.getter
     def operator(self) -> Optional[_builtins.str]:
-        """
-        operator represents a key's relationship to a set of values.
-        Valid operators are In, NotIn, Exists and DoesNotExist.
-        """
         return pulumi.get(self, "operator")
 
     @_builtins.property
     @pulumi.getter
     def values(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        values is an array of string values. If the operator is In or NotIn,
-        the values array must be non-empty. If the operator is Exists or DoesNotExist,
-        the values array must be empty. This array is replaced during a strategic
-        merge patch.
-        """
         return pulumi.get(self, "values")
 
 
 @pulumi.output_type
 class GatewaySpecAllowedListenersNamespacesSelectorPatch(dict):
-    """
-    Selector must be specified when From is set to "Selector". In that case,
-    only ListenerSets in Namespaces matching this Selector will be selected by this
-    Gateway. This field is ignored for other values of "From".
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -2137,16 +1108,6 @@ class GatewaySpecAllowedListenersNamespacesSelectorPatch(dict):
     def __init__(__self__, *,
                  match_expressions: Optional[Sequence['outputs.GatewaySpecAllowedListenersNamespacesSelectorMatchExpressionsPatch']] = None,
                  match_labels: Optional[Mapping[str, _builtins.str]] = None):
-        """
-        Selector must be specified when From is set to "Selector". In that case,
-        only ListenerSets in Namespaces matching this Selector will be selected by this
-        Gateway. This field is ignored for other values of "From".
-
-        :param Sequence['GatewaySpecAllowedListenersNamespacesSelectorMatchExpressionsPatchArgs'] match_expressions: matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        :param Mapping[str, _builtins.str] match_labels: matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-               map is equivalent to an element of matchExpressions, whose key field is "key", the
-               operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
         if match_expressions is not None:
             pulumi.set(__self__, "match_expressions", match_expressions)
         if match_labels is not None:
@@ -2155,34 +1116,18 @@ class GatewaySpecAllowedListenersNamespacesSelectorPatch(dict):
     @_builtins.property
     @pulumi.getter(name="matchExpressions")
     def match_expressions(self) -> Optional[Sequence['outputs.GatewaySpecAllowedListenersNamespacesSelectorMatchExpressionsPatch']]:
-        """
-        matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        """
         return pulumi.get(self, "match_expressions")
 
     @_builtins.property
     @pulumi.getter(name="matchLabels")
     def match_labels(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-        map is equivalent to an element of matchExpressions, whose key field is "key", the
-        operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
         return pulumi.get(self, "match_labels")
 
 
 @pulumi.output_type
 class GatewaySpecAllowedListenersPatch(dict):
-    """
-    AllowedListeners defines which ListenerSets can be attached to this Gateway.
-    The default value is to allow no ListenerSets.
-    """
     def __init__(__self__, *,
                  namespaces: Optional['outputs.GatewaySpecAllowedListenersNamespacesPatch'] = None):
-        """
-        AllowedListeners defines which ListenerSets can be attached to this Gateway.
-        The default value is to allow no ListenerSets.
-        """
         if namespaces is not None:
             pulumi.set(__self__, "namespaces", namespaces)
 
@@ -2194,11 +1139,6 @@ class GatewaySpecAllowedListenersPatch(dict):
 
 @pulumi.output_type
 class GatewaySpecInfrastructure(dict):
-    """
-    Infrastructure defines infrastructure level attributes about this Gateway instance.
-
-    Support: Extended
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -2220,31 +1160,6 @@ class GatewaySpecInfrastructure(dict):
                  annotations: Optional[Mapping[str, _builtins.str]] = None,
                  labels: Optional[Mapping[str, _builtins.str]] = None,
                  parameters_ref: Optional['outputs.GatewaySpecInfrastructureParametersRef'] = None):
-        """
-        Infrastructure defines infrastructure level attributes about this Gateway instance.
-
-        Support: Extended
-
-        :param Mapping[str, _builtins.str] annotations: Annotations that SHOULD be applied to any resources created in response to this Gateway.
-               
-               For implementations creating other Kubernetes objects, this should be the `metadata.annotations` field on resources.
-               For other implementations, this refers to any relevant (implementation specific) "annotations" concepts.
-               
-               An implementation may chose to add additional implementation-specific annotations as they see fit.
-               
-               Support: Extended
-        :param Mapping[str, _builtins.str] labels: Labels that SHOULD be applied to any resources created in response to this Gateway.
-               
-               For implementations creating other Kubernetes objects, this should be the `metadata.labels` field on resources.
-               For other implementations, this refers to any relevant (implementation specific) "labels" concepts.
-               
-               An implementation may chose to add additional implementation-specific labels as they see fit.
-               
-               If an implementation maps these labels to Pods, or any other resource that would need to be recreated when labels
-               change, it SHOULD clearly warn about this behavior in documentation.
-               
-               Support: Extended
-        """
         if annotations is not None:
             pulumi.set(__self__, "annotations", annotations)
         if labels is not None:
@@ -2255,34 +1170,11 @@ class GatewaySpecInfrastructure(dict):
     @_builtins.property
     @pulumi.getter
     def annotations(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        Annotations that SHOULD be applied to any resources created in response to this Gateway.
-
-        For implementations creating other Kubernetes objects, this should be the `metadata.annotations` field on resources.
-        For other implementations, this refers to any relevant (implementation specific) "annotations" concepts.
-
-        An implementation may chose to add additional implementation-specific annotations as they see fit.
-
-        Support: Extended
-        """
         return pulumi.get(self, "annotations")
 
     @_builtins.property
     @pulumi.getter
     def labels(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        Labels that SHOULD be applied to any resources created in response to this Gateway.
-
-        For implementations creating other Kubernetes objects, this should be the `metadata.labels` field on resources.
-        For other implementations, this refers to any relevant (implementation specific) "labels" concepts.
-
-        An implementation may chose to add additional implementation-specific labels as they see fit.
-
-        If an implementation maps these labels to Pods, or any other resource that would need to be recreated when labels
-        change, it SHOULD clearly warn about this behavior in documentation.
-
-        Support: Extended
-        """
         return pulumi.get(self, "labels")
 
     @_builtins.property
@@ -2293,50 +1185,10 @@ class GatewaySpecInfrastructure(dict):
 
 @pulumi.output_type
 class GatewaySpecInfrastructureParametersRef(dict):
-    """
-    ParametersRef is a reference to a resource that contains the configuration
-    parameters corresponding to the Gateway. This is optional if the
-    controller does not require any additional configuration.
-
-    This follows the same semantics as GatewayClass's `parametersRef`, but on a per-Gateway basis
-
-    The Gateway's GatewayClass may provide its own `parametersRef`. When both are specified,
-    the merging behavior is implementation specific.
-    It is generally recommended that GatewayClass provides defaults that can be overridden by a Gateway.
-
-    If the referent cannot be found, refers to an unsupported kind, or when
-    the data within that resource is malformed, the Gateway SHOULD be
-    rejected with the "Accepted" status condition set to "False" and an
-    "InvalidParameters" reason.
-
-    Support: Implementation-specific
-    """
     def __init__(__self__, *,
                  group: _builtins.str,
                  kind: _builtins.str,
                  name: _builtins.str):
-        """
-        ParametersRef is a reference to a resource that contains the configuration
-        parameters corresponding to the Gateway. This is optional if the
-        controller does not require any additional configuration.
-
-        This follows the same semantics as GatewayClass's `parametersRef`, but on a per-Gateway basis
-
-        The Gateway's GatewayClass may provide its own `parametersRef`. When both are specified,
-        the merging behavior is implementation specific.
-        It is generally recommended that GatewayClass provides defaults that can be overridden by a Gateway.
-
-        If the referent cannot be found, refers to an unsupported kind, or when
-        the data within that resource is malformed, the Gateway SHOULD be
-        rejected with the "Accepted" status condition set to "False" and an
-        "InvalidParameters" reason.
-
-        Support: Implementation-specific
-
-        :param _builtins.str group: Group is the group of the referent.
-        :param _builtins.str kind: Kind is kind of the referent.
-        :param _builtins.str name: Name is the name of the referent.
-        """
         pulumi.set(__self__, "group", group)
         pulumi.set(__self__, "kind", kind)
         pulumi.set(__self__, "name", name)
@@ -2344,74 +1196,25 @@ class GatewaySpecInfrastructureParametersRef(dict):
     @_builtins.property
     @pulumi.getter
     def group(self) -> _builtins.str:
-        """
-        Group is the group of the referent.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> _builtins.str:
-        """
-        Kind is kind of the referent.
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the referent.
-        """
         return pulumi.get(self, "name")
 
 
 @pulumi.output_type
 class GatewaySpecInfrastructureParametersRefPatch(dict):
-    """
-    ParametersRef is a reference to a resource that contains the configuration
-    parameters corresponding to the Gateway. This is optional if the
-    controller does not require any additional configuration.
-
-    This follows the same semantics as GatewayClass's `parametersRef`, but on a per-Gateway basis
-
-    The Gateway's GatewayClass may provide its own `parametersRef`. When both are specified,
-    the merging behavior is implementation specific.
-    It is generally recommended that GatewayClass provides defaults that can be overridden by a Gateway.
-
-    If the referent cannot be found, refers to an unsupported kind, or when
-    the data within that resource is malformed, the Gateway SHOULD be
-    rejected with the "Accepted" status condition set to "False" and an
-    "InvalidParameters" reason.
-
-    Support: Implementation-specific
-    """
     def __init__(__self__, *,
                  group: Optional[_builtins.str] = None,
                  kind: Optional[_builtins.str] = None,
                  name: Optional[_builtins.str] = None):
-        """
-        ParametersRef is a reference to a resource that contains the configuration
-        parameters corresponding to the Gateway. This is optional if the
-        controller does not require any additional configuration.
-
-        This follows the same semantics as GatewayClass's `parametersRef`, but on a per-Gateway basis
-
-        The Gateway's GatewayClass may provide its own `parametersRef`. When both are specified,
-        the merging behavior is implementation specific.
-        It is generally recommended that GatewayClass provides defaults that can be overridden by a Gateway.
-
-        If the referent cannot be found, refers to an unsupported kind, or when
-        the data within that resource is malformed, the Gateway SHOULD be
-        rejected with the "Accepted" status condition set to "False" and an
-        "InvalidParameters" reason.
-
-        Support: Implementation-specific
-
-        :param _builtins.str group: Group is the group of the referent.
-        :param _builtins.str kind: Kind is kind of the referent.
-        :param _builtins.str name: Name is the name of the referent.
-        """
         if group is not None:
             pulumi.set(__self__, "group", group)
         if kind is not None:
@@ -2422,35 +1225,21 @@ class GatewaySpecInfrastructureParametersRefPatch(dict):
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the referent.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is kind of the referent.
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the referent.
-        """
         return pulumi.get(self, "name")
 
 
 @pulumi.output_type
 class GatewaySpecInfrastructurePatch(dict):
-    """
-    Infrastructure defines infrastructure level attributes about this Gateway instance.
-
-    Support: Extended
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -2472,31 +1261,6 @@ class GatewaySpecInfrastructurePatch(dict):
                  annotations: Optional[Mapping[str, _builtins.str]] = None,
                  labels: Optional[Mapping[str, _builtins.str]] = None,
                  parameters_ref: Optional['outputs.GatewaySpecInfrastructureParametersRefPatch'] = None):
-        """
-        Infrastructure defines infrastructure level attributes about this Gateway instance.
-
-        Support: Extended
-
-        :param Mapping[str, _builtins.str] annotations: Annotations that SHOULD be applied to any resources created in response to this Gateway.
-               
-               For implementations creating other Kubernetes objects, this should be the `metadata.annotations` field on resources.
-               For other implementations, this refers to any relevant (implementation specific) "annotations" concepts.
-               
-               An implementation may chose to add additional implementation-specific annotations as they see fit.
-               
-               Support: Extended
-        :param Mapping[str, _builtins.str] labels: Labels that SHOULD be applied to any resources created in response to this Gateway.
-               
-               For implementations creating other Kubernetes objects, this should be the `metadata.labels` field on resources.
-               For other implementations, this refers to any relevant (implementation specific) "labels" concepts.
-               
-               An implementation may chose to add additional implementation-specific labels as they see fit.
-               
-               If an implementation maps these labels to Pods, or any other resource that would need to be recreated when labels
-               change, it SHOULD clearly warn about this behavior in documentation.
-               
-               Support: Extended
-        """
         if annotations is not None:
             pulumi.set(__self__, "annotations", annotations)
         if labels is not None:
@@ -2507,34 +1271,11 @@ class GatewaySpecInfrastructurePatch(dict):
     @_builtins.property
     @pulumi.getter
     def annotations(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        Annotations that SHOULD be applied to any resources created in response to this Gateway.
-
-        For implementations creating other Kubernetes objects, this should be the `metadata.annotations` field on resources.
-        For other implementations, this refers to any relevant (implementation specific) "annotations" concepts.
-
-        An implementation may chose to add additional implementation-specific annotations as they see fit.
-
-        Support: Extended
-        """
         return pulumi.get(self, "annotations")
 
     @_builtins.property
     @pulumi.getter
     def labels(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        Labels that SHOULD be applied to any resources created in response to this Gateway.
-
-        For implementations creating other Kubernetes objects, this should be the `metadata.labels` field on resources.
-        For other implementations, this refers to any relevant (implementation specific) "labels" concepts.
-
-        An implementation may chose to add additional implementation-specific labels as they see fit.
-
-        If an implementation maps these labels to Pods, or any other resource that would need to be recreated when labels
-        change, it SHOULD clearly warn about this behavior in documentation.
-
-        Support: Extended
-        """
         return pulumi.get(self, "labels")
 
     @_builtins.property
@@ -2545,10 +1286,6 @@ class GatewaySpecInfrastructurePatch(dict):
 
 @pulumi.output_type
 class GatewaySpecListeners(dict):
-    """
-    Listener embodies the concept of a logical endpoint where a Gateway accepts
-    network connections.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -2573,69 +1310,6 @@ class GatewaySpecListeners(dict):
                  allowed_routes: Optional['outputs.GatewaySpecListenersAllowedRoutes'] = None,
                  hostname: Optional[_builtins.str] = None,
                  tls: Optional['outputs.GatewaySpecListenersTls'] = None):
-        """
-        Listener embodies the concept of a logical endpoint where a Gateway accepts
-        network connections.
-
-        :param _builtins.str name: Name is the name of the Listener. This name MUST be unique within a
-               Gateway.
-               
-               Support: Core
-        :param _builtins.int port: Port is the network port. Multiple listeners may use the
-               same port, subject to the Listener compatibility rules.
-               
-               Support: Core
-        :param _builtins.str protocol: Protocol specifies the network protocol this listener expects to receive.
-               
-               Support: Core
-        :param _builtins.str hostname: Hostname specifies the virtual hostname to match for protocol types that
-               define this concept. When unspecified, all hostnames are matched. This
-               field is ignored for protocols that don't require hostname based
-               matching.
-               
-               Implementations MUST apply Hostname matching appropriately for each of
-               the following protocols:
-               
-               * TLS: The Listener Hostname MUST match the SNI.
-               * HTTP: The Listener Hostname MUST match the Host header of the request.
-               * HTTPS: The Listener Hostname SHOULD match both the SNI and Host header.
-                 Note that this does not require the SNI and Host header to be the same.
-                 The semantics of this are described in more detail below.
-               
-               To ensure security, Section 11.1 of RFC-6066 emphasizes that server
-               implementations that rely on SNI hostname matching MUST also verify
-               hostnames within the application protocol.
-               
-               Section 9.1.2 of RFC-7540 provides a mechanism for servers to reject the
-               reuse of a connection by responding with the HTTP 421 Misdirected Request
-               status code. This indicates that the origin server has rejected the
-               request because it appears to have been misdirected.
-               
-               To detect misdirected requests, Gateways SHOULD match the authority of
-               the requests with all the SNI hostname(s) configured across all the
-               Gateway Listeners on the same port and protocol:
-               
-               * If another Listener has an exact match or more specific wildcard entry,
-                 the Gateway SHOULD return a 421.
-               * If the current Listener (selected by SNI matching during ClientHello)
-                 does not match the Host:
-                   * If another Listener does match the Host, the Gateway SHOULD return a
-                     421.
-                   * If no other Listener matches the Host, the Gateway MUST return a
-                     404.
-               
-               For HTTPRoute and TLSRoute resources, there is an interaction with the
-               `spec.hostnames` array. When both listener and route specify hostnames,
-               there MUST be an intersection between the values for a Route to be
-               accepted. For more information, refer to the Route specific Hostnames
-               documentation.
-               
-               Hostnames that are prefixed with a wildcard label (`*.`) are interpreted
-               as a suffix match. That means that a match for `*.example.com` would match
-               both `test.example.com`, and `foo.test.example.com`, but not `example.com`.
-               
-               Support: Core
-        """
         pulumi.set(__self__, "name", name)
         pulumi.set(__self__, "port", port)
         pulumi.set(__self__, "protocol", protocol)
@@ -2649,33 +1323,16 @@ class GatewaySpecListeners(dict):
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the Listener. This name MUST be unique within a
-        Gateway.
-
-        Support: Core
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def port(self) -> _builtins.int:
-        """
-        Port is the network port. Multiple listeners may use the
-        same port, subject to the Listener compatibility rules.
-
-        Support: Core
-        """
         return pulumi.get(self, "port")
 
     @_builtins.property
     @pulumi.getter
     def protocol(self) -> _builtins.str:
-        """
-        Protocol specifies the network protocol this listener expects to receive.
-
-        Support: Core
-        """
         return pulumi.get(self, "protocol")
 
     @_builtins.property
@@ -2686,55 +1343,6 @@ class GatewaySpecListeners(dict):
     @_builtins.property
     @pulumi.getter
     def hostname(self) -> Optional[_builtins.str]:
-        """
-        Hostname specifies the virtual hostname to match for protocol types that
-        define this concept. When unspecified, all hostnames are matched. This
-        field is ignored for protocols that don't require hostname based
-        matching.
-
-        Implementations MUST apply Hostname matching appropriately for each of
-        the following protocols:
-
-        * TLS: The Listener Hostname MUST match the SNI.
-        * HTTP: The Listener Hostname MUST match the Host header of the request.
-        * HTTPS: The Listener Hostname SHOULD match both the SNI and Host header.
-          Note that this does not require the SNI and Host header to be the same.
-          The semantics of this are described in more detail below.
-
-        To ensure security, Section 11.1 of RFC-6066 emphasizes that server
-        implementations that rely on SNI hostname matching MUST also verify
-        hostnames within the application protocol.
-
-        Section 9.1.2 of RFC-7540 provides a mechanism for servers to reject the
-        reuse of a connection by responding with the HTTP 421 Misdirected Request
-        status code. This indicates that the origin server has rejected the
-        request because it appears to have been misdirected.
-
-        To detect misdirected requests, Gateways SHOULD match the authority of
-        the requests with all the SNI hostname(s) configured across all the
-        Gateway Listeners on the same port and protocol:
-
-        * If another Listener has an exact match or more specific wildcard entry,
-          the Gateway SHOULD return a 421.
-        * If the current Listener (selected by SNI matching during ClientHello)
-          does not match the Host:
-            * If another Listener does match the Host, the Gateway SHOULD return a
-              421.
-            * If no other Listener matches the Host, the Gateway MUST return a
-              404.
-
-        For HTTPRoute and TLSRoute resources, there is an interaction with the
-        `spec.hostnames` array. When both listener and route specify hostnames,
-        there MUST be an intersection between the values for a Route to be
-        accepted. For more information, refer to the Route specific Hostnames
-        documentation.
-
-        Hostnames that are prefixed with a wildcard label (`*.`) are interpreted
-        as a suffix match. That means that a match for `*.example.com` would match
-        both `test.example.com`, and `foo.test.example.com`, but not `example.com`.
-
-        Support: Core
-        """
         return pulumi.get(self, "hostname")
 
     @_builtins.property
@@ -2745,73 +1353,9 @@ class GatewaySpecListeners(dict):
 
 @pulumi.output_type
 class GatewaySpecListenersAllowedRoutes(dict):
-    """
-    AllowedRoutes defines the types of routes that MAY be attached to a
-    Listener and the trusted namespaces where those Route resources MAY be
-    present.
-
-    Although a client request may match multiple route rules, only one rule
-    may ultimately receive the request. Matching precedence MUST be
-    determined in order of the following criteria:
-
-    * The most specific match as defined by the Route type.
-    * The oldest Route based on creation timestamp. For example, a Route with
-      a creation timestamp of "2020-09-08 01:02:03" is given precedence over
-      a Route with a creation timestamp of "2020-09-08 01:02:04".
-    * If everything else is equivalent, the Route appearing first in
-      alphabetical order (namespace/name) should be given precedence. For
-      example, foo/bar is given precedence over foo/baz.
-
-    All valid rules within a Route attached to this Listener should be
-    implemented. Invalid Route rules can be ignored (sometimes that will mean
-    the full Route). If a Route rule transitions from valid to invalid,
-    support for that Route rule should be dropped to ensure consistency. For
-    example, even if a filter specified by a Route rule is invalid, the rest
-    of the rules within that Route should still be supported.
-
-    Support: Core
-    """
     def __init__(__self__, *,
                  kinds: Optional[Sequence['outputs.GatewaySpecListenersAllowedRoutesKinds']] = None,
                  namespaces: Optional['outputs.GatewaySpecListenersAllowedRoutesNamespaces'] = None):
-        """
-        AllowedRoutes defines the types of routes that MAY be attached to a
-        Listener and the trusted namespaces where those Route resources MAY be
-        present.
-
-        Although a client request may match multiple route rules, only one rule
-        may ultimately receive the request. Matching precedence MUST be
-        determined in order of the following criteria:
-
-        * The most specific match as defined by the Route type.
-        * The oldest Route based on creation timestamp. For example, a Route with
-          a creation timestamp of "2020-09-08 01:02:03" is given precedence over
-          a Route with a creation timestamp of "2020-09-08 01:02:04".
-        * If everything else is equivalent, the Route appearing first in
-          alphabetical order (namespace/name) should be given precedence. For
-          example, foo/bar is given precedence over foo/baz.
-
-        All valid rules within a Route attached to this Listener should be
-        implemented. Invalid Route rules can be ignored (sometimes that will mean
-        the full Route). If a Route rule transitions from valid to invalid,
-        support for that Route rule should be dropped to ensure consistency. For
-        example, even if a filter specified by a Route rule is invalid, the rest
-        of the rules within that Route should still be supported.
-
-        Support: Core
-
-        :param Sequence['GatewaySpecListenersAllowedRoutesKindsArgs'] kinds: Kinds specifies the groups and kinds of Routes that are allowed to bind
-               to this Gateway Listener. When unspecified or empty, the kinds of Routes
-               selected are determined using the Listener protocol.
-               
-               A RouteGroupKind MUST correspond to kinds of Routes that are compatible
-               with the application protocol specified in the Listener's Protocol field.
-               If an implementation does not support or recognize this resource type, it
-               MUST set the "ResolvedRefs" condition to False for this Listener with the
-               "InvalidRouteKinds" reason.
-               
-               Support: Core
-        """
         if kinds is not None:
             pulumi.set(__self__, "kinds", kinds)
         if namespaces is not None:
@@ -2820,19 +1364,6 @@ class GatewaySpecListenersAllowedRoutes(dict):
     @_builtins.property
     @pulumi.getter
     def kinds(self) -> Optional[Sequence['outputs.GatewaySpecListenersAllowedRoutesKinds']]:
-        """
-        Kinds specifies the groups and kinds of Routes that are allowed to bind
-        to this Gateway Listener. When unspecified or empty, the kinds of Routes
-        selected are determined using the Listener protocol.
-
-        A RouteGroupKind MUST correspond to kinds of Routes that are compatible
-        with the application protocol specified in the Listener's Protocol field.
-        If an implementation does not support or recognize this resource type, it
-        MUST set the "ResolvedRefs" condition to False for this Listener with the
-        "InvalidRouteKinds" reason.
-
-        Support: Core
-        """
         return pulumi.get(self, "kinds")
 
     @_builtins.property
@@ -2843,18 +1374,9 @@ class GatewaySpecListenersAllowedRoutes(dict):
 
 @pulumi.output_type
 class GatewaySpecListenersAllowedRoutesKinds(dict):
-    """
-    RouteGroupKind indicates the group and kind of a Route resource.
-    """
     def __init__(__self__, *,
                  kind: _builtins.str,
                  group: Optional[_builtins.str] = None):
-        """
-        RouteGroupKind indicates the group and kind of a Route resource.
-
-        :param _builtins.str kind: Kind is the kind of the Route.
-        :param _builtins.str group: Group is the group of the Route.
-        """
         pulumi.set(__self__, "kind", kind)
         if group is not None:
             pulumi.set(__self__, "group", group)
@@ -2862,34 +1384,19 @@ class GatewaySpecListenersAllowedRoutesKinds(dict):
     @_builtins.property
     @pulumi.getter
     def kind(self) -> _builtins.str:
-        """
-        Kind is the kind of the Route.
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the Route.
-        """
         return pulumi.get(self, "group")
 
 
 @pulumi.output_type
 class GatewaySpecListenersAllowedRoutesKindsPatch(dict):
-    """
-    RouteGroupKind indicates the group and kind of a Route resource.
-    """
     def __init__(__self__, *,
                  group: Optional[_builtins.str] = None,
                  kind: Optional[_builtins.str] = None):
-        """
-        RouteGroupKind indicates the group and kind of a Route resource.
-
-        :param _builtins.str group: Group is the group of the Route.
-        :param _builtins.str kind: Kind is the kind of the Route.
-        """
         if group is not None:
             pulumi.set(__self__, "group", group)
         if kind is not None:
@@ -2898,28 +1405,16 @@ class GatewaySpecListenersAllowedRoutesKindsPatch(dict):
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the Route.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is the kind of the Route.
-        """
         return pulumi.get(self, "kind")
 
 
 @pulumi.output_type
 class GatewaySpecListenersAllowedRoutesNamespaces(dict):
-    """
-    Namespaces indicates namespaces from which Routes may be attached to this
-    Listener. This is restricted to the namespace of this Gateway by default.
-
-    Support: Core
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -2940,22 +1435,6 @@ class GatewaySpecListenersAllowedRoutesNamespaces(dict):
     def __init__(__self__, *,
                  from_: Optional[_builtins.str] = None,
                  selector: Optional['outputs.GatewaySpecListenersAllowedRoutesNamespacesSelector'] = None):
-        """
-        Namespaces indicates namespaces from which Routes may be attached to this
-        Listener. This is restricted to the namespace of this Gateway by default.
-
-        Support: Core
-
-        :param _builtins.str from_: From indicates where Routes will be selected for this Gateway. Possible
-               values are:
-               
-               * All: Routes in all namespaces may be used by this Gateway.
-               * Selector: Routes in namespaces selected by the selector may be used by
-                 this Gateway.
-               * Same: Only Routes in the same namespace may be used by this Gateway.
-               
-               Support: Core
-        """
         if from_ is not None:
             pulumi.set(__self__, "from_", from_)
         if selector is not None:
@@ -2964,17 +1443,6 @@ class GatewaySpecListenersAllowedRoutesNamespaces(dict):
     @_builtins.property
     @pulumi.getter(name="from")
     def from_(self) -> Optional[_builtins.str]:
-        """
-        From indicates where Routes will be selected for this Gateway. Possible
-        values are:
-
-        * All: Routes in all namespaces may be used by this Gateway.
-        * Selector: Routes in namespaces selected by the selector may be used by
-          this Gateway.
-        * Same: Only Routes in the same namespace may be used by this Gateway.
-
-        Support: Core
-        """
         return pulumi.get(self, "from_")
 
     @_builtins.property
@@ -2985,12 +1453,6 @@ class GatewaySpecListenersAllowedRoutesNamespaces(dict):
 
 @pulumi.output_type
 class GatewaySpecListenersAllowedRoutesNamespacesPatch(dict):
-    """
-    Namespaces indicates namespaces from which Routes may be attached to this
-    Listener. This is restricted to the namespace of this Gateway by default.
-
-    Support: Core
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -3011,22 +1473,6 @@ class GatewaySpecListenersAllowedRoutesNamespacesPatch(dict):
     def __init__(__self__, *,
                  from_: Optional[_builtins.str] = None,
                  selector: Optional['outputs.GatewaySpecListenersAllowedRoutesNamespacesSelectorPatch'] = None):
-        """
-        Namespaces indicates namespaces from which Routes may be attached to this
-        Listener. This is restricted to the namespace of this Gateway by default.
-
-        Support: Core
-
-        :param _builtins.str from_: From indicates where Routes will be selected for this Gateway. Possible
-               values are:
-               
-               * All: Routes in all namespaces may be used by this Gateway.
-               * Selector: Routes in namespaces selected by the selector may be used by
-                 this Gateway.
-               * Same: Only Routes in the same namespace may be used by this Gateway.
-               
-               Support: Core
-        """
         if from_ is not None:
             pulumi.set(__self__, "from_", from_)
         if selector is not None:
@@ -3035,17 +1481,6 @@ class GatewaySpecListenersAllowedRoutesNamespacesPatch(dict):
     @_builtins.property
     @pulumi.getter(name="from")
     def from_(self) -> Optional[_builtins.str]:
-        """
-        From indicates where Routes will be selected for this Gateway. Possible
-        values are:
-
-        * All: Routes in all namespaces may be used by this Gateway.
-        * Selector: Routes in namespaces selected by the selector may be used by
-          this Gateway.
-        * Same: Only Routes in the same namespace may be used by this Gateway.
-
-        Support: Core
-        """
         return pulumi.get(self, "from_")
 
     @_builtins.property
@@ -3056,13 +1491,6 @@ class GatewaySpecListenersAllowedRoutesNamespacesPatch(dict):
 
 @pulumi.output_type
 class GatewaySpecListenersAllowedRoutesNamespacesSelector(dict):
-    """
-    Selector must be specified when From is set to "Selector". In that case,
-    only Routes in Namespaces matching this Selector will be selected by this
-    Gateway. This field is ignored for other values of "From".
-
-    Support: Core
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -3085,18 +1513,6 @@ class GatewaySpecListenersAllowedRoutesNamespacesSelector(dict):
     def __init__(__self__, *,
                  match_expressions: Optional[Sequence['outputs.GatewaySpecListenersAllowedRoutesNamespacesSelectorMatchExpressions']] = None,
                  match_labels: Optional[Mapping[str, _builtins.str]] = None):
-        """
-        Selector must be specified when From is set to "Selector". In that case,
-        only Routes in Namespaces matching this Selector will be selected by this
-        Gateway. This field is ignored for other values of "From".
-
-        Support: Core
-
-        :param Sequence['GatewaySpecListenersAllowedRoutesNamespacesSelectorMatchExpressionsArgs'] match_expressions: matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        :param Mapping[str, _builtins.str] match_labels: matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-               map is equivalent to an element of matchExpressions, whose key field is "key", the
-               operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
         if match_expressions is not None:
             pulumi.set(__self__, "match_expressions", match_expressions)
         if match_labels is not None:
@@ -3105,44 +1521,20 @@ class GatewaySpecListenersAllowedRoutesNamespacesSelector(dict):
     @_builtins.property
     @pulumi.getter(name="matchExpressions")
     def match_expressions(self) -> Optional[Sequence['outputs.GatewaySpecListenersAllowedRoutesNamespacesSelectorMatchExpressions']]:
-        """
-        matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        """
         return pulumi.get(self, "match_expressions")
 
     @_builtins.property
     @pulumi.getter(name="matchLabels")
     def match_labels(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-        map is equivalent to an element of matchExpressions, whose key field is "key", the
-        operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
         return pulumi.get(self, "match_labels")
 
 
 @pulumi.output_type
 class GatewaySpecListenersAllowedRoutesNamespacesSelectorMatchExpressions(dict):
-    """
-    A label selector requirement is a selector that contains values, a key, and an operator that
-    relates the key and values.
-    """
     def __init__(__self__, *,
                  key: _builtins.str,
                  operator: _builtins.str,
                  values: Optional[Sequence[_builtins.str]] = None):
-        """
-        A label selector requirement is a selector that contains values, a key, and an operator that
-        relates the key and values.
-
-        :param _builtins.str key: key is the label key that the selector applies to.
-        :param _builtins.str operator: operator represents a key's relationship to a set of values.
-               Valid operators are In, NotIn, Exists and DoesNotExist.
-        :param Sequence[_builtins.str] values: values is an array of string values. If the operator is In or NotIn,
-               the values array must be non-empty. If the operator is Exists or DoesNotExist,
-               the values array must be empty. This array is replaced during a strategic
-               merge patch.
-        """
         pulumi.set(__self__, "key", key)
         pulumi.set(__self__, "operator", operator)
         if values is not None:
@@ -3151,54 +1543,25 @@ class GatewaySpecListenersAllowedRoutesNamespacesSelectorMatchExpressions(dict):
     @_builtins.property
     @pulumi.getter
     def key(self) -> _builtins.str:
-        """
-        key is the label key that the selector applies to.
-        """
         return pulumi.get(self, "key")
 
     @_builtins.property
     @pulumi.getter
     def operator(self) -> _builtins.str:
-        """
-        operator represents a key's relationship to a set of values.
-        Valid operators are In, NotIn, Exists and DoesNotExist.
-        """
         return pulumi.get(self, "operator")
 
     @_builtins.property
     @pulumi.getter
     def values(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        values is an array of string values. If the operator is In or NotIn,
-        the values array must be non-empty. If the operator is Exists or DoesNotExist,
-        the values array must be empty. This array is replaced during a strategic
-        merge patch.
-        """
         return pulumi.get(self, "values")
 
 
 @pulumi.output_type
 class GatewaySpecListenersAllowedRoutesNamespacesSelectorMatchExpressionsPatch(dict):
-    """
-    A label selector requirement is a selector that contains values, a key, and an operator that
-    relates the key and values.
-    """
     def __init__(__self__, *,
                  key: Optional[_builtins.str] = None,
                  operator: Optional[_builtins.str] = None,
                  values: Optional[Sequence[_builtins.str]] = None):
-        """
-        A label selector requirement is a selector that contains values, a key, and an operator that
-        relates the key and values.
-
-        :param _builtins.str key: key is the label key that the selector applies to.
-        :param _builtins.str operator: operator represents a key's relationship to a set of values.
-               Valid operators are In, NotIn, Exists and DoesNotExist.
-        :param Sequence[_builtins.str] values: values is an array of string values. If the operator is In or NotIn,
-               the values array must be non-empty. If the operator is Exists or DoesNotExist,
-               the values array must be empty. This array is replaced during a strategic
-               merge patch.
-        """
         if key is not None:
             pulumi.set(__self__, "key", key)
         if operator is not None:
@@ -3209,41 +1572,21 @@ class GatewaySpecListenersAllowedRoutesNamespacesSelectorMatchExpressionsPatch(d
     @_builtins.property
     @pulumi.getter
     def key(self) -> Optional[_builtins.str]:
-        """
-        key is the label key that the selector applies to.
-        """
         return pulumi.get(self, "key")
 
     @_builtins.property
     @pulumi.getter
     def operator(self) -> Optional[_builtins.str]:
-        """
-        operator represents a key's relationship to a set of values.
-        Valid operators are In, NotIn, Exists and DoesNotExist.
-        """
         return pulumi.get(self, "operator")
 
     @_builtins.property
     @pulumi.getter
     def values(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        values is an array of string values. If the operator is In or NotIn,
-        the values array must be non-empty. If the operator is Exists or DoesNotExist,
-        the values array must be empty. This array is replaced during a strategic
-        merge patch.
-        """
         return pulumi.get(self, "values")
 
 
 @pulumi.output_type
 class GatewaySpecListenersAllowedRoutesNamespacesSelectorPatch(dict):
-    """
-    Selector must be specified when From is set to "Selector". In that case,
-    only Routes in Namespaces matching this Selector will be selected by this
-    Gateway. This field is ignored for other values of "From".
-
-    Support: Core
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -3266,18 +1609,6 @@ class GatewaySpecListenersAllowedRoutesNamespacesSelectorPatch(dict):
     def __init__(__self__, *,
                  match_expressions: Optional[Sequence['outputs.GatewaySpecListenersAllowedRoutesNamespacesSelectorMatchExpressionsPatch']] = None,
                  match_labels: Optional[Mapping[str, _builtins.str]] = None):
-        """
-        Selector must be specified when From is set to "Selector". In that case,
-        only Routes in Namespaces matching this Selector will be selected by this
-        Gateway. This field is ignored for other values of "From".
-
-        Support: Core
-
-        :param Sequence['GatewaySpecListenersAllowedRoutesNamespacesSelectorMatchExpressionsPatchArgs'] match_expressions: matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        :param Mapping[str, _builtins.str] match_labels: matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-               map is equivalent to an element of matchExpressions, whose key field is "key", the
-               operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
         if match_expressions is not None:
             pulumi.set(__self__, "match_expressions", match_expressions)
         if match_labels is not None:
@@ -3286,91 +1617,19 @@ class GatewaySpecListenersAllowedRoutesNamespacesSelectorPatch(dict):
     @_builtins.property
     @pulumi.getter(name="matchExpressions")
     def match_expressions(self) -> Optional[Sequence['outputs.GatewaySpecListenersAllowedRoutesNamespacesSelectorMatchExpressionsPatch']]:
-        """
-        matchExpressions is a list of label selector requirements. The requirements are ANDed.
-        """
         return pulumi.get(self, "match_expressions")
 
     @_builtins.property
     @pulumi.getter(name="matchLabels")
     def match_labels(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
-        map is equivalent to an element of matchExpressions, whose key field is "key", the
-        operator is "In", and the values array contains only "value". The requirements are ANDed.
-        """
         return pulumi.get(self, "match_labels")
 
 
 @pulumi.output_type
 class GatewaySpecListenersAllowedRoutesPatch(dict):
-    """
-    AllowedRoutes defines the types of routes that MAY be attached to a
-    Listener and the trusted namespaces where those Route resources MAY be
-    present.
-
-    Although a client request may match multiple route rules, only one rule
-    may ultimately receive the request. Matching precedence MUST be
-    determined in order of the following criteria:
-
-    * The most specific match as defined by the Route type.
-    * The oldest Route based on creation timestamp. For example, a Route with
-      a creation timestamp of "2020-09-08 01:02:03" is given precedence over
-      a Route with a creation timestamp of "2020-09-08 01:02:04".
-    * If everything else is equivalent, the Route appearing first in
-      alphabetical order (namespace/name) should be given precedence. For
-      example, foo/bar is given precedence over foo/baz.
-
-    All valid rules within a Route attached to this Listener should be
-    implemented. Invalid Route rules can be ignored (sometimes that will mean
-    the full Route). If a Route rule transitions from valid to invalid,
-    support for that Route rule should be dropped to ensure consistency. For
-    example, even if a filter specified by a Route rule is invalid, the rest
-    of the rules within that Route should still be supported.
-
-    Support: Core
-    """
     def __init__(__self__, *,
                  kinds: Optional[Sequence['outputs.GatewaySpecListenersAllowedRoutesKindsPatch']] = None,
                  namespaces: Optional['outputs.GatewaySpecListenersAllowedRoutesNamespacesPatch'] = None):
-        """
-        AllowedRoutes defines the types of routes that MAY be attached to a
-        Listener and the trusted namespaces where those Route resources MAY be
-        present.
-
-        Although a client request may match multiple route rules, only one rule
-        may ultimately receive the request. Matching precedence MUST be
-        determined in order of the following criteria:
-
-        * The most specific match as defined by the Route type.
-        * The oldest Route based on creation timestamp. For example, a Route with
-          a creation timestamp of "2020-09-08 01:02:03" is given precedence over
-          a Route with a creation timestamp of "2020-09-08 01:02:04".
-        * If everything else is equivalent, the Route appearing first in
-          alphabetical order (namespace/name) should be given precedence. For
-          example, foo/bar is given precedence over foo/baz.
-
-        All valid rules within a Route attached to this Listener should be
-        implemented. Invalid Route rules can be ignored (sometimes that will mean
-        the full Route). If a Route rule transitions from valid to invalid,
-        support for that Route rule should be dropped to ensure consistency. For
-        example, even if a filter specified by a Route rule is invalid, the rest
-        of the rules within that Route should still be supported.
-
-        Support: Core
-
-        :param Sequence['GatewaySpecListenersAllowedRoutesKindsPatchArgs'] kinds: Kinds specifies the groups and kinds of Routes that are allowed to bind
-               to this Gateway Listener. When unspecified or empty, the kinds of Routes
-               selected are determined using the Listener protocol.
-               
-               A RouteGroupKind MUST correspond to kinds of Routes that are compatible
-               with the application protocol specified in the Listener's Protocol field.
-               If an implementation does not support or recognize this resource type, it
-               MUST set the "ResolvedRefs" condition to False for this Listener with the
-               "InvalidRouteKinds" reason.
-               
-               Support: Core
-        """
         if kinds is not None:
             pulumi.set(__self__, "kinds", kinds)
         if namespaces is not None:
@@ -3379,19 +1638,6 @@ class GatewaySpecListenersAllowedRoutesPatch(dict):
     @_builtins.property
     @pulumi.getter
     def kinds(self) -> Optional[Sequence['outputs.GatewaySpecListenersAllowedRoutesKindsPatch']]:
-        """
-        Kinds specifies the groups and kinds of Routes that are allowed to bind
-        to this Gateway Listener. When unspecified or empty, the kinds of Routes
-        selected are determined using the Listener protocol.
-
-        A RouteGroupKind MUST correspond to kinds of Routes that are compatible
-        with the application protocol specified in the Listener's Protocol field.
-        If an implementation does not support or recognize this resource type, it
-        MUST set the "ResolvedRefs" condition to False for this Listener with the
-        "InvalidRouteKinds" reason.
-
-        Support: Core
-        """
         return pulumi.get(self, "kinds")
 
     @_builtins.property
@@ -3402,10 +1648,6 @@ class GatewaySpecListenersAllowedRoutesPatch(dict):
 
 @pulumi.output_type
 class GatewaySpecListenersPatch(dict):
-    """
-    Listener embodies the concept of a logical endpoint where a Gateway accepts
-    network connections.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -3430,69 +1672,6 @@ class GatewaySpecListenersPatch(dict):
                  port: Optional[_builtins.int] = None,
                  protocol: Optional[_builtins.str] = None,
                  tls: Optional['outputs.GatewaySpecListenersTlsPatch'] = None):
-        """
-        Listener embodies the concept of a logical endpoint where a Gateway accepts
-        network connections.
-
-        :param _builtins.str hostname: Hostname specifies the virtual hostname to match for protocol types that
-               define this concept. When unspecified, all hostnames are matched. This
-               field is ignored for protocols that don't require hostname based
-               matching.
-               
-               Implementations MUST apply Hostname matching appropriately for each of
-               the following protocols:
-               
-               * TLS: The Listener Hostname MUST match the SNI.
-               * HTTP: The Listener Hostname MUST match the Host header of the request.
-               * HTTPS: The Listener Hostname SHOULD match both the SNI and Host header.
-                 Note that this does not require the SNI and Host header to be the same.
-                 The semantics of this are described in more detail below.
-               
-               To ensure security, Section 11.1 of RFC-6066 emphasizes that server
-               implementations that rely on SNI hostname matching MUST also verify
-               hostnames within the application protocol.
-               
-               Section 9.1.2 of RFC-7540 provides a mechanism for servers to reject the
-               reuse of a connection by responding with the HTTP 421 Misdirected Request
-               status code. This indicates that the origin server has rejected the
-               request because it appears to have been misdirected.
-               
-               To detect misdirected requests, Gateways SHOULD match the authority of
-               the requests with all the SNI hostname(s) configured across all the
-               Gateway Listeners on the same port and protocol:
-               
-               * If another Listener has an exact match or more specific wildcard entry,
-                 the Gateway SHOULD return a 421.
-               * If the current Listener (selected by SNI matching during ClientHello)
-                 does not match the Host:
-                   * If another Listener does match the Host, the Gateway SHOULD return a
-                     421.
-                   * If no other Listener matches the Host, the Gateway MUST return a
-                     404.
-               
-               For HTTPRoute and TLSRoute resources, there is an interaction with the
-               `spec.hostnames` array. When both listener and route specify hostnames,
-               there MUST be an intersection between the values for a Route to be
-               accepted. For more information, refer to the Route specific Hostnames
-               documentation.
-               
-               Hostnames that are prefixed with a wildcard label (`*.`) are interpreted
-               as a suffix match. That means that a match for `*.example.com` would match
-               both `test.example.com`, and `foo.test.example.com`, but not `example.com`.
-               
-               Support: Core
-        :param _builtins.str name: Name is the name of the Listener. This name MUST be unique within a
-               Gateway.
-               
-               Support: Core
-        :param _builtins.int port: Port is the network port. Multiple listeners may use the
-               same port, subject to the Listener compatibility rules.
-               
-               Support: Core
-        :param _builtins.str protocol: Protocol specifies the network protocol this listener expects to receive.
-               
-               Support: Core
-        """
         if allowed_routes is not None:
             pulumi.set(__self__, "allowed_routes", allowed_routes)
         if hostname is not None:
@@ -3514,87 +1693,21 @@ class GatewaySpecListenersPatch(dict):
     @_builtins.property
     @pulumi.getter
     def hostname(self) -> Optional[_builtins.str]:
-        """
-        Hostname specifies the virtual hostname to match for protocol types that
-        define this concept. When unspecified, all hostnames are matched. This
-        field is ignored for protocols that don't require hostname based
-        matching.
-
-        Implementations MUST apply Hostname matching appropriately for each of
-        the following protocols:
-
-        * TLS: The Listener Hostname MUST match the SNI.
-        * HTTP: The Listener Hostname MUST match the Host header of the request.
-        * HTTPS: The Listener Hostname SHOULD match both the SNI and Host header.
-          Note that this does not require the SNI and Host header to be the same.
-          The semantics of this are described in more detail below.
-
-        To ensure security, Section 11.1 of RFC-6066 emphasizes that server
-        implementations that rely on SNI hostname matching MUST also verify
-        hostnames within the application protocol.
-
-        Section 9.1.2 of RFC-7540 provides a mechanism for servers to reject the
-        reuse of a connection by responding with the HTTP 421 Misdirected Request
-        status code. This indicates that the origin server has rejected the
-        request because it appears to have been misdirected.
-
-        To detect misdirected requests, Gateways SHOULD match the authority of
-        the requests with all the SNI hostname(s) configured across all the
-        Gateway Listeners on the same port and protocol:
-
-        * If another Listener has an exact match or more specific wildcard entry,
-          the Gateway SHOULD return a 421.
-        * If the current Listener (selected by SNI matching during ClientHello)
-          does not match the Host:
-            * If another Listener does match the Host, the Gateway SHOULD return a
-              421.
-            * If no other Listener matches the Host, the Gateway MUST return a
-              404.
-
-        For HTTPRoute and TLSRoute resources, there is an interaction with the
-        `spec.hostnames` array. When both listener and route specify hostnames,
-        there MUST be an intersection between the values for a Route to be
-        accepted. For more information, refer to the Route specific Hostnames
-        documentation.
-
-        Hostnames that are prefixed with a wildcard label (`*.`) are interpreted
-        as a suffix match. That means that a match for `*.example.com` would match
-        both `test.example.com`, and `foo.test.example.com`, but not `example.com`.
-
-        Support: Core
-        """
         return pulumi.get(self, "hostname")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the Listener. This name MUST be unique within a
-        Gateway.
-
-        Support: Core
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def port(self) -> Optional[_builtins.int]:
-        """
-        Port is the network port. Multiple listeners may use the
-        same port, subject to the Listener compatibility rules.
-
-        Support: Core
-        """
         return pulumi.get(self, "port")
 
     @_builtins.property
     @pulumi.getter
     def protocol(self) -> Optional[_builtins.str]:
-        """
-        Protocol specifies the network protocol this listener expects to receive.
-
-        Support: Core
-        """
         return pulumi.get(self, "protocol")
 
     @_builtins.property
@@ -3605,19 +1718,6 @@ class GatewaySpecListenersPatch(dict):
 
 @pulumi.output_type
 class GatewaySpecListenersTls(dict):
-    """
-    TLS is the TLS configuration for the Listener. This field is required if
-    the Protocol field is "HTTPS" or "TLS". It is invalid to set this field
-    if the Protocol field is "HTTP", "TCP", or "UDP".
-
-    The association of SNIs to Certificate defined in ListenerTLSConfig is
-    defined based on the Hostname field for this listener.
-
-    The GatewayClass MUST use the longest matching SNI out of all
-    available certificates for any TLS handshake.
-
-    Support: Core
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -3639,67 +1739,6 @@ class GatewaySpecListenersTls(dict):
                  certificate_refs: Optional[Sequence['outputs.GatewaySpecListenersTlsCertificateRefs']] = None,
                  mode: Optional[_builtins.str] = None,
                  options: Optional[Mapping[str, _builtins.str]] = None):
-        """
-        TLS is the TLS configuration for the Listener. This field is required if
-        the Protocol field is "HTTPS" or "TLS". It is invalid to set this field
-        if the Protocol field is "HTTP", "TCP", or "UDP".
-
-        The association of SNIs to Certificate defined in ListenerTLSConfig is
-        defined based on the Hostname field for this listener.
-
-        The GatewayClass MUST use the longest matching SNI out of all
-        available certificates for any TLS handshake.
-
-        Support: Core
-
-        :param Sequence['GatewaySpecListenersTlsCertificateRefsArgs'] certificate_refs: CertificateRefs contains a series of references to Kubernetes objects that
-               contains TLS certificates and private keys. These certificates are used to
-               establish a TLS handshake for requests that match the hostname of the
-               associated listener.
-               
-               A single CertificateRef to a Kubernetes Secret has "Core" support.
-               Implementations MAY choose to support attaching multiple certificates to
-               a Listener, but this behavior is implementation-specific.
-               
-               References to a resource in different namespace are invalid UNLESS there
-               is a ReferenceGrant in the target namespace that allows the certificate
-               to be attached. If a ReferenceGrant does not allow this reference, the
-               "ResolvedRefs" condition MUST be set to False for this listener with the
-               "RefNotPermitted" reason.
-               
-               This field is required to have at least one element when the mode is set
-               to "Terminate" (default) and is optional otherwise.
-               
-               CertificateRefs can reference to standard Kubernetes resources, i.e.
-               Secret, or implementation-specific custom resources.
-               
-               Support: Core - A single reference to a Kubernetes Secret of type kubernetes.io/tls
-               
-               Support: Implementation-specific (More than one reference or other resource types)
-        :param _builtins.str mode: Mode defines the TLS behavior for the TLS session initiated by the client.
-               There are two possible modes:
-               
-               - Terminate: The TLS session between the downstream client and the
-                 Gateway is terminated at the Gateway. This mode requires certificates
-                 to be specified in some way, such as populating the certificateRefs
-                 field.
-               - Passthrough: The TLS session is NOT terminated by the Gateway. This
-                 implies that the Gateway can't decipher the TLS stream except for
-                 the ClientHello message of the TLS protocol. The certificateRefs field
-                 is ignored in this mode.
-               
-               Support: Core
-        :param Mapping[str, _builtins.str] options: Options are a list of key/value pairs to enable extended TLS
-               configuration for each implementation. For example, configuring the
-               minimum TLS version or supported cipher suites.
-               
-               A set of common keys MAY be defined by the API in the future. To avoid
-               any ambiguity, implementation-specific definitions MUST use
-               domain-prefixed names, such as `example.com/my-custom-option`.
-               Un-prefixed names are reserved for key names defined by Gateway API.
-               
-               Support: Implementation-specific
-        """
         if certificate_refs is not None:
             pulumi.set(__self__, "certificate_refs", certificate_refs)
         if mode is not None:
@@ -3710,115 +1749,26 @@ class GatewaySpecListenersTls(dict):
     @_builtins.property
     @pulumi.getter(name="certificateRefs")
     def certificate_refs(self) -> Optional[Sequence['outputs.GatewaySpecListenersTlsCertificateRefs']]:
-        """
-        CertificateRefs contains a series of references to Kubernetes objects that
-        contains TLS certificates and private keys. These certificates are used to
-        establish a TLS handshake for requests that match the hostname of the
-        associated listener.
-
-        A single CertificateRef to a Kubernetes Secret has "Core" support.
-        Implementations MAY choose to support attaching multiple certificates to
-        a Listener, but this behavior is implementation-specific.
-
-        References to a resource in different namespace are invalid UNLESS there
-        is a ReferenceGrant in the target namespace that allows the certificate
-        to be attached. If a ReferenceGrant does not allow this reference, the
-        "ResolvedRefs" condition MUST be set to False for this listener with the
-        "RefNotPermitted" reason.
-
-        This field is required to have at least one element when the mode is set
-        to "Terminate" (default) and is optional otherwise.
-
-        CertificateRefs can reference to standard Kubernetes resources, i.e.
-        Secret, or implementation-specific custom resources.
-
-        Support: Core - A single reference to a Kubernetes Secret of type kubernetes.io/tls
-
-        Support: Implementation-specific (More than one reference or other resource types)
-        """
         return pulumi.get(self, "certificate_refs")
 
     @_builtins.property
     @pulumi.getter
     def mode(self) -> Optional[_builtins.str]:
-        """
-        Mode defines the TLS behavior for the TLS session initiated by the client.
-        There are two possible modes:
-
-        - Terminate: The TLS session between the downstream client and the
-          Gateway is terminated at the Gateway. This mode requires certificates
-          to be specified in some way, such as populating the certificateRefs
-          field.
-        - Passthrough: The TLS session is NOT terminated by the Gateway. This
-          implies that the Gateway can't decipher the TLS stream except for
-          the ClientHello message of the TLS protocol. The certificateRefs field
-          is ignored in this mode.
-
-        Support: Core
-        """
         return pulumi.get(self, "mode")
 
     @_builtins.property
     @pulumi.getter
     def options(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        Options are a list of key/value pairs to enable extended TLS
-        configuration for each implementation. For example, configuring the
-        minimum TLS version or supported cipher suites.
-
-        A set of common keys MAY be defined by the API in the future. To avoid
-        any ambiguity, implementation-specific definitions MUST use
-        domain-prefixed names, such as `example.com/my-custom-option`.
-        Un-prefixed names are reserved for key names defined by Gateway API.
-
-        Support: Implementation-specific
-        """
         return pulumi.get(self, "options")
 
 
 @pulumi.output_type
 class GatewaySpecListenersTlsCertificateRefs(dict):
-    """
-    SecretObjectReference identifies an API object including its namespace,
-    defaulting to Secret.
-
-    The API object must be valid in the cluster; the Group and Kind must
-    be registered in the cluster for this reference to be valid.
-
-    References to objects with invalid Group and Kind are not valid, and must
-    be rejected by the implementation, with appropriate Conditions set
-    on the containing object.
-    """
     def __init__(__self__, *,
                  name: _builtins.str,
                  group: Optional[_builtins.str] = None,
                  kind: Optional[_builtins.str] = None,
                  namespace: Optional[_builtins.str] = None):
-        """
-        SecretObjectReference identifies an API object including its namespace,
-        defaulting to Secret.
-
-        The API object must be valid in the cluster; the Group and Kind must
-        be registered in the cluster for this reference to be valid.
-
-        References to objects with invalid Group and Kind are not valid, and must
-        be rejected by the implementation, with appropriate Conditions set
-        on the containing object.
-
-        :param _builtins.str name: Name is the name of the referent.
-        :param _builtins.str group: Group is the group of the referent. For example, "gateway.networking.k8s.io".
-               When unspecified or empty string, core API group is inferred.
-        :param _builtins.str kind: Kind is kind of the referent. For example "Secret".
-        :param _builtins.str namespace: Namespace is the namespace of the referenced object. When unspecified, the local
-               namespace is inferred.
-               
-               Note that when a namespace different than the local namespace is specified,
-               a ReferenceGrant object is required in the referent namespace to allow that
-               namespace's owner to accept the reference. See the ReferenceGrant
-               documentation for details.
-               
-               Support: Core
-        """
         pulumi.set(__self__, "name", name)
         if group is not None:
             pulumi.set(__self__, "group", group)
@@ -3830,88 +1780,31 @@ class GatewaySpecListenersTlsCertificateRefs(dict):
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the referent. For example, "gateway.networking.k8s.io".
-        When unspecified or empty string, core API group is inferred.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is kind of the referent. For example "Secret".
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def namespace(self) -> Optional[_builtins.str]:
-        """
-        Namespace is the namespace of the referenced object. When unspecified, the local
-        namespace is inferred.
-
-        Note that when a namespace different than the local namespace is specified,
-        a ReferenceGrant object is required in the referent namespace to allow that
-        namespace's owner to accept the reference. See the ReferenceGrant
-        documentation for details.
-
-        Support: Core
-        """
         return pulumi.get(self, "namespace")
 
 
 @pulumi.output_type
 class GatewaySpecListenersTlsCertificateRefsPatch(dict):
-    """
-    SecretObjectReference identifies an API object including its namespace,
-    defaulting to Secret.
-
-    The API object must be valid in the cluster; the Group and Kind must
-    be registered in the cluster for this reference to be valid.
-
-    References to objects with invalid Group and Kind are not valid, and must
-    be rejected by the implementation, with appropriate Conditions set
-    on the containing object.
-    """
     def __init__(__self__, *,
                  group: Optional[_builtins.str] = None,
                  kind: Optional[_builtins.str] = None,
                  name: Optional[_builtins.str] = None,
                  namespace: Optional[_builtins.str] = None):
-        """
-        SecretObjectReference identifies an API object including its namespace,
-        defaulting to Secret.
-
-        The API object must be valid in the cluster; the Group and Kind must
-        be registered in the cluster for this reference to be valid.
-
-        References to objects with invalid Group and Kind are not valid, and must
-        be rejected by the implementation, with appropriate Conditions set
-        on the containing object.
-
-        :param _builtins.str group: Group is the group of the referent. For example, "gateway.networking.k8s.io".
-               When unspecified or empty string, core API group is inferred.
-        :param _builtins.str kind: Kind is kind of the referent. For example "Secret".
-        :param _builtins.str name: Name is the name of the referent.
-        :param _builtins.str namespace: Namespace is the namespace of the referenced object. When unspecified, the local
-               namespace is inferred.
-               
-               Note that when a namespace different than the local namespace is specified,
-               a ReferenceGrant object is required in the referent namespace to allow that
-               namespace's owner to accept the reference. See the ReferenceGrant
-               documentation for details.
-               
-               Support: Core
-        """
         if group is not None:
             pulumi.set(__self__, "group", group)
         if kind is not None:
@@ -3924,60 +1817,26 @@ class GatewaySpecListenersTlsCertificateRefsPatch(dict):
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the referent. For example, "gateway.networking.k8s.io".
-        When unspecified or empty string, core API group is inferred.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is kind of the referent. For example "Secret".
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def namespace(self) -> Optional[_builtins.str]:
-        """
-        Namespace is the namespace of the referenced object. When unspecified, the local
-        namespace is inferred.
-
-        Note that when a namespace different than the local namespace is specified,
-        a ReferenceGrant object is required in the referent namespace to allow that
-        namespace's owner to accept the reference. See the ReferenceGrant
-        documentation for details.
-
-        Support: Core
-        """
         return pulumi.get(self, "namespace")
 
 
 @pulumi.output_type
 class GatewaySpecListenersTlsPatch(dict):
-    """
-    TLS is the TLS configuration for the Listener. This field is required if
-    the Protocol field is "HTTPS" or "TLS". It is invalid to set this field
-    if the Protocol field is "HTTP", "TCP", or "UDP".
-
-    The association of SNIs to Certificate defined in ListenerTLSConfig is
-    defined based on the Hostname field for this listener.
-
-    The GatewayClass MUST use the longest matching SNI out of all
-    available certificates for any TLS handshake.
-
-    Support: Core
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -3999,67 +1858,6 @@ class GatewaySpecListenersTlsPatch(dict):
                  certificate_refs: Optional[Sequence['outputs.GatewaySpecListenersTlsCertificateRefsPatch']] = None,
                  mode: Optional[_builtins.str] = None,
                  options: Optional[Mapping[str, _builtins.str]] = None):
-        """
-        TLS is the TLS configuration for the Listener. This field is required if
-        the Protocol field is "HTTPS" or "TLS". It is invalid to set this field
-        if the Protocol field is "HTTP", "TCP", or "UDP".
-
-        The association of SNIs to Certificate defined in ListenerTLSConfig is
-        defined based on the Hostname field for this listener.
-
-        The GatewayClass MUST use the longest matching SNI out of all
-        available certificates for any TLS handshake.
-
-        Support: Core
-
-        :param Sequence['GatewaySpecListenersTlsCertificateRefsPatchArgs'] certificate_refs: CertificateRefs contains a series of references to Kubernetes objects that
-               contains TLS certificates and private keys. These certificates are used to
-               establish a TLS handshake for requests that match the hostname of the
-               associated listener.
-               
-               A single CertificateRef to a Kubernetes Secret has "Core" support.
-               Implementations MAY choose to support attaching multiple certificates to
-               a Listener, but this behavior is implementation-specific.
-               
-               References to a resource in different namespace are invalid UNLESS there
-               is a ReferenceGrant in the target namespace that allows the certificate
-               to be attached. If a ReferenceGrant does not allow this reference, the
-               "ResolvedRefs" condition MUST be set to False for this listener with the
-               "RefNotPermitted" reason.
-               
-               This field is required to have at least one element when the mode is set
-               to "Terminate" (default) and is optional otherwise.
-               
-               CertificateRefs can reference to standard Kubernetes resources, i.e.
-               Secret, or implementation-specific custom resources.
-               
-               Support: Core - A single reference to a Kubernetes Secret of type kubernetes.io/tls
-               
-               Support: Implementation-specific (More than one reference or other resource types)
-        :param _builtins.str mode: Mode defines the TLS behavior for the TLS session initiated by the client.
-               There are two possible modes:
-               
-               - Terminate: The TLS session between the downstream client and the
-                 Gateway is terminated at the Gateway. This mode requires certificates
-                 to be specified in some way, such as populating the certificateRefs
-                 field.
-               - Passthrough: The TLS session is NOT terminated by the Gateway. This
-                 implies that the Gateway can't decipher the TLS stream except for
-                 the ClientHello message of the TLS protocol. The certificateRefs field
-                 is ignored in this mode.
-               
-               Support: Core
-        :param Mapping[str, _builtins.str] options: Options are a list of key/value pairs to enable extended TLS
-               configuration for each implementation. For example, configuring the
-               minimum TLS version or supported cipher suites.
-               
-               A set of common keys MAY be defined by the API in the future. To avoid
-               any ambiguity, implementation-specific definitions MUST use
-               domain-prefixed names, such as `example.com/my-custom-option`.
-               Un-prefixed names are reserved for key names defined by Gateway API.
-               
-               Support: Implementation-specific
-        """
         if certificate_refs is not None:
             pulumi.set(__self__, "certificate_refs", certificate_refs)
         if mode is not None:
@@ -4070,77 +1868,21 @@ class GatewaySpecListenersTlsPatch(dict):
     @_builtins.property
     @pulumi.getter(name="certificateRefs")
     def certificate_refs(self) -> Optional[Sequence['outputs.GatewaySpecListenersTlsCertificateRefsPatch']]:
-        """
-        CertificateRefs contains a series of references to Kubernetes objects that
-        contains TLS certificates and private keys. These certificates are used to
-        establish a TLS handshake for requests that match the hostname of the
-        associated listener.
-
-        A single CertificateRef to a Kubernetes Secret has "Core" support.
-        Implementations MAY choose to support attaching multiple certificates to
-        a Listener, but this behavior is implementation-specific.
-
-        References to a resource in different namespace are invalid UNLESS there
-        is a ReferenceGrant in the target namespace that allows the certificate
-        to be attached. If a ReferenceGrant does not allow this reference, the
-        "ResolvedRefs" condition MUST be set to False for this listener with the
-        "RefNotPermitted" reason.
-
-        This field is required to have at least one element when the mode is set
-        to "Terminate" (default) and is optional otherwise.
-
-        CertificateRefs can reference to standard Kubernetes resources, i.e.
-        Secret, or implementation-specific custom resources.
-
-        Support: Core - A single reference to a Kubernetes Secret of type kubernetes.io/tls
-
-        Support: Implementation-specific (More than one reference or other resource types)
-        """
         return pulumi.get(self, "certificate_refs")
 
     @_builtins.property
     @pulumi.getter
     def mode(self) -> Optional[_builtins.str]:
-        """
-        Mode defines the TLS behavior for the TLS session initiated by the client.
-        There are two possible modes:
-
-        - Terminate: The TLS session between the downstream client and the
-          Gateway is terminated at the Gateway. This mode requires certificates
-          to be specified in some way, such as populating the certificateRefs
-          field.
-        - Passthrough: The TLS session is NOT terminated by the Gateway. This
-          implies that the Gateway can't decipher the TLS stream except for
-          the ClientHello message of the TLS protocol. The certificateRefs field
-          is ignored in this mode.
-
-        Support: Core
-        """
         return pulumi.get(self, "mode")
 
     @_builtins.property
     @pulumi.getter
     def options(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        Options are a list of key/value pairs to enable extended TLS
-        configuration for each implementation. For example, configuring the
-        minimum TLS version or supported cipher suites.
-
-        A set of common keys MAY be defined by the API in the future. To avoid
-        any ambiguity, implementation-specific definitions MUST use
-        domain-prefixed names, such as `example.com/my-custom-option`.
-        Un-prefixed names are reserved for key names defined by Gateway API.
-
-        Support: Implementation-specific
-        """
         return pulumi.get(self, "options")
 
 
 @pulumi.output_type
 class GatewaySpecPatch(dict):
-    """
-    Spec defines the desired state of Gateway.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -4170,216 +1912,6 @@ class GatewaySpecPatch(dict):
                  infrastructure: Optional['outputs.GatewaySpecInfrastructurePatch'] = None,
                  listeners: Optional[Sequence['outputs.GatewaySpecListenersPatch']] = None,
                  tls: Optional['outputs.GatewaySpecTlsPatch'] = None):
-        """
-        Spec defines the desired state of Gateway.
-
-        :param Sequence['GatewaySpecAddressesPatchArgs'] addresses: Addresses requested for this Gateway. This is optional and behavior can
-               depend on the implementation. If a value is set in the spec and the
-               requested address is invalid or unavailable, the implementation MUST
-               indicate this in an associated entry in GatewayStatus.Conditions.
-               
-               The Addresses field represents a request for the address(es) on the
-               "outside of the Gateway", that traffic bound for this Gateway will use.
-               This could be the IP address or hostname of an external load balancer or
-               other networking infrastructure, or some other address that traffic will
-               be sent to.
-               
-               If no Addresses are specified, the implementation MAY schedule the
-               Gateway in an implementation-specific manner, assigning an appropriate
-               set of Addresses.
-               
-               The implementation MUST bind all Listeners to every GatewayAddress that
-               it assigns to the Gateway and add a corresponding entry in
-               GatewayStatus.Addresses.
-               
-               Support: Extended
-        :param _builtins.str default_scope: DefaultScope, when set, configures the Gateway as a default Gateway,
-               meaning it will dynamically and implicitly have Routes (e.g. HTTPRoute)
-               attached to it, according to the scope configured here.
-               
-               If unset (the default) or set to None, the Gateway will not act as a
-               default Gateway; if set, the Gateway will claim any Route with a
-               matching scope set in its UseDefaultGateway field, subject to the usual
-               rules about which routes the Gateway can attach to.
-               
-               Think carefully before using this functionality! While the normal rules
-               about which Route can apply are still enforced, it is simply easier for
-               the wrong Route to be accidentally attached to this Gateway in this
-               configuration. If the Gateway operator is not also the operator in
-               control of the scope (e.g. namespace) with tight controls and checks on
-               what kind of workloads and Routes get added in that scope, we strongly
-               recommend not using this just because it seems convenient, and instead
-               stick to direct Route attachment.
-        :param _builtins.str gateway_class_name: GatewayClassName used for this Gateway. This is the name of a
-               GatewayClass resource.
-        :param Sequence['GatewaySpecListenersPatchArgs'] listeners: Listeners associated with this Gateway. Listeners define
-               logical endpoints that are bound on this Gateway's addresses.
-               At least one Listener MUST be specified.
-               
-               ## Distinct Listeners
-               
-               Each Listener in a set of Listeners (for example, in a single Gateway)
-               MUST be _distinct_, in that a traffic flow MUST be able to be assigned to
-               exactly one listener. (This section uses "set of Listeners" rather than
-               "Listeners in a single Gateway" because implementations MAY merge configuration
-               from multiple Gateways onto a single data plane, and these rules _also_
-               apply in that case).
-               
-               Practically, this means that each listener in a set MUST have a unique
-               combination of Port, Protocol, and, if supported by the protocol, Hostname.
-               
-               Some combinations of port, protocol, and TLS settings are considered
-               Core support and MUST be supported by implementations based on the objects
-               they support:
-               
-               HTTPRoute
-               
-               1. HTTPRoute, Port: 80, Protocol: HTTP
-               2. HTTPRoute, Port: 443, Protocol: HTTPS, TLS Mode: Terminate, TLS keypair provided
-               
-               TLSRoute
-               
-               1. TLSRoute, Port: 443, Protocol: TLS, TLS Mode: Passthrough
-               
-               "Distinct" Listeners have the following property:
-               
-               **The implementation can match inbound requests to a single distinct
-               Listener**.
-               
-               When multiple Listeners share values for fields (for
-               example, two Listeners with the same Port value), the implementation
-               can match requests to only one of the Listeners using other
-               Listener fields.
-               
-               When multiple listeners have the same value for the Protocol field, then
-               each of the Listeners with matching Protocol values MUST have different
-               values for other fields.
-               
-               The set of fields that MUST be different for a Listener differs per protocol.
-               The following rules define the rules for what fields MUST be considered for
-               Listeners to be distinct with each protocol currently defined in the
-               Gateway API spec.
-               
-               The set of listeners that all share a protocol value MUST have _different_
-               values for _at least one_ of these fields to be distinct:
-               
-               * **HTTP, HTTPS, TLS**: Port, Hostname
-               * **TCP, UDP**: Port
-               
-               One **very** important rule to call out involves what happens when an
-               implementation:
-               
-               * Supports TCP protocol Listeners, as well as HTTP, HTTPS, or TLS protocol
-                 Listeners, and
-               * sees HTTP, HTTPS, or TLS protocols with the same `port` as one with TCP
-                 Protocol.
-               
-               In this case all the Listeners that share a port with the
-               TCP Listener are not distinct and so MUST NOT be accepted.
-               
-               If an implementation does not support TCP Protocol Listeners, then the
-               previous rule does not apply, and the TCP Listeners SHOULD NOT be
-               accepted.
-               
-               Note that the `tls` field is not used for determining if a listener is distinct, because
-               Listeners that _only_ differ on TLS config will still conflict in all cases.
-               
-               ### Listeners that are distinct only by Hostname
-               
-               When the Listeners are distinct based only on Hostname, inbound request
-               hostnames MUST match from the most specific to least specific Hostname
-               values to choose the correct Listener and its associated set of Routes.
-               
-               Exact matches MUST be processed before wildcard matches, and wildcard
-               matches MUST be processed before fallback (empty Hostname value)
-               matches. For example, `"foo.example.com"` takes precedence over
-               `"*.example.com"`, and `"*.example.com"` takes precedence over `""`.
-               
-               Additionally, if there are multiple wildcard entries, more specific
-               wildcard entries must be processed before less specific wildcard entries.
-               For example, `"*.foo.example.com"` takes precedence over `"*.example.com"`.
-               
-               The precise definition here is that the higher the number of dots in the
-               hostname to the right of the wildcard character, the higher the precedence.
-               
-               The wildcard character will match any number of characters _and dots_ to
-               the left, however, so `"*.example.com"` will match both
-               `"foo.bar.example.com"` _and_ `"bar.example.com"`.
-               
-               ## Handling indistinct Listeners
-               
-               If a set of Listeners contains Listeners that are not distinct, then those
-               Listeners are _Conflicted_, and the implementation MUST set the "Conflicted"
-               condition in the Listener Status to "True".
-               
-               The words "indistinct" and "conflicted" are considered equivalent for the
-               purpose of this documentation.
-               
-               Implementations MAY choose to accept a Gateway with some Conflicted
-               Listeners only if they only accept the partial Listener set that contains
-               no Conflicted Listeners.
-               
-               Specifically, an implementation MAY accept a partial Listener set subject to
-               the following rules:
-               
-               * The implementation MUST NOT pick one conflicting Listener as the winner.
-                 ALL indistinct Listeners must not be accepted for processing.
-               * At least one distinct Listener MUST be present, or else the Gateway effectively
-                 contains _no_ Listeners, and must be rejected from processing as a whole.
-               
-               The implementation MUST set a "ListenersNotValid" condition on the
-               Gateway Status when the Gateway contains Conflicted Listeners whether or
-               not they accept the Gateway. That Condition SHOULD clearly
-               indicate in the Message which Listeners are conflicted, and which are
-               Accepted. Additionally, the Listener status for those listeners SHOULD
-               indicate which Listeners are conflicted and not Accepted.
-               
-               ## General Listener behavior
-               
-               Note that, for all distinct Listeners, requests SHOULD match at most one Listener.
-               For example, if Listeners are defined for "foo.example.com" and "*.example.com", a
-               request to "foo.example.com" SHOULD only be routed using routes attached
-               to the "foo.example.com" Listener (and not the "*.example.com" Listener).
-               
-               If traffic to a Gateway does not match any Listener's hostname (or if
-               the Listener does not specify a hostname and the request does not match
-               any attached Route), the request MUST be rejected. The specific mechanism
-               for rejection depends on the protocol: HTTP returns a 404 status code,
-               while gRPC returns an Unimplemented status code.
-               
-               This concept is known as "Listener Isolation", and it is an Extended feature
-               of Gateway API. Implementations that do not support Listener Isolation MUST
-               clearly document this, and MUST NOT claim support for the
-               `GatewayHTTPListenerIsolation` feature.
-               
-               Implementations that _do_ support Listener Isolation SHOULD claim support
-               for the Extended `GatewayHTTPListenerIsolation` feature and pass the associated
-               conformance tests.
-               
-               ## Compatible Listeners
-               
-               A Gateway's Listeners are considered _compatible_ if:
-               
-               1. They are distinct.
-               2. The implementation can serve them in compliance with the Addresses
-                  requirement that all Listeners are available on all assigned
-                  addresses.
-               
-               Compatible combinations in Extended support are expected to vary across
-               implementations. A combination that is compatible for one implementation
-               may not be compatible for another.
-               
-               For example, an implementation that cannot serve both TCP and UDP listeners
-               on the same address, or cannot mix HTTPS and generic TLS listens on the same port
-               would not consider those cases compatible, even though they are distinct.
-               
-               Implementations MAY merge separate Gateways onto a single set of
-               Addresses if all Listeners across all Gateways are compatible.
-               
-               In a future release the MinItems=1 requirement MAY be dropped.
-               
-               Support: Core
-        """
         if addresses is not None:
             pulumi.set(__self__, "addresses", addresses)
         if allowed_listeners is not None:
@@ -4398,28 +1930,6 @@ class GatewaySpecPatch(dict):
     @_builtins.property
     @pulumi.getter
     def addresses(self) -> Optional[Sequence['outputs.GatewaySpecAddressesPatch']]:
-        """
-        Addresses requested for this Gateway. This is optional and behavior can
-        depend on the implementation. If a value is set in the spec and the
-        requested address is invalid or unavailable, the implementation MUST
-        indicate this in an associated entry in GatewayStatus.Conditions.
-
-        The Addresses field represents a request for the address(es) on the
-        "outside of the Gateway", that traffic bound for this Gateway will use.
-        This could be the IP address or hostname of an external load balancer or
-        other networking infrastructure, or some other address that traffic will
-        be sent to.
-
-        If no Addresses are specified, the implementation MAY schedule the
-        Gateway in an implementation-specific manner, assigning an appropriate
-        set of Addresses.
-
-        The implementation MUST bind all Listeners to every GatewayAddress that
-        it assigns to the Gateway and add a corresponding entry in
-        GatewayStatus.Addresses.
-
-        Support: Extended
-        """
         return pulumi.get(self, "addresses")
 
     @_builtins.property
@@ -4430,34 +1940,11 @@ class GatewaySpecPatch(dict):
     @_builtins.property
     @pulumi.getter(name="defaultScope")
     def default_scope(self) -> Optional[_builtins.str]:
-        """
-        DefaultScope, when set, configures the Gateway as a default Gateway,
-        meaning it will dynamically and implicitly have Routes (e.g. HTTPRoute)
-        attached to it, according to the scope configured here.
-
-        If unset (the default) or set to None, the Gateway will not act as a
-        default Gateway; if set, the Gateway will claim any Route with a
-        matching scope set in its UseDefaultGateway field, subject to the usual
-        rules about which routes the Gateway can attach to.
-
-        Think carefully before using this functionality! While the normal rules
-        about which Route can apply are still enforced, it is simply easier for
-        the wrong Route to be accidentally attached to this Gateway in this
-        configuration. If the Gateway operator is not also the operator in
-        control of the scope (e.g. namespace) with tight controls and checks on
-        what kind of workloads and Routes get added in that scope, we strongly
-        recommend not using this just because it seems convenient, and instead
-        stick to direct Route attachment.
-        """
         return pulumi.get(self, "default_scope")
 
     @_builtins.property
     @pulumi.getter(name="gatewayClassName")
     def gateway_class_name(self) -> Optional[_builtins.str]:
-        """
-        GatewayClassName used for this Gateway. This is the name of a
-        GatewayClass resource.
-        """
         return pulumi.get(self, "gateway_class_name")
 
     @_builtins.property
@@ -4468,175 +1955,6 @@ class GatewaySpecPatch(dict):
     @_builtins.property
     @pulumi.getter
     def listeners(self) -> Optional[Sequence['outputs.GatewaySpecListenersPatch']]:
-        """
-        Listeners associated with this Gateway. Listeners define
-        logical endpoints that are bound on this Gateway's addresses.
-        At least one Listener MUST be specified.
-
-        ## Distinct Listeners
-
-        Each Listener in a set of Listeners (for example, in a single Gateway)
-        MUST be _distinct_, in that a traffic flow MUST be able to be assigned to
-        exactly one listener. (This section uses "set of Listeners" rather than
-        "Listeners in a single Gateway" because implementations MAY merge configuration
-        from multiple Gateways onto a single data plane, and these rules _also_
-        apply in that case).
-
-        Practically, this means that each listener in a set MUST have a unique
-        combination of Port, Protocol, and, if supported by the protocol, Hostname.
-
-        Some combinations of port, protocol, and TLS settings are considered
-        Core support and MUST be supported by implementations based on the objects
-        they support:
-
-        HTTPRoute
-
-        1. HTTPRoute, Port: 80, Protocol: HTTP
-        2. HTTPRoute, Port: 443, Protocol: HTTPS, TLS Mode: Terminate, TLS keypair provided
-
-        TLSRoute
-
-        1. TLSRoute, Port: 443, Protocol: TLS, TLS Mode: Passthrough
-
-        "Distinct" Listeners have the following property:
-
-        **The implementation can match inbound requests to a single distinct
-        Listener**.
-
-        When multiple Listeners share values for fields (for
-        example, two Listeners with the same Port value), the implementation
-        can match requests to only one of the Listeners using other
-        Listener fields.
-
-        When multiple listeners have the same value for the Protocol field, then
-        each of the Listeners with matching Protocol values MUST have different
-        values for other fields.
-
-        The set of fields that MUST be different for a Listener differs per protocol.
-        The following rules define the rules for what fields MUST be considered for
-        Listeners to be distinct with each protocol currently defined in the
-        Gateway API spec.
-
-        The set of listeners that all share a protocol value MUST have _different_
-        values for _at least one_ of these fields to be distinct:
-
-        * **HTTP, HTTPS, TLS**: Port, Hostname
-        * **TCP, UDP**: Port
-
-        One **very** important rule to call out involves what happens when an
-        implementation:
-
-        * Supports TCP protocol Listeners, as well as HTTP, HTTPS, or TLS protocol
-          Listeners, and
-        * sees HTTP, HTTPS, or TLS protocols with the same `port` as one with TCP
-          Protocol.
-
-        In this case all the Listeners that share a port with the
-        TCP Listener are not distinct and so MUST NOT be accepted.
-
-        If an implementation does not support TCP Protocol Listeners, then the
-        previous rule does not apply, and the TCP Listeners SHOULD NOT be
-        accepted.
-
-        Note that the `tls` field is not used for determining if a listener is distinct, because
-        Listeners that _only_ differ on TLS config will still conflict in all cases.
-
-        ### Listeners that are distinct only by Hostname
-
-        When the Listeners are distinct based only on Hostname, inbound request
-        hostnames MUST match from the most specific to least specific Hostname
-        values to choose the correct Listener and its associated set of Routes.
-
-        Exact matches MUST be processed before wildcard matches, and wildcard
-        matches MUST be processed before fallback (empty Hostname value)
-        matches. For example, `"foo.example.com"` takes precedence over
-        `"*.example.com"`, and `"*.example.com"` takes precedence over `""`.
-
-        Additionally, if there are multiple wildcard entries, more specific
-        wildcard entries must be processed before less specific wildcard entries.
-        For example, `"*.foo.example.com"` takes precedence over `"*.example.com"`.
-
-        The precise definition here is that the higher the number of dots in the
-        hostname to the right of the wildcard character, the higher the precedence.
-
-        The wildcard character will match any number of characters _and dots_ to
-        the left, however, so `"*.example.com"` will match both
-        `"foo.bar.example.com"` _and_ `"bar.example.com"`.
-
-        ## Handling indistinct Listeners
-
-        If a set of Listeners contains Listeners that are not distinct, then those
-        Listeners are _Conflicted_, and the implementation MUST set the "Conflicted"
-        condition in the Listener Status to "True".
-
-        The words "indistinct" and "conflicted" are considered equivalent for the
-        purpose of this documentation.
-
-        Implementations MAY choose to accept a Gateway with some Conflicted
-        Listeners only if they only accept the partial Listener set that contains
-        no Conflicted Listeners.
-
-        Specifically, an implementation MAY accept a partial Listener set subject to
-        the following rules:
-
-        * The implementation MUST NOT pick one conflicting Listener as the winner.
-          ALL indistinct Listeners must not be accepted for processing.
-        * At least one distinct Listener MUST be present, or else the Gateway effectively
-          contains _no_ Listeners, and must be rejected from processing as a whole.
-
-        The implementation MUST set a "ListenersNotValid" condition on the
-        Gateway Status when the Gateway contains Conflicted Listeners whether or
-        not they accept the Gateway. That Condition SHOULD clearly
-        indicate in the Message which Listeners are conflicted, and which are
-        Accepted. Additionally, the Listener status for those listeners SHOULD
-        indicate which Listeners are conflicted and not Accepted.
-
-        ## General Listener behavior
-
-        Note that, for all distinct Listeners, requests SHOULD match at most one Listener.
-        For example, if Listeners are defined for "foo.example.com" and "*.example.com", a
-        request to "foo.example.com" SHOULD only be routed using routes attached
-        to the "foo.example.com" Listener (and not the "*.example.com" Listener).
-
-        If traffic to a Gateway does not match any Listener's hostname (or if
-        the Listener does not specify a hostname and the request does not match
-        any attached Route), the request MUST be rejected. The specific mechanism
-        for rejection depends on the protocol: HTTP returns a 404 status code,
-        while gRPC returns an Unimplemented status code.
-
-        This concept is known as "Listener Isolation", and it is an Extended feature
-        of Gateway API. Implementations that do not support Listener Isolation MUST
-        clearly document this, and MUST NOT claim support for the
-        `GatewayHTTPListenerIsolation` feature.
-
-        Implementations that _do_ support Listener Isolation SHOULD claim support
-        for the Extended `GatewayHTTPListenerIsolation` feature and pass the associated
-        conformance tests.
-
-        ## Compatible Listeners
-
-        A Gateway's Listeners are considered _compatible_ if:
-
-        1. They are distinct.
-        2. The implementation can serve them in compliance with the Addresses
-           requirement that all Listeners are available on all assigned
-           addresses.
-
-        Compatible combinations in Extended support are expected to vary across
-        implementations. A combination that is compatible for one implementation
-        may not be compatible for another.
-
-        For example, an implementation that cannot serve both TCP and UDP listeners
-        on the same address, or cannot mix HTTPS and generic TLS listens on the same port
-        would not consider those cases compatible, even though they are distinct.
-
-        Implementations MAY merge separate Gateways onto a single set of
-        Addresses if all Listeners across all Gateways are compatible.
-
-        In a future release the MinItems=1 requirement MAY be dropped.
-
-        Support: Core
-        """
         return pulumi.get(self, "listeners")
 
     @_builtins.property
@@ -4647,19 +1965,9 @@ class GatewaySpecPatch(dict):
 
 @pulumi.output_type
 class GatewaySpecTls(dict):
-    """
-    TLS specifies frontend and backend tls configuration for entire gateway.
-
-    Support: Extended
-    """
     def __init__(__self__, *,
                  backend: Optional['outputs.GatewaySpecTlsBackend'] = None,
                  frontend: Optional['outputs.GatewaySpecTlsFrontend'] = None):
-        """
-        TLS specifies frontend and backend tls configuration for entire gateway.
-
-        Support: Extended
-        """
         if backend is not None:
             pulumi.set(__self__, "backend", backend)
         if frontend is not None:
@@ -4678,16 +1986,6 @@ class GatewaySpecTls(dict):
 
 @pulumi.output_type
 class GatewaySpecTlsBackend(dict):
-    """
-    Backend describes TLS configuration for gateway when connecting
-    to backends.
-
-    Note that this contains only details for the Gateway as a TLS client,
-    and does _not_ imply behavior about how to choose which backend should
-    get a TLS connection. That is determined by the presence of a BackendTLSPolicy.
-
-    Support: Core
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -4707,16 +2005,6 @@ class GatewaySpecTlsBackend(dict):
 
     def __init__(__self__, *,
                  client_certificate_ref: Optional['outputs.GatewaySpecTlsBackendClientCertificateRef'] = None):
-        """
-        Backend describes TLS configuration for gateway when connecting
-        to backends.
-
-        Note that this contains only details for the Gateway as a TLS client,
-        and does _not_ imply behavior about how to choose which backend should
-        get a TLS connection. That is determined by the presence of a BackendTLSPolicy.
-
-        Support: Core
-        """
         if client_certificate_ref is not None:
             pulumi.set(__self__, "client_certificate_ref", client_certificate_ref)
 
@@ -4728,77 +2016,11 @@ class GatewaySpecTlsBackend(dict):
 
 @pulumi.output_type
 class GatewaySpecTlsBackendClientCertificateRef(dict):
-    """
-    ClientCertificateRef references an object that contains a client certificate
-    and its associated private key. It can reference standard Kubernetes resources,
-    i.e., Secret, or implementation-specific custom resources.
-
-    A ClientCertificateRef is considered invalid if:
-
-    * It refers to a resource that cannot be resolved (e.g., the referenced resource
-    does not exist) or is misconfigured (e.g., a Secret does not contain the keys
-    named `tls.crt` and `tls.key`). In this case, the `ResolvedRefs` condition
-    on the Gateway MUST be set to False with the Reason `InvalidClientCertificateRef`
-    and the Message of the Condition MUST indicate why the reference is invalid.
-
-    * It refers to a resource in another namespace UNLESS there is a ReferenceGrant
-    in the target namespace that allows the certificate to be attached.
-    If a ReferenceGrant does not allow this reference, the `ResolvedRefs` condition
-    on the Gateway MUST be set to False with the Reason `RefNotPermitted`.
-
-    Implementations MAY choose to perform further validation of the certificate
-    content (e.g., checking expiry or enforcing specific formats). In such cases,
-    an implementation-specific Reason and Message MUST be set.
-
-    Support: Core - Reference to a Kubernetes TLS Secret (with the type `kubernetes.io/tls`).
-    Support: Implementation-specific - Other resource kinds or Secrets with a
-    different type (e.g., `Opaque`).
-    """
     def __init__(__self__, *,
                  name: _builtins.str,
                  group: Optional[_builtins.str] = None,
                  kind: Optional[_builtins.str] = None,
                  namespace: Optional[_builtins.str] = None):
-        """
-        ClientCertificateRef references an object that contains a client certificate
-        and its associated private key. It can reference standard Kubernetes resources,
-        i.e., Secret, or implementation-specific custom resources.
-
-        A ClientCertificateRef is considered invalid if:
-
-        * It refers to a resource that cannot be resolved (e.g., the referenced resource
-        does not exist) or is misconfigured (e.g., a Secret does not contain the keys
-        named `tls.crt` and `tls.key`). In this case, the `ResolvedRefs` condition
-        on the Gateway MUST be set to False with the Reason `InvalidClientCertificateRef`
-        and the Message of the Condition MUST indicate why the reference is invalid.
-
-        * It refers to a resource in another namespace UNLESS there is a ReferenceGrant
-        in the target namespace that allows the certificate to be attached.
-        If a ReferenceGrant does not allow this reference, the `ResolvedRefs` condition
-        on the Gateway MUST be set to False with the Reason `RefNotPermitted`.
-
-        Implementations MAY choose to perform further validation of the certificate
-        content (e.g., checking expiry or enforcing specific formats). In such cases,
-        an implementation-specific Reason and Message MUST be set.
-
-        Support: Core - Reference to a Kubernetes TLS Secret (with the type `kubernetes.io/tls`).
-        Support: Implementation-specific - Other resource kinds or Secrets with a
-        different type (e.g., `Opaque`).
-
-        :param _builtins.str name: Name is the name of the referent.
-        :param _builtins.str group: Group is the group of the referent. For example, "gateway.networking.k8s.io".
-               When unspecified or empty string, core API group is inferred.
-        :param _builtins.str kind: Kind is kind of the referent. For example "Secret".
-        :param _builtins.str namespace: Namespace is the namespace of the referenced object. When unspecified, the local
-               namespace is inferred.
-               
-               Note that when a namespace different than the local namespace is specified,
-               a ReferenceGrant object is required in the referent namespace to allow that
-               namespace's owner to accept the reference. See the ReferenceGrant
-               documentation for details.
-               
-               Support: Core
-        """
         pulumi.set(__self__, "name", name)
         if group is not None:
             pulumi.set(__self__, "group", group)
@@ -4810,118 +2032,31 @@ class GatewaySpecTlsBackendClientCertificateRef(dict):
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the referent. For example, "gateway.networking.k8s.io".
-        When unspecified or empty string, core API group is inferred.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is kind of the referent. For example "Secret".
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def namespace(self) -> Optional[_builtins.str]:
-        """
-        Namespace is the namespace of the referenced object. When unspecified, the local
-        namespace is inferred.
-
-        Note that when a namespace different than the local namespace is specified,
-        a ReferenceGrant object is required in the referent namespace to allow that
-        namespace's owner to accept the reference. See the ReferenceGrant
-        documentation for details.
-
-        Support: Core
-        """
         return pulumi.get(self, "namespace")
 
 
 @pulumi.output_type
 class GatewaySpecTlsBackendClientCertificateRefPatch(dict):
-    """
-    ClientCertificateRef references an object that contains a client certificate
-    and its associated private key. It can reference standard Kubernetes resources,
-    i.e., Secret, or implementation-specific custom resources.
-
-    A ClientCertificateRef is considered invalid if:
-
-    * It refers to a resource that cannot be resolved (e.g., the referenced resource
-    does not exist) or is misconfigured (e.g., a Secret does not contain the keys
-    named `tls.crt` and `tls.key`). In this case, the `ResolvedRefs` condition
-    on the Gateway MUST be set to False with the Reason `InvalidClientCertificateRef`
-    and the Message of the Condition MUST indicate why the reference is invalid.
-
-    * It refers to a resource in another namespace UNLESS there is a ReferenceGrant
-    in the target namespace that allows the certificate to be attached.
-    If a ReferenceGrant does not allow this reference, the `ResolvedRefs` condition
-    on the Gateway MUST be set to False with the Reason `RefNotPermitted`.
-
-    Implementations MAY choose to perform further validation of the certificate
-    content (e.g., checking expiry or enforcing specific formats). In such cases,
-    an implementation-specific Reason and Message MUST be set.
-
-    Support: Core - Reference to a Kubernetes TLS Secret (with the type `kubernetes.io/tls`).
-    Support: Implementation-specific - Other resource kinds or Secrets with a
-    different type (e.g., `Opaque`).
-    """
     def __init__(__self__, *,
                  group: Optional[_builtins.str] = None,
                  kind: Optional[_builtins.str] = None,
                  name: Optional[_builtins.str] = None,
                  namespace: Optional[_builtins.str] = None):
-        """
-        ClientCertificateRef references an object that contains a client certificate
-        and its associated private key. It can reference standard Kubernetes resources,
-        i.e., Secret, or implementation-specific custom resources.
-
-        A ClientCertificateRef is considered invalid if:
-
-        * It refers to a resource that cannot be resolved (e.g., the referenced resource
-        does not exist) or is misconfigured (e.g., a Secret does not contain the keys
-        named `tls.crt` and `tls.key`). In this case, the `ResolvedRefs` condition
-        on the Gateway MUST be set to False with the Reason `InvalidClientCertificateRef`
-        and the Message of the Condition MUST indicate why the reference is invalid.
-
-        * It refers to a resource in another namespace UNLESS there is a ReferenceGrant
-        in the target namespace that allows the certificate to be attached.
-        If a ReferenceGrant does not allow this reference, the `ResolvedRefs` condition
-        on the Gateway MUST be set to False with the Reason `RefNotPermitted`.
-
-        Implementations MAY choose to perform further validation of the certificate
-        content (e.g., checking expiry or enforcing specific formats). In such cases,
-        an implementation-specific Reason and Message MUST be set.
-
-        Support: Core - Reference to a Kubernetes TLS Secret (with the type `kubernetes.io/tls`).
-        Support: Implementation-specific - Other resource kinds or Secrets with a
-        different type (e.g., `Opaque`).
-
-        :param _builtins.str group: Group is the group of the referent. For example, "gateway.networking.k8s.io".
-               When unspecified or empty string, core API group is inferred.
-        :param _builtins.str kind: Kind is kind of the referent. For example "Secret".
-        :param _builtins.str name: Name is the name of the referent.
-        :param _builtins.str namespace: Namespace is the namespace of the referenced object. When unspecified, the local
-               namespace is inferred.
-               
-               Note that when a namespace different than the local namespace is specified,
-               a ReferenceGrant object is required in the referent namespace to allow that
-               namespace's owner to accept the reference. See the ReferenceGrant
-               documentation for details.
-               
-               Support: Core
-        """
         if group is not None:
             pulumi.set(__self__, "group", group)
         if kind is not None:
@@ -4934,57 +2069,26 @@ class GatewaySpecTlsBackendClientCertificateRefPatch(dict):
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the referent. For example, "gateway.networking.k8s.io".
-        When unspecified or empty string, core API group is inferred.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is kind of the referent. For example "Secret".
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def namespace(self) -> Optional[_builtins.str]:
-        """
-        Namespace is the namespace of the referenced object. When unspecified, the local
-        namespace is inferred.
-
-        Note that when a namespace different than the local namespace is specified,
-        a ReferenceGrant object is required in the referent namespace to allow that
-        namespace's owner to accept the reference. See the ReferenceGrant
-        documentation for details.
-
-        Support: Core
-        """
         return pulumi.get(self, "namespace")
 
 
 @pulumi.output_type
 class GatewaySpecTlsBackendPatch(dict):
-    """
-    Backend describes TLS configuration for gateway when connecting
-    to backends.
-
-    Note that this contains only details for the Gateway as a TLS client,
-    and does _not_ imply behavior about how to choose which backend should
-    get a TLS connection. That is determined by the presence of a BackendTLSPolicy.
-
-    Support: Core
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -5004,16 +2108,6 @@ class GatewaySpecTlsBackendPatch(dict):
 
     def __init__(__self__, *,
                  client_certificate_ref: Optional['outputs.GatewaySpecTlsBackendClientCertificateRefPatch'] = None):
-        """
-        Backend describes TLS configuration for gateway when connecting
-        to backends.
-
-        Note that this contains only details for the Gateway as a TLS client,
-        and does _not_ imply behavior about how to choose which backend should
-        get a TLS connection. That is determined by the presence of a BackendTLSPolicy.
-
-        Support: Core
-        """
         if client_certificate_ref is not None:
             pulumi.set(__self__, "client_certificate_ref", client_certificate_ref)
 
@@ -5025,10 +2119,6 @@ class GatewaySpecTlsBackendPatch(dict):
 
 @pulumi.output_type
 class GatewaySpecTlsFrontend(dict):
-    """
-    Frontend describes TLS config when client connects to Gateway.
-    Support: Core
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -5049,18 +2139,6 @@ class GatewaySpecTlsFrontend(dict):
     def __init__(__self__, *,
                  default: 'outputs.GatewaySpecTlsFrontendDefault',
                  per_port: Optional[Sequence['outputs.GatewaySpecTlsFrontendPerPort']] = None):
-        """
-        Frontend describes TLS config when client connects to Gateway.
-        Support: Core
-
-        :param Sequence['GatewaySpecTlsFrontendPerPortArgs'] per_port: PerPort specifies tls configuration assigned per port.
-               Per port configuration is optional. Once set this configuration overrides
-               the default configuration for all Listeners handling HTTPS traffic
-               that match this port.
-               Each override port requires a unique TLS configuration.
-               
-               support: Core
-        """
         pulumi.set(__self__, "default", default)
         if per_port is not None:
             pulumi.set(__self__, "per_port", per_port)
@@ -5073,36 +2151,13 @@ class GatewaySpecTlsFrontend(dict):
     @_builtins.property
     @pulumi.getter(name="perPort")
     def per_port(self) -> Optional[Sequence['outputs.GatewaySpecTlsFrontendPerPort']]:
-        """
-        PerPort specifies tls configuration assigned per port.
-        Per port configuration is optional. Once set this configuration overrides
-        the default configuration for all Listeners handling HTTPS traffic
-        that match this port.
-        Each override port requires a unique TLS configuration.
-
-        support: Core
-        """
         return pulumi.get(self, "per_port")
 
 
 @pulumi.output_type
 class GatewaySpecTlsFrontendDefault(dict):
-    """
-    Default specifies the default client certificate validation configuration
-    for all Listeners handling HTTPS traffic, unless a per-port configuration
-    is defined.
-
-    support: Core
-    """
     def __init__(__self__, *,
                  validation: Optional['outputs.GatewaySpecTlsFrontendDefaultValidation'] = None):
-        """
-        Default specifies the default client certificate validation configuration
-        for all Listeners handling HTTPS traffic, unless a per-port configuration
-        is defined.
-
-        support: Core
-        """
         if validation is not None:
             pulumi.set(__self__, "validation", validation)
 
@@ -5114,22 +2169,8 @@ class GatewaySpecTlsFrontendDefault(dict):
 
 @pulumi.output_type
 class GatewaySpecTlsFrontendDefaultPatch(dict):
-    """
-    Default specifies the default client certificate validation configuration
-    for all Listeners handling HTTPS traffic, unless a per-port configuration
-    is defined.
-
-    support: Core
-    """
     def __init__(__self__, *,
                  validation: Optional['outputs.GatewaySpecTlsFrontendDefaultValidationPatch'] = None):
-        """
-        Default specifies the default client certificate validation configuration
-        for all Listeners handling HTTPS traffic, unless a per-port configuration
-        is defined.
-
-        support: Core
-        """
         if validation is not None:
             pulumi.set(__self__, "validation", validation)
 
@@ -5141,15 +2182,6 @@ class GatewaySpecTlsFrontendDefaultPatch(dict):
 
 @pulumi.output_type
 class GatewaySpecTlsFrontendDefaultValidation(dict):
-    """
-    Validation holds configuration information for validating the frontend (client).
-    Setting this field will result in mutual authentication when connecting to the gateway.
-    In browsers this may result in a dialog appearing
-    that requests a user to specify the client certificate.
-    The maximum depth of a certificate chain accepted in verification is Implementation specific.
-
-    Support: Core
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -5170,75 +2202,6 @@ class GatewaySpecTlsFrontendDefaultValidation(dict):
     def __init__(__self__, *,
                  ca_certificate_refs: Sequence['outputs.GatewaySpecTlsFrontendDefaultValidationCaCertificateRefs'],
                  mode: Optional[_builtins.str] = None):
-        """
-        Validation holds configuration information for validating the frontend (client).
-        Setting this field will result in mutual authentication when connecting to the gateway.
-        In browsers this may result in a dialog appearing
-        that requests a user to specify the client certificate.
-        The maximum depth of a certificate chain accepted in verification is Implementation specific.
-
-        Support: Core
-
-        :param Sequence['GatewaySpecTlsFrontendDefaultValidationCaCertificateRefsArgs'] ca_certificate_refs: CACertificateRefs contains one or more references to Kubernetes
-               objects that contain a PEM-encoded TLS CA certificate bundle, which
-               is used as a trust anchor to validate the certificates presented by
-               the client.
-               
-               A CACertificateRef is invalid if:
-               
-               * It refers to a resource that cannot be resolved (e.g., the
-               referenced resource does not exist) or is misconfigured (e.g., a
-               ConfigMap does not contain a key named `ca.crt`). In this case, the
-               Reason on all matching HTTPS listeners must be set to `InvalidCACertificateRef`
-               and the Message of the Condition must indicate which reference is invalid and why.
-               
-               * It refers to an unknown or unsupported kind of resource. In this
-               case, the Reason on all matching HTTPS listeners must be set to
-               `InvalidCACertificateKind` and the Message of the Condition must explain
-               which kind of resource is unknown or unsupported.
-               
-               * It refers to a resource in another namespace UNLESS there is a
-               ReferenceGrant in the target namespace that allows the CA
-               certificate to be attached. If a ReferenceGrant does not allow this
-               reference, the `ResolvedRefs` on all matching HTTPS listeners condition
-               MUST be set with the Reason `RefNotPermitted`.
-               
-               Implementations MAY choose to perform further validation of the
-               certificate content (e.g., checking expiry or enforcing specific formats).
-               In such cases, an implementation-specific Reason and Message MUST be set.
-               
-               In all cases, the implementation MUST ensure that the `ResolvedRefs`
-               condition is set to `status: False` on all targeted listeners (i.e.,
-               listeners serving HTTPS on a matching port). The condition MUST
-               include a Reason and Message that indicate the cause of the error. If
-               ALL CACertificateRefs are invalid, the implementation MUST also ensure
-               the `Accepted` condition on the listener is set to `status: False`, with
-               the Reason `NoValidCACertificate`.
-               Implementations MAY choose to support attaching multiple CA certificates
-               to a listener, but this behavior is implementation-specific.
-               
-               Support: Core - A single reference to a Kubernetes ConfigMap, with the
-               CA certificate in a key named `ca.crt`.
-               
-               Support: Implementation-specific - More than one reference, other kinds
-               of resources, or a single reference that includes multiple certificates.
-        :param _builtins.str mode: FrontendValidationMode defines the mode for validating the client certificate.
-               There are two possible modes:
-               
-               - AllowValidOnly: In this mode, the gateway will accept connections only if
-               the client presents a valid certificate. This certificate must successfully
-               pass validation against the CA certificates specified in `CACertificateRefs`.
-               - AllowInsecureFallback: In this mode, the gateway will accept connections
-               even if the client certificate is not presented or fails verification.
-                 
-                 This approach delegates client authorization to the backend and introduce
-               a significant security risk. It should be used in testing environments or
-               on a temporary basis in non-testing environments.
-               
-               Defaults to AllowValidOnly.
-               
-               Support: Core
-        """
         pulumi.set(__self__, "ca_certificate_refs", ca_certificate_refs)
         if mode is not None:
             pulumi.set(__self__, "mode", mode)
@@ -5246,118 +2209,21 @@ class GatewaySpecTlsFrontendDefaultValidation(dict):
     @_builtins.property
     @pulumi.getter(name="caCertificateRefs")
     def ca_certificate_refs(self) -> Sequence['outputs.GatewaySpecTlsFrontendDefaultValidationCaCertificateRefs']:
-        """
-        CACertificateRefs contains one or more references to Kubernetes
-        objects that contain a PEM-encoded TLS CA certificate bundle, which
-        is used as a trust anchor to validate the certificates presented by
-        the client.
-
-        A CACertificateRef is invalid if:
-
-        * It refers to a resource that cannot be resolved (e.g., the
-        referenced resource does not exist) or is misconfigured (e.g., a
-        ConfigMap does not contain a key named `ca.crt`). In this case, the
-        Reason on all matching HTTPS listeners must be set to `InvalidCACertificateRef`
-        and the Message of the Condition must indicate which reference is invalid and why.
-
-        * It refers to an unknown or unsupported kind of resource. In this
-        case, the Reason on all matching HTTPS listeners must be set to
-        `InvalidCACertificateKind` and the Message of the Condition must explain
-        which kind of resource is unknown or unsupported.
-
-        * It refers to a resource in another namespace UNLESS there is a
-        ReferenceGrant in the target namespace that allows the CA
-        certificate to be attached. If a ReferenceGrant does not allow this
-        reference, the `ResolvedRefs` on all matching HTTPS listeners condition
-        MUST be set with the Reason `RefNotPermitted`.
-
-        Implementations MAY choose to perform further validation of the
-        certificate content (e.g., checking expiry or enforcing specific formats).
-        In such cases, an implementation-specific Reason and Message MUST be set.
-
-        In all cases, the implementation MUST ensure that the `ResolvedRefs`
-        condition is set to `status: False` on all targeted listeners (i.e.,
-        listeners serving HTTPS on a matching port). The condition MUST
-        include a Reason and Message that indicate the cause of the error. If
-        ALL CACertificateRefs are invalid, the implementation MUST also ensure
-        the `Accepted` condition on the listener is set to `status: False`, with
-        the Reason `NoValidCACertificate`.
-        Implementations MAY choose to support attaching multiple CA certificates
-        to a listener, but this behavior is implementation-specific.
-
-        Support: Core - A single reference to a Kubernetes ConfigMap, with the
-        CA certificate in a key named `ca.crt`.
-
-        Support: Implementation-specific - More than one reference, other kinds
-        of resources, or a single reference that includes multiple certificates.
-        """
         return pulumi.get(self, "ca_certificate_refs")
 
     @_builtins.property
     @pulumi.getter
     def mode(self) -> Optional[_builtins.str]:
-        """
-        FrontendValidationMode defines the mode for validating the client certificate.
-        There are two possible modes:
-
-        - AllowValidOnly: In this mode, the gateway will accept connections only if
-        the client presents a valid certificate. This certificate must successfully
-        pass validation against the CA certificates specified in `CACertificateRefs`.
-        - AllowInsecureFallback: In this mode, the gateway will accept connections
-        even if the client certificate is not presented or fails verification.
-          
-          This approach delegates client authorization to the backend and introduce
-        a significant security risk. It should be used in testing environments or
-        on a temporary basis in non-testing environments.
-
-        Defaults to AllowValidOnly.
-
-        Support: Core
-        """
         return pulumi.get(self, "mode")
 
 
 @pulumi.output_type
 class GatewaySpecTlsFrontendDefaultValidationCaCertificateRefs(dict):
-    """
-    ObjectReference identifies an API object including its namespace.
-
-    The API object must be valid in the cluster; the Group and Kind must
-    be registered in the cluster for this reference to be valid.
-
-    References to objects with invalid Group and Kind are not valid, and must
-    be rejected by the implementation, with appropriate Conditions set
-    on the containing object.
-    """
     def __init__(__self__, *,
                  group: _builtins.str,
                  kind: _builtins.str,
                  name: _builtins.str,
                  namespace: Optional[_builtins.str] = None):
-        """
-        ObjectReference identifies an API object including its namespace.
-
-        The API object must be valid in the cluster; the Group and Kind must
-        be registered in the cluster for this reference to be valid.
-
-        References to objects with invalid Group and Kind are not valid, and must
-        be rejected by the implementation, with appropriate Conditions set
-        on the containing object.
-
-        :param _builtins.str group: Group is the group of the referent. For example, "gateway.networking.k8s.io".
-               When set to the empty string, core API group is inferred.
-        :param _builtins.str kind: Kind is kind of the referent. For example "ConfigMap" or "Service".
-        :param _builtins.str name: Name is the name of the referent.
-        :param _builtins.str namespace: Namespace is the namespace of the referenced object. When unspecified, the local
-               namespace is inferred.
-               
-               Note that when a namespace different than the local namespace is specified,
-               a ReferenceGrant object is required in the referent namespace to allow that
-               namespace's owner to accept the reference. See the ReferenceGrant
-               documentation for details.
-               
-               Support: Core
-        """
         pulumi.set(__self__, "group", group)
         pulumi.set(__self__, "kind", kind)
         pulumi.set(__self__, "name", name)
@@ -5367,86 +2233,31 @@ class GatewaySpecTlsFrontendDefaultValidationCaCertificateRefs(dict):
     @_builtins.property
     @pulumi.getter
     def group(self) -> _builtins.str:
-        """
-        Group is the group of the referent. For example, "gateway.networking.k8s.io".
-        When set to the empty string, core API group is inferred.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> _builtins.str:
-        """
-        Kind is kind of the referent. For example "ConfigMap" or "Service".
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def namespace(self) -> Optional[_builtins.str]:
-        """
-        Namespace is the namespace of the referenced object. When unspecified, the local
-        namespace is inferred.
-
-        Note that when a namespace different than the local namespace is specified,
-        a ReferenceGrant object is required in the referent namespace to allow that
-        namespace's owner to accept the reference. See the ReferenceGrant
-        documentation for details.
-
-        Support: Core
-        """
         return pulumi.get(self, "namespace")
 
 
 @pulumi.output_type
 class GatewaySpecTlsFrontendDefaultValidationCaCertificateRefsPatch(dict):
-    """
-    ObjectReference identifies an API object including its namespace.
-
-    The API object must be valid in the cluster; the Group and Kind must
-    be registered in the cluster for this reference to be valid.
-
-    References to objects with invalid Group and Kind are not valid, and must
-    be rejected by the implementation, with appropriate Conditions set
-    on the containing object.
-    """
     def __init__(__self__, *,
                  group: Optional[_builtins.str] = None,
                  kind: Optional[_builtins.str] = None,
                  name: Optional[_builtins.str] = None,
                  namespace: Optional[_builtins.str] = None):
-        """
-        ObjectReference identifies an API object including its namespace.
-
-        The API object must be valid in the cluster; the Group and Kind must
-        be registered in the cluster for this reference to be valid.
-
-        References to objects with invalid Group and Kind are not valid, and must
-        be rejected by the implementation, with appropriate Conditions set
-        on the containing object.
-
-        :param _builtins.str group: Group is the group of the referent. For example, "gateway.networking.k8s.io".
-               When set to the empty string, core API group is inferred.
-        :param _builtins.str kind: Kind is kind of the referent. For example "ConfigMap" or "Service".
-        :param _builtins.str name: Name is the name of the referent.
-        :param _builtins.str namespace: Namespace is the namespace of the referenced object. When unspecified, the local
-               namespace is inferred.
-               
-               Note that when a namespace different than the local namespace is specified,
-               a ReferenceGrant object is required in the referent namespace to allow that
-               namespace's owner to accept the reference. See the ReferenceGrant
-               documentation for details.
-               
-               Support: Core
-        """
         if group is not None:
             pulumi.set(__self__, "group", group)
         if kind is not None:
@@ -5459,56 +2270,26 @@ class GatewaySpecTlsFrontendDefaultValidationCaCertificateRefsPatch(dict):
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the referent. For example, "gateway.networking.k8s.io".
-        When set to the empty string, core API group is inferred.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is kind of the referent. For example "ConfigMap" or "Service".
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def namespace(self) -> Optional[_builtins.str]:
-        """
-        Namespace is the namespace of the referenced object. When unspecified, the local
-        namespace is inferred.
-
-        Note that when a namespace different than the local namespace is specified,
-        a ReferenceGrant object is required in the referent namespace to allow that
-        namespace's owner to accept the reference. See the ReferenceGrant
-        documentation for details.
-
-        Support: Core
-        """
         return pulumi.get(self, "namespace")
 
 
 @pulumi.output_type
 class GatewaySpecTlsFrontendDefaultValidationPatch(dict):
-    """
-    Validation holds configuration information for validating the frontend (client).
-    Setting this field will result in mutual authentication when connecting to the gateway.
-    In browsers this may result in a dialog appearing
-    that requests a user to specify the client certificate.
-    The maximum depth of a certificate chain accepted in verification is Implementation specific.
-
-    Support: Core
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -5529,75 +2310,6 @@ class GatewaySpecTlsFrontendDefaultValidationPatch(dict):
     def __init__(__self__, *,
                  ca_certificate_refs: Optional[Sequence['outputs.GatewaySpecTlsFrontendDefaultValidationCaCertificateRefsPatch']] = None,
                  mode: Optional[_builtins.str] = None):
-        """
-        Validation holds configuration information for validating the frontend (client).
-        Setting this field will result in mutual authentication when connecting to the gateway.
-        In browsers this may result in a dialog appearing
-        that requests a user to specify the client certificate.
-        The maximum depth of a certificate chain accepted in verification is Implementation specific.
-
-        Support: Core
-
-        :param Sequence['GatewaySpecTlsFrontendDefaultValidationCaCertificateRefsPatchArgs'] ca_certificate_refs: CACertificateRefs contains one or more references to Kubernetes
-               objects that contain a PEM-encoded TLS CA certificate bundle, which
-               is used as a trust anchor to validate the certificates presented by
-               the client.
-               
-               A CACertificateRef is invalid if:
-               
-               * It refers to a resource that cannot be resolved (e.g., the
-               referenced resource does not exist) or is misconfigured (e.g., a
-               ConfigMap does not contain a key named `ca.crt`). In this case, the
-               Reason on all matching HTTPS listeners must be set to `InvalidCACertificateRef`
-               and the Message of the Condition must indicate which reference is invalid and why.
-               
-               * It refers to an unknown or unsupported kind of resource. In this
-               case, the Reason on all matching HTTPS listeners must be set to
-               `InvalidCACertificateKind` and the Message of the Condition must explain
-               which kind of resource is unknown or unsupported.
-               
-               * It refers to a resource in another namespace UNLESS there is a
-               ReferenceGrant in the target namespace that allows the CA
-               certificate to be attached. If a ReferenceGrant does not allow this
-               reference, the `ResolvedRefs` on all matching HTTPS listeners condition
-               MUST be set with the Reason `RefNotPermitted`.
-               
-               Implementations MAY choose to perform further validation of the
-               certificate content (e.g., checking expiry or enforcing specific formats).
-               In such cases, an implementation-specific Reason and Message MUST be set.
-               
-               In all cases, the implementation MUST ensure that the `ResolvedRefs`
-               condition is set to `status: False` on all targeted listeners (i.e.,
-               listeners serving HTTPS on a matching port). The condition MUST
-               include a Reason and Message that indicate the cause of the error. If
-               ALL CACertificateRefs are invalid, the implementation MUST also ensure
-               the `Accepted` condition on the listener is set to `status: False`, with
-               the Reason `NoValidCACertificate`.
-               Implementations MAY choose to support attaching multiple CA certificates
-               to a listener, but this behavior is implementation-specific.
-               
-               Support: Core - A single reference to a Kubernetes ConfigMap, with the
-               CA certificate in a key named `ca.crt`.
-               
-               Support: Implementation-specific - More than one reference, other kinds
-               of resources, or a single reference that includes multiple certificates.
-        :param _builtins.str mode: FrontendValidationMode defines the mode for validating the client certificate.
-               There are two possible modes:
-               
-               - AllowValidOnly: In this mode, the gateway will accept connections only if
-               the client presents a valid certificate. This certificate must successfully
-               pass validation against the CA certificates specified in `CACertificateRefs`.
-               - AllowInsecureFallback: In this mode, the gateway will accept connections
-               even if the client certificate is not presented or fails verification.
-                 
-                 This approach delegates client authorization to the backend and introduce
-               a significant security risk. It should be used in testing environments or
-               on a temporary basis in non-testing environments.
-               
-               Defaults to AllowValidOnly.
-               
-               Support: Core
-        """
         if ca_certificate_refs is not None:
             pulumi.set(__self__, "ca_certificate_refs", ca_certificate_refs)
         if mode is not None:
@@ -5606,83 +2318,16 @@ class GatewaySpecTlsFrontendDefaultValidationPatch(dict):
     @_builtins.property
     @pulumi.getter(name="caCertificateRefs")
     def ca_certificate_refs(self) -> Optional[Sequence['outputs.GatewaySpecTlsFrontendDefaultValidationCaCertificateRefsPatch']]:
-        """
-        CACertificateRefs contains one or more references to Kubernetes
-        objects that contain a PEM-encoded TLS CA certificate bundle, which
-        is used as a trust anchor to validate the certificates presented by
-        the client.
-
-        A CACertificateRef is invalid if:
-
-        * It refers to a resource that cannot be resolved (e.g., the
-        referenced resource does not exist) or is misconfigured (e.g., a
-        ConfigMap does not contain a key named `ca.crt`). In this case, the
-        Reason on all matching HTTPS listeners must be set to `InvalidCACertificateRef`
-        and the Message of the Condition must indicate which reference is invalid and why.
-
-        * It refers to an unknown or unsupported kind of resource. In this
-        case, the Reason on all matching HTTPS listeners must be set to
-        `InvalidCACertificateKind` and the Message of the Condition must explain
-        which kind of resource is unknown or unsupported.
-
-        * It refers to a resource in another namespace UNLESS there is a
-        ReferenceGrant in the target namespace that allows the CA
-        certificate to be attached. If a ReferenceGrant does not allow this
-        reference, the `ResolvedRefs` on all matching HTTPS listeners condition
-        MUST be set with the Reason `RefNotPermitted`.
-
-        Implementations MAY choose to perform further validation of the
-        certificate content (e.g., checking expiry or enforcing specific formats).
-        In such cases, an implementation-specific Reason and Message MUST be set.
-
-        In all cases, the implementation MUST ensure that the `ResolvedRefs`
-        condition is set to `status: False` on all targeted listeners (i.e.,
-        listeners serving HTTPS on a matching port). The condition MUST
-        include a Reason and Message that indicate the cause of the error. If
-        ALL CACertificateRefs are invalid, the implementation MUST also ensure
-        the `Accepted` condition on the listener is set to `status: False`, with
-        the Reason `NoValidCACertificate`.
-        Implementations MAY choose to support attaching multiple CA certificates
-        to a listener, but this behavior is implementation-specific.
-
-        Support: Core - A single reference to a Kubernetes ConfigMap, with the
-        CA certificate in a key named `ca.crt`.
-
-        Support: Implementation-specific - More than one reference, other kinds
-        of resources, or a single reference that includes multiple certificates.
-        """
         return pulumi.get(self, "ca_certificate_refs")
 
     @_builtins.property
     @pulumi.getter
     def mode(self) -> Optional[_builtins.str]:
-        """
-        FrontendValidationMode defines the mode for validating the client certificate.
-        There are two possible modes:
-
-        - AllowValidOnly: In this mode, the gateway will accept connections only if
-        the client presents a valid certificate. This certificate must successfully
-        pass validation against the CA certificates specified in `CACertificateRefs`.
-        - AllowInsecureFallback: In this mode, the gateway will accept connections
-        even if the client certificate is not presented or fails verification.
-          
-          This approach delegates client authorization to the backend and introduce
-        a significant security risk. It should be used in testing environments or
-        on a temporary basis in non-testing environments.
-
-        Defaults to AllowValidOnly.
-
-        Support: Core
-        """
         return pulumi.get(self, "mode")
 
 
 @pulumi.output_type
 class GatewaySpecTlsFrontendPatch(dict):
-    """
-    Frontend describes TLS config when client connects to Gateway.
-    Support: Core
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -5703,18 +2348,6 @@ class GatewaySpecTlsFrontendPatch(dict):
     def __init__(__self__, *,
                  default: Optional['outputs.GatewaySpecTlsFrontendDefaultPatch'] = None,
                  per_port: Optional[Sequence['outputs.GatewaySpecTlsFrontendPerPortPatch']] = None):
-        """
-        Frontend describes TLS config when client connects to Gateway.
-        Support: Core
-
-        :param Sequence['GatewaySpecTlsFrontendPerPortPatchArgs'] per_port: PerPort specifies tls configuration assigned per port.
-               Per port configuration is optional. Once set this configuration overrides
-               the default configuration for all Listeners handling HTTPS traffic
-               that match this port.
-               Each override port requires a unique TLS configuration.
-               
-               support: Core
-        """
         if default is not None:
             pulumi.set(__self__, "default", default)
         if per_port is not None:
@@ -5728,15 +2361,6 @@ class GatewaySpecTlsFrontendPatch(dict):
     @_builtins.property
     @pulumi.getter(name="perPort")
     def per_port(self) -> Optional[Sequence['outputs.GatewaySpecTlsFrontendPerPortPatch']]:
-        """
-        PerPort specifies tls configuration assigned per port.
-        Per port configuration is optional. Once set this configuration overrides
-        the default configuration for all Listeners handling HTTPS traffic
-        that match this port.
-        Each override port requires a unique TLS configuration.
-
-        support: Core
-        """
         return pulumi.get(self, "per_port")
 
 
@@ -5745,26 +2369,12 @@ class GatewaySpecTlsFrontendPerPort(dict):
     def __init__(__self__, *,
                  port: _builtins.int,
                  tls: 'outputs.GatewaySpecTlsFrontendPerPortTls'):
-        """
-        :param _builtins.int port: The Port indicates the Port Number to which the TLS configuration will be
-               applied. This configuration will be applied to all Listeners handling HTTPS
-               traffic that match this port.
-               
-               Support: Core
-        """
         pulumi.set(__self__, "port", port)
         pulumi.set(__self__, "tls", tls)
 
     @_builtins.property
     @pulumi.getter
     def port(self) -> _builtins.int:
-        """
-        The Port indicates the Port Number to which the TLS configuration will be
-        applied. This configuration will be applied to all Listeners handling HTTPS
-        traffic that match this port.
-
-        Support: Core
-        """
         return pulumi.get(self, "port")
 
     @_builtins.property
@@ -5778,13 +2388,6 @@ class GatewaySpecTlsFrontendPerPortPatch(dict):
     def __init__(__self__, *,
                  port: Optional[_builtins.int] = None,
                  tls: Optional['outputs.GatewaySpecTlsFrontendPerPortTlsPatch'] = None):
-        """
-        :param _builtins.int port: The Port indicates the Port Number to which the TLS configuration will be
-               applied. This configuration will be applied to all Listeners handling HTTPS
-               traffic that match this port.
-               
-               Support: Core
-        """
         if port is not None:
             pulumi.set(__self__, "port", port)
         if tls is not None:
@@ -5793,13 +2396,6 @@ class GatewaySpecTlsFrontendPerPortPatch(dict):
     @_builtins.property
     @pulumi.getter
     def port(self) -> Optional[_builtins.int]:
-        """
-        The Port indicates the Port Number to which the TLS configuration will be
-        applied. This configuration will be applied to all Listeners handling HTTPS
-        traffic that match this port.
-
-        Support: Core
-        """
         return pulumi.get(self, "port")
 
     @_builtins.property
@@ -5810,20 +2406,8 @@ class GatewaySpecTlsFrontendPerPortPatch(dict):
 
 @pulumi.output_type
 class GatewaySpecTlsFrontendPerPortTls(dict):
-    """
-    TLS store the configuration that will be applied to all Listeners handling
-    HTTPS traffic and matching given port.
-
-    Support: Core
-    """
     def __init__(__self__, *,
                  validation: Optional['outputs.GatewaySpecTlsFrontendPerPortTlsValidation'] = None):
-        """
-        TLS store the configuration that will be applied to all Listeners handling
-        HTTPS traffic and matching given port.
-
-        Support: Core
-        """
         if validation is not None:
             pulumi.set(__self__, "validation", validation)
 
@@ -5835,20 +2419,8 @@ class GatewaySpecTlsFrontendPerPortTls(dict):
 
 @pulumi.output_type
 class GatewaySpecTlsFrontendPerPortTlsPatch(dict):
-    """
-    TLS store the configuration that will be applied to all Listeners handling
-    HTTPS traffic and matching given port.
-
-    Support: Core
-    """
     def __init__(__self__, *,
                  validation: Optional['outputs.GatewaySpecTlsFrontendPerPortTlsValidationPatch'] = None):
-        """
-        TLS store the configuration that will be applied to all Listeners handling
-        HTTPS traffic and matching given port.
-
-        Support: Core
-        """
         if validation is not None:
             pulumi.set(__self__, "validation", validation)
 
@@ -5860,15 +2432,6 @@ class GatewaySpecTlsFrontendPerPortTlsPatch(dict):
 
 @pulumi.output_type
 class GatewaySpecTlsFrontendPerPortTlsValidation(dict):
-    """
-    Validation holds configuration information for validating the frontend (client).
-    Setting this field will result in mutual authentication when connecting to the gateway.
-    In browsers this may result in a dialog appearing
-    that requests a user to specify the client certificate.
-    The maximum depth of a certificate chain accepted in verification is Implementation specific.
-
-    Support: Core
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -5889,75 +2452,6 @@ class GatewaySpecTlsFrontendPerPortTlsValidation(dict):
     def __init__(__self__, *,
                  ca_certificate_refs: Sequence['outputs.GatewaySpecTlsFrontendPerPortTlsValidationCaCertificateRefs'],
                  mode: Optional[_builtins.str] = None):
-        """
-        Validation holds configuration information for validating the frontend (client).
-        Setting this field will result in mutual authentication when connecting to the gateway.
-        In browsers this may result in a dialog appearing
-        that requests a user to specify the client certificate.
-        The maximum depth of a certificate chain accepted in verification is Implementation specific.
-
-        Support: Core
-
-        :param Sequence['GatewaySpecTlsFrontendPerPortTlsValidationCaCertificateRefsArgs'] ca_certificate_refs: CACertificateRefs contains one or more references to Kubernetes
-               objects that contain a PEM-encoded TLS CA certificate bundle, which
-               is used as a trust anchor to validate the certificates presented by
-               the client.
-               
-               A CACertificateRef is invalid if:
-               
-               * It refers to a resource that cannot be resolved (e.g., the
-               referenced resource does not exist) or is misconfigured (e.g., a
-               ConfigMap does not contain a key named `ca.crt`). In this case, the
-               Reason on all matching HTTPS listeners must be set to `InvalidCACertificateRef`
-               and the Message of the Condition must indicate which reference is invalid and why.
-               
-               * It refers to an unknown or unsupported kind of resource. In this
-               case, the Reason on all matching HTTPS listeners must be set to
-               `InvalidCACertificateKind` and the Message of the Condition must explain
-               which kind of resource is unknown or unsupported.
-               
-               * It refers to a resource in another namespace UNLESS there is a
-               ReferenceGrant in the target namespace that allows the CA
-               certificate to be attached. If a ReferenceGrant does not allow this
-               reference, the `ResolvedRefs` on all matching HTTPS listeners condition
-               MUST be set with the Reason `RefNotPermitted`.
-               
-               Implementations MAY choose to perform further validation of the
-               certificate content (e.g., checking expiry or enforcing specific formats).
-               In such cases, an implementation-specific Reason and Message MUST be set.
-               
-               In all cases, the implementation MUST ensure that the `ResolvedRefs`
-               condition is set to `status: False` on all targeted listeners (i.e.,
-               listeners serving HTTPS on a matching port). The condition MUST
-               include a Reason and Message that indicate the cause of the error. If
-               ALL CACertificateRefs are invalid, the implementation MUST also ensure
-               the `Accepted` condition on the listener is set to `status: False`, with
-               the Reason `NoValidCACertificate`.
-               Implementations MAY choose to support attaching multiple CA certificates
-               to a listener, but this behavior is implementation-specific.
-               
-               Support: Core - A single reference to a Kubernetes ConfigMap, with the
-               CA certificate in a key named `ca.crt`.
-               
-               Support: Implementation-specific - More than one reference, other kinds
-               of resources, or a single reference that includes multiple certificates.
-        :param _builtins.str mode: FrontendValidationMode defines the mode for validating the client certificate.
-               There are two possible modes:
-               
-               - AllowValidOnly: In this mode, the gateway will accept connections only if
-               the client presents a valid certificate. This certificate must successfully
-               pass validation against the CA certificates specified in `CACertificateRefs`.
-               - AllowInsecureFallback: In this mode, the gateway will accept connections
-               even if the client certificate is not presented or fails verification.
-                 
-                 This approach delegates client authorization to the backend and introduce
-               a significant security risk. It should be used in testing environments or
-               on a temporary basis in non-testing environments.
-               
-               Defaults to AllowValidOnly.
-               
-               Support: Core
-        """
         pulumi.set(__self__, "ca_certificate_refs", ca_certificate_refs)
         if mode is not None:
             pulumi.set(__self__, "mode", mode)
@@ -5965,118 +2459,21 @@ class GatewaySpecTlsFrontendPerPortTlsValidation(dict):
     @_builtins.property
     @pulumi.getter(name="caCertificateRefs")
     def ca_certificate_refs(self) -> Sequence['outputs.GatewaySpecTlsFrontendPerPortTlsValidationCaCertificateRefs']:
-        """
-        CACertificateRefs contains one or more references to Kubernetes
-        objects that contain a PEM-encoded TLS CA certificate bundle, which
-        is used as a trust anchor to validate the certificates presented by
-        the client.
-
-        A CACertificateRef is invalid if:
-
-        * It refers to a resource that cannot be resolved (e.g., the
-        referenced resource does not exist) or is misconfigured (e.g., a
-        ConfigMap does not contain a key named `ca.crt`). In this case, the
-        Reason on all matching HTTPS listeners must be set to `InvalidCACertificateRef`
-        and the Message of the Condition must indicate which reference is invalid and why.
-
-        * It refers to an unknown or unsupported kind of resource. In this
-        case, the Reason on all matching HTTPS listeners must be set to
-        `InvalidCACertificateKind` and the Message of the Condition must explain
-        which kind of resource is unknown or unsupported.
-
-        * It refers to a resource in another namespace UNLESS there is a
-        ReferenceGrant in the target namespace that allows the CA
-        certificate to be attached. If a ReferenceGrant does not allow this
-        reference, the `ResolvedRefs` on all matching HTTPS listeners condition
-        MUST be set with the Reason `RefNotPermitted`.
-
-        Implementations MAY choose to perform further validation of the
-        certificate content (e.g., checking expiry or enforcing specific formats).
-        In such cases, an implementation-specific Reason and Message MUST be set.
-
-        In all cases, the implementation MUST ensure that the `ResolvedRefs`
-        condition is set to `status: False` on all targeted listeners (i.e.,
-        listeners serving HTTPS on a matching port). The condition MUST
-        include a Reason and Message that indicate the cause of the error. If
-        ALL CACertificateRefs are invalid, the implementation MUST also ensure
-        the `Accepted` condition on the listener is set to `status: False`, with
-        the Reason `NoValidCACertificate`.
-        Implementations MAY choose to support attaching multiple CA certificates
-        to a listener, but this behavior is implementation-specific.
-
-        Support: Core - A single reference to a Kubernetes ConfigMap, with the
-        CA certificate in a key named `ca.crt`.
-
-        Support: Implementation-specific - More than one reference, other kinds
-        of resources, or a single reference that includes multiple certificates.
-        """
         return pulumi.get(self, "ca_certificate_refs")
 
     @_builtins.property
     @pulumi.getter
     def mode(self) -> Optional[_builtins.str]:
-        """
-        FrontendValidationMode defines the mode for validating the client certificate.
-        There are two possible modes:
-
-        - AllowValidOnly: In this mode, the gateway will accept connections only if
-        the client presents a valid certificate. This certificate must successfully
-        pass validation against the CA certificates specified in `CACertificateRefs`.
-        - AllowInsecureFallback: In this mode, the gateway will accept connections
-        even if the client certificate is not presented or fails verification.
-          
-          This approach delegates client authorization to the backend and introduce
-        a significant security risk. It should be used in testing environments or
-        on a temporary basis in non-testing environments.
-
-        Defaults to AllowValidOnly.
-
-        Support: Core
-        """
         return pulumi.get(self, "mode")
 
 
 @pulumi.output_type
 class GatewaySpecTlsFrontendPerPortTlsValidationCaCertificateRefs(dict):
-    """
-    ObjectReference identifies an API object including its namespace.
-
-    The API object must be valid in the cluster; the Group and Kind must
-    be registered in the cluster for this reference to be valid.
-
-    References to objects with invalid Group and Kind are not valid, and must
-    be rejected by the implementation, with appropriate Conditions set
-    on the containing object.
-    """
     def __init__(__self__, *,
                  group: _builtins.str,
                  kind: _builtins.str,
                  name: _builtins.str,
                  namespace: Optional[_builtins.str] = None):
-        """
-        ObjectReference identifies an API object including its namespace.
-
-        The API object must be valid in the cluster; the Group and Kind must
-        be registered in the cluster for this reference to be valid.
-
-        References to objects with invalid Group and Kind are not valid, and must
-        be rejected by the implementation, with appropriate Conditions set
-        on the containing object.
-
-        :param _builtins.str group: Group is the group of the referent. For example, "gateway.networking.k8s.io".
-               When set to the empty string, core API group is inferred.
-        :param _builtins.str kind: Kind is kind of the referent. For example "ConfigMap" or "Service".
-        :param _builtins.str name: Name is the name of the referent.
-        :param _builtins.str namespace: Namespace is the namespace of the referenced object. When unspecified, the local
-               namespace is inferred.
-               
-               Note that when a namespace different than the local namespace is specified,
-               a ReferenceGrant object is required in the referent namespace to allow that
-               namespace's owner to accept the reference. See the ReferenceGrant
-               documentation for details.
-               
-               Support: Core
-        """
         pulumi.set(__self__, "group", group)
         pulumi.set(__self__, "kind", kind)
         pulumi.set(__self__, "name", name)
@@ -6086,86 +2483,31 @@ class GatewaySpecTlsFrontendPerPortTlsValidationCaCertificateRefs(dict):
     @_builtins.property
     @pulumi.getter
     def group(self) -> _builtins.str:
-        """
-        Group is the group of the referent. For example, "gateway.networking.k8s.io".
-        When set to the empty string, core API group is inferred.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> _builtins.str:
-        """
-        Kind is kind of the referent. For example "ConfigMap" or "Service".
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def namespace(self) -> Optional[_builtins.str]:
-        """
-        Namespace is the namespace of the referenced object. When unspecified, the local
-        namespace is inferred.
-
-        Note that when a namespace different than the local namespace is specified,
-        a ReferenceGrant object is required in the referent namespace to allow that
-        namespace's owner to accept the reference. See the ReferenceGrant
-        documentation for details.
-
-        Support: Core
-        """
         return pulumi.get(self, "namespace")
 
 
 @pulumi.output_type
 class GatewaySpecTlsFrontendPerPortTlsValidationCaCertificateRefsPatch(dict):
-    """
-    ObjectReference identifies an API object including its namespace.
-
-    The API object must be valid in the cluster; the Group and Kind must
-    be registered in the cluster for this reference to be valid.
-
-    References to objects with invalid Group and Kind are not valid, and must
-    be rejected by the implementation, with appropriate Conditions set
-    on the containing object.
-    """
     def __init__(__self__, *,
                  group: Optional[_builtins.str] = None,
                  kind: Optional[_builtins.str] = None,
                  name: Optional[_builtins.str] = None,
                  namespace: Optional[_builtins.str] = None):
-        """
-        ObjectReference identifies an API object including its namespace.
-
-        The API object must be valid in the cluster; the Group and Kind must
-        be registered in the cluster for this reference to be valid.
-
-        References to objects with invalid Group and Kind are not valid, and must
-        be rejected by the implementation, with appropriate Conditions set
-        on the containing object.
-
-        :param _builtins.str group: Group is the group of the referent. For example, "gateway.networking.k8s.io".
-               When set to the empty string, core API group is inferred.
-        :param _builtins.str kind: Kind is kind of the referent. For example "ConfigMap" or "Service".
-        :param _builtins.str name: Name is the name of the referent.
-        :param _builtins.str namespace: Namespace is the namespace of the referenced object. When unspecified, the local
-               namespace is inferred.
-               
-               Note that when a namespace different than the local namespace is specified,
-               a ReferenceGrant object is required in the referent namespace to allow that
-               namespace's owner to accept the reference. See the ReferenceGrant
-               documentation for details.
-               
-               Support: Core
-        """
         if group is not None:
             pulumi.set(__self__, "group", group)
         if kind is not None:
@@ -6178,56 +2520,26 @@ class GatewaySpecTlsFrontendPerPortTlsValidationCaCertificateRefsPatch(dict):
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the referent. For example, "gateway.networking.k8s.io".
-        When set to the empty string, core API group is inferred.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is kind of the referent. For example "ConfigMap" or "Service".
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def namespace(self) -> Optional[_builtins.str]:
-        """
-        Namespace is the namespace of the referenced object. When unspecified, the local
-        namespace is inferred.
-
-        Note that when a namespace different than the local namespace is specified,
-        a ReferenceGrant object is required in the referent namespace to allow that
-        namespace's owner to accept the reference. See the ReferenceGrant
-        documentation for details.
-
-        Support: Core
-        """
         return pulumi.get(self, "namespace")
 
 
 @pulumi.output_type
 class GatewaySpecTlsFrontendPerPortTlsValidationPatch(dict):
-    """
-    Validation holds configuration information for validating the frontend (client).
-    Setting this field will result in mutual authentication when connecting to the gateway.
-    In browsers this may result in a dialog appearing
-    that requests a user to specify the client certificate.
-    The maximum depth of a certificate chain accepted in verification is Implementation specific.
-
-    Support: Core
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -6248,75 +2560,6 @@ class GatewaySpecTlsFrontendPerPortTlsValidationPatch(dict):
     def __init__(__self__, *,
                  ca_certificate_refs: Optional[Sequence['outputs.GatewaySpecTlsFrontendPerPortTlsValidationCaCertificateRefsPatch']] = None,
                  mode: Optional[_builtins.str] = None):
-        """
-        Validation holds configuration information for validating the frontend (client).
-        Setting this field will result in mutual authentication when connecting to the gateway.
-        In browsers this may result in a dialog appearing
-        that requests a user to specify the client certificate.
-        The maximum depth of a certificate chain accepted in verification is Implementation specific.
-
-        Support: Core
-
-        :param Sequence['GatewaySpecTlsFrontendPerPortTlsValidationCaCertificateRefsPatchArgs'] ca_certificate_refs: CACertificateRefs contains one or more references to Kubernetes
-               objects that contain a PEM-encoded TLS CA certificate bundle, which
-               is used as a trust anchor to validate the certificates presented by
-               the client.
-               
-               A CACertificateRef is invalid if:
-               
-               * It refers to a resource that cannot be resolved (e.g., the
-               referenced resource does not exist) or is misconfigured (e.g., a
-               ConfigMap does not contain a key named `ca.crt`). In this case, the
-               Reason on all matching HTTPS listeners must be set to `InvalidCACertificateRef`
-               and the Message of the Condition must indicate which reference is invalid and why.
-               
-               * It refers to an unknown or unsupported kind of resource. In this
-               case, the Reason on all matching HTTPS listeners must be set to
-               `InvalidCACertificateKind` and the Message of the Condition must explain
-               which kind of resource is unknown or unsupported.
-               
-               * It refers to a resource in another namespace UNLESS there is a
-               ReferenceGrant in the target namespace that allows the CA
-               certificate to be attached. If a ReferenceGrant does not allow this
-               reference, the `ResolvedRefs` on all matching HTTPS listeners condition
-               MUST be set with the Reason `RefNotPermitted`.
-               
-               Implementations MAY choose to perform further validation of the
-               certificate content (e.g., checking expiry or enforcing specific formats).
-               In such cases, an implementation-specific Reason and Message MUST be set.
-               
-               In all cases, the implementation MUST ensure that the `ResolvedRefs`
-               condition is set to `status: False` on all targeted listeners (i.e.,
-               listeners serving HTTPS on a matching port). The condition MUST
-               include a Reason and Message that indicate the cause of the error. If
-               ALL CACertificateRefs are invalid, the implementation MUST also ensure
-               the `Accepted` condition on the listener is set to `status: False`, with
-               the Reason `NoValidCACertificate`.
-               Implementations MAY choose to support attaching multiple CA certificates
-               to a listener, but this behavior is implementation-specific.
-               
-               Support: Core - A single reference to a Kubernetes ConfigMap, with the
-               CA certificate in a key named `ca.crt`.
-               
-               Support: Implementation-specific - More than one reference, other kinds
-               of resources, or a single reference that includes multiple certificates.
-        :param _builtins.str mode: FrontendValidationMode defines the mode for validating the client certificate.
-               There are two possible modes:
-               
-               - AllowValidOnly: In this mode, the gateway will accept connections only if
-               the client presents a valid certificate. This certificate must successfully
-               pass validation against the CA certificates specified in `CACertificateRefs`.
-               - AllowInsecureFallback: In this mode, the gateway will accept connections
-               even if the client certificate is not presented or fails verification.
-                 
-                 This approach delegates client authorization to the backend and introduce
-               a significant security risk. It should be used in testing environments or
-               on a temporary basis in non-testing environments.
-               
-               Defaults to AllowValidOnly.
-               
-               Support: Core
-        """
         if ca_certificate_refs is not None:
             pulumi.set(__self__, "ca_certificate_refs", ca_certificate_refs)
         if mode is not None:
@@ -6325,92 +2568,19 @@ class GatewaySpecTlsFrontendPerPortTlsValidationPatch(dict):
     @_builtins.property
     @pulumi.getter(name="caCertificateRefs")
     def ca_certificate_refs(self) -> Optional[Sequence['outputs.GatewaySpecTlsFrontendPerPortTlsValidationCaCertificateRefsPatch']]:
-        """
-        CACertificateRefs contains one or more references to Kubernetes
-        objects that contain a PEM-encoded TLS CA certificate bundle, which
-        is used as a trust anchor to validate the certificates presented by
-        the client.
-
-        A CACertificateRef is invalid if:
-
-        * It refers to a resource that cannot be resolved (e.g., the
-        referenced resource does not exist) or is misconfigured (e.g., a
-        ConfigMap does not contain a key named `ca.crt`). In this case, the
-        Reason on all matching HTTPS listeners must be set to `InvalidCACertificateRef`
-        and the Message of the Condition must indicate which reference is invalid and why.
-
-        * It refers to an unknown or unsupported kind of resource. In this
-        case, the Reason on all matching HTTPS listeners must be set to
-        `InvalidCACertificateKind` and the Message of the Condition must explain
-        which kind of resource is unknown or unsupported.
-
-        * It refers to a resource in another namespace UNLESS there is a
-        ReferenceGrant in the target namespace that allows the CA
-        certificate to be attached. If a ReferenceGrant does not allow this
-        reference, the `ResolvedRefs` on all matching HTTPS listeners condition
-        MUST be set with the Reason `RefNotPermitted`.
-
-        Implementations MAY choose to perform further validation of the
-        certificate content (e.g., checking expiry or enforcing specific formats).
-        In such cases, an implementation-specific Reason and Message MUST be set.
-
-        In all cases, the implementation MUST ensure that the `ResolvedRefs`
-        condition is set to `status: False` on all targeted listeners (i.e.,
-        listeners serving HTTPS on a matching port). The condition MUST
-        include a Reason and Message that indicate the cause of the error. If
-        ALL CACertificateRefs are invalid, the implementation MUST also ensure
-        the `Accepted` condition on the listener is set to `status: False`, with
-        the Reason `NoValidCACertificate`.
-        Implementations MAY choose to support attaching multiple CA certificates
-        to a listener, but this behavior is implementation-specific.
-
-        Support: Core - A single reference to a Kubernetes ConfigMap, with the
-        CA certificate in a key named `ca.crt`.
-
-        Support: Implementation-specific - More than one reference, other kinds
-        of resources, or a single reference that includes multiple certificates.
-        """
         return pulumi.get(self, "ca_certificate_refs")
 
     @_builtins.property
     @pulumi.getter
     def mode(self) -> Optional[_builtins.str]:
-        """
-        FrontendValidationMode defines the mode for validating the client certificate.
-        There are two possible modes:
-
-        - AllowValidOnly: In this mode, the gateway will accept connections only if
-        the client presents a valid certificate. This certificate must successfully
-        pass validation against the CA certificates specified in `CACertificateRefs`.
-        - AllowInsecureFallback: In this mode, the gateway will accept connections
-        even if the client certificate is not presented or fails verification.
-          
-          This approach delegates client authorization to the backend and introduce
-        a significant security risk. It should be used in testing environments or
-        on a temporary basis in non-testing environments.
-
-        Defaults to AllowValidOnly.
-
-        Support: Core
-        """
         return pulumi.get(self, "mode")
 
 
 @pulumi.output_type
 class GatewaySpecTlsPatch(dict):
-    """
-    TLS specifies frontend and backend tls configuration for entire gateway.
-
-    Support: Extended
-    """
     def __init__(__self__, *,
                  backend: Optional['outputs.GatewaySpecTlsBackendPatch'] = None,
                  frontend: Optional['outputs.GatewaySpecTlsFrontendPatch'] = None):
-        """
-        TLS specifies frontend and backend tls configuration for entire gateway.
-
-        Support: Extended
-        """
         if backend is not None:
             pulumi.set(__self__, "backend", backend)
         if frontend is not None:
@@ -6429,9 +2599,6 @@ class GatewaySpecTlsPatch(dict):
 
 @pulumi.output_type
 class GatewayStatus(dict):
-    """
-    Status defines the current state of Gateway.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -6454,42 +2621,6 @@ class GatewayStatus(dict):
                  attached_listener_sets: Optional[_builtins.int] = None,
                  conditions: Optional[Sequence['outputs.GatewayStatusConditions']] = None,
                  listeners: Optional[Sequence['outputs.GatewayStatusListeners']] = None):
-        """
-        Status defines the current state of Gateway.
-
-        :param Sequence['GatewayStatusAddressesArgs'] addresses: Addresses lists the network addresses that have been bound to the
-               Gateway.
-               
-               This list may differ from the addresses provided in the spec under some
-               conditions:
-               
-                 * no addresses are specified, all addresses are dynamically assigned
-                 * a combination of specified and dynamic addresses are assigned
-                 * a specified address was unusable (e.g. already in use)
-        :param _builtins.int attached_listener_sets: AttachedListenerSets represents the total number of ListenerSets that have been
-               successfully attached to this Gateway.
-               
-               A ListenerSet is successfully attached to a Gateway when all the following conditions are met:
-               - The ListenerSet is selected by the Gateway's AllowedListeners field
-               - The ListenerSet has a valid ParentRef selecting the Gateway
-               - The ListenerSet's status has the condition "Accepted: true"
-               
-               Uses for this field include troubleshooting AttachedListenerSets attachment and
-               measuring blast radius/impact of changes to a Gateway.
-        :param Sequence['GatewayStatusConditionsArgs'] conditions: Conditions describe the current conditions of the Gateway.
-               
-               Implementations should prefer to express Gateway conditions
-               using the `GatewayConditionType` and `GatewayConditionReason`
-               constants so that operators and tools can converge on a common
-               vocabulary to describe Gateway state.
-               
-               Known condition types are:
-               
-               * "Accepted"
-               * "Programmed"
-               * "Ready"
-        :param Sequence['GatewayStatusListenersArgs'] listeners: Listeners provide status for each unique listener port defined in the Spec.
-        """
         if addresses is not None:
             pulumi.set(__self__, "addresses", addresses)
         if attached_listener_sets is not None:
@@ -6502,81 +2633,29 @@ class GatewayStatus(dict):
     @_builtins.property
     @pulumi.getter
     def addresses(self) -> Optional[Sequence['outputs.GatewayStatusAddresses']]:
-        """
-        Addresses lists the network addresses that have been bound to the
-        Gateway.
-
-        This list may differ from the addresses provided in the spec under some
-        conditions:
-
-          * no addresses are specified, all addresses are dynamically assigned
-          * a combination of specified and dynamic addresses are assigned
-          * a specified address was unusable (e.g. already in use)
-        """
         return pulumi.get(self, "addresses")
 
     @_builtins.property
     @pulumi.getter(name="attachedListenerSets")
     def attached_listener_sets(self) -> Optional[_builtins.int]:
-        """
-        AttachedListenerSets represents the total number of ListenerSets that have been
-        successfully attached to this Gateway.
-
-        A ListenerSet is successfully attached to a Gateway when all the following conditions are met:
-        - The ListenerSet is selected by the Gateway's AllowedListeners field
-        - The ListenerSet has a valid ParentRef selecting the Gateway
-        - The ListenerSet's status has the condition "Accepted: true"
-
-        Uses for this field include troubleshooting AttachedListenerSets attachment and
-        measuring blast radius/impact of changes to a Gateway.
-        """
         return pulumi.get(self, "attached_listener_sets")
 
     @_builtins.property
     @pulumi.getter
     def conditions(self) -> Optional[Sequence['outputs.GatewayStatusConditions']]:
-        """
-        Conditions describe the current conditions of the Gateway.
-
-        Implementations should prefer to express Gateway conditions
-        using the `GatewayConditionType` and `GatewayConditionReason`
-        constants so that operators and tools can converge on a common
-        vocabulary to describe Gateway state.
-
-        Known condition types are:
-
-        * "Accepted"
-        * "Programmed"
-        * "Ready"
-        """
         return pulumi.get(self, "conditions")
 
     @_builtins.property
     @pulumi.getter
     def listeners(self) -> Optional[Sequence['outputs.GatewayStatusListeners']]:
-        """
-        Listeners provide status for each unique listener port defined in the Spec.
-        """
         return pulumi.get(self, "listeners")
 
 
 @pulumi.output_type
 class GatewayStatusAddresses(dict):
-    """
-    GatewayStatusAddress describes a network address that is bound to a Gateway.
-    """
     def __init__(__self__, *,
                  value: _builtins.str,
                  type: Optional[_builtins.str] = None):
-        """
-        GatewayStatusAddress describes a network address that is bound to a Gateway.
-
-        :param _builtins.str value: Value of the address. The validity of the values will depend
-               on the type and support by the controller.
-               
-               Examples: `1.2.3.4`, `128::1`, `my-ip-address`.
-        :param _builtins.str type: Type of the address.
-        """
         pulumi.set(__self__, "value", value)
         if type is not None:
             pulumi.set(__self__, "type", type)
@@ -6584,40 +2663,19 @@ class GatewayStatusAddresses(dict):
     @_builtins.property
     @pulumi.getter
     def value(self) -> _builtins.str:
-        """
-        Value of the address. The validity of the values will depend
-        on the type and support by the controller.
-
-        Examples: `1.2.3.4`, `128::1`, `my-ip-address`.
-        """
         return pulumi.get(self, "value")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        Type of the address.
-        """
         return pulumi.get(self, "type")
 
 
 @pulumi.output_type
 class GatewayStatusAddressesPatch(dict):
-    """
-    GatewayStatusAddress describes a network address that is bound to a Gateway.
-    """
     def __init__(__self__, *,
                  type: Optional[_builtins.str] = None,
                  value: Optional[_builtins.str] = None):
-        """
-        GatewayStatusAddress describes a network address that is bound to a Gateway.
-
-        :param _builtins.str type: Type of the address.
-        :param _builtins.str value: Value of the address. The validity of the values will depend
-               on the type and support by the controller.
-               
-               Examples: `1.2.3.4`, `128::1`, `my-ip-address`.
-        """
         if type is not None:
             pulumi.set(__self__, "type", type)
         if value is not None:
@@ -6626,28 +2684,16 @@ class GatewayStatusAddressesPatch(dict):
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        Type of the address.
-        """
         return pulumi.get(self, "type")
 
     @_builtins.property
     @pulumi.getter
     def value(self) -> Optional[_builtins.str]:
-        """
-        Value of the address. The validity of the values will depend
-        on the type and support by the controller.
-
-        Examples: `1.2.3.4`, `128::1`, `my-ip-address`.
-        """
         return pulumi.get(self, "value")
 
 
 @pulumi.output_type
 class GatewayStatusConditions(dict):
-    """
-    Condition contains details for one aspect of the current state of this API Resource.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -6674,24 +2720,6 @@ class GatewayStatusConditions(dict):
                  status: _builtins.str,
                  type: _builtins.str,
                  observed_generation: Optional[_builtins.int] = None):
-        """
-        Condition contains details for one aspect of the current state of this API Resource.
-
-        :param _builtins.str last_transition_time: lastTransitionTime is the last time the condition transitioned from one status to another.
-               This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        :param _builtins.str message: message is a human readable message indicating details about the transition.
-               This may be an empty string.
-        :param _builtins.str reason: reason contains a programmatic identifier indicating the reason for the condition's last transition.
-               Producers of specific condition types may define expected values and meanings for this field,
-               and whether the values are considered a guaranteed API.
-               The value should be a CamelCase string.
-               This field may not be empty.
-        :param _builtins.str status: status of the condition, one of True, False, Unknown.
-        :param _builtins.str type: type of condition in CamelCase or in foo.example.com/CamelCase.
-        :param _builtins.int observed_generation: observedGeneration represents the .metadata.generation that the condition was set based upon.
-               For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-               with respect to the current state of the instance.
-        """
         pulumi.set(__self__, "last_transition_time", last_transition_time)
         pulumi.set(__self__, "message", message)
         pulumi.set(__self__, "reason", reason)
@@ -6703,65 +2731,36 @@ class GatewayStatusConditions(dict):
     @_builtins.property
     @pulumi.getter(name="lastTransitionTime")
     def last_transition_time(self) -> _builtins.str:
-        """
-        lastTransitionTime is the last time the condition transitioned from one status to another.
-        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        """
         return pulumi.get(self, "last_transition_time")
 
     @_builtins.property
     @pulumi.getter
     def message(self) -> _builtins.str:
-        """
-        message is a human readable message indicating details about the transition.
-        This may be an empty string.
-        """
         return pulumi.get(self, "message")
 
     @_builtins.property
     @pulumi.getter
     def reason(self) -> _builtins.str:
-        """
-        reason contains a programmatic identifier indicating the reason for the condition's last transition.
-        Producers of specific condition types may define expected values and meanings for this field,
-        and whether the values are considered a guaranteed API.
-        The value should be a CamelCase string.
-        This field may not be empty.
-        """
         return pulumi.get(self, "reason")
 
     @_builtins.property
     @pulumi.getter
     def status(self) -> _builtins.str:
-        """
-        status of the condition, one of True, False, Unknown.
-        """
         return pulumi.get(self, "status")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> _builtins.str:
-        """
-        type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
         return pulumi.get(self, "type")
 
     @_builtins.property
     @pulumi.getter(name="observedGeneration")
     def observed_generation(self) -> Optional[_builtins.int]:
-        """
-        observedGeneration represents the .metadata.generation that the condition was set based upon.
-        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-        with respect to the current state of the instance.
-        """
         return pulumi.get(self, "observed_generation")
 
 
 @pulumi.output_type
 class GatewayStatusConditionsPatch(dict):
-    """
-    Condition contains details for one aspect of the current state of this API Resource.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -6788,24 +2787,6 @@ class GatewayStatusConditionsPatch(dict):
                  reason: Optional[_builtins.str] = None,
                  status: Optional[_builtins.str] = None,
                  type: Optional[_builtins.str] = None):
-        """
-        Condition contains details for one aspect of the current state of this API Resource.
-
-        :param _builtins.str last_transition_time: lastTransitionTime is the last time the condition transitioned from one status to another.
-               This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        :param _builtins.str message: message is a human readable message indicating details about the transition.
-               This may be an empty string.
-        :param _builtins.int observed_generation: observedGeneration represents the .metadata.generation that the condition was set based upon.
-               For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-               with respect to the current state of the instance.
-        :param _builtins.str reason: reason contains a programmatic identifier indicating the reason for the condition's last transition.
-               Producers of specific condition types may define expected values and meanings for this field,
-               and whether the values are considered a guaranteed API.
-               The value should be a CamelCase string.
-               This field may not be empty.
-        :param _builtins.str status: status of the condition, one of True, False, Unknown.
-        :param _builtins.str type: type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
         if last_transition_time is not None:
             pulumi.set(__self__, "last_transition_time", last_transition_time)
         if message is not None:
@@ -6822,65 +2803,36 @@ class GatewayStatusConditionsPatch(dict):
     @_builtins.property
     @pulumi.getter(name="lastTransitionTime")
     def last_transition_time(self) -> Optional[_builtins.str]:
-        """
-        lastTransitionTime is the last time the condition transitioned from one status to another.
-        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        """
         return pulumi.get(self, "last_transition_time")
 
     @_builtins.property
     @pulumi.getter
     def message(self) -> Optional[_builtins.str]:
-        """
-        message is a human readable message indicating details about the transition.
-        This may be an empty string.
-        """
         return pulumi.get(self, "message")
 
     @_builtins.property
     @pulumi.getter(name="observedGeneration")
     def observed_generation(self) -> Optional[_builtins.int]:
-        """
-        observedGeneration represents the .metadata.generation that the condition was set based upon.
-        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-        with respect to the current state of the instance.
-        """
         return pulumi.get(self, "observed_generation")
 
     @_builtins.property
     @pulumi.getter
     def reason(self) -> Optional[_builtins.str]:
-        """
-        reason contains a programmatic identifier indicating the reason for the condition's last transition.
-        Producers of specific condition types may define expected values and meanings for this field,
-        and whether the values are considered a guaranteed API.
-        The value should be a CamelCase string.
-        This field may not be empty.
-        """
         return pulumi.get(self, "reason")
 
     @_builtins.property
     @pulumi.getter
     def status(self) -> Optional[_builtins.str]:
-        """
-        status of the condition, one of True, False, Unknown.
-        """
         return pulumi.get(self, "status")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
         return pulumi.get(self, "type")
 
 
 @pulumi.output_type
 class GatewayStatusListeners(dict):
-    """
-    ListenerStatus is the status associated with a Listener.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -6905,41 +2857,6 @@ class GatewayStatusListeners(dict):
                  conditions: Sequence['outputs.GatewayStatusListenersConditions'],
                  name: _builtins.str,
                  supported_kinds: Optional[Sequence['outputs.GatewayStatusListenersSupportedKinds']] = None):
-        """
-        ListenerStatus is the status associated with a Listener.
-
-        :param _builtins.int attached_routes: AttachedRoutes represents the total number of Routes that have been
-               successfully attached to this Listener.
-               
-               Successful attachment of a Route to a Listener is based solely on the
-               combination of the AllowedRoutes field on the corresponding Listener
-               and the Route's ParentRefs field. A Route is successfully attached to
-               a Listener when it is selected by the Listener's AllowedRoutes field
-               AND the Route has a valid ParentRef selecting the whole Gateway
-               resource or a specific Listener as a parent resource (more detail on
-               attachment semantics can be found in the documentation on the various
-               Route kinds ParentRefs fields). Listener or Route status does not impact
-               successful attachment, i.e. the AttachedRoutes field count MUST be set
-               for Listeners, even if the Accepted condition of an individual Listener is set
-               to "False". The AttachedRoutes number represents the number of Routes with
-               the Accepted condition set to "True" that have been attached to this Listener.
-               Routes with any other value for the Accepted condition MUST NOT be included
-               in this count.
-               
-               Uses for this field include troubleshooting Route attachment and
-               measuring blast radius/impact of changes to a Listener.
-        :param Sequence['GatewayStatusListenersConditionsArgs'] conditions: Conditions describe the current condition of this listener.
-        :param _builtins.str name: Name is the name of the Listener that this status corresponds to.
-        :param Sequence['GatewayStatusListenersSupportedKindsArgs'] supported_kinds: SupportedKinds is the list indicating the Kinds supported by this
-               listener. This MUST represent the kinds supported by an implementation for
-               that Listener configuration.
-               
-               If kinds are specified in Spec that are not supported, they MUST NOT
-               appear in this list and an implementation MUST set the "ResolvedRefs"
-               condition to "False" with the "InvalidRouteKinds" reason. If both valid
-               and invalid Route kinds are specified, the implementation MUST
-               reference the valid Route kinds that have been specified.
-        """
         pulumi.set(__self__, "attached_routes", attached_routes)
         pulumi.set(__self__, "conditions", conditions)
         pulumi.set(__self__, "name", name)
@@ -6949,68 +2866,26 @@ class GatewayStatusListeners(dict):
     @_builtins.property
     @pulumi.getter(name="attachedRoutes")
     def attached_routes(self) -> _builtins.int:
-        """
-        AttachedRoutes represents the total number of Routes that have been
-        successfully attached to this Listener.
-
-        Successful attachment of a Route to a Listener is based solely on the
-        combination of the AllowedRoutes field on the corresponding Listener
-        and the Route's ParentRefs field. A Route is successfully attached to
-        a Listener when it is selected by the Listener's AllowedRoutes field
-        AND the Route has a valid ParentRef selecting the whole Gateway
-        resource or a specific Listener as a parent resource (more detail on
-        attachment semantics can be found in the documentation on the various
-        Route kinds ParentRefs fields). Listener or Route status does not impact
-        successful attachment, i.e. the AttachedRoutes field count MUST be set
-        for Listeners, even if the Accepted condition of an individual Listener is set
-        to "False". The AttachedRoutes number represents the number of Routes with
-        the Accepted condition set to "True" that have been attached to this Listener.
-        Routes with any other value for the Accepted condition MUST NOT be included
-        in this count.
-
-        Uses for this field include troubleshooting Route attachment and
-        measuring blast radius/impact of changes to a Listener.
-        """
         return pulumi.get(self, "attached_routes")
 
     @_builtins.property
     @pulumi.getter
     def conditions(self) -> Sequence['outputs.GatewayStatusListenersConditions']:
-        """
-        Conditions describe the current condition of this listener.
-        """
         return pulumi.get(self, "conditions")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the Listener that this status corresponds to.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter(name="supportedKinds")
     def supported_kinds(self) -> Optional[Sequence['outputs.GatewayStatusListenersSupportedKinds']]:
-        """
-        SupportedKinds is the list indicating the Kinds supported by this
-        listener. This MUST represent the kinds supported by an implementation for
-        that Listener configuration.
-
-        If kinds are specified in Spec that are not supported, they MUST NOT
-        appear in this list and an implementation MUST set the "ResolvedRefs"
-        condition to "False" with the "InvalidRouteKinds" reason. If both valid
-        and invalid Route kinds are specified, the implementation MUST
-        reference the valid Route kinds that have been specified.
-        """
         return pulumi.get(self, "supported_kinds")
 
 
 @pulumi.output_type
 class GatewayStatusListenersConditions(dict):
-    """
-    Condition contains details for one aspect of the current state of this API Resource.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -7037,24 +2912,6 @@ class GatewayStatusListenersConditions(dict):
                  status: _builtins.str,
                  type: _builtins.str,
                  observed_generation: Optional[_builtins.int] = None):
-        """
-        Condition contains details for one aspect of the current state of this API Resource.
-
-        :param _builtins.str last_transition_time: lastTransitionTime is the last time the condition transitioned from one status to another.
-               This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        :param _builtins.str message: message is a human readable message indicating details about the transition.
-               This may be an empty string.
-        :param _builtins.str reason: reason contains a programmatic identifier indicating the reason for the condition's last transition.
-               Producers of specific condition types may define expected values and meanings for this field,
-               and whether the values are considered a guaranteed API.
-               The value should be a CamelCase string.
-               This field may not be empty.
-        :param _builtins.str status: status of the condition, one of True, False, Unknown.
-        :param _builtins.str type: type of condition in CamelCase or in foo.example.com/CamelCase.
-        :param _builtins.int observed_generation: observedGeneration represents the .metadata.generation that the condition was set based upon.
-               For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-               with respect to the current state of the instance.
-        """
         pulumi.set(__self__, "last_transition_time", last_transition_time)
         pulumi.set(__self__, "message", message)
         pulumi.set(__self__, "reason", reason)
@@ -7066,65 +2923,36 @@ class GatewayStatusListenersConditions(dict):
     @_builtins.property
     @pulumi.getter(name="lastTransitionTime")
     def last_transition_time(self) -> _builtins.str:
-        """
-        lastTransitionTime is the last time the condition transitioned from one status to another.
-        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        """
         return pulumi.get(self, "last_transition_time")
 
     @_builtins.property
     @pulumi.getter
     def message(self) -> _builtins.str:
-        """
-        message is a human readable message indicating details about the transition.
-        This may be an empty string.
-        """
         return pulumi.get(self, "message")
 
     @_builtins.property
     @pulumi.getter
     def reason(self) -> _builtins.str:
-        """
-        reason contains a programmatic identifier indicating the reason for the condition's last transition.
-        Producers of specific condition types may define expected values and meanings for this field,
-        and whether the values are considered a guaranteed API.
-        The value should be a CamelCase string.
-        This field may not be empty.
-        """
         return pulumi.get(self, "reason")
 
     @_builtins.property
     @pulumi.getter
     def status(self) -> _builtins.str:
-        """
-        status of the condition, one of True, False, Unknown.
-        """
         return pulumi.get(self, "status")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> _builtins.str:
-        """
-        type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
         return pulumi.get(self, "type")
 
     @_builtins.property
     @pulumi.getter(name="observedGeneration")
     def observed_generation(self) -> Optional[_builtins.int]:
-        """
-        observedGeneration represents the .metadata.generation that the condition was set based upon.
-        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-        with respect to the current state of the instance.
-        """
         return pulumi.get(self, "observed_generation")
 
 
 @pulumi.output_type
 class GatewayStatusListenersConditionsPatch(dict):
-    """
-    Condition contains details for one aspect of the current state of this API Resource.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -7151,24 +2979,6 @@ class GatewayStatusListenersConditionsPatch(dict):
                  reason: Optional[_builtins.str] = None,
                  status: Optional[_builtins.str] = None,
                  type: Optional[_builtins.str] = None):
-        """
-        Condition contains details for one aspect of the current state of this API Resource.
-
-        :param _builtins.str last_transition_time: lastTransitionTime is the last time the condition transitioned from one status to another.
-               This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        :param _builtins.str message: message is a human readable message indicating details about the transition.
-               This may be an empty string.
-        :param _builtins.int observed_generation: observedGeneration represents the .metadata.generation that the condition was set based upon.
-               For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-               with respect to the current state of the instance.
-        :param _builtins.str reason: reason contains a programmatic identifier indicating the reason for the condition's last transition.
-               Producers of specific condition types may define expected values and meanings for this field,
-               and whether the values are considered a guaranteed API.
-               The value should be a CamelCase string.
-               This field may not be empty.
-        :param _builtins.str status: status of the condition, one of True, False, Unknown.
-        :param _builtins.str type: type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
         if last_transition_time is not None:
             pulumi.set(__self__, "last_transition_time", last_transition_time)
         if message is not None:
@@ -7185,65 +2995,36 @@ class GatewayStatusListenersConditionsPatch(dict):
     @_builtins.property
     @pulumi.getter(name="lastTransitionTime")
     def last_transition_time(self) -> Optional[_builtins.str]:
-        """
-        lastTransitionTime is the last time the condition transitioned from one status to another.
-        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        """
         return pulumi.get(self, "last_transition_time")
 
     @_builtins.property
     @pulumi.getter
     def message(self) -> Optional[_builtins.str]:
-        """
-        message is a human readable message indicating details about the transition.
-        This may be an empty string.
-        """
         return pulumi.get(self, "message")
 
     @_builtins.property
     @pulumi.getter(name="observedGeneration")
     def observed_generation(self) -> Optional[_builtins.int]:
-        """
-        observedGeneration represents the .metadata.generation that the condition was set based upon.
-        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-        with respect to the current state of the instance.
-        """
         return pulumi.get(self, "observed_generation")
 
     @_builtins.property
     @pulumi.getter
     def reason(self) -> Optional[_builtins.str]:
-        """
-        reason contains a programmatic identifier indicating the reason for the condition's last transition.
-        Producers of specific condition types may define expected values and meanings for this field,
-        and whether the values are considered a guaranteed API.
-        The value should be a CamelCase string.
-        This field may not be empty.
-        """
         return pulumi.get(self, "reason")
 
     @_builtins.property
     @pulumi.getter
     def status(self) -> Optional[_builtins.str]:
-        """
-        status of the condition, one of True, False, Unknown.
-        """
         return pulumi.get(self, "status")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
         return pulumi.get(self, "type")
 
 
 @pulumi.output_type
 class GatewayStatusListenersPatch(dict):
-    """
-    ListenerStatus is the status associated with a Listener.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -7268,41 +3049,6 @@ class GatewayStatusListenersPatch(dict):
                  conditions: Optional[Sequence['outputs.GatewayStatusListenersConditionsPatch']] = None,
                  name: Optional[_builtins.str] = None,
                  supported_kinds: Optional[Sequence['outputs.GatewayStatusListenersSupportedKindsPatch']] = None):
-        """
-        ListenerStatus is the status associated with a Listener.
-
-        :param _builtins.int attached_routes: AttachedRoutes represents the total number of Routes that have been
-               successfully attached to this Listener.
-               
-               Successful attachment of a Route to a Listener is based solely on the
-               combination of the AllowedRoutes field on the corresponding Listener
-               and the Route's ParentRefs field. A Route is successfully attached to
-               a Listener when it is selected by the Listener's AllowedRoutes field
-               AND the Route has a valid ParentRef selecting the whole Gateway
-               resource or a specific Listener as a parent resource (more detail on
-               attachment semantics can be found in the documentation on the various
-               Route kinds ParentRefs fields). Listener or Route status does not impact
-               successful attachment, i.e. the AttachedRoutes field count MUST be set
-               for Listeners, even if the Accepted condition of an individual Listener is set
-               to "False". The AttachedRoutes number represents the number of Routes with
-               the Accepted condition set to "True" that have been attached to this Listener.
-               Routes with any other value for the Accepted condition MUST NOT be included
-               in this count.
-               
-               Uses for this field include troubleshooting Route attachment and
-               measuring blast radius/impact of changes to a Listener.
-        :param Sequence['GatewayStatusListenersConditionsPatchArgs'] conditions: Conditions describe the current condition of this listener.
-        :param _builtins.str name: Name is the name of the Listener that this status corresponds to.
-        :param Sequence['GatewayStatusListenersSupportedKindsPatchArgs'] supported_kinds: SupportedKinds is the list indicating the Kinds supported by this
-               listener. This MUST represent the kinds supported by an implementation for
-               that Listener configuration.
-               
-               If kinds are specified in Spec that are not supported, they MUST NOT
-               appear in this list and an implementation MUST set the "ResolvedRefs"
-               condition to "False" with the "InvalidRouteKinds" reason. If both valid
-               and invalid Route kinds are specified, the implementation MUST
-               reference the valid Route kinds that have been specified.
-        """
         if attached_routes is not None:
             pulumi.set(__self__, "attached_routes", attached_routes)
         if conditions is not None:
@@ -7315,77 +3061,29 @@ class GatewayStatusListenersPatch(dict):
     @_builtins.property
     @pulumi.getter(name="attachedRoutes")
     def attached_routes(self) -> Optional[_builtins.int]:
-        """
-        AttachedRoutes represents the total number of Routes that have been
-        successfully attached to this Listener.
-
-        Successful attachment of a Route to a Listener is based solely on the
-        combination of the AllowedRoutes field on the corresponding Listener
-        and the Route's ParentRefs field. A Route is successfully attached to
-        a Listener when it is selected by the Listener's AllowedRoutes field
-        AND the Route has a valid ParentRef selecting the whole Gateway
-        resource or a specific Listener as a parent resource (more detail on
-        attachment semantics can be found in the documentation on the various
-        Route kinds ParentRefs fields). Listener or Route status does not impact
-        successful attachment, i.e. the AttachedRoutes field count MUST be set
-        for Listeners, even if the Accepted condition of an individual Listener is set
-        to "False". The AttachedRoutes number represents the number of Routes with
-        the Accepted condition set to "True" that have been attached to this Listener.
-        Routes with any other value for the Accepted condition MUST NOT be included
-        in this count.
-
-        Uses for this field include troubleshooting Route attachment and
-        measuring blast radius/impact of changes to a Listener.
-        """
         return pulumi.get(self, "attached_routes")
 
     @_builtins.property
     @pulumi.getter
     def conditions(self) -> Optional[Sequence['outputs.GatewayStatusListenersConditionsPatch']]:
-        """
-        Conditions describe the current condition of this listener.
-        """
         return pulumi.get(self, "conditions")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the Listener that this status corresponds to.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter(name="supportedKinds")
     def supported_kinds(self) -> Optional[Sequence['outputs.GatewayStatusListenersSupportedKindsPatch']]:
-        """
-        SupportedKinds is the list indicating the Kinds supported by this
-        listener. This MUST represent the kinds supported by an implementation for
-        that Listener configuration.
-
-        If kinds are specified in Spec that are not supported, they MUST NOT
-        appear in this list and an implementation MUST set the "ResolvedRefs"
-        condition to "False" with the "InvalidRouteKinds" reason. If both valid
-        and invalid Route kinds are specified, the implementation MUST
-        reference the valid Route kinds that have been specified.
-        """
         return pulumi.get(self, "supported_kinds")
 
 
 @pulumi.output_type
 class GatewayStatusListenersSupportedKinds(dict):
-    """
-    RouteGroupKind indicates the group and kind of a Route resource.
-    """
     def __init__(__self__, *,
                  kind: _builtins.str,
                  group: Optional[_builtins.str] = None):
-        """
-        RouteGroupKind indicates the group and kind of a Route resource.
-
-        :param _builtins.str kind: Kind is the kind of the Route.
-        :param _builtins.str group: Group is the group of the Route.
-        """
         pulumi.set(__self__, "kind", kind)
         if group is not None:
             pulumi.set(__self__, "group", group)
@@ -7393,34 +3091,19 @@ class GatewayStatusListenersSupportedKinds(dict):
     @_builtins.property
     @pulumi.getter
     def kind(self) -> _builtins.str:
-        """
-        Kind is the kind of the Route.
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the Route.
-        """
         return pulumi.get(self, "group")
 
 
 @pulumi.output_type
 class GatewayStatusListenersSupportedKindsPatch(dict):
-    """
-    RouteGroupKind indicates the group and kind of a Route resource.
-    """
     def __init__(__self__, *,
                  group: Optional[_builtins.str] = None,
                  kind: Optional[_builtins.str] = None):
-        """
-        RouteGroupKind indicates the group and kind of a Route resource.
-
-        :param _builtins.str group: Group is the group of the Route.
-        :param _builtins.str kind: Kind is the kind of the Route.
-        """
         if group is not None:
             pulumi.set(__self__, "group", group)
         if kind is not None:
@@ -7429,25 +3112,16 @@ class GatewayStatusListenersSupportedKindsPatch(dict):
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the Route.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is the kind of the Route.
-        """
         return pulumi.get(self, "kind")
 
 
 @pulumi.output_type
 class GatewayStatusPatch(dict):
-    """
-    Status defines the current state of Gateway.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -7470,42 +3144,6 @@ class GatewayStatusPatch(dict):
                  attached_listener_sets: Optional[_builtins.int] = None,
                  conditions: Optional[Sequence['outputs.GatewayStatusConditionsPatch']] = None,
                  listeners: Optional[Sequence['outputs.GatewayStatusListenersPatch']] = None):
-        """
-        Status defines the current state of Gateway.
-
-        :param Sequence['GatewayStatusAddressesPatchArgs'] addresses: Addresses lists the network addresses that have been bound to the
-               Gateway.
-               
-               This list may differ from the addresses provided in the spec under some
-               conditions:
-               
-                 * no addresses are specified, all addresses are dynamically assigned
-                 * a combination of specified and dynamic addresses are assigned
-                 * a specified address was unusable (e.g. already in use)
-        :param _builtins.int attached_listener_sets: AttachedListenerSets represents the total number of ListenerSets that have been
-               successfully attached to this Gateway.
-               
-               A ListenerSet is successfully attached to a Gateway when all the following conditions are met:
-               - The ListenerSet is selected by the Gateway's AllowedListeners field
-               - The ListenerSet has a valid ParentRef selecting the Gateway
-               - The ListenerSet's status has the condition "Accepted: true"
-               
-               Uses for this field include troubleshooting AttachedListenerSets attachment and
-               measuring blast radius/impact of changes to a Gateway.
-        :param Sequence['GatewayStatusConditionsPatchArgs'] conditions: Conditions describe the current conditions of the Gateway.
-               
-               Implementations should prefer to express Gateway conditions
-               using the `GatewayConditionType` and `GatewayConditionReason`
-               constants so that operators and tools can converge on a common
-               vocabulary to describe Gateway state.
-               
-               Known condition types are:
-               
-               * "Accepted"
-               * "Programmed"
-               * "Ready"
-        :param Sequence['GatewayStatusListenersPatchArgs'] listeners: Listeners provide status for each unique listener port defined in the Spec.
-        """
         if addresses is not None:
             pulumi.set(__self__, "addresses", addresses)
         if attached_listener_sets is not None:
@@ -7518,72 +3156,26 @@ class GatewayStatusPatch(dict):
     @_builtins.property
     @pulumi.getter
     def addresses(self) -> Optional[Sequence['outputs.GatewayStatusAddressesPatch']]:
-        """
-        Addresses lists the network addresses that have been bound to the
-        Gateway.
-
-        This list may differ from the addresses provided in the spec under some
-        conditions:
-
-          * no addresses are specified, all addresses are dynamically assigned
-          * a combination of specified and dynamic addresses are assigned
-          * a specified address was unusable (e.g. already in use)
-        """
         return pulumi.get(self, "addresses")
 
     @_builtins.property
     @pulumi.getter(name="attachedListenerSets")
     def attached_listener_sets(self) -> Optional[_builtins.int]:
-        """
-        AttachedListenerSets represents the total number of ListenerSets that have been
-        successfully attached to this Gateway.
-
-        A ListenerSet is successfully attached to a Gateway when all the following conditions are met:
-        - The ListenerSet is selected by the Gateway's AllowedListeners field
-        - The ListenerSet has a valid ParentRef selecting the Gateway
-        - The ListenerSet's status has the condition "Accepted: true"
-
-        Uses for this field include troubleshooting AttachedListenerSets attachment and
-        measuring blast radius/impact of changes to a Gateway.
-        """
         return pulumi.get(self, "attached_listener_sets")
 
     @_builtins.property
     @pulumi.getter
     def conditions(self) -> Optional[Sequence['outputs.GatewayStatusConditionsPatch']]:
-        """
-        Conditions describe the current conditions of the Gateway.
-
-        Implementations should prefer to express Gateway conditions
-        using the `GatewayConditionType` and `GatewayConditionReason`
-        constants so that operators and tools can converge on a common
-        vocabulary to describe Gateway state.
-
-        Known condition types are:
-
-        * "Accepted"
-        * "Programmed"
-        * "Ready"
-        """
         return pulumi.get(self, "conditions")
 
     @_builtins.property
     @pulumi.getter
     def listeners(self) -> Optional[Sequence['outputs.GatewayStatusListenersPatch']]:
-        """
-        Listeners provide status for each unique listener port defined in the Spec.
-        """
         return pulumi.get(self, "listeners")
 
 
 @pulumi.output_type
 class HTTPRoute(dict):
-    """
-    HTTPRoute provides a way to route HTTP requests. This includes the capability
-    to match requests by hostname, path, header, or query param. Filters can be
-    used to specify additional processing steps. Backends specify where matching
-    requests should be routed.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -7608,11 +3200,6 @@ class HTTPRoute(dict):
                  metadata: Optional['pulumi_kubernetes.meta.v1.outputs.ObjectMeta'] = None,
                  status: Optional['outputs.HTTPRouteStatus'] = None):
         """
-        HTTPRoute provides a way to route HTTP requests. This includes the capability
-        to match requests by hostname, path, header, or query param. Filters can be
-        used to specify additional processing steps. Backends specify where matching
-        requests should be routed.
-
         :param Literal['gateway.networking.k8s.io/v1beta1'] api_version: APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
         :param Literal['HTTPRoute'] kind: Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
         :param 'pulumi_kubernetes.meta.v1.ObjectMetaArgs' metadata: Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
@@ -7664,9 +3251,6 @@ class HTTPRoute(dict):
 
 @pulumi.output_type
 class HTTPRouteSpec(dict):
-    """
-    Spec defines the desired state of HTTPRoute.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -7691,136 +3275,6 @@ class HTTPRouteSpec(dict):
                  parent_refs: Optional[Sequence['outputs.HTTPRouteSpecParentRefs']] = None,
                  rules: Optional[Sequence['outputs.HTTPRouteSpecRules']] = None,
                  use_default_gateways: Optional[_builtins.str] = None):
-        """
-        Spec defines the desired state of HTTPRoute.
-
-        :param Sequence[_builtins.str] hostnames: Hostnames defines a set of hostnames that should match against the HTTP Host
-               header to select a HTTPRoute used to process the request. Implementations
-               MUST ignore any port value specified in the HTTP Host header while
-               performing a match and (absent of any applicable header modification
-               configuration) MUST forward this header unmodified to the backend.
-               
-               Valid values for Hostnames are determined by RFC 1123 definition of a
-               hostname with 2 notable exceptions:
-               
-               1. IPs are not allowed.
-               2. A hostname may be prefixed with a wildcard label (`*.`). The wildcard
-                  label must appear by itself as the first label.
-               
-               If a hostname is specified by both the Listener and HTTPRoute, there
-               must be at least one intersecting hostname for the HTTPRoute to be
-               attached to the Listener. For example:
-               
-               * A Listener with `test.example.com` as the hostname matches HTTPRoutes
-                 that have either not specified any hostnames, or have specified at
-                 least one of `test.example.com` or `*.example.com`.
-               * A Listener with `*.example.com` as the hostname matches HTTPRoutes
-                 that have either not specified any hostnames or have specified at least
-                 one hostname that matches the Listener hostname. For example,
-                 `*.example.com`, `test.example.com`, and `foo.test.example.com` would
-                 all match. On the other hand, `example.com` and `test.example.net` would
-                 not match.
-               
-               Hostnames that are prefixed with a wildcard label (`*.`) are interpreted
-               as a suffix match. That means that a match for `*.example.com` would match
-               both `test.example.com`, and `foo.test.example.com`, but not `example.com`.
-               
-               If both the Listener and HTTPRoute have specified hostnames, any
-               HTTPRoute hostnames that do not match the Listener hostname MUST be
-               ignored. For example, if a Listener specified `*.example.com`, and the
-               HTTPRoute specified `test.example.com` and `test.example.net`,
-               `test.example.net` must not be considered for a match.
-               
-               If both the Listener and HTTPRoute have specified hostnames, and none
-               match with the criteria above, then the HTTPRoute is not accepted. The
-               implementation must raise an 'Accepted' Condition with a status of
-               `False` in the corresponding RouteParentStatus.
-               
-               In the event that multiple HTTPRoutes specify intersecting hostnames (e.g.
-               overlapping wildcard matching and exact matching hostnames), precedence must
-               be given to rules from the HTTPRoute with the largest number of:
-               
-               * Characters in a matching non-wildcard hostname.
-               * Characters in a matching hostname.
-               
-               If ties exist across multiple Routes, the matching precedence rules for
-               HTTPRouteMatches takes over.
-               
-               Support: Core
-        :param Sequence['HTTPRouteSpecParentRefsArgs'] parent_refs: ParentRefs references the resources (usually Gateways) that a Route wants
-               to be attached to. Note that the referenced parent resource needs to
-               allow this for the attachment to be complete. For Gateways, that means
-               the Gateway needs to allow attachment from Routes of this kind and
-               namespace. For Services, that means the Service must either be in the same
-               namespace for a "producer" route, or the mesh implementation must support
-               and allow "consumer" routes for the referenced Service. ReferenceGrant is
-               not applicable for governing ParentRefs to Services - it is not possible to
-               create a "producer" route for a Service in a different namespace from the
-               Route.
-               
-               There are two kinds of parent resources with "Core" support:
-               
-               * Gateway (Gateway conformance profile)
-               * Service (Mesh conformance profile, ClusterIP Services only)
-               
-               This API may be extended in the future to support additional kinds of parent
-               resources.
-               
-               ParentRefs must be _distinct_. This means either that:
-               
-               * They select different objects.  If this is the case, then parentRef
-                 entries are distinct. In terms of fields, this means that the
-                 multi-part key defined by `group`, `kind`, `namespace`, and `name` must
-                 be unique across all parentRef entries in the Route.
-               * They do not select different objects, but for each optional field used,
-                 each ParentRef that selects the same object must set the same set of
-                 optional fields to different values. If one ParentRef sets a
-                 combination of optional fields, all must set the same combination.
-               
-               Some examples:
-               
-               * If one ParentRef sets `sectionName`, all ParentRefs referencing the
-                 same object must also set `sectionName`.
-               * If one ParentRef sets `port`, all ParentRefs referencing the same
-                 object must also set `port`.
-               * If one ParentRef sets `sectionName` and `port`, all ParentRefs
-                 referencing the same object must also set `sectionName` and `port`.
-               
-               It is possible to separately reference multiple distinct objects that may
-               be collapsed by an implementation. For example, some implementations may
-               choose to merge compatible Gateway Listeners together. If that is the
-               case, the list of routes attached to those resources should also be
-               merged.
-               
-               Note that for ParentRefs that cross namespace boundaries, there are specific
-               rules. Cross-namespace references are only valid if they are explicitly
-               allowed by something in the namespace they are referring to. For example,
-               Gateway has the AllowedRoutes field, and ReferenceGrant provides a
-               generic way to enable other kinds of cross-namespace reference.
-               
-               ParentRefs from a Route to a Service in the same namespace are "producer"
-               routes, which apply default routing rules to inbound connections from
-               any namespace to the Service.
-               
-               ParentRefs from a Route to a Service in a different namespace are
-               "consumer" routes, and these routing rules are only applied to outbound
-               connections originating from the same namespace as the Route, for which
-               the intended destination of the connections are a Service targeted as a
-               ParentRef of the Route.
-        :param Sequence['HTTPRouteSpecRulesArgs'] rules: Rules are a list of HTTP matchers, filters and actions.
-        :param _builtins.str use_default_gateways: UseDefaultGateways indicates the default Gateway scope to use for this
-               Route. If unset (the default) or set to None, the Route will not be
-               attached to any default Gateway; if set, it will be attached to any
-               default Gateway supporting the named scope, subject to the usual rules
-               about which Routes a Gateway is allowed to claim.
-               
-               Think carefully before using this functionality! The set of default
-               Gateways supporting the requested scope can change over time without
-               any notice to the Route author, and in many situations it will not be
-               appropriate to request a default Gateway for a given Route -- for
-               example, a Route with specific security requirements should almost
-               certainly not use a default Gateway.
-        """
         if hostnames is not None:
             pulumi.set(__self__, "hostnames", hostnames)
         if parent_refs is not None:
@@ -7833,174 +3287,26 @@ class HTTPRouteSpec(dict):
     @_builtins.property
     @pulumi.getter
     def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        Hostnames defines a set of hostnames that should match against the HTTP Host
-        header to select a HTTPRoute used to process the request. Implementations
-        MUST ignore any port value specified in the HTTP Host header while
-        performing a match and (absent of any applicable header modification
-        configuration) MUST forward this header unmodified to the backend.
-
-        Valid values for Hostnames are determined by RFC 1123 definition of a
-        hostname with 2 notable exceptions:
-
-        1. IPs are not allowed.
-        2. A hostname may be prefixed with a wildcard label (`*.`). The wildcard
-           label must appear by itself as the first label.
-
-        If a hostname is specified by both the Listener and HTTPRoute, there
-        must be at least one intersecting hostname for the HTTPRoute to be
-        attached to the Listener. For example:
-
-        * A Listener with `test.example.com` as the hostname matches HTTPRoutes
-          that have either not specified any hostnames, or have specified at
-          least one of `test.example.com` or `*.example.com`.
-        * A Listener with `*.example.com` as the hostname matches HTTPRoutes
-          that have either not specified any hostnames or have specified at least
-          one hostname that matches the Listener hostname. For example,
-          `*.example.com`, `test.example.com`, and `foo.test.example.com` would
-          all match. On the other hand, `example.com` and `test.example.net` would
-          not match.
-
-        Hostnames that are prefixed with a wildcard label (`*.`) are interpreted
-        as a suffix match. That means that a match for `*.example.com` would match
-        both `test.example.com`, and `foo.test.example.com`, but not `example.com`.
-
-        If both the Listener and HTTPRoute have specified hostnames, any
-        HTTPRoute hostnames that do not match the Listener hostname MUST be
-        ignored. For example, if a Listener specified `*.example.com`, and the
-        HTTPRoute specified `test.example.com` and `test.example.net`,
-        `test.example.net` must not be considered for a match.
-
-        If both the Listener and HTTPRoute have specified hostnames, and none
-        match with the criteria above, then the HTTPRoute is not accepted. The
-        implementation must raise an 'Accepted' Condition with a status of
-        `False` in the corresponding RouteParentStatus.
-
-        In the event that multiple HTTPRoutes specify intersecting hostnames (e.g.
-        overlapping wildcard matching and exact matching hostnames), precedence must
-        be given to rules from the HTTPRoute with the largest number of:
-
-        * Characters in a matching non-wildcard hostname.
-        * Characters in a matching hostname.
-
-        If ties exist across multiple Routes, the matching precedence rules for
-        HTTPRouteMatches takes over.
-
-        Support: Core
-        """
         return pulumi.get(self, "hostnames")
 
     @_builtins.property
     @pulumi.getter(name="parentRefs")
     def parent_refs(self) -> Optional[Sequence['outputs.HTTPRouteSpecParentRefs']]:
-        """
-        ParentRefs references the resources (usually Gateways) that a Route wants
-        to be attached to. Note that the referenced parent resource needs to
-        allow this for the attachment to be complete. For Gateways, that means
-        the Gateway needs to allow attachment from Routes of this kind and
-        namespace. For Services, that means the Service must either be in the same
-        namespace for a "producer" route, or the mesh implementation must support
-        and allow "consumer" routes for the referenced Service. ReferenceGrant is
-        not applicable for governing ParentRefs to Services - it is not possible to
-        create a "producer" route for a Service in a different namespace from the
-        Route.
-
-        There are two kinds of parent resources with "Core" support:
-
-        * Gateway (Gateway conformance profile)
-        * Service (Mesh conformance profile, ClusterIP Services only)
-
-        This API may be extended in the future to support additional kinds of parent
-        resources.
-
-        ParentRefs must be _distinct_. This means either that:
-
-        * They select different objects.  If this is the case, then parentRef
-          entries are distinct. In terms of fields, this means that the
-          multi-part key defined by `group`, `kind`, `namespace`, and `name` must
-          be unique across all parentRef entries in the Route.
-        * They do not select different objects, but for each optional field used,
-          each ParentRef that selects the same object must set the same set of
-          optional fields to different values. If one ParentRef sets a
-          combination of optional fields, all must set the same combination.
-
-        Some examples:
-
-        * If one ParentRef sets `sectionName`, all ParentRefs referencing the
-          same object must also set `sectionName`.
-        * If one ParentRef sets `port`, all ParentRefs referencing the same
-          object must also set `port`.
-        * If one ParentRef sets `sectionName` and `port`, all ParentRefs
-          referencing the same object must also set `sectionName` and `port`.
-
-        It is possible to separately reference multiple distinct objects that may
-        be collapsed by an implementation. For example, some implementations may
-        choose to merge compatible Gateway Listeners together. If that is the
-        case, the list of routes attached to those resources should also be
-        merged.
-
-        Note that for ParentRefs that cross namespace boundaries, there are specific
-        rules. Cross-namespace references are only valid if they are explicitly
-        allowed by something in the namespace they are referring to. For example,
-        Gateway has the AllowedRoutes field, and ReferenceGrant provides a
-        generic way to enable other kinds of cross-namespace reference.
-
-        ParentRefs from a Route to a Service in the same namespace are "producer"
-        routes, which apply default routing rules to inbound connections from
-        any namespace to the Service.
-
-        ParentRefs from a Route to a Service in a different namespace are
-        "consumer" routes, and these routing rules are only applied to outbound
-        connections originating from the same namespace as the Route, for which
-        the intended destination of the connections are a Service targeted as a
-        ParentRef of the Route.
-        """
         return pulumi.get(self, "parent_refs")
 
     @_builtins.property
     @pulumi.getter
     def rules(self) -> Optional[Sequence['outputs.HTTPRouteSpecRules']]:
-        """
-        Rules are a list of HTTP matchers, filters and actions.
-        """
         return pulumi.get(self, "rules")
 
     @_builtins.property
     @pulumi.getter(name="useDefaultGateways")
     def use_default_gateways(self) -> Optional[_builtins.str]:
-        """
-        UseDefaultGateways indicates the default Gateway scope to use for this
-        Route. If unset (the default) or set to None, the Route will not be
-        attached to any default Gateway; if set, it will be attached to any
-        default Gateway supporting the named scope, subject to the usual rules
-        about which Routes a Gateway is allowed to claim.
-
-        Think carefully before using this functionality! The set of default
-        Gateways supporting the requested scope can change over time without
-        any notice to the Route author, and in many situations it will not be
-        appropriate to request a default Gateway for a given Route -- for
-        example, a Route with specific security requirements should almost
-        certainly not use a default Gateway.
-        """
         return pulumi.get(self, "use_default_gateways")
 
 
 @pulumi.output_type
 class HTTPRouteSpecParentRefs(dict):
-    """
-    ParentReference identifies an API object (usually a Gateway) that can be considered
-    a parent of this resource (usually a route). There are two kinds of parent resources
-    with "Core" support:
-
-    * Gateway (Gateway conformance profile)
-    * Service (Mesh conformance profile, ClusterIP Services only)
-
-    This API may be extended in the future to support additional kinds of parent
-    resources.
-
-    The API object must be valid in the cluster; the Group and Kind must
-    be registered in the cluster for this reference to be valid.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -8025,110 +3331,6 @@ class HTTPRouteSpecParentRefs(dict):
                  namespace: Optional[_builtins.str] = None,
                  port: Optional[_builtins.int] = None,
                  section_name: Optional[_builtins.str] = None):
-        """
-        ParentReference identifies an API object (usually a Gateway) that can be considered
-        a parent of this resource (usually a route). There are two kinds of parent resources
-        with "Core" support:
-
-        * Gateway (Gateway conformance profile)
-        * Service (Mesh conformance profile, ClusterIP Services only)
-
-        This API may be extended in the future to support additional kinds of parent
-        resources.
-
-        The API object must be valid in the cluster; the Group and Kind must
-        be registered in the cluster for this reference to be valid.
-
-        :param _builtins.str name: Name is the name of the referent.
-               
-               Support: Core
-        :param _builtins.str group: Group is the group of the referent.
-               When unspecified, "gateway.networking.k8s.io" is inferred.
-               To set the core API group (such as for a "Service" kind referent),
-               Group must be explicitly set to "" (empty string).
-               
-               Support: Core
-        :param _builtins.str kind: Kind is kind of the referent.
-               
-               There are two kinds of parent resources with "Core" support:
-               
-               * Gateway (Gateway conformance profile)
-               * Service (Mesh conformance profile, ClusterIP Services only)
-               
-               Support for other resources is Implementation-Specific.
-        :param _builtins.str namespace: Namespace is the namespace of the referent. When unspecified, this refers
-               to the local namespace of the Route.
-               
-               Note that there are specific rules for ParentRefs which cross namespace
-               boundaries. Cross-namespace references are only valid if they are explicitly
-               allowed by something in the namespace they are referring to. For example:
-               Gateway has the AllowedRoutes field, and ReferenceGrant provides a
-               generic way to enable any other kind of cross-namespace reference.
-               
-               ParentRefs from a Route to a Service in the same namespace are "producer"
-               routes, which apply default routing rules to inbound connections from
-               any namespace to the Service.
-               
-               ParentRefs from a Route to a Service in a different namespace are
-               "consumer" routes, and these routing rules are only applied to outbound
-               connections originating from the same namespace as the Route, for which
-               the intended destination of the connections are a Service targeted as a
-               ParentRef of the Route.
-               
-               Support: Core
-        :param _builtins.int port: Port is the network port this Route targets. It can be interpreted
-               differently based on the type of parent resource.
-               
-               When the parent resource is a Gateway, this targets all listeners
-               listening on the specified port that also support this kind of Route(and
-               select this Route). It's not recommended to set `Port` unless the
-               networking behaviors specified in a Route must apply to a specific port
-               as opposed to a listener(s) whose port(s) may be changed. When both Port
-               and SectionName are specified, the name and port of the selected listener
-               must match both specified values.
-               
-               When the parent resource is a Service, this targets a specific port in the
-               Service spec. When both Port (experimental) and SectionName are specified,
-               the name and port of the selected port must match both specified values.
-               
-               Implementations MAY choose to support other parent resources.
-               Implementations supporting other types of parent resources MUST clearly
-               document how/if Port is interpreted.
-               
-               For the purpose of status, an attachment is considered successful as
-               long as the parent resource accepts it partially. For example, Gateway
-               listeners can restrict which Routes can attach to them by Route kind,
-               namespace, or hostname. If 1 of 2 Gateway listeners accept attachment
-               from the referencing Route, the Route MUST be considered successfully
-               attached. If no Gateway listeners accept attachment from this Route,
-               the Route MUST be considered detached from the Gateway.
-               
-               Support: Extended
-        :param _builtins.str section_name: SectionName is the name of a section within the target resource. In the
-               following resources, SectionName is interpreted as the following:
-               
-               * Gateway: Listener name. When both Port (experimental) and SectionName
-                 are specified, the name and port of the selected listener must match
-                 both specified values.
-               * Service: Port name. When both Port (experimental) and SectionName
-                 are specified, the name and port of the selected listener must match
-                 both specified values.
-               
-               Implementations MAY choose to support attaching Routes to other resources.
-               If that is the case, they MUST clearly document how SectionName is
-               interpreted.
-               
-               When unspecified (empty string), this will reference the entire resource.
-               For the purpose of status, an attachment is considered successful if at
-               least one section in the parent resource accepts it. For example, Gateway
-               listeners can restrict which Routes can attach to them by Route kind,
-               namespace, or hostname. If 1 of 2 Gateway listeners accept attachment from
-               the referencing Route, the Route MUST be considered successfully
-               attached. If no Gateway listeners accept attachment from this Route, the
-               Route MUST be considered detached from the Gateway.
-               
-               Support: Core
-        """
         pulumi.set(__self__, "name", name)
         if group is not None:
             pulumi.set(__self__, "group", group)
@@ -8144,151 +3346,36 @@ class HTTPRouteSpecParentRefs(dict):
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the referent.
-
-        Support: Core
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the referent.
-        When unspecified, "gateway.networking.k8s.io" is inferred.
-        To set the core API group (such as for a "Service" kind referent),
-        Group must be explicitly set to "" (empty string).
-
-        Support: Core
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is kind of the referent.
-
-        There are two kinds of parent resources with "Core" support:
-
-        * Gateway (Gateway conformance profile)
-        * Service (Mesh conformance profile, ClusterIP Services only)
-
-        Support for other resources is Implementation-Specific.
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def namespace(self) -> Optional[_builtins.str]:
-        """
-        Namespace is the namespace of the referent. When unspecified, this refers
-        to the local namespace of the Route.
-
-        Note that there are specific rules for ParentRefs which cross namespace
-        boundaries. Cross-namespace references are only valid if they are explicitly
-        allowed by something in the namespace they are referring to. For example:
-        Gateway has the AllowedRoutes field, and ReferenceGrant provides a
-        generic way to enable any other kind of cross-namespace reference.
-
-        ParentRefs from a Route to a Service in the same namespace are "producer"
-        routes, which apply default routing rules to inbound connections from
-        any namespace to the Service.
-
-        ParentRefs from a Route to a Service in a different namespace are
-        "consumer" routes, and these routing rules are only applied to outbound
-        connections originating from the same namespace as the Route, for which
-        the intended destination of the connections are a Service targeted as a
-        ParentRef of the Route.
-
-        Support: Core
-        """
         return pulumi.get(self, "namespace")
 
     @_builtins.property
     @pulumi.getter
     def port(self) -> Optional[_builtins.int]:
-        """
-        Port is the network port this Route targets. It can be interpreted
-        differently based on the type of parent resource.
-
-        When the parent resource is a Gateway, this targets all listeners
-        listening on the specified port that also support this kind of Route(and
-        select this Route). It's not recommended to set `Port` unless the
-        networking behaviors specified in a Route must apply to a specific port
-        as opposed to a listener(s) whose port(s) may be changed. When both Port
-        and SectionName are specified, the name and port of the selected listener
-        must match both specified values.
-
-        When the parent resource is a Service, this targets a specific port in the
-        Service spec. When both Port (experimental) and SectionName are specified,
-        the name and port of the selected port must match both specified values.
-
-        Implementations MAY choose to support other parent resources.
-        Implementations supporting other types of parent resources MUST clearly
-        document how/if Port is interpreted.
-
-        For the purpose of status, an attachment is considered successful as
-        long as the parent resource accepts it partially. For example, Gateway
-        listeners can restrict which Routes can attach to them by Route kind,
-        namespace, or hostname. If 1 of 2 Gateway listeners accept attachment
-        from the referencing Route, the Route MUST be considered successfully
-        attached. If no Gateway listeners accept attachment from this Route,
-        the Route MUST be considered detached from the Gateway.
-
-        Support: Extended
-        """
         return pulumi.get(self, "port")
 
     @_builtins.property
     @pulumi.getter(name="sectionName")
     def section_name(self) -> Optional[_builtins.str]:
-        """
-        SectionName is the name of a section within the target resource. In the
-        following resources, SectionName is interpreted as the following:
-
-        * Gateway: Listener name. When both Port (experimental) and SectionName
-          are specified, the name and port of the selected listener must match
-          both specified values.
-        * Service: Port name. When both Port (experimental) and SectionName
-          are specified, the name and port of the selected listener must match
-          both specified values.
-
-        Implementations MAY choose to support attaching Routes to other resources.
-        If that is the case, they MUST clearly document how SectionName is
-        interpreted.
-
-        When unspecified (empty string), this will reference the entire resource.
-        For the purpose of status, an attachment is considered successful if at
-        least one section in the parent resource accepts it. For example, Gateway
-        listeners can restrict which Routes can attach to them by Route kind,
-        namespace, or hostname. If 1 of 2 Gateway listeners accept attachment from
-        the referencing Route, the Route MUST be considered successfully
-        attached. If no Gateway listeners accept attachment from this Route, the
-        Route MUST be considered detached from the Gateway.
-
-        Support: Core
-        """
         return pulumi.get(self, "section_name")
 
 
 @pulumi.output_type
 class HTTPRouteSpecParentRefsPatch(dict):
-    """
-    ParentReference identifies an API object (usually a Gateway) that can be considered
-    a parent of this resource (usually a route). There are two kinds of parent resources
-    with "Core" support:
-
-    * Gateway (Gateway conformance profile)
-    * Service (Mesh conformance profile, ClusterIP Services only)
-
-    This API may be extended in the future to support additional kinds of parent
-    resources.
-
-    The API object must be valid in the cluster; the Group and Kind must
-    be registered in the cluster for this reference to be valid.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -8313,110 +3400,6 @@ class HTTPRouteSpecParentRefsPatch(dict):
                  namespace: Optional[_builtins.str] = None,
                  port: Optional[_builtins.int] = None,
                  section_name: Optional[_builtins.str] = None):
-        """
-        ParentReference identifies an API object (usually a Gateway) that can be considered
-        a parent of this resource (usually a route). There are two kinds of parent resources
-        with "Core" support:
-
-        * Gateway (Gateway conformance profile)
-        * Service (Mesh conformance profile, ClusterIP Services only)
-
-        This API may be extended in the future to support additional kinds of parent
-        resources.
-
-        The API object must be valid in the cluster; the Group and Kind must
-        be registered in the cluster for this reference to be valid.
-
-        :param _builtins.str group: Group is the group of the referent.
-               When unspecified, "gateway.networking.k8s.io" is inferred.
-               To set the core API group (such as for a "Service" kind referent),
-               Group must be explicitly set to "" (empty string).
-               
-               Support: Core
-        :param _builtins.str kind: Kind is kind of the referent.
-               
-               There are two kinds of parent resources with "Core" support:
-               
-               * Gateway (Gateway conformance profile)
-               * Service (Mesh conformance profile, ClusterIP Services only)
-               
-               Support for other resources is Implementation-Specific.
-        :param _builtins.str name: Name is the name of the referent.
-               
-               Support: Core
-        :param _builtins.str namespace: Namespace is the namespace of the referent. When unspecified, this refers
-               to the local namespace of the Route.
-               
-               Note that there are specific rules for ParentRefs which cross namespace
-               boundaries. Cross-namespace references are only valid if they are explicitly
-               allowed by something in the namespace they are referring to. For example:
-               Gateway has the AllowedRoutes field, and ReferenceGrant provides a
-               generic way to enable any other kind of cross-namespace reference.
-               
-               ParentRefs from a Route to a Service in the same namespace are "producer"
-               routes, which apply default routing rules to inbound connections from
-               any namespace to the Service.
-               
-               ParentRefs from a Route to a Service in a different namespace are
-               "consumer" routes, and these routing rules are only applied to outbound
-               connections originating from the same namespace as the Route, for which
-               the intended destination of the connections are a Service targeted as a
-               ParentRef of the Route.
-               
-               Support: Core
-        :param _builtins.int port: Port is the network port this Route targets. It can be interpreted
-               differently based on the type of parent resource.
-               
-               When the parent resource is a Gateway, this targets all listeners
-               listening on the specified port that also support this kind of Route(and
-               select this Route). It's not recommended to set `Port` unless the
-               networking behaviors specified in a Route must apply to a specific port
-               as opposed to a listener(s) whose port(s) may be changed. When both Port
-               and SectionName are specified, the name and port of the selected listener
-               must match both specified values.
-               
-               When the parent resource is a Service, this targets a specific port in the
-               Service spec. When both Port (experimental) and SectionName are specified,
-               the name and port of the selected port must match both specified values.
-               
-               Implementations MAY choose to support other parent resources.
-               Implementations supporting other types of parent resources MUST clearly
-               document how/if Port is interpreted.
-               
-               For the purpose of status, an attachment is considered successful as
-               long as the parent resource accepts it partially. For example, Gateway
-               listeners can restrict which Routes can attach to them by Route kind,
-               namespace, or hostname. If 1 of 2 Gateway listeners accept attachment
-               from the referencing Route, the Route MUST be considered successfully
-               attached. If no Gateway listeners accept attachment from this Route,
-               the Route MUST be considered detached from the Gateway.
-               
-               Support: Extended
-        :param _builtins.str section_name: SectionName is the name of a section within the target resource. In the
-               following resources, SectionName is interpreted as the following:
-               
-               * Gateway: Listener name. When both Port (experimental) and SectionName
-                 are specified, the name and port of the selected listener must match
-                 both specified values.
-               * Service: Port name. When both Port (experimental) and SectionName
-                 are specified, the name and port of the selected listener must match
-                 both specified values.
-               
-               Implementations MAY choose to support attaching Routes to other resources.
-               If that is the case, they MUST clearly document how SectionName is
-               interpreted.
-               
-               When unspecified (empty string), this will reference the entire resource.
-               For the purpose of status, an attachment is considered successful if at
-               least one section in the parent resource accepts it. For example, Gateway
-               listeners can restrict which Routes can attach to them by Route kind,
-               namespace, or hostname. If 1 of 2 Gateway listeners accept attachment from
-               the referencing Route, the Route MUST be considered successfully
-               attached. If no Gateway listeners accept attachment from this Route, the
-               Route MUST be considered detached from the Gateway.
-               
-               Support: Core
-        """
         if group is not None:
             pulumi.set(__self__, "group", group)
         if kind is not None:
@@ -8433,140 +3416,36 @@ class HTTPRouteSpecParentRefsPatch(dict):
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the referent.
-        When unspecified, "gateway.networking.k8s.io" is inferred.
-        To set the core API group (such as for a "Service" kind referent),
-        Group must be explicitly set to "" (empty string).
-
-        Support: Core
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is kind of the referent.
-
-        There are two kinds of parent resources with "Core" support:
-
-        * Gateway (Gateway conformance profile)
-        * Service (Mesh conformance profile, ClusterIP Services only)
-
-        Support for other resources is Implementation-Specific.
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the referent.
-
-        Support: Core
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def namespace(self) -> Optional[_builtins.str]:
-        """
-        Namespace is the namespace of the referent. When unspecified, this refers
-        to the local namespace of the Route.
-
-        Note that there are specific rules for ParentRefs which cross namespace
-        boundaries. Cross-namespace references are only valid if they are explicitly
-        allowed by something in the namespace they are referring to. For example:
-        Gateway has the AllowedRoutes field, and ReferenceGrant provides a
-        generic way to enable any other kind of cross-namespace reference.
-
-        ParentRefs from a Route to a Service in the same namespace are "producer"
-        routes, which apply default routing rules to inbound connections from
-        any namespace to the Service.
-
-        ParentRefs from a Route to a Service in a different namespace are
-        "consumer" routes, and these routing rules are only applied to outbound
-        connections originating from the same namespace as the Route, for which
-        the intended destination of the connections are a Service targeted as a
-        ParentRef of the Route.
-
-        Support: Core
-        """
         return pulumi.get(self, "namespace")
 
     @_builtins.property
     @pulumi.getter
     def port(self) -> Optional[_builtins.int]:
-        """
-        Port is the network port this Route targets. It can be interpreted
-        differently based on the type of parent resource.
-
-        When the parent resource is a Gateway, this targets all listeners
-        listening on the specified port that also support this kind of Route(and
-        select this Route). It's not recommended to set `Port` unless the
-        networking behaviors specified in a Route must apply to a specific port
-        as opposed to a listener(s) whose port(s) may be changed. When both Port
-        and SectionName are specified, the name and port of the selected listener
-        must match both specified values.
-
-        When the parent resource is a Service, this targets a specific port in the
-        Service spec. When both Port (experimental) and SectionName are specified,
-        the name and port of the selected port must match both specified values.
-
-        Implementations MAY choose to support other parent resources.
-        Implementations supporting other types of parent resources MUST clearly
-        document how/if Port is interpreted.
-
-        For the purpose of status, an attachment is considered successful as
-        long as the parent resource accepts it partially. For example, Gateway
-        listeners can restrict which Routes can attach to them by Route kind,
-        namespace, or hostname. If 1 of 2 Gateway listeners accept attachment
-        from the referencing Route, the Route MUST be considered successfully
-        attached. If no Gateway listeners accept attachment from this Route,
-        the Route MUST be considered detached from the Gateway.
-
-        Support: Extended
-        """
         return pulumi.get(self, "port")
 
     @_builtins.property
     @pulumi.getter(name="sectionName")
     def section_name(self) -> Optional[_builtins.str]:
-        """
-        SectionName is the name of a section within the target resource. In the
-        following resources, SectionName is interpreted as the following:
-
-        * Gateway: Listener name. When both Port (experimental) and SectionName
-          are specified, the name and port of the selected listener must match
-          both specified values.
-        * Service: Port name. When both Port (experimental) and SectionName
-          are specified, the name and port of the selected listener must match
-          both specified values.
-
-        Implementations MAY choose to support attaching Routes to other resources.
-        If that is the case, they MUST clearly document how SectionName is
-        interpreted.
-
-        When unspecified (empty string), this will reference the entire resource.
-        For the purpose of status, an attachment is considered successful if at
-        least one section in the parent resource accepts it. For example, Gateway
-        listeners can restrict which Routes can attach to them by Route kind,
-        namespace, or hostname. If 1 of 2 Gateway listeners accept attachment from
-        the referencing Route, the Route MUST be considered successfully
-        attached. If no Gateway listeners accept attachment from this Route, the
-        Route MUST be considered detached from the Gateway.
-
-        Support: Core
-        """
         return pulumi.get(self, "section_name")
 
 
 @pulumi.output_type
 class HTTPRouteSpecPatch(dict):
-    """
-    Spec defines the desired state of HTTPRoute.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -8591,136 +3470,6 @@ class HTTPRouteSpecPatch(dict):
                  parent_refs: Optional[Sequence['outputs.HTTPRouteSpecParentRefsPatch']] = None,
                  rules: Optional[Sequence['outputs.HTTPRouteSpecRulesPatch']] = None,
                  use_default_gateways: Optional[_builtins.str] = None):
-        """
-        Spec defines the desired state of HTTPRoute.
-
-        :param Sequence[_builtins.str] hostnames: Hostnames defines a set of hostnames that should match against the HTTP Host
-               header to select a HTTPRoute used to process the request. Implementations
-               MUST ignore any port value specified in the HTTP Host header while
-               performing a match and (absent of any applicable header modification
-               configuration) MUST forward this header unmodified to the backend.
-               
-               Valid values for Hostnames are determined by RFC 1123 definition of a
-               hostname with 2 notable exceptions:
-               
-               1. IPs are not allowed.
-               2. A hostname may be prefixed with a wildcard label (`*.`). The wildcard
-                  label must appear by itself as the first label.
-               
-               If a hostname is specified by both the Listener and HTTPRoute, there
-               must be at least one intersecting hostname for the HTTPRoute to be
-               attached to the Listener. For example:
-               
-               * A Listener with `test.example.com` as the hostname matches HTTPRoutes
-                 that have either not specified any hostnames, or have specified at
-                 least one of `test.example.com` or `*.example.com`.
-               * A Listener with `*.example.com` as the hostname matches HTTPRoutes
-                 that have either not specified any hostnames or have specified at least
-                 one hostname that matches the Listener hostname. For example,
-                 `*.example.com`, `test.example.com`, and `foo.test.example.com` would
-                 all match. On the other hand, `example.com` and `test.example.net` would
-                 not match.
-               
-               Hostnames that are prefixed with a wildcard label (`*.`) are interpreted
-               as a suffix match. That means that a match for `*.example.com` would match
-               both `test.example.com`, and `foo.test.example.com`, but not `example.com`.
-               
-               If both the Listener and HTTPRoute have specified hostnames, any
-               HTTPRoute hostnames that do not match the Listener hostname MUST be
-               ignored. For example, if a Listener specified `*.example.com`, and the
-               HTTPRoute specified `test.example.com` and `test.example.net`,
-               `test.example.net` must not be considered for a match.
-               
-               If both the Listener and HTTPRoute have specified hostnames, and none
-               match with the criteria above, then the HTTPRoute is not accepted. The
-               implementation must raise an 'Accepted' Condition with a status of
-               `False` in the corresponding RouteParentStatus.
-               
-               In the event that multiple HTTPRoutes specify intersecting hostnames (e.g.
-               overlapping wildcard matching and exact matching hostnames), precedence must
-               be given to rules from the HTTPRoute with the largest number of:
-               
-               * Characters in a matching non-wildcard hostname.
-               * Characters in a matching hostname.
-               
-               If ties exist across multiple Routes, the matching precedence rules for
-               HTTPRouteMatches takes over.
-               
-               Support: Core
-        :param Sequence['HTTPRouteSpecParentRefsPatchArgs'] parent_refs: ParentRefs references the resources (usually Gateways) that a Route wants
-               to be attached to. Note that the referenced parent resource needs to
-               allow this for the attachment to be complete. For Gateways, that means
-               the Gateway needs to allow attachment from Routes of this kind and
-               namespace. For Services, that means the Service must either be in the same
-               namespace for a "producer" route, or the mesh implementation must support
-               and allow "consumer" routes for the referenced Service. ReferenceGrant is
-               not applicable for governing ParentRefs to Services - it is not possible to
-               create a "producer" route for a Service in a different namespace from the
-               Route.
-               
-               There are two kinds of parent resources with "Core" support:
-               
-               * Gateway (Gateway conformance profile)
-               * Service (Mesh conformance profile, ClusterIP Services only)
-               
-               This API may be extended in the future to support additional kinds of parent
-               resources.
-               
-               ParentRefs must be _distinct_. This means either that:
-               
-               * They select different objects.  If this is the case, then parentRef
-                 entries are distinct. In terms of fields, this means that the
-                 multi-part key defined by `group`, `kind`, `namespace`, and `name` must
-                 be unique across all parentRef entries in the Route.
-               * They do not select different objects, but for each optional field used,
-                 each ParentRef that selects the same object must set the same set of
-                 optional fields to different values. If one ParentRef sets a
-                 combination of optional fields, all must set the same combination.
-               
-               Some examples:
-               
-               * If one ParentRef sets `sectionName`, all ParentRefs referencing the
-                 same object must also set `sectionName`.
-               * If one ParentRef sets `port`, all ParentRefs referencing the same
-                 object must also set `port`.
-               * If one ParentRef sets `sectionName` and `port`, all ParentRefs
-                 referencing the same object must also set `sectionName` and `port`.
-               
-               It is possible to separately reference multiple distinct objects that may
-               be collapsed by an implementation. For example, some implementations may
-               choose to merge compatible Gateway Listeners together. If that is the
-               case, the list of routes attached to those resources should also be
-               merged.
-               
-               Note that for ParentRefs that cross namespace boundaries, there are specific
-               rules. Cross-namespace references are only valid if they are explicitly
-               allowed by something in the namespace they are referring to. For example,
-               Gateway has the AllowedRoutes field, and ReferenceGrant provides a
-               generic way to enable other kinds of cross-namespace reference.
-               
-               ParentRefs from a Route to a Service in the same namespace are "producer"
-               routes, which apply default routing rules to inbound connections from
-               any namespace to the Service.
-               
-               ParentRefs from a Route to a Service in a different namespace are
-               "consumer" routes, and these routing rules are only applied to outbound
-               connections originating from the same namespace as the Route, for which
-               the intended destination of the connections are a Service targeted as a
-               ParentRef of the Route.
-        :param Sequence['HTTPRouteSpecRulesPatchArgs'] rules: Rules are a list of HTTP matchers, filters and actions.
-        :param _builtins.str use_default_gateways: UseDefaultGateways indicates the default Gateway scope to use for this
-               Route. If unset (the default) or set to None, the Route will not be
-               attached to any default Gateway; if set, it will be attached to any
-               default Gateway supporting the named scope, subject to the usual rules
-               about which Routes a Gateway is allowed to claim.
-               
-               Think carefully before using this functionality! The set of default
-               Gateways supporting the requested scope can change over time without
-               any notice to the Route author, and in many situations it will not be
-               appropriate to request a default Gateway for a given Route -- for
-               example, a Route with specific security requirements should almost
-               certainly not use a default Gateway.
-        """
         if hostnames is not None:
             pulumi.set(__self__, "hostnames", hostnames)
         if parent_refs is not None:
@@ -8733,165 +3482,26 @@ class HTTPRouteSpecPatch(dict):
     @_builtins.property
     @pulumi.getter
     def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        Hostnames defines a set of hostnames that should match against the HTTP Host
-        header to select a HTTPRoute used to process the request. Implementations
-        MUST ignore any port value specified in the HTTP Host header while
-        performing a match and (absent of any applicable header modification
-        configuration) MUST forward this header unmodified to the backend.
-
-        Valid values for Hostnames are determined by RFC 1123 definition of a
-        hostname with 2 notable exceptions:
-
-        1. IPs are not allowed.
-        2. A hostname may be prefixed with a wildcard label (`*.`). The wildcard
-           label must appear by itself as the first label.
-
-        If a hostname is specified by both the Listener and HTTPRoute, there
-        must be at least one intersecting hostname for the HTTPRoute to be
-        attached to the Listener. For example:
-
-        * A Listener with `test.example.com` as the hostname matches HTTPRoutes
-          that have either not specified any hostnames, or have specified at
-          least one of `test.example.com` or `*.example.com`.
-        * A Listener with `*.example.com` as the hostname matches HTTPRoutes
-          that have either not specified any hostnames or have specified at least
-          one hostname that matches the Listener hostname. For example,
-          `*.example.com`, `test.example.com`, and `foo.test.example.com` would
-          all match. On the other hand, `example.com` and `test.example.net` would
-          not match.
-
-        Hostnames that are prefixed with a wildcard label (`*.`) are interpreted
-        as a suffix match. That means that a match for `*.example.com` would match
-        both `test.example.com`, and `foo.test.example.com`, but not `example.com`.
-
-        If both the Listener and HTTPRoute have specified hostnames, any
-        HTTPRoute hostnames that do not match the Listener hostname MUST be
-        ignored. For example, if a Listener specified `*.example.com`, and the
-        HTTPRoute specified `test.example.com` and `test.example.net`,
-        `test.example.net` must not be considered for a match.
-
-        If both the Listener and HTTPRoute have specified hostnames, and none
-        match with the criteria above, then the HTTPRoute is not accepted. The
-        implementation must raise an 'Accepted' Condition with a status of
-        `False` in the corresponding RouteParentStatus.
-
-        In the event that multiple HTTPRoutes specify intersecting hostnames (e.g.
-        overlapping wildcard matching and exact matching hostnames), precedence must
-        be given to rules from the HTTPRoute with the largest number of:
-
-        * Characters in a matching non-wildcard hostname.
-        * Characters in a matching hostname.
-
-        If ties exist across multiple Routes, the matching precedence rules for
-        HTTPRouteMatches takes over.
-
-        Support: Core
-        """
         return pulumi.get(self, "hostnames")
 
     @_builtins.property
     @pulumi.getter(name="parentRefs")
     def parent_refs(self) -> Optional[Sequence['outputs.HTTPRouteSpecParentRefsPatch']]:
-        """
-        ParentRefs references the resources (usually Gateways) that a Route wants
-        to be attached to. Note that the referenced parent resource needs to
-        allow this for the attachment to be complete. For Gateways, that means
-        the Gateway needs to allow attachment from Routes of this kind and
-        namespace. For Services, that means the Service must either be in the same
-        namespace for a "producer" route, or the mesh implementation must support
-        and allow "consumer" routes for the referenced Service. ReferenceGrant is
-        not applicable for governing ParentRefs to Services - it is not possible to
-        create a "producer" route for a Service in a different namespace from the
-        Route.
-
-        There are two kinds of parent resources with "Core" support:
-
-        * Gateway (Gateway conformance profile)
-        * Service (Mesh conformance profile, ClusterIP Services only)
-
-        This API may be extended in the future to support additional kinds of parent
-        resources.
-
-        ParentRefs must be _distinct_. This means either that:
-
-        * They select different objects.  If this is the case, then parentRef
-          entries are distinct. In terms of fields, this means that the
-          multi-part key defined by `group`, `kind`, `namespace`, and `name` must
-          be unique across all parentRef entries in the Route.
-        * They do not select different objects, but for each optional field used,
-          each ParentRef that selects the same object must set the same set of
-          optional fields to different values. If one ParentRef sets a
-          combination of optional fields, all must set the same combination.
-
-        Some examples:
-
-        * If one ParentRef sets `sectionName`, all ParentRefs referencing the
-          same object must also set `sectionName`.
-        * If one ParentRef sets `port`, all ParentRefs referencing the same
-          object must also set `port`.
-        * If one ParentRef sets `sectionName` and `port`, all ParentRefs
-          referencing the same object must also set `sectionName` and `port`.
-
-        It is possible to separately reference multiple distinct objects that may
-        be collapsed by an implementation. For example, some implementations may
-        choose to merge compatible Gateway Listeners together. If that is the
-        case, the list of routes attached to those resources should also be
-        merged.
-
-        Note that for ParentRefs that cross namespace boundaries, there are specific
-        rules. Cross-namespace references are only valid if they are explicitly
-        allowed by something in the namespace they are referring to. For example,
-        Gateway has the AllowedRoutes field, and ReferenceGrant provides a
-        generic way to enable other kinds of cross-namespace reference.
-
-        ParentRefs from a Route to a Service in the same namespace are "producer"
-        routes, which apply default routing rules to inbound connections from
-        any namespace to the Service.
-
-        ParentRefs from a Route to a Service in a different namespace are
-        "consumer" routes, and these routing rules are only applied to outbound
-        connections originating from the same namespace as the Route, for which
-        the intended destination of the connections are a Service targeted as a
-        ParentRef of the Route.
-        """
         return pulumi.get(self, "parent_refs")
 
     @_builtins.property
     @pulumi.getter
     def rules(self) -> Optional[Sequence['outputs.HTTPRouteSpecRulesPatch']]:
-        """
-        Rules are a list of HTTP matchers, filters and actions.
-        """
         return pulumi.get(self, "rules")
 
     @_builtins.property
     @pulumi.getter(name="useDefaultGateways")
     def use_default_gateways(self) -> Optional[_builtins.str]:
-        """
-        UseDefaultGateways indicates the default Gateway scope to use for this
-        Route. If unset (the default) or set to None, the Route will not be
-        attached to any default Gateway; if set, it will be attached to any
-        default Gateway supporting the named scope, subject to the usual rules
-        about which Routes a Gateway is allowed to claim.
-
-        Think carefully before using this functionality! The set of default
-        Gateways supporting the requested scope can change over time without
-        any notice to the Route author, and in many situations it will not be
-        appropriate to request a default Gateway for a given Route -- for
-        example, a Route with specific security requirements should almost
-        certainly not use a default Gateway.
-        """
         return pulumi.get(self, "use_default_gateways")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRules(dict):
-    """
-    HTTPRouteRule defines semantics for matching an HTTP request based on
-    conditions (matches), processing it (filters), and forwarding the request to
-    an API object (backendRefs).
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -8919,142 +3529,6 @@ class HTTPRouteSpecRules(dict):
                  retry: Optional['outputs.HTTPRouteSpecRulesRetry'] = None,
                  session_persistence: Optional['outputs.HTTPRouteSpecRulesSessionPersistence'] = None,
                  timeouts: Optional['outputs.HTTPRouteSpecRulesTimeouts'] = None):
-        """
-        HTTPRouteRule defines semantics for matching an HTTP request based on
-        conditions (matches), processing it (filters), and forwarding the request to
-        an API object (backendRefs).
-
-        :param Sequence['HTTPRouteSpecRulesBackendRefsArgs'] backend_refs: BackendRefs defines the backend(s) where matching requests should be
-               sent.
-               
-               Failure behavior here depends on how many BackendRefs are specified and
-               how many are invalid.
-               
-               If *all* entries in BackendRefs are invalid, and there are also no filters
-               specified in this route rule, *all* traffic which matches this rule MUST
-               receive a 500 status code.
-               
-               See the HTTPBackendRef definition for the rules about what makes a single
-               HTTPBackendRef invalid.
-               
-               When a HTTPBackendRef is invalid, 500 status codes MUST be returned for
-               requests that would have otherwise been routed to an invalid backend. If
-               multiple backends are specified, and some are invalid, the proportion of
-               requests that would otherwise have been routed to an invalid backend
-               MUST receive a 500 status code.
-               
-               For example, if two backends are specified with equal weights, and one is
-               invalid, 50 percent of traffic must receive a 500. Implementations may
-               choose how that 50 percent is determined.
-               
-               When a HTTPBackendRef refers to a Service that has no ready endpoints,
-               implementations SHOULD return a 503 for requests to that backend instead.
-               If an implementation chooses to do this, all of the above rules for 500 responses
-               MUST also apply for responses that return a 503.
-               
-               Support: Core for Kubernetes Service
-               
-               Support: Extended for Kubernetes ServiceImport
-               
-               Support: Implementation-specific for any other resource
-               
-               Support for weight: Core
-        :param Sequence['HTTPRouteSpecRulesFiltersArgs'] filters: Filters define the filters that are applied to requests that match
-               this rule.
-               
-               Wherever possible, implementations SHOULD implement filters in the order
-               they are specified.
-               
-               Implementations MAY choose to implement this ordering strictly, rejecting
-               any combination or order of filters that cannot be supported. If implementations
-               choose a strict interpretation of filter ordering, they MUST clearly document
-               that behavior.
-               
-               To reject an invalid combination or order of filters, implementations SHOULD
-               consider the Route Rules with this configuration invalid. If all Route Rules
-               in a Route are invalid, the entire Route would be considered invalid. If only
-               a portion of Route Rules are invalid, implementations MUST set the
-               "PartiallyInvalid" condition for the Route.
-               
-               Conformance-levels at this level are defined based on the type of filter:
-               
-               - ALL core filters MUST be supported by all implementations.
-               - Implementers are encouraged to support extended filters.
-               - Implementation-specific custom filters have no API guarantees across
-                 implementations.
-               
-               Specifying the same filter multiple times is not supported unless explicitly
-               indicated in the filter.
-               
-               All filters are expected to be compatible with each other except for the
-               URLRewrite and RequestRedirect filters, which may not be combined. If an
-               implementation cannot support other combinations of filters, they must clearly
-               document that limitation. In cases where incompatible or unsupported
-               filters are specified and cause the `Accepted` condition to be set to status
-               `False`, implementations may use the `IncompatibleFilters` reason to specify
-               this configuration error.
-               
-               Support: Core
-        :param Sequence['HTTPRouteSpecRulesMatchesArgs'] matches: Matches define conditions used for matching the rule against incoming
-               HTTP requests. Each match is independent, i.e. this rule will be matched
-               if **any** one of the matches is satisfied.
-               
-               For example, take the following matches configuration:
-               
-               ```
-               matches:
-               - path:
-                   value: "/foo"
-                 headers:
-                 - name: "version"
-                   value: "v2"
-               - path:
-                   value: "/v2/foo"
-               ```
-               
-               For a request to match against this rule, a request must satisfy
-               EITHER of the two conditions:
-               
-               - path prefixed with `/foo` AND contains the header `version: v2`
-               - path prefix of `/v2/foo`
-               
-               See the documentation for HTTPRouteMatch on how to specify multiple
-               match conditions that should be ANDed together.
-               
-               If no matches are specified, the default is a prefix
-               path match on "/", which has the effect of matching every
-               HTTP request.
-               
-               Proxy or Load Balancer routing configuration generated from HTTPRoutes
-               MUST prioritize matches based on the following criteria, continuing on
-               ties. Across all rules specified on applicable Routes, precedence must be
-               given to the match having:
-               
-               * "Exact" path match.
-               * "Prefix" path match with largest number of characters.
-               * Method match.
-               * Largest number of header matches.
-               * Largest number of query param matches.
-               
-               Note: The precedence of RegularExpression path matches are implementation-specific.
-               
-               If ties still exist across multiple Routes, matching precedence MUST be
-               determined in order of the following criteria, continuing on ties:
-               
-               * The oldest Route based on creation timestamp.
-               * The Route appearing first in alphabetical order by
-                 "{namespace}/{name}".
-               
-               If ties still exist within an HTTPRoute, matching precedence MUST be granted
-               to the FIRST matching rule (in list order) with a match meeting the above
-               criteria.
-               
-               When no rules matching a request have been successfully attached to the
-               parent a request is coming from, a HTTP 404 status code MUST be returned.
-        :param _builtins.str name: Name is the name of the route rule. This name MUST be unique within a Route if it is set.
-               
-               Support: Extended
-        """
         if backend_refs is not None:
             pulumi.set(__self__, "backend_refs", backend_refs)
         if filters is not None:
@@ -9073,159 +3547,21 @@ class HTTPRouteSpecRules(dict):
     @_builtins.property
     @pulumi.getter(name="backendRefs")
     def backend_refs(self) -> Optional[Sequence['outputs.HTTPRouteSpecRulesBackendRefs']]:
-        """
-        BackendRefs defines the backend(s) where matching requests should be
-        sent.
-
-        Failure behavior here depends on how many BackendRefs are specified and
-        how many are invalid.
-
-        If *all* entries in BackendRefs are invalid, and there are also no filters
-        specified in this route rule, *all* traffic which matches this rule MUST
-        receive a 500 status code.
-
-        See the HTTPBackendRef definition for the rules about what makes a single
-        HTTPBackendRef invalid.
-
-        When a HTTPBackendRef is invalid, 500 status codes MUST be returned for
-        requests that would have otherwise been routed to an invalid backend. If
-        multiple backends are specified, and some are invalid, the proportion of
-        requests that would otherwise have been routed to an invalid backend
-        MUST receive a 500 status code.
-
-        For example, if two backends are specified with equal weights, and one is
-        invalid, 50 percent of traffic must receive a 500. Implementations may
-        choose how that 50 percent is determined.
-
-        When a HTTPBackendRef refers to a Service that has no ready endpoints,
-        implementations SHOULD return a 503 for requests to that backend instead.
-        If an implementation chooses to do this, all of the above rules for 500 responses
-        MUST also apply for responses that return a 503.
-
-        Support: Core for Kubernetes Service
-
-        Support: Extended for Kubernetes ServiceImport
-
-        Support: Implementation-specific for any other resource
-
-        Support for weight: Core
-        """
         return pulumi.get(self, "backend_refs")
 
     @_builtins.property
     @pulumi.getter
     def filters(self) -> Optional[Sequence['outputs.HTTPRouteSpecRulesFilters']]:
-        """
-        Filters define the filters that are applied to requests that match
-        this rule.
-
-        Wherever possible, implementations SHOULD implement filters in the order
-        they are specified.
-
-        Implementations MAY choose to implement this ordering strictly, rejecting
-        any combination or order of filters that cannot be supported. If implementations
-        choose a strict interpretation of filter ordering, they MUST clearly document
-        that behavior.
-
-        To reject an invalid combination or order of filters, implementations SHOULD
-        consider the Route Rules with this configuration invalid. If all Route Rules
-        in a Route are invalid, the entire Route would be considered invalid. If only
-        a portion of Route Rules are invalid, implementations MUST set the
-        "PartiallyInvalid" condition for the Route.
-
-        Conformance-levels at this level are defined based on the type of filter:
-
-        - ALL core filters MUST be supported by all implementations.
-        - Implementers are encouraged to support extended filters.
-        - Implementation-specific custom filters have no API guarantees across
-          implementations.
-
-        Specifying the same filter multiple times is not supported unless explicitly
-        indicated in the filter.
-
-        All filters are expected to be compatible with each other except for the
-        URLRewrite and RequestRedirect filters, which may not be combined. If an
-        implementation cannot support other combinations of filters, they must clearly
-        document that limitation. In cases where incompatible or unsupported
-        filters are specified and cause the `Accepted` condition to be set to status
-        `False`, implementations may use the `IncompatibleFilters` reason to specify
-        this configuration error.
-
-        Support: Core
-        """
         return pulumi.get(self, "filters")
 
     @_builtins.property
     @pulumi.getter
     def matches(self) -> Optional[Sequence['outputs.HTTPRouteSpecRulesMatches']]:
-        """
-        Matches define conditions used for matching the rule against incoming
-        HTTP requests. Each match is independent, i.e. this rule will be matched
-        if **any** one of the matches is satisfied.
-
-        For example, take the following matches configuration:
-
-        ```
-        matches:
-        - path:
-            value: "/foo"
-          headers:
-          - name: "version"
-            value: "v2"
-        - path:
-            value: "/v2/foo"
-        ```
-
-        For a request to match against this rule, a request must satisfy
-        EITHER of the two conditions:
-
-        - path prefixed with `/foo` AND contains the header `version: v2`
-        - path prefix of `/v2/foo`
-
-        See the documentation for HTTPRouteMatch on how to specify multiple
-        match conditions that should be ANDed together.
-
-        If no matches are specified, the default is a prefix
-        path match on "/", which has the effect of matching every
-        HTTP request.
-
-        Proxy or Load Balancer routing configuration generated from HTTPRoutes
-        MUST prioritize matches based on the following criteria, continuing on
-        ties. Across all rules specified on applicable Routes, precedence must be
-        given to the match having:
-
-        * "Exact" path match.
-        * "Prefix" path match with largest number of characters.
-        * Method match.
-        * Largest number of header matches.
-        * Largest number of query param matches.
-
-        Note: The precedence of RegularExpression path matches are implementation-specific.
-
-        If ties still exist across multiple Routes, matching precedence MUST be
-        determined in order of the following criteria, continuing on ties:
-
-        * The oldest Route based on creation timestamp.
-        * The Route appearing first in alphabetical order by
-          "{namespace}/{name}".
-
-        If ties still exist within an HTTPRoute, matching precedence MUST be granted
-        to the FIRST matching rule (in list order) with a match meeting the above
-        criteria.
-
-        When no rules matching a request have been successfully attached to the
-        parent a request is coming from, a HTTP 404 status code MUST be returned.
-        """
         return pulumi.get(self, "matches")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the route rule. This name MUST be unique within a Route if it is set.
-
-        Support: Extended
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
@@ -9246,28 +3582,6 @@ class HTTPRouteSpecRules(dict):
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefs(dict):
-    """
-    HTTPBackendRef defines how a HTTPRoute forwards a HTTP request.
-
-    Note that when a namespace different than the local namespace is specified, a
-    ReferenceGrant object is required in the referent namespace to allow that
-    namespace's owner to accept the reference. See the ReferenceGrant
-    documentation for details.
-
-    When the BackendRef points to a Kubernetes Service, implementations SHOULD
-    honor the appProtocol field if it is set for the target Service Port.
-
-    Implementations supporting appProtocol SHOULD recognize the Kubernetes
-    Standard Application Protocols defined in KEP-3726.
-
-    If a Service appProtocol isn't specified, an implementation MAY infer the
-    backend protocol through its own means. Implementations MAY infer the
-    protocol from the Route type referring to the backend Service.
-
-    If a Route is not able to send traffic to the backend using the specified
-    protocol then the backend is considered invalid. Implementations MUST set the
-    "ResolvedRefs" condition to "False" with the "UnsupportedProtocol" reason.
-    """
     def __init__(__self__, *,
                  name: _builtins.str,
                  filters: Optional[Sequence['outputs.HTTPRouteSpecRulesBackendRefsFilters']] = None,
@@ -9276,78 +3590,6 @@ class HTTPRouteSpecRulesBackendRefs(dict):
                  namespace: Optional[_builtins.str] = None,
                  port: Optional[_builtins.int] = None,
                  weight: Optional[_builtins.int] = None):
-        """
-        HTTPBackendRef defines how a HTTPRoute forwards a HTTP request.
-
-        Note that when a namespace different than the local namespace is specified, a
-        ReferenceGrant object is required in the referent namespace to allow that
-        namespace's owner to accept the reference. See the ReferenceGrant
-        documentation for details.
-
-        When the BackendRef points to a Kubernetes Service, implementations SHOULD
-        honor the appProtocol field if it is set for the target Service Port.
-
-        Implementations supporting appProtocol SHOULD recognize the Kubernetes
-        Standard Application Protocols defined in KEP-3726.
-
-        If a Service appProtocol isn't specified, an implementation MAY infer the
-        backend protocol through its own means. Implementations MAY infer the
-        protocol from the Route type referring to the backend Service.
-
-        If a Route is not able to send traffic to the backend using the specified
-        protocol then the backend is considered invalid. Implementations MUST set the
-        "ResolvedRefs" condition to "False" with the "UnsupportedProtocol" reason.
-
-        :param _builtins.str name: Name is the name of the referent.
-        :param Sequence['HTTPRouteSpecRulesBackendRefsFiltersArgs'] filters: Filters defined at this level should be executed if and only if the
-               request is being forwarded to the backend defined here.
-               
-               Support: Implementation-specific (For broader support of filters, use the
-               Filters field in HTTPRouteRule.)
-        :param _builtins.str group: Group is the group of the referent. For example, "gateway.networking.k8s.io".
-               When unspecified or empty string, core API group is inferred.
-        :param _builtins.str kind: Kind is the Kubernetes resource kind of the referent. For example
-               "Service".
-               
-               Defaults to "Service" when not specified.
-               
-               ExternalName services can refer to CNAME DNS records that may live
-               outside of the cluster and as such are difficult to reason about in
-               terms of conformance. They also may not be safe to forward to (see
-               CVE-2021-25740 for more information). Implementations SHOULD NOT
-               support ExternalName Services.
-               
-               Support: Core (Services with a type other than ExternalName)
-               
-               Support: Implementation-specific (Services with type ExternalName)
-        :param _builtins.str namespace: Namespace is the namespace of the backend. When unspecified, the local
-               namespace is inferred.
-               
-               Note that when a namespace different than the local namespace is specified,
-               a ReferenceGrant object is required in the referent namespace to allow that
-               namespace's owner to accept the reference. See the ReferenceGrant
-               documentation for details.
-               
-               Support: Core
-        :param _builtins.int port: Port specifies the destination port number to use for this resource.
-               Port is required when the referent is a Kubernetes Service. In this
-               case, the port number is the service port number, not the target port.
-               For other resources, destination port might be derived from the referent
-               resource or this field.
-        :param _builtins.int weight: Weight specifies the proportion of requests forwarded to the referenced
-               backend. This is computed as weight/(sum of all weights in this
-               BackendRefs list). For non-zero values, there may be some epsilon from
-               the exact proportion defined here depending on the precision an
-               implementation supports. Weight is not a percentage and the sum of
-               weights does not need to equal 100.
-               
-               If only one backend is specified and it has a weight greater than 0, 100%
-               of the traffic is forwarded to that backend. If weight is set to 0, no
-               traffic should be forwarded for this entry. If unspecified, weight
-               defaults to 1.
-               
-               Support for this field varies based on the context where used.
-        """
         pulumi.set(__self__, "name", name)
         if filters is not None:
             pulumi.set(__self__, "filters", filters)
@@ -9365,112 +3607,41 @@ class HTTPRouteSpecRulesBackendRefs(dict):
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def filters(self) -> Optional[Sequence['outputs.HTTPRouteSpecRulesBackendRefsFilters']]:
-        """
-        Filters defined at this level should be executed if and only if the
-        request is being forwarded to the backend defined here.
-
-        Support: Implementation-specific (For broader support of filters, use the
-        Filters field in HTTPRouteRule.)
-        """
         return pulumi.get(self, "filters")
 
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the referent. For example, "gateway.networking.k8s.io".
-        When unspecified or empty string, core API group is inferred.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is the Kubernetes resource kind of the referent. For example
-        "Service".
-
-        Defaults to "Service" when not specified.
-
-        ExternalName services can refer to CNAME DNS records that may live
-        outside of the cluster and as such are difficult to reason about in
-        terms of conformance. They also may not be safe to forward to (see
-        CVE-2021-25740 for more information). Implementations SHOULD NOT
-        support ExternalName Services.
-
-        Support: Core (Services with a type other than ExternalName)
-
-        Support: Implementation-specific (Services with type ExternalName)
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def namespace(self) -> Optional[_builtins.str]:
-        """
-        Namespace is the namespace of the backend. When unspecified, the local
-        namespace is inferred.
-
-        Note that when a namespace different than the local namespace is specified,
-        a ReferenceGrant object is required in the referent namespace to allow that
-        namespace's owner to accept the reference. See the ReferenceGrant
-        documentation for details.
-
-        Support: Core
-        """
         return pulumi.get(self, "namespace")
 
     @_builtins.property
     @pulumi.getter
     def port(self) -> Optional[_builtins.int]:
-        """
-        Port specifies the destination port number to use for this resource.
-        Port is required when the referent is a Kubernetes Service. In this
-        case, the port number is the service port number, not the target port.
-        For other resources, destination port might be derived from the referent
-        resource or this field.
-        """
         return pulumi.get(self, "port")
 
     @_builtins.property
     @pulumi.getter
     def weight(self) -> Optional[_builtins.int]:
-        """
-        Weight specifies the proportion of requests forwarded to the referenced
-        backend. This is computed as weight/(sum of all weights in this
-        BackendRefs list). For non-zero values, there may be some epsilon from
-        the exact proportion defined here depending on the precision an
-        implementation supports. Weight is not a percentage and the sum of
-        weights does not need to equal 100.
-
-        If only one backend is specified and it has a weight greater than 0, 100%
-        of the traffic is forwarded to that backend. If weight is set to 0, no
-        traffic should be forwarded for this entry. If unspecified, weight
-        defaults to 1.
-
-        Support for this field varies based on the context where used.
-        """
         return pulumi.get(self, "weight")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFilters(dict):
-    """
-    HTTPRouteFilter defines processing steps that must be completed during the
-    request or response lifecycle. HTTPRouteFilters are meant as an extension
-    point to express processing that may be done in Gateway implementations. Some
-    examples include request or response modification, implementing
-    authentication strategies, rate-limiting, and traffic shaping. API
-    guarantee/conformance is defined based on the type of the filter.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -9510,47 +3681,6 @@ class HTTPRouteSpecRulesBackendRefsFilters(dict):
                  request_redirect: Optional['outputs.HTTPRouteSpecRulesBackendRefsFiltersRequestRedirect'] = None,
                  response_header_modifier: Optional['outputs.HTTPRouteSpecRulesBackendRefsFiltersResponseHeaderModifier'] = None,
                  url_rewrite: Optional['outputs.HTTPRouteSpecRulesBackendRefsFiltersUrlRewrite'] = None):
-        """
-        HTTPRouteFilter defines processing steps that must be completed during the
-        request or response lifecycle. HTTPRouteFilters are meant as an extension
-        point to express processing that may be done in Gateway implementations. Some
-        examples include request or response modification, implementing
-        authentication strategies, rate-limiting, and traffic shaping. API
-        guarantee/conformance is defined based on the type of the filter.
-
-        :param _builtins.str type: Type identifies the type of filter to apply. As with other API fields,
-               types are classified into three conformance levels:
-               
-               - Core: Filter types and their corresponding configuration defined by
-               "Support: Core" in this package, e.g. "RequestHeaderModifier". All
-               implementations must support core filters.
-               
-               - Extended: Filter types and their corresponding configuration defined by
-               "Support: Extended" in this package, e.g. "RequestMirror". Implementers
-               are encouraged to support extended filters.
-               
-               - Implementation-specific: Filters that are defined and supported by
-               specific vendors.
-               In the future, filters showing convergence in behavior across multiple
-               implementations will be considered for inclusion in extended or core
-               conformance levels. Filter-specific configuration for such filters
-               is specified using the ExtensionRef field. `Type` should be set to
-               "ExtensionRef" for custom filters.
-               
-               Implementers are encouraged to define custom implementation types to
-               extend the core API with implementation-specific behavior.
-               
-               If a reference to a custom filter type cannot be resolved, the filter
-               MUST NOT be skipped. Instead, requests that would have been processed by
-               that filter MUST receive a HTTP error response.
-               
-               Note that values may be added to this enum, implementations
-               must ensure that unknown values will not cause a crash.
-               
-               Unknown values here must result in the implementation setting the
-               Accepted Condition for the Route to `status: False`, with a
-               Reason of `UnsupportedValue`.
-        """
         pulumi.set(__self__, "type", type)
         if cors is not None:
             pulumi.set(__self__, "cors", cors)
@@ -9572,40 +3702,6 @@ class HTTPRouteSpecRulesBackendRefsFilters(dict):
     @_builtins.property
     @pulumi.getter
     def type(self) -> _builtins.str:
-        """
-        Type identifies the type of filter to apply. As with other API fields,
-        types are classified into three conformance levels:
-
-        - Core: Filter types and their corresponding configuration defined by
-        "Support: Core" in this package, e.g. "RequestHeaderModifier". All
-        implementations must support core filters.
-
-        - Extended: Filter types and their corresponding configuration defined by
-        "Support: Extended" in this package, e.g. "RequestMirror". Implementers
-        are encouraged to support extended filters.
-
-        - Implementation-specific: Filters that are defined and supported by
-        specific vendors.
-        In the future, filters showing convergence in behavior across multiple
-        implementations will be considered for inclusion in extended or core
-        conformance levels. Filter-specific configuration for such filters
-        is specified using the ExtensionRef field. `Type` should be set to
-        "ExtensionRef" for custom filters.
-
-        Implementers are encouraged to define custom implementation types to
-        extend the core API with implementation-specific behavior.
-
-        If a reference to a custom filter type cannot be resolved, the filter
-        MUST NOT be skipped. Instead, requests that would have been processed by
-        that filter MUST receive a HTTP error response.
-
-        Note that values may be added to this enum, implementations
-        must ensure that unknown values will not cause a crash.
-
-        Unknown values here must result in the implementation setting the
-        Accepted Condition for the Route to `status: False`, with a
-        Reason of `UnsupportedValue`.
-        """
         return pulumi.get(self, "type")
 
     @_builtins.property
@@ -9651,12 +3747,6 @@ class HTTPRouteSpecRulesBackendRefsFilters(dict):
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersCors(dict):
-    """
-    CORS defines a schema for a filter that responds to the
-    cross-origin request based on HTTP response header.
-
-    Support: Extended
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -9691,209 +3781,6 @@ class HTTPRouteSpecRulesBackendRefsFiltersCors(dict):
                  allow_origins: Optional[Sequence[_builtins.str]] = None,
                  expose_headers: Optional[Sequence[_builtins.str]] = None,
                  max_age: Optional[_builtins.int] = None):
-        """
-        CORS defines a schema for a filter that responds to the
-        cross-origin request based on HTTP response header.
-
-        Support: Extended
-
-        :param _builtins.bool allow_credentials: AllowCredentials indicates whether the actual cross-origin request allows
-               to include credentials.
-               
-               When set to true, the gateway will include the `Access-Control-Allow-Credentials`
-               response header with value true (case-sensitive).
-               
-               When set to false or omitted the gateway will omit the header
-               `Access-Control-Allow-Credentials` entirely (this is the standard CORS
-               behavior).
-               
-               Support: Extended
-        :param Sequence[_builtins.str] allow_headers: AllowHeaders indicates which HTTP request headers are supported for
-               accessing the requested resource.
-               
-               Header names are not case-sensitive.
-               
-               Multiple header names in the value of the `Access-Control-Allow-Headers`
-               response header are separated by a comma (",").
-               
-               When the `allowHeaders` field is configured with one or more headers, the
-               gateway must return the `Access-Control-Allow-Headers` response header
-               which value is present in the `allowHeaders` field.
-               
-               If any header name in the `Access-Control-Request-Headers` request header
-               is not included in the list of header names specified by the response
-               header `Access-Control-Allow-Headers`, it will present an error on the
-               client side.
-               
-               If any header name in the `Access-Control-Allow-Headers` response header
-               does not recognize by the client, it will also occur an error on the
-               client side.
-               
-               A wildcard indicates that the requests with all HTTP headers are allowed.
-               
-               If the configuration contains the wildcard `*` in `allowHeaders` and
-               `allowCredentials` is set to `false`, the `Access-Control-Allow-Headers`
-               response header may either contain the wildcard `*` or echo the value
-               of the `Access-Control-Request-Headers` request header.
-               
-               If the configuration contains the wildcard `*` in `allowHeaders` and
-               `allowCredentials` is set to `true`, the gateway must not return `*`
-               in the `Access-Control-Allow-Headers` response header. Instead, it must
-               return one or more header names matching the value of the
-               `Access-Control-Request-Headers` request header.
-               If the `Access-Control-Request-Headers` header is not present in the
-               request, the gateway must omit the `Access-Control-Allow-Headers`
-               response header.
-               
-               Support: Extended
-        :param Sequence[_builtins.str] allow_methods: AllowMethods indicates which HTTP methods are supported for accessing the
-               requested resource.
-               
-               Valid values are any method defined by RFC9110, along with the special
-               value `*`, which represents all HTTP methods are allowed.
-               
-               Method names are case-sensitive, so these values are also case-sensitive.
-               (See https://www.rfc-editor.org/rfc/rfc2616#section-5.1.1)
-               
-               Multiple method names in the value of the `Access-Control-Allow-Methods`
-               response header are separated by a comma (",").
-               
-               A CORS-safelisted method is a method that is `GET`, `HEAD`, or `POST`.
-               (See https://fetch.spec.whatwg.org/#cors-safelisted-method) The
-               CORS-safelisted methods are always allowed, regardless of whether they
-               are specified in the `allowMethods` field.
-               
-               When the `allowMethods` field is configured with one or more methods, the
-               gateway must return the `Access-Control-Allow-Methods` response header
-               which value is present in the `allowMethods` field.
-               
-               If the HTTP method of the `Access-Control-Request-Method` request header
-               is not included in the list of methods specified by the response header
-               `Access-Control-Allow-Methods`, it will present an error on the client
-               side.
-               
-               If the configuration contains the wildcard `*` in `allowMethods` and
-               `allowCredentials` is set to `false`, the `Access-Control-Allow-Methods`
-               response header may either contain the wildcard `*` or echo the value
-               of the `Access-Control-Request-Method` request header.
-               
-               If the configuration contains the wildcard `*` in `allowMethods` and
-               `allowCredentials` is set to `true`, the gateway must not return `*`
-               in the `Access-Control-Allow-Methods` response header. Instead, it must
-               return a single HTTP method matching the value of the
-               `Access-Control-Request-Method` request header.
-               If the `Access-Control-Request-Method` header is not present in the request,
-               the gateway must omit the `Access-Control-Allow-Methods` response header.
-               
-               Support: Extended
-        :param Sequence[_builtins.str] allow_origins: AllowOrigins indicates whether the response can be shared with requested
-               resource from the given `Origin`.
-               
-               The `Origin` consists of a scheme and a host, with an optional port, and
-               takes the form `<scheme>://<host>(:<port>)`.
-               
-               Valid values for scheme are: `http` and `https`.
-               
-               Valid values for port are any integer between 1 and 65535 (the list of
-               available TCP/UDP ports). Note that, if not included, port `80` is
-               assumed for `http` scheme origins, and port `443` is assumed for `https`
-               origins. This may affect origin matching.
-               
-               The host part of the origin may contain the wildcard character `*`. These
-               wildcard characters behave as follows:
-               
-               * `*` is a greedy match to the _left_, including any number of
-                 DNS labels to the left of its position. This also means that
-                 `*` will include any number of period `.` characters to the
-                 left of its position.
-               * A wildcard by itself matches all hosts.
-               
-               An origin value that includes _only_ the `*` character indicates requests
-               from all `Origin`s are allowed.
-               
-               When the `allowOrigins` field is configured with multiple origins, it
-               means the server supports clients from multiple origins. If the request
-               `Origin` matches the configured allowed origins, the gateway must return
-               the given `Origin` and sets value of the header
-               `Access-Control-Allow-Origin` same as the `Origin` header provided by the
-               client.
-               
-               The status code of a successful response to a "preflight" request is
-               always an OK status (i.e., 204 or 200).
-               
-               If the request `Origin` does not match the configured allowed origins,
-               the gateway returns 204/200 response but doesn't set the relevant
-               cross-origin response headers. Alternatively, the gateway responds with
-               403 status to the "preflight" request is denied, coupled with omitting
-               the CORS headers. The cross-origin request fails on the client side.
-               Therefore, the client doesn't attempt the actual cross-origin request.
-               
-               Conversely, if the request `Origin` matches one of the configured
-               allowed origins, the gateway sets the response header
-               `Access-Control-Allow-Origin` to the same value as the `Origin`
-               header provided by the client.
-               
-               If the configuration contains the wildcard `*` in `allowOrigins` and
-               `allowCredentials` is set to `false`, the `Access-Control-Allow-Origin`
-               response header may either contain the wildcard `*` or echo the value
-               of the `Origin` request header.
-               
-               If the configuration contains the wildcard `*` in `allowOrigins` and
-               `allowCredentials` is set to `true`, the gateway must not return `*`
-               in the `Access-Control-Allow-Origin` response header. Instead, it must
-               return a single origin matching the value of the `Origin` request header.
-               
-               Support: Extended
-        :param Sequence[_builtins.str] expose_headers: ExposeHeaders indicates which HTTP response headers can be exposed
-               to client-side scripts in response to a cross-origin request.
-               
-               A CORS-safelisted response header is an HTTP header in a CORS response
-               that it is considered safe to expose to the client scripts.
-               The CORS-safelisted response headers include the following headers:
-               `Cache-Control`
-               `Content-Language`
-               `Content-Length`
-               `Content-Type`
-               `Expires`
-               `Last-Modified`
-               `Pragma`
-               (See https://fetch.spec.whatwg.org/#cors-safelisted-response-header-name)
-               The CORS-safelisted response headers are exposed to client by default.
-               
-               When an HTTP header name is specified using the `exposeHeaders` field,
-               this additional header will be exposed as part of the response to the
-               client.
-               
-               Header names are not case-sensitive.
-               
-               Multiple header names in the value of the `Access-Control-Expose-Headers`
-               response header are separated by a comma (",").
-               
-               A wildcard indicates that the responses with all HTTP headers are exposed
-               to clients.
-               
-               If the configuration contains the wildcard `*` in `exposeHeaders` and
-               `allowCredentials` is set to `false`, the `Access-Control-Expose-Headers`
-               response header can contain the wildcard `*`.
-               
-               If the configuration contains the wildcard `*` in `exposeHeaders` and
-               `allowCredentials` is set to `true`, the gateway cannot use the `*`
-               in the `Access-Control-Expose-Headers` response header.
-               
-               Support: Extended
-        :param _builtins.int max_age: MaxAge indicates the duration (in seconds) for the client to cache the
-               results of a "preflight" request.
-               
-               The information provided by the `Access-Control-Allow-Methods` and
-               `Access-Control-Allow-Headers` response headers can be cached by the
-               client until the time specified by `Access-Control-Max-Age` elapses.
-               
-               The default value of `Access-Control-Max-Age` response header is 5
-               (seconds).
-               
-               When the `MaxAge` field is unspecified, the gateway sets the response
-               header "Access-Control-Max-Age: 5" by default.
-        """
         if allow_credentials is not None:
             pulumi.set(__self__, "allow_credentials", allow_credentials)
         if allow_headers is not None:
@@ -9910,250 +3797,36 @@ class HTTPRouteSpecRulesBackendRefsFiltersCors(dict):
     @_builtins.property
     @pulumi.getter(name="allowCredentials")
     def allow_credentials(self) -> Optional[_builtins.bool]:
-        """
-        AllowCredentials indicates whether the actual cross-origin request allows
-        to include credentials.
-
-        When set to true, the gateway will include the `Access-Control-Allow-Credentials`
-        response header with value true (case-sensitive).
-
-        When set to false or omitted the gateway will omit the header
-        `Access-Control-Allow-Credentials` entirely (this is the standard CORS
-        behavior).
-
-        Support: Extended
-        """
         return pulumi.get(self, "allow_credentials")
 
     @_builtins.property
     @pulumi.getter(name="allowHeaders")
     def allow_headers(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        AllowHeaders indicates which HTTP request headers are supported for
-        accessing the requested resource.
-
-        Header names are not case-sensitive.
-
-        Multiple header names in the value of the `Access-Control-Allow-Headers`
-        response header are separated by a comma (",").
-
-        When the `allowHeaders` field is configured with one or more headers, the
-        gateway must return the `Access-Control-Allow-Headers` response header
-        which value is present in the `allowHeaders` field.
-
-        If any header name in the `Access-Control-Request-Headers` request header
-        is not included in the list of header names specified by the response
-        header `Access-Control-Allow-Headers`, it will present an error on the
-        client side.
-
-        If any header name in the `Access-Control-Allow-Headers` response header
-        does not recognize by the client, it will also occur an error on the
-        client side.
-
-        A wildcard indicates that the requests with all HTTP headers are allowed.
-
-        If the configuration contains the wildcard `*` in `allowHeaders` and
-        `allowCredentials` is set to `false`, the `Access-Control-Allow-Headers`
-        response header may either contain the wildcard `*` or echo the value
-        of the `Access-Control-Request-Headers` request header.
-
-        If the configuration contains the wildcard `*` in `allowHeaders` and
-        `allowCredentials` is set to `true`, the gateway must not return `*`
-        in the `Access-Control-Allow-Headers` response header. Instead, it must
-        return one or more header names matching the value of the
-        `Access-Control-Request-Headers` request header.
-        If the `Access-Control-Request-Headers` header is not present in the
-        request, the gateway must omit the `Access-Control-Allow-Headers`
-        response header.
-
-        Support: Extended
-        """
         return pulumi.get(self, "allow_headers")
 
     @_builtins.property
     @pulumi.getter(name="allowMethods")
     def allow_methods(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        AllowMethods indicates which HTTP methods are supported for accessing the
-        requested resource.
-
-        Valid values are any method defined by RFC9110, along with the special
-        value `*`, which represents all HTTP methods are allowed.
-
-        Method names are case-sensitive, so these values are also case-sensitive.
-        (See https://www.rfc-editor.org/rfc/rfc2616#section-5.1.1)
-
-        Multiple method names in the value of the `Access-Control-Allow-Methods`
-        response header are separated by a comma (",").
-
-        A CORS-safelisted method is a method that is `GET`, `HEAD`, or `POST`.
-        (See https://fetch.spec.whatwg.org/#cors-safelisted-method) The
-        CORS-safelisted methods are always allowed, regardless of whether they
-        are specified in the `allowMethods` field.
-
-        When the `allowMethods` field is configured with one or more methods, the
-        gateway must return the `Access-Control-Allow-Methods` response header
-        which value is present in the `allowMethods` field.
-
-        If the HTTP method of the `Access-Control-Request-Method` request header
-        is not included in the list of methods specified by the response header
-        `Access-Control-Allow-Methods`, it will present an error on the client
-        side.
-
-        If the configuration contains the wildcard `*` in `allowMethods` and
-        `allowCredentials` is set to `false`, the `Access-Control-Allow-Methods`
-        response header may either contain the wildcard `*` or echo the value
-        of the `Access-Control-Request-Method` request header.
-
-        If the configuration contains the wildcard `*` in `allowMethods` and
-        `allowCredentials` is set to `true`, the gateway must not return `*`
-        in the `Access-Control-Allow-Methods` response header. Instead, it must
-        return a single HTTP method matching the value of the
-        `Access-Control-Request-Method` request header.
-        If the `Access-Control-Request-Method` header is not present in the request,
-        the gateway must omit the `Access-Control-Allow-Methods` response header.
-
-        Support: Extended
-        """
         return pulumi.get(self, "allow_methods")
 
     @_builtins.property
     @pulumi.getter(name="allowOrigins")
     def allow_origins(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        AllowOrigins indicates whether the response can be shared with requested
-        resource from the given `Origin`.
-
-        The `Origin` consists of a scheme and a host, with an optional port, and
-        takes the form `<scheme>://<host>(:<port>)`.
-
-        Valid values for scheme are: `http` and `https`.
-
-        Valid values for port are any integer between 1 and 65535 (the list of
-        available TCP/UDP ports). Note that, if not included, port `80` is
-        assumed for `http` scheme origins, and port `443` is assumed for `https`
-        origins. This may affect origin matching.
-
-        The host part of the origin may contain the wildcard character `*`. These
-        wildcard characters behave as follows:
-
-        * `*` is a greedy match to the _left_, including any number of
-          DNS labels to the left of its position. This also means that
-          `*` will include any number of period `.` characters to the
-          left of its position.
-        * A wildcard by itself matches all hosts.
-
-        An origin value that includes _only_ the `*` character indicates requests
-        from all `Origin`s are allowed.
-
-        When the `allowOrigins` field is configured with multiple origins, it
-        means the server supports clients from multiple origins. If the request
-        `Origin` matches the configured allowed origins, the gateway must return
-        the given `Origin` and sets value of the header
-        `Access-Control-Allow-Origin` same as the `Origin` header provided by the
-        client.
-
-        The status code of a successful response to a "preflight" request is
-        always an OK status (i.e., 204 or 200).
-
-        If the request `Origin` does not match the configured allowed origins,
-        the gateway returns 204/200 response but doesn't set the relevant
-        cross-origin response headers. Alternatively, the gateway responds with
-        403 status to the "preflight" request is denied, coupled with omitting
-        the CORS headers. The cross-origin request fails on the client side.
-        Therefore, the client doesn't attempt the actual cross-origin request.
-
-        Conversely, if the request `Origin` matches one of the configured
-        allowed origins, the gateway sets the response header
-        `Access-Control-Allow-Origin` to the same value as the `Origin`
-        header provided by the client.
-
-        If the configuration contains the wildcard `*` in `allowOrigins` and
-        `allowCredentials` is set to `false`, the `Access-Control-Allow-Origin`
-        response header may either contain the wildcard `*` or echo the value
-        of the `Origin` request header.
-
-        If the configuration contains the wildcard `*` in `allowOrigins` and
-        `allowCredentials` is set to `true`, the gateway must not return `*`
-        in the `Access-Control-Allow-Origin` response header. Instead, it must
-        return a single origin matching the value of the `Origin` request header.
-
-        Support: Extended
-        """
         return pulumi.get(self, "allow_origins")
 
     @_builtins.property
     @pulumi.getter(name="exposeHeaders")
     def expose_headers(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        ExposeHeaders indicates which HTTP response headers can be exposed
-        to client-side scripts in response to a cross-origin request.
-
-        A CORS-safelisted response header is an HTTP header in a CORS response
-        that it is considered safe to expose to the client scripts.
-        The CORS-safelisted response headers include the following headers:
-        `Cache-Control`
-        `Content-Language`
-        `Content-Length`
-        `Content-Type`
-        `Expires`
-        `Last-Modified`
-        `Pragma`
-        (See https://fetch.spec.whatwg.org/#cors-safelisted-response-header-name)
-        The CORS-safelisted response headers are exposed to client by default.
-
-        When an HTTP header name is specified using the `exposeHeaders` field,
-        this additional header will be exposed as part of the response to the
-        client.
-
-        Header names are not case-sensitive.
-
-        Multiple header names in the value of the `Access-Control-Expose-Headers`
-        response header are separated by a comma (",").
-
-        A wildcard indicates that the responses with all HTTP headers are exposed
-        to clients.
-
-        If the configuration contains the wildcard `*` in `exposeHeaders` and
-        `allowCredentials` is set to `false`, the `Access-Control-Expose-Headers`
-        response header can contain the wildcard `*`.
-
-        If the configuration contains the wildcard `*` in `exposeHeaders` and
-        `allowCredentials` is set to `true`, the gateway cannot use the `*`
-        in the `Access-Control-Expose-Headers` response header.
-
-        Support: Extended
-        """
         return pulumi.get(self, "expose_headers")
 
     @_builtins.property
     @pulumi.getter(name="maxAge")
     def max_age(self) -> Optional[_builtins.int]:
-        """
-        MaxAge indicates the duration (in seconds) for the client to cache the
-        results of a "preflight" request.
-
-        The information provided by the `Access-Control-Allow-Methods` and
-        `Access-Control-Allow-Headers` response headers can be cached by the
-        client until the time specified by `Access-Control-Max-Age` elapses.
-
-        The default value of `Access-Control-Max-Age` response header is 5
-        (seconds).
-
-        When the `MaxAge` field is unspecified, the gateway sets the response
-        header "Access-Control-Max-Age: 5" by default.
-        """
         return pulumi.get(self, "max_age")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersCorsPatch(dict):
-    """
-    CORS defines a schema for a filter that responds to the
-    cross-origin request based on HTTP response header.
-
-    Support: Extended
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -10188,209 +3861,6 @@ class HTTPRouteSpecRulesBackendRefsFiltersCorsPatch(dict):
                  allow_origins: Optional[Sequence[_builtins.str]] = None,
                  expose_headers: Optional[Sequence[_builtins.str]] = None,
                  max_age: Optional[_builtins.int] = None):
-        """
-        CORS defines a schema for a filter that responds to the
-        cross-origin request based on HTTP response header.
-
-        Support: Extended
-
-        :param _builtins.bool allow_credentials: AllowCredentials indicates whether the actual cross-origin request allows
-               to include credentials.
-               
-               When set to true, the gateway will include the `Access-Control-Allow-Credentials`
-               response header with value true (case-sensitive).
-               
-               When set to false or omitted the gateway will omit the header
-               `Access-Control-Allow-Credentials` entirely (this is the standard CORS
-               behavior).
-               
-               Support: Extended
-        :param Sequence[_builtins.str] allow_headers: AllowHeaders indicates which HTTP request headers are supported for
-               accessing the requested resource.
-               
-               Header names are not case-sensitive.
-               
-               Multiple header names in the value of the `Access-Control-Allow-Headers`
-               response header are separated by a comma (",").
-               
-               When the `allowHeaders` field is configured with one or more headers, the
-               gateway must return the `Access-Control-Allow-Headers` response header
-               which value is present in the `allowHeaders` field.
-               
-               If any header name in the `Access-Control-Request-Headers` request header
-               is not included in the list of header names specified by the response
-               header `Access-Control-Allow-Headers`, it will present an error on the
-               client side.
-               
-               If any header name in the `Access-Control-Allow-Headers` response header
-               does not recognize by the client, it will also occur an error on the
-               client side.
-               
-               A wildcard indicates that the requests with all HTTP headers are allowed.
-               
-               If the configuration contains the wildcard `*` in `allowHeaders` and
-               `allowCredentials` is set to `false`, the `Access-Control-Allow-Headers`
-               response header may either contain the wildcard `*` or echo the value
-               of the `Access-Control-Request-Headers` request header.
-               
-               If the configuration contains the wildcard `*` in `allowHeaders` and
-               `allowCredentials` is set to `true`, the gateway must not return `*`
-               in the `Access-Control-Allow-Headers` response header. Instead, it must
-               return one or more header names matching the value of the
-               `Access-Control-Request-Headers` request header.
-               If the `Access-Control-Request-Headers` header is not present in the
-               request, the gateway must omit the `Access-Control-Allow-Headers`
-               response header.
-               
-               Support: Extended
-        :param Sequence[_builtins.str] allow_methods: AllowMethods indicates which HTTP methods are supported for accessing the
-               requested resource.
-               
-               Valid values are any method defined by RFC9110, along with the special
-               value `*`, which represents all HTTP methods are allowed.
-               
-               Method names are case-sensitive, so these values are also case-sensitive.
-               (See https://www.rfc-editor.org/rfc/rfc2616#section-5.1.1)
-               
-               Multiple method names in the value of the `Access-Control-Allow-Methods`
-               response header are separated by a comma (",").
-               
-               A CORS-safelisted method is a method that is `GET`, `HEAD`, or `POST`.
-               (See https://fetch.spec.whatwg.org/#cors-safelisted-method) The
-               CORS-safelisted methods are always allowed, regardless of whether they
-               are specified in the `allowMethods` field.
-               
-               When the `allowMethods` field is configured with one or more methods, the
-               gateway must return the `Access-Control-Allow-Methods` response header
-               which value is present in the `allowMethods` field.
-               
-               If the HTTP method of the `Access-Control-Request-Method` request header
-               is not included in the list of methods specified by the response header
-               `Access-Control-Allow-Methods`, it will present an error on the client
-               side.
-               
-               If the configuration contains the wildcard `*` in `allowMethods` and
-               `allowCredentials` is set to `false`, the `Access-Control-Allow-Methods`
-               response header may either contain the wildcard `*` or echo the value
-               of the `Access-Control-Request-Method` request header.
-               
-               If the configuration contains the wildcard `*` in `allowMethods` and
-               `allowCredentials` is set to `true`, the gateway must not return `*`
-               in the `Access-Control-Allow-Methods` response header. Instead, it must
-               return a single HTTP method matching the value of the
-               `Access-Control-Request-Method` request header.
-               If the `Access-Control-Request-Method` header is not present in the request,
-               the gateway must omit the `Access-Control-Allow-Methods` response header.
-               
-               Support: Extended
-        :param Sequence[_builtins.str] allow_origins: AllowOrigins indicates whether the response can be shared with requested
-               resource from the given `Origin`.
-               
-               The `Origin` consists of a scheme and a host, with an optional port, and
-               takes the form `<scheme>://<host>(:<port>)`.
-               
-               Valid values for scheme are: `http` and `https`.
-               
-               Valid values for port are any integer between 1 and 65535 (the list of
-               available TCP/UDP ports). Note that, if not included, port `80` is
-               assumed for `http` scheme origins, and port `443` is assumed for `https`
-               origins. This may affect origin matching.
-               
-               The host part of the origin may contain the wildcard character `*`. These
-               wildcard characters behave as follows:
-               
-               * `*` is a greedy match to the _left_, including any number of
-                 DNS labels to the left of its position. This also means that
-                 `*` will include any number of period `.` characters to the
-                 left of its position.
-               * A wildcard by itself matches all hosts.
-               
-               An origin value that includes _only_ the `*` character indicates requests
-               from all `Origin`s are allowed.
-               
-               When the `allowOrigins` field is configured with multiple origins, it
-               means the server supports clients from multiple origins. If the request
-               `Origin` matches the configured allowed origins, the gateway must return
-               the given `Origin` and sets value of the header
-               `Access-Control-Allow-Origin` same as the `Origin` header provided by the
-               client.
-               
-               The status code of a successful response to a "preflight" request is
-               always an OK status (i.e., 204 or 200).
-               
-               If the request `Origin` does not match the configured allowed origins,
-               the gateway returns 204/200 response but doesn't set the relevant
-               cross-origin response headers. Alternatively, the gateway responds with
-               403 status to the "preflight" request is denied, coupled with omitting
-               the CORS headers. The cross-origin request fails on the client side.
-               Therefore, the client doesn't attempt the actual cross-origin request.
-               
-               Conversely, if the request `Origin` matches one of the configured
-               allowed origins, the gateway sets the response header
-               `Access-Control-Allow-Origin` to the same value as the `Origin`
-               header provided by the client.
-               
-               If the configuration contains the wildcard `*` in `allowOrigins` and
-               `allowCredentials` is set to `false`, the `Access-Control-Allow-Origin`
-               response header may either contain the wildcard `*` or echo the value
-               of the `Origin` request header.
-               
-               If the configuration contains the wildcard `*` in `allowOrigins` and
-               `allowCredentials` is set to `true`, the gateway must not return `*`
-               in the `Access-Control-Allow-Origin` response header. Instead, it must
-               return a single origin matching the value of the `Origin` request header.
-               
-               Support: Extended
-        :param Sequence[_builtins.str] expose_headers: ExposeHeaders indicates which HTTP response headers can be exposed
-               to client-side scripts in response to a cross-origin request.
-               
-               A CORS-safelisted response header is an HTTP header in a CORS response
-               that it is considered safe to expose to the client scripts.
-               The CORS-safelisted response headers include the following headers:
-               `Cache-Control`
-               `Content-Language`
-               `Content-Length`
-               `Content-Type`
-               `Expires`
-               `Last-Modified`
-               `Pragma`
-               (See https://fetch.spec.whatwg.org/#cors-safelisted-response-header-name)
-               The CORS-safelisted response headers are exposed to client by default.
-               
-               When an HTTP header name is specified using the `exposeHeaders` field,
-               this additional header will be exposed as part of the response to the
-               client.
-               
-               Header names are not case-sensitive.
-               
-               Multiple header names in the value of the `Access-Control-Expose-Headers`
-               response header are separated by a comma (",").
-               
-               A wildcard indicates that the responses with all HTTP headers are exposed
-               to clients.
-               
-               If the configuration contains the wildcard `*` in `exposeHeaders` and
-               `allowCredentials` is set to `false`, the `Access-Control-Expose-Headers`
-               response header can contain the wildcard `*`.
-               
-               If the configuration contains the wildcard `*` in `exposeHeaders` and
-               `allowCredentials` is set to `true`, the gateway cannot use the `*`
-               in the `Access-Control-Expose-Headers` response header.
-               
-               Support: Extended
-        :param _builtins.int max_age: MaxAge indicates the duration (in seconds) for the client to cache the
-               results of a "preflight" request.
-               
-               The information provided by the `Access-Control-Allow-Methods` and
-               `Access-Control-Allow-Headers` response headers can be cached by the
-               client until the time specified by `Access-Control-Max-Age` elapses.
-               
-               The default value of `Access-Control-Max-Age` response header is 5
-               (seconds).
-               
-               When the `MaxAge` field is unspecified, the gateway sets the response
-               header "Access-Control-Max-Age: 5" by default.
-        """
         if allow_credentials is not None:
             pulumi.set(__self__, "allow_credentials", allow_credentials)
         if allow_headers is not None:
@@ -10407,273 +3877,40 @@ class HTTPRouteSpecRulesBackendRefsFiltersCorsPatch(dict):
     @_builtins.property
     @pulumi.getter(name="allowCredentials")
     def allow_credentials(self) -> Optional[_builtins.bool]:
-        """
-        AllowCredentials indicates whether the actual cross-origin request allows
-        to include credentials.
-
-        When set to true, the gateway will include the `Access-Control-Allow-Credentials`
-        response header with value true (case-sensitive).
-
-        When set to false or omitted the gateway will omit the header
-        `Access-Control-Allow-Credentials` entirely (this is the standard CORS
-        behavior).
-
-        Support: Extended
-        """
         return pulumi.get(self, "allow_credentials")
 
     @_builtins.property
     @pulumi.getter(name="allowHeaders")
     def allow_headers(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        AllowHeaders indicates which HTTP request headers are supported for
-        accessing the requested resource.
-
-        Header names are not case-sensitive.
-
-        Multiple header names in the value of the `Access-Control-Allow-Headers`
-        response header are separated by a comma (",").
-
-        When the `allowHeaders` field is configured with one or more headers, the
-        gateway must return the `Access-Control-Allow-Headers` response header
-        which value is present in the `allowHeaders` field.
-
-        If any header name in the `Access-Control-Request-Headers` request header
-        is not included in the list of header names specified by the response
-        header `Access-Control-Allow-Headers`, it will present an error on the
-        client side.
-
-        If any header name in the `Access-Control-Allow-Headers` response header
-        does not recognize by the client, it will also occur an error on the
-        client side.
-
-        A wildcard indicates that the requests with all HTTP headers are allowed.
-
-        If the configuration contains the wildcard `*` in `allowHeaders` and
-        `allowCredentials` is set to `false`, the `Access-Control-Allow-Headers`
-        response header may either contain the wildcard `*` or echo the value
-        of the `Access-Control-Request-Headers` request header.
-
-        If the configuration contains the wildcard `*` in `allowHeaders` and
-        `allowCredentials` is set to `true`, the gateway must not return `*`
-        in the `Access-Control-Allow-Headers` response header. Instead, it must
-        return one or more header names matching the value of the
-        `Access-Control-Request-Headers` request header.
-        If the `Access-Control-Request-Headers` header is not present in the
-        request, the gateway must omit the `Access-Control-Allow-Headers`
-        response header.
-
-        Support: Extended
-        """
         return pulumi.get(self, "allow_headers")
 
     @_builtins.property
     @pulumi.getter(name="allowMethods")
     def allow_methods(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        AllowMethods indicates which HTTP methods are supported for accessing the
-        requested resource.
-
-        Valid values are any method defined by RFC9110, along with the special
-        value `*`, which represents all HTTP methods are allowed.
-
-        Method names are case-sensitive, so these values are also case-sensitive.
-        (See https://www.rfc-editor.org/rfc/rfc2616#section-5.1.1)
-
-        Multiple method names in the value of the `Access-Control-Allow-Methods`
-        response header are separated by a comma (",").
-
-        A CORS-safelisted method is a method that is `GET`, `HEAD`, or `POST`.
-        (See https://fetch.spec.whatwg.org/#cors-safelisted-method) The
-        CORS-safelisted methods are always allowed, regardless of whether they
-        are specified in the `allowMethods` field.
-
-        When the `allowMethods` field is configured with one or more methods, the
-        gateway must return the `Access-Control-Allow-Methods` response header
-        which value is present in the `allowMethods` field.
-
-        If the HTTP method of the `Access-Control-Request-Method` request header
-        is not included in the list of methods specified by the response header
-        `Access-Control-Allow-Methods`, it will present an error on the client
-        side.
-
-        If the configuration contains the wildcard `*` in `allowMethods` and
-        `allowCredentials` is set to `false`, the `Access-Control-Allow-Methods`
-        response header may either contain the wildcard `*` or echo the value
-        of the `Access-Control-Request-Method` request header.
-
-        If the configuration contains the wildcard `*` in `allowMethods` and
-        `allowCredentials` is set to `true`, the gateway must not return `*`
-        in the `Access-Control-Allow-Methods` response header. Instead, it must
-        return a single HTTP method matching the value of the
-        `Access-Control-Request-Method` request header.
-        If the `Access-Control-Request-Method` header is not present in the request,
-        the gateway must omit the `Access-Control-Allow-Methods` response header.
-
-        Support: Extended
-        """
         return pulumi.get(self, "allow_methods")
 
     @_builtins.property
     @pulumi.getter(name="allowOrigins")
     def allow_origins(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        AllowOrigins indicates whether the response can be shared with requested
-        resource from the given `Origin`.
-
-        The `Origin` consists of a scheme and a host, with an optional port, and
-        takes the form `<scheme>://<host>(:<port>)`.
-
-        Valid values for scheme are: `http` and `https`.
-
-        Valid values for port are any integer between 1 and 65535 (the list of
-        available TCP/UDP ports). Note that, if not included, port `80` is
-        assumed for `http` scheme origins, and port `443` is assumed for `https`
-        origins. This may affect origin matching.
-
-        The host part of the origin may contain the wildcard character `*`. These
-        wildcard characters behave as follows:
-
-        * `*` is a greedy match to the _left_, including any number of
-          DNS labels to the left of its position. This also means that
-          `*` will include any number of period `.` characters to the
-          left of its position.
-        * A wildcard by itself matches all hosts.
-
-        An origin value that includes _only_ the `*` character indicates requests
-        from all `Origin`s are allowed.
-
-        When the `allowOrigins` field is configured with multiple origins, it
-        means the server supports clients from multiple origins. If the request
-        `Origin` matches the configured allowed origins, the gateway must return
-        the given `Origin` and sets value of the header
-        `Access-Control-Allow-Origin` same as the `Origin` header provided by the
-        client.
-
-        The status code of a successful response to a "preflight" request is
-        always an OK status (i.e., 204 or 200).
-
-        If the request `Origin` does not match the configured allowed origins,
-        the gateway returns 204/200 response but doesn't set the relevant
-        cross-origin response headers. Alternatively, the gateway responds with
-        403 status to the "preflight" request is denied, coupled with omitting
-        the CORS headers. The cross-origin request fails on the client side.
-        Therefore, the client doesn't attempt the actual cross-origin request.
-
-        Conversely, if the request `Origin` matches one of the configured
-        allowed origins, the gateway sets the response header
-        `Access-Control-Allow-Origin` to the same value as the `Origin`
-        header provided by the client.
-
-        If the configuration contains the wildcard `*` in `allowOrigins` and
-        `allowCredentials` is set to `false`, the `Access-Control-Allow-Origin`
-        response header may either contain the wildcard `*` or echo the value
-        of the `Origin` request header.
-
-        If the configuration contains the wildcard `*` in `allowOrigins` and
-        `allowCredentials` is set to `true`, the gateway must not return `*`
-        in the `Access-Control-Allow-Origin` response header. Instead, it must
-        return a single origin matching the value of the `Origin` request header.
-
-        Support: Extended
-        """
         return pulumi.get(self, "allow_origins")
 
     @_builtins.property
     @pulumi.getter(name="exposeHeaders")
     def expose_headers(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        ExposeHeaders indicates which HTTP response headers can be exposed
-        to client-side scripts in response to a cross-origin request.
-
-        A CORS-safelisted response header is an HTTP header in a CORS response
-        that it is considered safe to expose to the client scripts.
-        The CORS-safelisted response headers include the following headers:
-        `Cache-Control`
-        `Content-Language`
-        `Content-Length`
-        `Content-Type`
-        `Expires`
-        `Last-Modified`
-        `Pragma`
-        (See https://fetch.spec.whatwg.org/#cors-safelisted-response-header-name)
-        The CORS-safelisted response headers are exposed to client by default.
-
-        When an HTTP header name is specified using the `exposeHeaders` field,
-        this additional header will be exposed as part of the response to the
-        client.
-
-        Header names are not case-sensitive.
-
-        Multiple header names in the value of the `Access-Control-Expose-Headers`
-        response header are separated by a comma (",").
-
-        A wildcard indicates that the responses with all HTTP headers are exposed
-        to clients.
-
-        If the configuration contains the wildcard `*` in `exposeHeaders` and
-        `allowCredentials` is set to `false`, the `Access-Control-Expose-Headers`
-        response header can contain the wildcard `*`.
-
-        If the configuration contains the wildcard `*` in `exposeHeaders` and
-        `allowCredentials` is set to `true`, the gateway cannot use the `*`
-        in the `Access-Control-Expose-Headers` response header.
-
-        Support: Extended
-        """
         return pulumi.get(self, "expose_headers")
 
     @_builtins.property
     @pulumi.getter(name="maxAge")
     def max_age(self) -> Optional[_builtins.int]:
-        """
-        MaxAge indicates the duration (in seconds) for the client to cache the
-        results of a "preflight" request.
-
-        The information provided by the `Access-Control-Allow-Methods` and
-        `Access-Control-Allow-Headers` response headers can be cached by the
-        client until the time specified by `Access-Control-Max-Age` elapses.
-
-        The default value of `Access-Control-Max-Age` response header is 5
-        (seconds).
-
-        When the `MaxAge` field is unspecified, the gateway sets the response
-        header "Access-Control-Max-Age: 5" by default.
-        """
         return pulumi.get(self, "max_age")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersExtensionRef(dict):
-    """
-    ExtensionRef is an optional, implementation-specific extension to the
-    "filter" behavior.  For example, resource "myroutefilter" in group
-    "networking.example.net"). ExtensionRef MUST NOT be used for core and
-    extended filters.
-
-    This filter can be used multiple times within the same rule.
-
-    Support: Implementation-specific
-    """
     def __init__(__self__, *,
                  group: _builtins.str,
                  kind: _builtins.str,
                  name: _builtins.str):
-        """
-        ExtensionRef is an optional, implementation-specific extension to the
-        "filter" behavior.  For example, resource "myroutefilter" in group
-        "networking.example.net"). ExtensionRef MUST NOT be used for core and
-        extended filters.
-
-        This filter can be used multiple times within the same rule.
-
-        Support: Implementation-specific
-
-        :param _builtins.str group: Group is the group of the referent. For example, "gateway.networking.k8s.io".
-               When unspecified or empty string, core API group is inferred.
-        :param _builtins.str kind: Kind is kind of the referent. For example "HTTPRoute" or "Service".
-        :param _builtins.str name: Name is the name of the referent.
-        """
         pulumi.set(__self__, "group", group)
         pulumi.set(__self__, "kind", kind)
         pulumi.set(__self__, "name", name)
@@ -10681,60 +3918,25 @@ class HTTPRouteSpecRulesBackendRefsFiltersExtensionRef(dict):
     @_builtins.property
     @pulumi.getter
     def group(self) -> _builtins.str:
-        """
-        Group is the group of the referent. For example, "gateway.networking.k8s.io".
-        When unspecified or empty string, core API group is inferred.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> _builtins.str:
-        """
-        Kind is kind of the referent. For example "HTTPRoute" or "Service".
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the referent.
-        """
         return pulumi.get(self, "name")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersExtensionRefPatch(dict):
-    """
-    ExtensionRef is an optional, implementation-specific extension to the
-    "filter" behavior.  For example, resource "myroutefilter" in group
-    "networking.example.net"). ExtensionRef MUST NOT be used for core and
-    extended filters.
-
-    This filter can be used multiple times within the same rule.
-
-    Support: Implementation-specific
-    """
     def __init__(__self__, *,
                  group: Optional[_builtins.str] = None,
                  kind: Optional[_builtins.str] = None,
                  name: Optional[_builtins.str] = None):
-        """
-        ExtensionRef is an optional, implementation-specific extension to the
-        "filter" behavior.  For example, resource "myroutefilter" in group
-        "networking.example.net"). ExtensionRef MUST NOT be used for core and
-        extended filters.
-
-        This filter can be used multiple times within the same rule.
-
-        Support: Implementation-specific
-
-        :param _builtins.str group: Group is the group of the referent. For example, "gateway.networking.k8s.io".
-               When unspecified or empty string, core API group is inferred.
-        :param _builtins.str kind: Kind is kind of the referent. For example "HTTPRoute" or "Service".
-        :param _builtins.str name: Name is the name of the referent.
-        """
         if group is not None:
             pulumi.set(__self__, "group", group)
         if kind is not None:
@@ -10745,41 +3947,21 @@ class HTTPRouteSpecRulesBackendRefsFiltersExtensionRefPatch(dict):
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the referent. For example, "gateway.networking.k8s.io".
-        When unspecified or empty string, core API group is inferred.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is kind of the referent. For example "HTTPRoute" or "Service".
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the referent.
-        """
         return pulumi.get(self, "name")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersExternalAuth(dict):
-    """
-    ExternalAuth configures settings related to sending request details
-    to an external auth service. The external service MUST authenticate
-    the request, and MAY authorize the request as well.
-
-    If there is any problem communicating with the external service,
-    this filter MUST fail closed.
-
-    Support: Extended
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -10805,32 +3987,6 @@ class HTTPRouteSpecRulesBackendRefsFiltersExternalAuth(dict):
                  forward_body: Optional['outputs.HTTPRouteSpecRulesBackendRefsFiltersExternalAuthForwardBody'] = None,
                  grpc: Optional['outputs.HTTPRouteSpecRulesBackendRefsFiltersExternalAuthGrpc'] = None,
                  http: Optional['outputs.HTTPRouteSpecRulesBackendRefsFiltersExternalAuthHttp'] = None):
-        """
-        ExternalAuth configures settings related to sending request details
-        to an external auth service. The external service MUST authenticate
-        the request, and MAY authorize the request as well.
-
-        If there is any problem communicating with the external service,
-        this filter MUST fail closed.
-
-        Support: Extended
-
-        :param _builtins.str protocol: ExternalAuthProtocol describes which protocol to use when communicating with an
-               ext_authz authorization server.
-               
-               When this is set to GRPC, each backend must use the Envoy ext_authz protocol
-               on the port specified in `backendRefs`. Requests and responses are defined
-               in the protobufs explained at:
-               https://www.envoyproxy.io/docs/envoy/latest/api-v3/service/auth/v3/external_auth.proto
-               
-               When this is set to HTTP, each backend must respond with a `200` status
-               code in on a successful authorization. Any other code is considered
-               an authorization failure.
-               
-               Feature Names:
-               GRPC Support - HTTPRouteExternalAuthGRPC
-               HTTP Support - HTTPRouteExternalAuthHTTP
-        """
         pulumi.set(__self__, "backend_ref", backend_ref)
         pulumi.set(__self__, "protocol", protocol)
         if forward_body is not None:
@@ -10848,23 +4004,6 @@ class HTTPRouteSpecRulesBackendRefsFiltersExternalAuth(dict):
     @_builtins.property
     @pulumi.getter
     def protocol(self) -> _builtins.str:
-        """
-        ExternalAuthProtocol describes which protocol to use when communicating with an
-        ext_authz authorization server.
-
-        When this is set to GRPC, each backend must use the Envoy ext_authz protocol
-        on the port specified in `backendRefs`. Requests and responses are defined
-        in the protobufs explained at:
-        https://www.envoyproxy.io/docs/envoy/latest/api-v3/service/auth/v3/external_auth.proto
-
-        When this is set to HTTP, each backend must respond with a `200` status
-        code in on a successful authorization. Any other code is considered
-        an authorization failure.
-
-        Feature Names:
-        GRPC Support - HTTPRouteExternalAuthGRPC
-        HTTP Support - HTTPRouteExternalAuthHTTP
-        """
         return pulumi.get(self, "protocol")
 
     @_builtins.property
@@ -10885,66 +4024,12 @@ class HTTPRouteSpecRulesBackendRefsFiltersExternalAuth(dict):
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersExternalAuthBackendRef(dict):
-    """
-    BackendRef is a reference to a backend to send authorization
-    requests to.
-
-    The backend must speak the selected protocol (GRPC or HTTP) on the
-    referenced port.
-
-    If the backend service requires TLS, use BackendTLSPolicy to tell the
-    implementation to supply the TLS details to be used to connect to that
-    backend.
-    """
     def __init__(__self__, *,
                  name: _builtins.str,
                  group: Optional[_builtins.str] = None,
                  kind: Optional[_builtins.str] = None,
                  namespace: Optional[_builtins.str] = None,
                  port: Optional[_builtins.int] = None):
-        """
-        BackendRef is a reference to a backend to send authorization
-        requests to.
-
-        The backend must speak the selected protocol (GRPC or HTTP) on the
-        referenced port.
-
-        If the backend service requires TLS, use BackendTLSPolicy to tell the
-        implementation to supply the TLS details to be used to connect to that
-        backend.
-
-        :param _builtins.str name: Name is the name of the referent.
-        :param _builtins.str group: Group is the group of the referent. For example, "gateway.networking.k8s.io".
-               When unspecified or empty string, core API group is inferred.
-        :param _builtins.str kind: Kind is the Kubernetes resource kind of the referent. For example
-               "Service".
-               
-               Defaults to "Service" when not specified.
-               
-               ExternalName services can refer to CNAME DNS records that may live
-               outside of the cluster and as such are difficult to reason about in
-               terms of conformance. They also may not be safe to forward to (see
-               CVE-2021-25740 for more information). Implementations SHOULD NOT
-               support ExternalName Services.
-               
-               Support: Core (Services with a type other than ExternalName)
-               
-               Support: Implementation-specific (Services with type ExternalName)
-        :param _builtins.str namespace: Namespace is the namespace of the backend. When unspecified, the local
-               namespace is inferred.
-               
-               Note that when a namespace different than the local namespace is specified,
-               a ReferenceGrant object is required in the referent namespace to allow that
-               namespace's owner to accept the reference. See the ReferenceGrant
-               documentation for details.
-               
-               Support: Core
-        :param _builtins.int port: Port specifies the destination port number to use for this resource.
-               Port is required when the referent is a Kubernetes Service. In this
-               case, the port number is the service port number, not the target port.
-               For other resources, destination port might be derived from the referent
-               resource or this field.
-        """
         pulumi.set(__self__, "name", name)
         if group is not None:
             pulumi.set(__self__, "group", group)
@@ -10958,132 +4043,37 @@ class HTTPRouteSpecRulesBackendRefsFiltersExternalAuthBackendRef(dict):
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the referent. For example, "gateway.networking.k8s.io".
-        When unspecified or empty string, core API group is inferred.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is the Kubernetes resource kind of the referent. For example
-        "Service".
-
-        Defaults to "Service" when not specified.
-
-        ExternalName services can refer to CNAME DNS records that may live
-        outside of the cluster and as such are difficult to reason about in
-        terms of conformance. They also may not be safe to forward to (see
-        CVE-2021-25740 for more information). Implementations SHOULD NOT
-        support ExternalName Services.
-
-        Support: Core (Services with a type other than ExternalName)
-
-        Support: Implementation-specific (Services with type ExternalName)
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def namespace(self) -> Optional[_builtins.str]:
-        """
-        Namespace is the namespace of the backend. When unspecified, the local
-        namespace is inferred.
-
-        Note that when a namespace different than the local namespace is specified,
-        a ReferenceGrant object is required in the referent namespace to allow that
-        namespace's owner to accept the reference. See the ReferenceGrant
-        documentation for details.
-
-        Support: Core
-        """
         return pulumi.get(self, "namespace")
 
     @_builtins.property
     @pulumi.getter
     def port(self) -> Optional[_builtins.int]:
-        """
-        Port specifies the destination port number to use for this resource.
-        Port is required when the referent is a Kubernetes Service. In this
-        case, the port number is the service port number, not the target port.
-        For other resources, destination port might be derived from the referent
-        resource or this field.
-        """
         return pulumi.get(self, "port")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersExternalAuthBackendRefPatch(dict):
-    """
-    BackendRef is a reference to a backend to send authorization
-    requests to.
-
-    The backend must speak the selected protocol (GRPC or HTTP) on the
-    referenced port.
-
-    If the backend service requires TLS, use BackendTLSPolicy to tell the
-    implementation to supply the TLS details to be used to connect to that
-    backend.
-    """
     def __init__(__self__, *,
                  group: Optional[_builtins.str] = None,
                  kind: Optional[_builtins.str] = None,
                  name: Optional[_builtins.str] = None,
                  namespace: Optional[_builtins.str] = None,
                  port: Optional[_builtins.int] = None):
-        """
-        BackendRef is a reference to a backend to send authorization
-        requests to.
-
-        The backend must speak the selected protocol (GRPC or HTTP) on the
-        referenced port.
-
-        If the backend service requires TLS, use BackendTLSPolicy to tell the
-        implementation to supply the TLS details to be used to connect to that
-        backend.
-
-        :param _builtins.str group: Group is the group of the referent. For example, "gateway.networking.k8s.io".
-               When unspecified or empty string, core API group is inferred.
-        :param _builtins.str kind: Kind is the Kubernetes resource kind of the referent. For example
-               "Service".
-               
-               Defaults to "Service" when not specified.
-               
-               ExternalName services can refer to CNAME DNS records that may live
-               outside of the cluster and as such are difficult to reason about in
-               terms of conformance. They also may not be safe to forward to (see
-               CVE-2021-25740 for more information). Implementations SHOULD NOT
-               support ExternalName Services.
-               
-               Support: Core (Services with a type other than ExternalName)
-               
-               Support: Implementation-specific (Services with type ExternalName)
-        :param _builtins.str name: Name is the name of the referent.
-        :param _builtins.str namespace: Namespace is the namespace of the backend. When unspecified, the local
-               namespace is inferred.
-               
-               Note that when a namespace different than the local namespace is specified,
-               a ReferenceGrant object is required in the referent namespace to allow that
-               namespace's owner to accept the reference. See the ReferenceGrant
-               documentation for details.
-               
-               Support: Core
-        :param _builtins.int port: Port specifies the destination port number to use for this resource.
-               Port is required when the referent is a Kubernetes Service. In this
-               case, the port number is the service port number, not the target port.
-               For other resources, destination port might be derived from the referent
-               resource or this field.
-        """
         if group is not None:
             pulumi.set(__self__, "group", group)
         if kind is not None:
@@ -11098,87 +4088,31 @@ class HTTPRouteSpecRulesBackendRefsFiltersExternalAuthBackendRefPatch(dict):
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the referent. For example, "gateway.networking.k8s.io".
-        When unspecified or empty string, core API group is inferred.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is the Kubernetes resource kind of the referent. For example
-        "Service".
-
-        Defaults to "Service" when not specified.
-
-        ExternalName services can refer to CNAME DNS records that may live
-        outside of the cluster and as such are difficult to reason about in
-        terms of conformance. They also may not be safe to forward to (see
-        CVE-2021-25740 for more information). Implementations SHOULD NOT
-        support ExternalName Services.
-
-        Support: Core (Services with a type other than ExternalName)
-
-        Support: Implementation-specific (Services with type ExternalName)
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def namespace(self) -> Optional[_builtins.str]:
-        """
-        Namespace is the namespace of the backend. When unspecified, the local
-        namespace is inferred.
-
-        Note that when a namespace different than the local namespace is specified,
-        a ReferenceGrant object is required in the referent namespace to allow that
-        namespace's owner to accept the reference. See the ReferenceGrant
-        documentation for details.
-
-        Support: Core
-        """
         return pulumi.get(self, "namespace")
 
     @_builtins.property
     @pulumi.getter
     def port(self) -> Optional[_builtins.int]:
-        """
-        Port specifies the destination port number to use for this resource.
-        Port is required when the referent is a Kubernetes Service. In this
-        case, the port number is the service port number, not the target port.
-        For other resources, destination port might be derived from the referent
-        resource or this field.
-        """
         return pulumi.get(self, "port")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersExternalAuthForwardBody(dict):
-    """
-    ForwardBody controls if requests to the authorization server should include
-    the body of the client request; and if so, how big that body is allowed
-    to be.
-
-    It is expected that implementations will buffer the request body up to
-    `forwardBody.maxSize` bytes. Bodies over that size must be rejected with a
-    4xx series error (413 or 403 are common examples), and fail processing
-    of the filter.
-
-    If unset, or `forwardBody.maxSize` is set to `0`, then the body will not
-    be forwarded.
-
-    Feature Name: HTTPRouteExternalAuthForwardBody
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -11198,72 +4132,17 @@ class HTTPRouteSpecRulesBackendRefsFiltersExternalAuthForwardBody(dict):
 
     def __init__(__self__, *,
                  max_size: Optional[_builtins.int] = None):
-        """
-        ForwardBody controls if requests to the authorization server should include
-        the body of the client request; and if so, how big that body is allowed
-        to be.
-
-        It is expected that implementations will buffer the request body up to
-        `forwardBody.maxSize` bytes. Bodies over that size must be rejected with a
-        4xx series error (413 or 403 are common examples), and fail processing
-        of the filter.
-
-        If unset, or `forwardBody.maxSize` is set to `0`, then the body will not
-        be forwarded.
-
-        Feature Name: HTTPRouteExternalAuthForwardBody
-
-        :param _builtins.int max_size: MaxSize specifies how large in bytes the largest body that will be buffered
-               and sent to the authorization server. If the body size is larger than
-               `maxSize`, then the body sent to the authorization server must be
-               truncated to `maxSize` bytes.
-               
-               Experimental note: This behavior needs to be checked against
-               various dataplanes; it may need to be changed.
-               See https://github.com/kubernetes-sigs/gateway-api/pull/4001#discussion_r2291405746
-               for more.
-               
-               If 0, the body will not be sent to the authorization server.
-        """
         if max_size is not None:
             pulumi.set(__self__, "max_size", max_size)
 
     @_builtins.property
     @pulumi.getter(name="maxSize")
     def max_size(self) -> Optional[_builtins.int]:
-        """
-        MaxSize specifies how large in bytes the largest body that will be buffered
-        and sent to the authorization server. If the body size is larger than
-        `maxSize`, then the body sent to the authorization server must be
-        truncated to `maxSize` bytes.
-
-        Experimental note: This behavior needs to be checked against
-        various dataplanes; it may need to be changed.
-        See https://github.com/kubernetes-sigs/gateway-api/pull/4001#discussion_r2291405746
-        for more.
-
-        If 0, the body will not be sent to the authorization server.
-        """
         return pulumi.get(self, "max_size")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersExternalAuthForwardBodyPatch(dict):
-    """
-    ForwardBody controls if requests to the authorization server should include
-    the body of the client request; and if so, how big that body is allowed
-    to be.
-
-    It is expected that implementations will buffer the request body up to
-    `forwardBody.maxSize` bytes. Bodies over that size must be rejected with a
-    4xx series error (413 or 403 are common examples), and fail processing
-    of the filter.
-
-    If unset, or `forwardBody.maxSize` is set to `0`, then the body will not
-    be forwarded.
-
-    Feature Name: HTTPRouteExternalAuthForwardBody
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -11283,64 +4162,17 @@ class HTTPRouteSpecRulesBackendRefsFiltersExternalAuthForwardBodyPatch(dict):
 
     def __init__(__self__, *,
                  max_size: Optional[_builtins.int] = None):
-        """
-        ForwardBody controls if requests to the authorization server should include
-        the body of the client request; and if so, how big that body is allowed
-        to be.
-
-        It is expected that implementations will buffer the request body up to
-        `forwardBody.maxSize` bytes. Bodies over that size must be rejected with a
-        4xx series error (413 or 403 are common examples), and fail processing
-        of the filter.
-
-        If unset, or `forwardBody.maxSize` is set to `0`, then the body will not
-        be forwarded.
-
-        Feature Name: HTTPRouteExternalAuthForwardBody
-
-        :param _builtins.int max_size: MaxSize specifies how large in bytes the largest body that will be buffered
-               and sent to the authorization server. If the body size is larger than
-               `maxSize`, then the body sent to the authorization server must be
-               truncated to `maxSize` bytes.
-               
-               Experimental note: This behavior needs to be checked against
-               various dataplanes; it may need to be changed.
-               See https://github.com/kubernetes-sigs/gateway-api/pull/4001#discussion_r2291405746
-               for more.
-               
-               If 0, the body will not be sent to the authorization server.
-        """
         if max_size is not None:
             pulumi.set(__self__, "max_size", max_size)
 
     @_builtins.property
     @pulumi.getter(name="maxSize")
     def max_size(self) -> Optional[_builtins.int]:
-        """
-        MaxSize specifies how large in bytes the largest body that will be buffered
-        and sent to the authorization server. If the body size is larger than
-        `maxSize`, then the body sent to the authorization server must be
-        truncated to `maxSize` bytes.
-
-        Experimental note: This behavior needs to be checked against
-        various dataplanes; it may need to be changed.
-        See https://github.com/kubernetes-sigs/gateway-api/pull/4001#discussion_r2291405746
-        for more.
-
-        If 0, the body will not be sent to the authorization server.
-        """
         return pulumi.get(self, "max_size")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersExternalAuthGrpc(dict):
-    """
-    GRPCAuthConfig contains configuration for communication with ext_authz
-    protocol-speaking backends.
-
-    If unset, implementations must assume the default behavior for each
-    included field is intended.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -11360,46 +4192,17 @@ class HTTPRouteSpecRulesBackendRefsFiltersExternalAuthGrpc(dict):
 
     def __init__(__self__, *,
                  allowed_headers: Optional[Sequence[_builtins.str]] = None):
-        """
-        GRPCAuthConfig contains configuration for communication with ext_authz
-        protocol-speaking backends.
-
-        If unset, implementations must assume the default behavior for each
-        included field is intended.
-
-        :param Sequence[_builtins.str] allowed_headers: AllowedRequestHeaders specifies what headers from the client request
-               will be sent to the authorization server.
-               
-               If this list is empty, then all headers must be sent.
-               
-               If the list has entries, only those entries must be sent.
-        """
         if allowed_headers is not None:
             pulumi.set(__self__, "allowed_headers", allowed_headers)
 
     @_builtins.property
     @pulumi.getter(name="allowedHeaders")
     def allowed_headers(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        AllowedRequestHeaders specifies what headers from the client request
-        will be sent to the authorization server.
-
-        If this list is empty, then all headers must be sent.
-
-        If the list has entries, only those entries must be sent.
-        """
         return pulumi.get(self, "allowed_headers")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersExternalAuthGrpcPatch(dict):
-    """
-    GRPCAuthConfig contains configuration for communication with ext_authz
-    protocol-speaking backends.
-
-    If unset, implementations must assume the default behavior for each
-    included field is intended.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -11419,46 +4222,17 @@ class HTTPRouteSpecRulesBackendRefsFiltersExternalAuthGrpcPatch(dict):
 
     def __init__(__self__, *,
                  allowed_headers: Optional[Sequence[_builtins.str]] = None):
-        """
-        GRPCAuthConfig contains configuration for communication with ext_authz
-        protocol-speaking backends.
-
-        If unset, implementations must assume the default behavior for each
-        included field is intended.
-
-        :param Sequence[_builtins.str] allowed_headers: AllowedRequestHeaders specifies what headers from the client request
-               will be sent to the authorization server.
-               
-               If this list is empty, then all headers must be sent.
-               
-               If the list has entries, only those entries must be sent.
-        """
         if allowed_headers is not None:
             pulumi.set(__self__, "allowed_headers", allowed_headers)
 
     @_builtins.property
     @pulumi.getter(name="allowedHeaders")
     def allowed_headers(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        AllowedRequestHeaders specifies what headers from the client request
-        will be sent to the authorization server.
-
-        If this list is empty, then all headers must be sent.
-
-        If the list has entries, only those entries must be sent.
-        """
         return pulumi.get(self, "allowed_headers")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersExternalAuthHttp(dict):
-    """
-    HTTPAuthConfig contains configuration for communication with HTTP-speaking
-    backends.
-
-    If unset, implementations must assume the default behavior for each
-    included field is intended.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -11482,51 +4256,6 @@ class HTTPRouteSpecRulesBackendRefsFiltersExternalAuthHttp(dict):
                  allowed_headers: Optional[Sequence[_builtins.str]] = None,
                  allowed_response_headers: Optional[Sequence[_builtins.str]] = None,
                  path: Optional[_builtins.str] = None):
-        """
-        HTTPAuthConfig contains configuration for communication with HTTP-speaking
-        backends.
-
-        If unset, implementations must assume the default behavior for each
-        included field is intended.
-
-        :param Sequence[_builtins.str] allowed_headers: AllowedRequestHeaders specifies what additional headers from the client request
-               will be sent to the authorization server.
-               
-               The following headers must always be sent to the authorization server,
-               regardless of this setting:
-               
-               * `Host`
-               * `Method`
-               * `Path`
-               * `Content-Length`
-               * `Authorization`
-               
-               If this list is empty, then only those headers must be sent.
-               
-               Note that `Content-Length` has a special behavior, in that the length
-               sent must be correct for the actual request to the external authorization
-               server - that is, it must reflect the actual number of bytes sent in the
-               body of the request to the authorization server.
-               
-               So if the `forwardBody` stanza is unset, or `forwardBody.maxSize` is set
-               to `0`, then `Content-Length` must be `0`. If `forwardBody.maxSize` is set
-               to anything other than `0`, then the `Content-Length` of the authorization
-               request must be set to the actual number of bytes forwarded.
-        :param Sequence[_builtins.str] allowed_response_headers: AllowedResponseHeaders specifies what headers from the authorization response
-               will be copied into the request to the backend.
-               
-               If this list is empty, then all headers from the authorization server
-               except Authority or Host must be copied.
-        :param _builtins.str path: Path sets the prefix that paths from the client request will have added
-               when forwarded to the authorization server.
-               
-               When empty or unspecified, no prefix is added.
-               
-               Valid values are the same as the "value" regex for path values in the `match`
-               stanza, and the validation regex will screen out invalid paths in the same way.
-               Even with the validation, implementations MUST sanitize this input before using it
-               directly.
-        """
         if allowed_headers is not None:
             pulumi.set(__self__, "allowed_headers", allowed_headers)
         if allowed_response_headers is not None:
@@ -11537,71 +4266,21 @@ class HTTPRouteSpecRulesBackendRefsFiltersExternalAuthHttp(dict):
     @_builtins.property
     @pulumi.getter(name="allowedHeaders")
     def allowed_headers(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        AllowedRequestHeaders specifies what additional headers from the client request
-        will be sent to the authorization server.
-
-        The following headers must always be sent to the authorization server,
-        regardless of this setting:
-
-        * `Host`
-        * `Method`
-        * `Path`
-        * `Content-Length`
-        * `Authorization`
-
-        If this list is empty, then only those headers must be sent.
-
-        Note that `Content-Length` has a special behavior, in that the length
-        sent must be correct for the actual request to the external authorization
-        server - that is, it must reflect the actual number of bytes sent in the
-        body of the request to the authorization server.
-
-        So if the `forwardBody` stanza is unset, or `forwardBody.maxSize` is set
-        to `0`, then `Content-Length` must be `0`. If `forwardBody.maxSize` is set
-        to anything other than `0`, then the `Content-Length` of the authorization
-        request must be set to the actual number of bytes forwarded.
-        """
         return pulumi.get(self, "allowed_headers")
 
     @_builtins.property
     @pulumi.getter(name="allowedResponseHeaders")
     def allowed_response_headers(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        AllowedResponseHeaders specifies what headers from the authorization response
-        will be copied into the request to the backend.
-
-        If this list is empty, then all headers from the authorization server
-        except Authority or Host must be copied.
-        """
         return pulumi.get(self, "allowed_response_headers")
 
     @_builtins.property
     @pulumi.getter
     def path(self) -> Optional[_builtins.str]:
-        """
-        Path sets the prefix that paths from the client request will have added
-        when forwarded to the authorization server.
-
-        When empty or unspecified, no prefix is added.
-
-        Valid values are the same as the "value" regex for path values in the `match`
-        stanza, and the validation regex will screen out invalid paths in the same way.
-        Even with the validation, implementations MUST sanitize this input before using it
-        directly.
-        """
         return pulumi.get(self, "path")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersExternalAuthHttpPatch(dict):
-    """
-    HTTPAuthConfig contains configuration for communication with HTTP-speaking
-    backends.
-
-    If unset, implementations must assume the default behavior for each
-    included field is intended.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -11625,51 +4304,6 @@ class HTTPRouteSpecRulesBackendRefsFiltersExternalAuthHttpPatch(dict):
                  allowed_headers: Optional[Sequence[_builtins.str]] = None,
                  allowed_response_headers: Optional[Sequence[_builtins.str]] = None,
                  path: Optional[_builtins.str] = None):
-        """
-        HTTPAuthConfig contains configuration for communication with HTTP-speaking
-        backends.
-
-        If unset, implementations must assume the default behavior for each
-        included field is intended.
-
-        :param Sequence[_builtins.str] allowed_headers: AllowedRequestHeaders specifies what additional headers from the client request
-               will be sent to the authorization server.
-               
-               The following headers must always be sent to the authorization server,
-               regardless of this setting:
-               
-               * `Host`
-               * `Method`
-               * `Path`
-               * `Content-Length`
-               * `Authorization`
-               
-               If this list is empty, then only those headers must be sent.
-               
-               Note that `Content-Length` has a special behavior, in that the length
-               sent must be correct for the actual request to the external authorization
-               server - that is, it must reflect the actual number of bytes sent in the
-               body of the request to the authorization server.
-               
-               So if the `forwardBody` stanza is unset, or `forwardBody.maxSize` is set
-               to `0`, then `Content-Length` must be `0`. If `forwardBody.maxSize` is set
-               to anything other than `0`, then the `Content-Length` of the authorization
-               request must be set to the actual number of bytes forwarded.
-        :param Sequence[_builtins.str] allowed_response_headers: AllowedResponseHeaders specifies what headers from the authorization response
-               will be copied into the request to the backend.
-               
-               If this list is empty, then all headers from the authorization server
-               except Authority or Host must be copied.
-        :param _builtins.str path: Path sets the prefix that paths from the client request will have added
-               when forwarded to the authorization server.
-               
-               When empty or unspecified, no prefix is added.
-               
-               Valid values are the same as the "value" regex for path values in the `match`
-               stanza, and the validation regex will screen out invalid paths in the same way.
-               Even with the validation, implementations MUST sanitize this input before using it
-               directly.
-        """
         if allowed_headers is not None:
             pulumi.set(__self__, "allowed_headers", allowed_headers)
         if allowed_response_headers is not None:
@@ -11680,74 +4314,21 @@ class HTTPRouteSpecRulesBackendRefsFiltersExternalAuthHttpPatch(dict):
     @_builtins.property
     @pulumi.getter(name="allowedHeaders")
     def allowed_headers(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        AllowedRequestHeaders specifies what additional headers from the client request
-        will be sent to the authorization server.
-
-        The following headers must always be sent to the authorization server,
-        regardless of this setting:
-
-        * `Host`
-        * `Method`
-        * `Path`
-        * `Content-Length`
-        * `Authorization`
-
-        If this list is empty, then only those headers must be sent.
-
-        Note that `Content-Length` has a special behavior, in that the length
-        sent must be correct for the actual request to the external authorization
-        server - that is, it must reflect the actual number of bytes sent in the
-        body of the request to the authorization server.
-
-        So if the `forwardBody` stanza is unset, or `forwardBody.maxSize` is set
-        to `0`, then `Content-Length` must be `0`. If `forwardBody.maxSize` is set
-        to anything other than `0`, then the `Content-Length` of the authorization
-        request must be set to the actual number of bytes forwarded.
-        """
         return pulumi.get(self, "allowed_headers")
 
     @_builtins.property
     @pulumi.getter(name="allowedResponseHeaders")
     def allowed_response_headers(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        AllowedResponseHeaders specifies what headers from the authorization response
-        will be copied into the request to the backend.
-
-        If this list is empty, then all headers from the authorization server
-        except Authority or Host must be copied.
-        """
         return pulumi.get(self, "allowed_response_headers")
 
     @_builtins.property
     @pulumi.getter
     def path(self) -> Optional[_builtins.str]:
-        """
-        Path sets the prefix that paths from the client request will have added
-        when forwarded to the authorization server.
-
-        When empty or unspecified, no prefix is added.
-
-        Valid values are the same as the "value" regex for path values in the `match`
-        stanza, and the validation regex will screen out invalid paths in the same way.
-        Even with the validation, implementations MUST sanitize this input before using it
-        directly.
-        """
         return pulumi.get(self, "path")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersExternalAuthPatch(dict):
-    """
-    ExternalAuth configures settings related to sending request details
-    to an external auth service. The external service MUST authenticate
-    the request, and MAY authorize the request as well.
-
-    If there is any problem communicating with the external service,
-    this filter MUST fail closed.
-
-    Support: Extended
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -11773,32 +4354,6 @@ class HTTPRouteSpecRulesBackendRefsFiltersExternalAuthPatch(dict):
                  grpc: Optional['outputs.HTTPRouteSpecRulesBackendRefsFiltersExternalAuthGrpcPatch'] = None,
                  http: Optional['outputs.HTTPRouteSpecRulesBackendRefsFiltersExternalAuthHttpPatch'] = None,
                  protocol: Optional[_builtins.str] = None):
-        """
-        ExternalAuth configures settings related to sending request details
-        to an external auth service. The external service MUST authenticate
-        the request, and MAY authorize the request as well.
-
-        If there is any problem communicating with the external service,
-        this filter MUST fail closed.
-
-        Support: Extended
-
-        :param _builtins.str protocol: ExternalAuthProtocol describes which protocol to use when communicating with an
-               ext_authz authorization server.
-               
-               When this is set to GRPC, each backend must use the Envoy ext_authz protocol
-               on the port specified in `backendRefs`. Requests and responses are defined
-               in the protobufs explained at:
-               https://www.envoyproxy.io/docs/envoy/latest/api-v3/service/auth/v3/external_auth.proto
-               
-               When this is set to HTTP, each backend must respond with a `200` status
-               code in on a successful authorization. Any other code is considered
-               an authorization failure.
-               
-               Feature Names:
-               GRPC Support - HTTPRouteExternalAuthGRPC
-               HTTP Support - HTTPRouteExternalAuthHTTP
-        """
         if backend_ref is not None:
             pulumi.set(__self__, "backend_ref", backend_ref)
         if forward_body is not None:
@@ -11833,36 +4388,11 @@ class HTTPRouteSpecRulesBackendRefsFiltersExternalAuthPatch(dict):
     @_builtins.property
     @pulumi.getter
     def protocol(self) -> Optional[_builtins.str]:
-        """
-        ExternalAuthProtocol describes which protocol to use when communicating with an
-        ext_authz authorization server.
-
-        When this is set to GRPC, each backend must use the Envoy ext_authz protocol
-        on the port specified in `backendRefs`. Requests and responses are defined
-        in the protobufs explained at:
-        https://www.envoyproxy.io/docs/envoy/latest/api-v3/service/auth/v3/external_auth.proto
-
-        When this is set to HTTP, each backend must respond with a `200` status
-        code in on a successful authorization. Any other code is considered
-        an authorization failure.
-
-        Feature Names:
-        GRPC Support - HTTPRouteExternalAuthGRPC
-        HTTP Support - HTTPRouteExternalAuthHTTP
-        """
         return pulumi.get(self, "protocol")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersPatch(dict):
-    """
-    HTTPRouteFilter defines processing steps that must be completed during the
-    request or response lifecycle. HTTPRouteFilters are meant as an extension
-    point to express processing that may be done in Gateway implementations. Some
-    examples include request or response modification, implementing
-    authentication strategies, rate-limiting, and traffic shaping. API
-    guarantee/conformance is defined based on the type of the filter.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -11902,47 +4432,6 @@ class HTTPRouteSpecRulesBackendRefsFiltersPatch(dict):
                  response_header_modifier: Optional['outputs.HTTPRouteSpecRulesBackendRefsFiltersResponseHeaderModifierPatch'] = None,
                  type: Optional[_builtins.str] = None,
                  url_rewrite: Optional['outputs.HTTPRouteSpecRulesBackendRefsFiltersUrlRewritePatch'] = None):
-        """
-        HTTPRouteFilter defines processing steps that must be completed during the
-        request or response lifecycle. HTTPRouteFilters are meant as an extension
-        point to express processing that may be done in Gateway implementations. Some
-        examples include request or response modification, implementing
-        authentication strategies, rate-limiting, and traffic shaping. API
-        guarantee/conformance is defined based on the type of the filter.
-
-        :param _builtins.str type: Type identifies the type of filter to apply. As with other API fields,
-               types are classified into three conformance levels:
-               
-               - Core: Filter types and their corresponding configuration defined by
-               "Support: Core" in this package, e.g. "RequestHeaderModifier". All
-               implementations must support core filters.
-               
-               - Extended: Filter types and their corresponding configuration defined by
-               "Support: Extended" in this package, e.g. "RequestMirror". Implementers
-               are encouraged to support extended filters.
-               
-               - Implementation-specific: Filters that are defined and supported by
-               specific vendors.
-               In the future, filters showing convergence in behavior across multiple
-               implementations will be considered for inclusion in extended or core
-               conformance levels. Filter-specific configuration for such filters
-               is specified using the ExtensionRef field. `Type` should be set to
-               "ExtensionRef" for custom filters.
-               
-               Implementers are encouraged to define custom implementation types to
-               extend the core API with implementation-specific behavior.
-               
-               If a reference to a custom filter type cannot be resolved, the filter
-               MUST NOT be skipped. Instead, requests that would have been processed by
-               that filter MUST receive a HTTP error response.
-               
-               Note that values may be added to this enum, implementations
-               must ensure that unknown values will not cause a crash.
-               
-               Unknown values here must result in the implementation setting the
-               Accepted Condition for the Route to `status: False`, with a
-               Reason of `UnsupportedValue`.
-        """
         if cors is not None:
             pulumi.set(__self__, "cors", cors)
         if extension_ref is not None:
@@ -12000,40 +4489,6 @@ class HTTPRouteSpecRulesBackendRefsFiltersPatch(dict):
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        Type identifies the type of filter to apply. As with other API fields,
-        types are classified into three conformance levels:
-
-        - Core: Filter types and their corresponding configuration defined by
-        "Support: Core" in this package, e.g. "RequestHeaderModifier". All
-        implementations must support core filters.
-
-        - Extended: Filter types and their corresponding configuration defined by
-        "Support: Extended" in this package, e.g. "RequestMirror". Implementers
-        are encouraged to support extended filters.
-
-        - Implementation-specific: Filters that are defined and supported by
-        specific vendors.
-        In the future, filters showing convergence in behavior across multiple
-        implementations will be considered for inclusion in extended or core
-        conformance levels. Filter-specific configuration for such filters
-        is specified using the ExtensionRef field. `Type` should be set to
-        "ExtensionRef" for custom filters.
-
-        Implementers are encouraged to define custom implementation types to
-        extend the core API with implementation-specific behavior.
-
-        If a reference to a custom filter type cannot be resolved, the filter
-        MUST NOT be skipped. Instead, requests that would have been processed by
-        that filter MUST receive a HTTP error response.
-
-        Note that values may be added to this enum, implementations
-        must ensure that unknown values will not cause a crash.
-
-        Unknown values here must result in the implementation setting the
-        Accepted Condition for the Route to `status: False`, with a
-        Reason of `UnsupportedValue`.
-        """
         return pulumi.get(self, "type")
 
     @_builtins.property
@@ -12044,71 +4499,10 @@ class HTTPRouteSpecRulesBackendRefsFiltersPatch(dict):
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersRequestHeaderModifier(dict):
-    """
-    RequestHeaderModifier defines a schema for a filter that modifies request
-    headers.
-
-    Support: Core
-    """
     def __init__(__self__, *,
                  add: Optional[Sequence['outputs.HTTPRouteSpecRulesBackendRefsFiltersRequestHeaderModifierAdd']] = None,
                  remove: Optional[Sequence[_builtins.str]] = None,
                  set: Optional[Sequence['outputs.HTTPRouteSpecRulesBackendRefsFiltersRequestHeaderModifierSet']] = None):
-        """
-        RequestHeaderModifier defines a schema for a filter that modifies request
-        headers.
-
-        Support: Core
-
-        :param Sequence['HTTPRouteSpecRulesBackendRefsFiltersRequestHeaderModifierAddArgs'] add: Add adds the given header(s) (name, value) to the request
-               before the action. It appends to any existing values associated
-               with the header name.
-               
-               Input:
-                 GET /foo HTTP/1.1
-                 my-header: foo
-               
-               Config:
-                 add:
-                 - name: "my-header"
-                   value: "bar,baz"
-               
-               Output:
-                 GET /foo HTTP/1.1
-                 my-header: foo,bar,baz
-        :param Sequence[_builtins.str] remove: Remove the given header(s) from the HTTP request before the action. The
-               value of Remove is a list of HTTP header names. Note that the header
-               names are case-insensitive (see
-               https://datatracker.ietf.org/doc/html/rfc2616#section-4.2).
-               
-               Input:
-                 GET /foo HTTP/1.1
-                 my-header1: foo
-                 my-header2: bar
-                 my-header3: baz
-               
-               Config:
-                 remove: ["my-header1", "my-header3"]
-               
-               Output:
-                 GET /foo HTTP/1.1
-                 my-header2: bar
-        :param Sequence['HTTPRouteSpecRulesBackendRefsFiltersRequestHeaderModifierSetArgs'] set: Set overwrites the request with the given header (name, value)
-               before the action.
-               
-               Input:
-                 GET /foo HTTP/1.1
-                 my-header: foo
-               
-               Config:
-                 set:
-                 - name: "my-header"
-                   value: "bar"
-               
-               Output:
-                 GET /foo HTTP/1.1
-                 my-header: bar
-        """
         if add is not None:
             pulumi.set(__self__, "add", add)
         if remove is not None:
@@ -12119,151 +4513,43 @@ class HTTPRouteSpecRulesBackendRefsFiltersRequestHeaderModifier(dict):
     @_builtins.property
     @pulumi.getter
     def add(self) -> Optional[Sequence['outputs.HTTPRouteSpecRulesBackendRefsFiltersRequestHeaderModifierAdd']]:
-        """
-        Add adds the given header(s) (name, value) to the request
-        before the action. It appends to any existing values associated
-        with the header name.
-
-        Input:
-          GET /foo HTTP/1.1
-          my-header: foo
-
-        Config:
-          add:
-          - name: "my-header"
-            value: "bar,baz"
-
-        Output:
-          GET /foo HTTP/1.1
-          my-header: foo,bar,baz
-        """
         return pulumi.get(self, "add")
 
     @_builtins.property
     @pulumi.getter
     def remove(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        Remove the given header(s) from the HTTP request before the action. The
-        value of Remove is a list of HTTP header names. Note that the header
-        names are case-insensitive (see
-        https://datatracker.ietf.org/doc/html/rfc2616#section-4.2).
-
-        Input:
-          GET /foo HTTP/1.1
-          my-header1: foo
-          my-header2: bar
-          my-header3: baz
-
-        Config:
-          remove: ["my-header1", "my-header3"]
-
-        Output:
-          GET /foo HTTP/1.1
-          my-header2: bar
-        """
         return pulumi.get(self, "remove")
 
     @_builtins.property
     @pulumi.getter
     def set(self) -> Optional[Sequence['outputs.HTTPRouteSpecRulesBackendRefsFiltersRequestHeaderModifierSet']]:
-        """
-        Set overwrites the request with the given header (name, value)
-        before the action.
-
-        Input:
-          GET /foo HTTP/1.1
-          my-header: foo
-
-        Config:
-          set:
-          - name: "my-header"
-            value: "bar"
-
-        Output:
-          GET /foo HTTP/1.1
-          my-header: bar
-        """
         return pulumi.get(self, "set")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersRequestHeaderModifierAdd(dict):
-    """
-    HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-    """
     def __init__(__self__, *,
                  name: _builtins.str,
                  value: _builtins.str):
-        """
-        HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-
-        :param _builtins.str name: Name is the name of the HTTP Header to be matched. Name matching MUST be
-               case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-               
-               If multiple entries specify equivalent header names, the first entry with
-               an equivalent name MUST be considered for a match. Subsequent entries
-               with an equivalent header name MUST be ignored. Due to the
-               case-insensitivity of header names, "foo" and "Foo" are considered
-               equivalent.
-        :param _builtins.str value: Value is the value of HTTP Header to be matched.
-               
-               Must consist of printable US-ASCII characters, optionally separated
-               by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         pulumi.set(__self__, "name", name)
         pulumi.set(__self__, "value", value)
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the HTTP Header to be matched. Name matching MUST be
-        case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-
-        If multiple entries specify equivalent header names, the first entry with
-        an equivalent name MUST be considered for a match. Subsequent entries
-        with an equivalent header name MUST be ignored. Due to the
-        case-insensitivity of header names, "foo" and "Foo" are considered
-        equivalent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def value(self) -> _builtins.str:
-        """
-        Value is the value of HTTP Header to be matched.
-
-        Must consist of printable US-ASCII characters, optionally separated
-        by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         return pulumi.get(self, "value")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersRequestHeaderModifierAddPatch(dict):
-    """
-    HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-    """
     def __init__(__self__, *,
                  name: Optional[_builtins.str] = None,
                  value: Optional[_builtins.str] = None):
-        """
-        HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-
-        :param _builtins.str name: Name is the name of the HTTP Header to be matched. Name matching MUST be
-               case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-               
-               If multiple entries specify equivalent header names, the first entry with
-               an equivalent name MUST be considered for a match. Subsequent entries
-               with an equivalent header name MUST be ignored. Due to the
-               case-insensitivity of header names, "foo" and "Foo" are considered
-               equivalent.
-        :param _builtins.str value: Value is the value of HTTP Header to be matched.
-               
-               Must consist of printable US-ASCII characters, optionally separated
-               by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         if name is not None:
             pulumi.set(__self__, "name", name)
         if value is not None:
@@ -12272,97 +4558,20 @@ class HTTPRouteSpecRulesBackendRefsFiltersRequestHeaderModifierAddPatch(dict):
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the HTTP Header to be matched. Name matching MUST be
-        case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-
-        If multiple entries specify equivalent header names, the first entry with
-        an equivalent name MUST be considered for a match. Subsequent entries
-        with an equivalent header name MUST be ignored. Due to the
-        case-insensitivity of header names, "foo" and "Foo" are considered
-        equivalent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def value(self) -> Optional[_builtins.str]:
-        """
-        Value is the value of HTTP Header to be matched.
-
-        Must consist of printable US-ASCII characters, optionally separated
-        by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         return pulumi.get(self, "value")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersRequestHeaderModifierPatch(dict):
-    """
-    RequestHeaderModifier defines a schema for a filter that modifies request
-    headers.
-
-    Support: Core
-    """
     def __init__(__self__, *,
                  add: Optional[Sequence['outputs.HTTPRouteSpecRulesBackendRefsFiltersRequestHeaderModifierAddPatch']] = None,
                  remove: Optional[Sequence[_builtins.str]] = None,
                  set: Optional[Sequence['outputs.HTTPRouteSpecRulesBackendRefsFiltersRequestHeaderModifierSetPatch']] = None):
-        """
-        RequestHeaderModifier defines a schema for a filter that modifies request
-        headers.
-
-        Support: Core
-
-        :param Sequence['HTTPRouteSpecRulesBackendRefsFiltersRequestHeaderModifierAddPatchArgs'] add: Add adds the given header(s) (name, value) to the request
-               before the action. It appends to any existing values associated
-               with the header name.
-               
-               Input:
-                 GET /foo HTTP/1.1
-                 my-header: foo
-               
-               Config:
-                 add:
-                 - name: "my-header"
-                   value: "bar,baz"
-               
-               Output:
-                 GET /foo HTTP/1.1
-                 my-header: foo,bar,baz
-        :param Sequence[_builtins.str] remove: Remove the given header(s) from the HTTP request before the action. The
-               value of Remove is a list of HTTP header names. Note that the header
-               names are case-insensitive (see
-               https://datatracker.ietf.org/doc/html/rfc2616#section-4.2).
-               
-               Input:
-                 GET /foo HTTP/1.1
-                 my-header1: foo
-                 my-header2: bar
-                 my-header3: baz
-               
-               Config:
-                 remove: ["my-header1", "my-header3"]
-               
-               Output:
-                 GET /foo HTTP/1.1
-                 my-header2: bar
-        :param Sequence['HTTPRouteSpecRulesBackendRefsFiltersRequestHeaderModifierSetPatchArgs'] set: Set overwrites the request with the given header (name, value)
-               before the action.
-               
-               Input:
-                 GET /foo HTTP/1.1
-                 my-header: foo
-               
-               Config:
-                 set:
-                 - name: "my-header"
-                   value: "bar"
-               
-               Output:
-                 GET /foo HTTP/1.1
-                 my-header: bar
-        """
         if add is not None:
             pulumi.set(__self__, "add", add)
         if remove is not None:
@@ -12373,151 +4582,43 @@ class HTTPRouteSpecRulesBackendRefsFiltersRequestHeaderModifierPatch(dict):
     @_builtins.property
     @pulumi.getter
     def add(self) -> Optional[Sequence['outputs.HTTPRouteSpecRulesBackendRefsFiltersRequestHeaderModifierAddPatch']]:
-        """
-        Add adds the given header(s) (name, value) to the request
-        before the action. It appends to any existing values associated
-        with the header name.
-
-        Input:
-          GET /foo HTTP/1.1
-          my-header: foo
-
-        Config:
-          add:
-          - name: "my-header"
-            value: "bar,baz"
-
-        Output:
-          GET /foo HTTP/1.1
-          my-header: foo,bar,baz
-        """
         return pulumi.get(self, "add")
 
     @_builtins.property
     @pulumi.getter
     def remove(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        Remove the given header(s) from the HTTP request before the action. The
-        value of Remove is a list of HTTP header names. Note that the header
-        names are case-insensitive (see
-        https://datatracker.ietf.org/doc/html/rfc2616#section-4.2).
-
-        Input:
-          GET /foo HTTP/1.1
-          my-header1: foo
-          my-header2: bar
-          my-header3: baz
-
-        Config:
-          remove: ["my-header1", "my-header3"]
-
-        Output:
-          GET /foo HTTP/1.1
-          my-header2: bar
-        """
         return pulumi.get(self, "remove")
 
     @_builtins.property
     @pulumi.getter
     def set(self) -> Optional[Sequence['outputs.HTTPRouteSpecRulesBackendRefsFiltersRequestHeaderModifierSetPatch']]:
-        """
-        Set overwrites the request with the given header (name, value)
-        before the action.
-
-        Input:
-          GET /foo HTTP/1.1
-          my-header: foo
-
-        Config:
-          set:
-          - name: "my-header"
-            value: "bar"
-
-        Output:
-          GET /foo HTTP/1.1
-          my-header: bar
-        """
         return pulumi.get(self, "set")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersRequestHeaderModifierSet(dict):
-    """
-    HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-    """
     def __init__(__self__, *,
                  name: _builtins.str,
                  value: _builtins.str):
-        """
-        HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-
-        :param _builtins.str name: Name is the name of the HTTP Header to be matched. Name matching MUST be
-               case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-               
-               If multiple entries specify equivalent header names, the first entry with
-               an equivalent name MUST be considered for a match. Subsequent entries
-               with an equivalent header name MUST be ignored. Due to the
-               case-insensitivity of header names, "foo" and "Foo" are considered
-               equivalent.
-        :param _builtins.str value: Value is the value of HTTP Header to be matched.
-               
-               Must consist of printable US-ASCII characters, optionally separated
-               by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         pulumi.set(__self__, "name", name)
         pulumi.set(__self__, "value", value)
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the HTTP Header to be matched. Name matching MUST be
-        case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-
-        If multiple entries specify equivalent header names, the first entry with
-        an equivalent name MUST be considered for a match. Subsequent entries
-        with an equivalent header name MUST be ignored. Due to the
-        case-insensitivity of header names, "foo" and "Foo" are considered
-        equivalent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def value(self) -> _builtins.str:
-        """
-        Value is the value of HTTP Header to be matched.
-
-        Must consist of printable US-ASCII characters, optionally separated
-        by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         return pulumi.get(self, "value")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersRequestHeaderModifierSetPatch(dict):
-    """
-    HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-    """
     def __init__(__self__, *,
                  name: Optional[_builtins.str] = None,
                  value: Optional[_builtins.str] = None):
-        """
-        HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-
-        :param _builtins.str name: Name is the name of the HTTP Header to be matched. Name matching MUST be
-               case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-               
-               If multiple entries specify equivalent header names, the first entry with
-               an equivalent name MUST be considered for a match. Subsequent entries
-               with an equivalent header name MUST be ignored. Due to the
-               case-insensitivity of header names, "foo" and "Foo" are considered
-               equivalent.
-        :param _builtins.str value: Value is the value of HTTP Header to be matched.
-               
-               Must consist of printable US-ASCII characters, optionally separated
-               by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         if name is not None:
             pulumi.set(__self__, "name", name)
         if value is not None:
@@ -12526,43 +4627,16 @@ class HTTPRouteSpecRulesBackendRefsFiltersRequestHeaderModifierSetPatch(dict):
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the HTTP Header to be matched. Name matching MUST be
-        case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-
-        If multiple entries specify equivalent header names, the first entry with
-        an equivalent name MUST be considered for a match. Subsequent entries
-        with an equivalent header name MUST be ignored. Due to the
-        case-insensitivity of header names, "foo" and "Foo" are considered
-        equivalent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def value(self) -> Optional[_builtins.str]:
-        """
-        Value is the value of HTTP Header to be matched.
-
-        Must consist of printable US-ASCII characters, optionally separated
-        by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         return pulumi.get(self, "value")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersRequestMirror(dict):
-    """
-    RequestMirror defines a schema for a filter that mirrors requests.
-    Requests are sent to the specified destination, but responses from
-    that destination are ignored.
-
-    This filter can be used multiple times within the same rule. Note that
-    not all implementations will be able to support mirroring to multiple
-    backends.
-
-    Support: Extended
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -12584,24 +4658,6 @@ class HTTPRouteSpecRulesBackendRefsFiltersRequestMirror(dict):
                  backend_ref: 'outputs.HTTPRouteSpecRulesBackendRefsFiltersRequestMirrorBackendRef',
                  fraction: Optional['outputs.HTTPRouteSpecRulesBackendRefsFiltersRequestMirrorFraction'] = None,
                  percent: Optional[_builtins.int] = None):
-        """
-        RequestMirror defines a schema for a filter that mirrors requests.
-        Requests are sent to the specified destination, but responses from
-        that destination are ignored.
-
-        This filter can be used multiple times within the same rule. Note that
-        not all implementations will be able to support mirroring to multiple
-        backends.
-
-        Support: Extended
-
-        :param _builtins.int percent: Percent represents the percentage of requests that should be
-               mirrored to BackendRef. Its minimum value is 0 (indicating 0% of
-               requests) and its maximum value is 100 (indicating 100% of requests).
-               
-               Only one of Fraction or Percent may be specified. If neither field
-               is specified, 100% of requests will be mirrored.
-        """
         pulumi.set(__self__, "backend_ref", backend_ref)
         if fraction is not None:
             pulumi.set(__self__, "fraction", fraction)
@@ -12621,115 +4677,17 @@ class HTTPRouteSpecRulesBackendRefsFiltersRequestMirror(dict):
     @_builtins.property
     @pulumi.getter
     def percent(self) -> Optional[_builtins.int]:
-        """
-        Percent represents the percentage of requests that should be
-        mirrored to BackendRef. Its minimum value is 0 (indicating 0% of
-        requests) and its maximum value is 100 (indicating 100% of requests).
-
-        Only one of Fraction or Percent may be specified. If neither field
-        is specified, 100% of requests will be mirrored.
-        """
         return pulumi.get(self, "percent")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersRequestMirrorBackendRef(dict):
-    """
-    BackendRef references a resource where mirrored requests are sent.
-
-    Mirrored requests must be sent only to a single destination endpoint
-    within this BackendRef, irrespective of how many endpoints are present
-    within this BackendRef.
-
-    If the referent cannot be found, this BackendRef is invalid and must be
-    dropped from the Gateway. The controller must ensure the "ResolvedRefs"
-    condition on the Route status is set to `status: False` and not configure
-    this backend in the underlying implementation.
-
-    If there is a cross-namespace reference to an *existing* object
-    that is not allowed by a ReferenceGrant, the controller must ensure the
-    "ResolvedRefs"  condition on the Route is set to `status: False`,
-    with the "RefNotPermitted" reason and not configure this backend in the
-    underlying implementation.
-
-    In either error case, the Message of the `ResolvedRefs` Condition
-    should be used to provide more detail about the problem.
-
-    Support: Extended for Kubernetes Service
-
-    Support: Implementation-specific for any other resource
-
-    If the backend service requires TLS, use BackendTLSPolicy to tell the
-    implementation to supply the TLS details to be used to connect to that
-    backend.
-    """
     def __init__(__self__, *,
                  name: _builtins.str,
                  group: Optional[_builtins.str] = None,
                  kind: Optional[_builtins.str] = None,
                  namespace: Optional[_builtins.str] = None,
                  port: Optional[_builtins.int] = None):
-        """
-        BackendRef references a resource where mirrored requests are sent.
-
-        Mirrored requests must be sent only to a single destination endpoint
-        within this BackendRef, irrespective of how many endpoints are present
-        within this BackendRef.
-
-        If the referent cannot be found, this BackendRef is invalid and must be
-        dropped from the Gateway. The controller must ensure the "ResolvedRefs"
-        condition on the Route status is set to `status: False` and not configure
-        this backend in the underlying implementation.
-
-        If there is a cross-namespace reference to an *existing* object
-        that is not allowed by a ReferenceGrant, the controller must ensure the
-        "ResolvedRefs"  condition on the Route is set to `status: False`,
-        with the "RefNotPermitted" reason and not configure this backend in the
-        underlying implementation.
-
-        In either error case, the Message of the `ResolvedRefs` Condition
-        should be used to provide more detail about the problem.
-
-        Support: Extended for Kubernetes Service
-
-        Support: Implementation-specific for any other resource
-
-        If the backend service requires TLS, use BackendTLSPolicy to tell the
-        implementation to supply the TLS details to be used to connect to that
-        backend.
-
-        :param _builtins.str name: Name is the name of the referent.
-        :param _builtins.str group: Group is the group of the referent. For example, "gateway.networking.k8s.io".
-               When unspecified or empty string, core API group is inferred.
-        :param _builtins.str kind: Kind is the Kubernetes resource kind of the referent. For example
-               "Service".
-               
-               Defaults to "Service" when not specified.
-               
-               ExternalName services can refer to CNAME DNS records that may live
-               outside of the cluster and as such are difficult to reason about in
-               terms of conformance. They also may not be safe to forward to (see
-               CVE-2021-25740 for more information). Implementations SHOULD NOT
-               support ExternalName Services.
-               
-               Support: Core (Services with a type other than ExternalName)
-               
-               Support: Implementation-specific (Services with type ExternalName)
-        :param _builtins.str namespace: Namespace is the namespace of the backend. When unspecified, the local
-               namespace is inferred.
-               
-               Note that when a namespace different than the local namespace is specified,
-               a ReferenceGrant object is required in the referent namespace to allow that
-               namespace's owner to accept the reference. See the ReferenceGrant
-               documentation for details.
-               
-               Support: Core
-        :param _builtins.int port: Port specifies the destination port number to use for this resource.
-               Port is required when the referent is a Kubernetes Service. In this
-               case, the port number is the service port number, not the target port.
-               For other resources, destination port might be derived from the referent
-               resource or this field.
-        """
         pulumi.set(__self__, "name", name)
         if group is not None:
             pulumi.set(__self__, "group", group)
@@ -12743,168 +4701,37 @@ class HTTPRouteSpecRulesBackendRefsFiltersRequestMirrorBackendRef(dict):
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the referent. For example, "gateway.networking.k8s.io".
-        When unspecified or empty string, core API group is inferred.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is the Kubernetes resource kind of the referent. For example
-        "Service".
-
-        Defaults to "Service" when not specified.
-
-        ExternalName services can refer to CNAME DNS records that may live
-        outside of the cluster and as such are difficult to reason about in
-        terms of conformance. They also may not be safe to forward to (see
-        CVE-2021-25740 for more information). Implementations SHOULD NOT
-        support ExternalName Services.
-
-        Support: Core (Services with a type other than ExternalName)
-
-        Support: Implementation-specific (Services with type ExternalName)
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def namespace(self) -> Optional[_builtins.str]:
-        """
-        Namespace is the namespace of the backend. When unspecified, the local
-        namespace is inferred.
-
-        Note that when a namespace different than the local namespace is specified,
-        a ReferenceGrant object is required in the referent namespace to allow that
-        namespace's owner to accept the reference. See the ReferenceGrant
-        documentation for details.
-
-        Support: Core
-        """
         return pulumi.get(self, "namespace")
 
     @_builtins.property
     @pulumi.getter
     def port(self) -> Optional[_builtins.int]:
-        """
-        Port specifies the destination port number to use for this resource.
-        Port is required when the referent is a Kubernetes Service. In this
-        case, the port number is the service port number, not the target port.
-        For other resources, destination port might be derived from the referent
-        resource or this field.
-        """
         return pulumi.get(self, "port")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersRequestMirrorBackendRefPatch(dict):
-    """
-    BackendRef references a resource where mirrored requests are sent.
-
-    Mirrored requests must be sent only to a single destination endpoint
-    within this BackendRef, irrespective of how many endpoints are present
-    within this BackendRef.
-
-    If the referent cannot be found, this BackendRef is invalid and must be
-    dropped from the Gateway. The controller must ensure the "ResolvedRefs"
-    condition on the Route status is set to `status: False` and not configure
-    this backend in the underlying implementation.
-
-    If there is a cross-namespace reference to an *existing* object
-    that is not allowed by a ReferenceGrant, the controller must ensure the
-    "ResolvedRefs"  condition on the Route is set to `status: False`,
-    with the "RefNotPermitted" reason and not configure this backend in the
-    underlying implementation.
-
-    In either error case, the Message of the `ResolvedRefs` Condition
-    should be used to provide more detail about the problem.
-
-    Support: Extended for Kubernetes Service
-
-    Support: Implementation-specific for any other resource
-
-    If the backend service requires TLS, use BackendTLSPolicy to tell the
-    implementation to supply the TLS details to be used to connect to that
-    backend.
-    """
     def __init__(__self__, *,
                  group: Optional[_builtins.str] = None,
                  kind: Optional[_builtins.str] = None,
                  name: Optional[_builtins.str] = None,
                  namespace: Optional[_builtins.str] = None,
                  port: Optional[_builtins.int] = None):
-        """
-        BackendRef references a resource where mirrored requests are sent.
-
-        Mirrored requests must be sent only to a single destination endpoint
-        within this BackendRef, irrespective of how many endpoints are present
-        within this BackendRef.
-
-        If the referent cannot be found, this BackendRef is invalid and must be
-        dropped from the Gateway. The controller must ensure the "ResolvedRefs"
-        condition on the Route status is set to `status: False` and not configure
-        this backend in the underlying implementation.
-
-        If there is a cross-namespace reference to an *existing* object
-        that is not allowed by a ReferenceGrant, the controller must ensure the
-        "ResolvedRefs"  condition on the Route is set to `status: False`,
-        with the "RefNotPermitted" reason and not configure this backend in the
-        underlying implementation.
-
-        In either error case, the Message of the `ResolvedRefs` Condition
-        should be used to provide more detail about the problem.
-
-        Support: Extended for Kubernetes Service
-
-        Support: Implementation-specific for any other resource
-
-        If the backend service requires TLS, use BackendTLSPolicy to tell the
-        implementation to supply the TLS details to be used to connect to that
-        backend.
-
-        :param _builtins.str group: Group is the group of the referent. For example, "gateway.networking.k8s.io".
-               When unspecified or empty string, core API group is inferred.
-        :param _builtins.str kind: Kind is the Kubernetes resource kind of the referent. For example
-               "Service".
-               
-               Defaults to "Service" when not specified.
-               
-               ExternalName services can refer to CNAME DNS records that may live
-               outside of the cluster and as such are difficult to reason about in
-               terms of conformance. They also may not be safe to forward to (see
-               CVE-2021-25740 for more information). Implementations SHOULD NOT
-               support ExternalName Services.
-               
-               Support: Core (Services with a type other than ExternalName)
-               
-               Support: Implementation-specific (Services with type ExternalName)
-        :param _builtins.str name: Name is the name of the referent.
-        :param _builtins.str namespace: Namespace is the namespace of the backend. When unspecified, the local
-               namespace is inferred.
-               
-               Note that when a namespace different than the local namespace is specified,
-               a ReferenceGrant object is required in the referent namespace to allow that
-               namespace's owner to accept the reference. See the ReferenceGrant
-               documentation for details.
-               
-               Support: Core
-        :param _builtins.int port: Port specifies the destination port number to use for this resource.
-               Port is required when the referent is a Kubernetes Service. In this
-               case, the port number is the service port number, not the target port.
-               For other resources, destination port might be derived from the referent
-               resource or this field.
-        """
         if group is not None:
             pulumi.set(__self__, "group", group)
         if kind is not None:
@@ -12919,89 +4746,34 @@ class HTTPRouteSpecRulesBackendRefsFiltersRequestMirrorBackendRefPatch(dict):
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the referent. For example, "gateway.networking.k8s.io".
-        When unspecified or empty string, core API group is inferred.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is the Kubernetes resource kind of the referent. For example
-        "Service".
-
-        Defaults to "Service" when not specified.
-
-        ExternalName services can refer to CNAME DNS records that may live
-        outside of the cluster and as such are difficult to reason about in
-        terms of conformance. They also may not be safe to forward to (see
-        CVE-2021-25740 for more information). Implementations SHOULD NOT
-        support ExternalName Services.
-
-        Support: Core (Services with a type other than ExternalName)
-
-        Support: Implementation-specific (Services with type ExternalName)
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def namespace(self) -> Optional[_builtins.str]:
-        """
-        Namespace is the namespace of the backend. When unspecified, the local
-        namespace is inferred.
-
-        Note that when a namespace different than the local namespace is specified,
-        a ReferenceGrant object is required in the referent namespace to allow that
-        namespace's owner to accept the reference. See the ReferenceGrant
-        documentation for details.
-
-        Support: Core
-        """
         return pulumi.get(self, "namespace")
 
     @_builtins.property
     @pulumi.getter
     def port(self) -> Optional[_builtins.int]:
-        """
-        Port specifies the destination port number to use for this resource.
-        Port is required when the referent is a Kubernetes Service. In this
-        case, the port number is the service port number, not the target port.
-        For other resources, destination port might be derived from the referent
-        resource or this field.
-        """
         return pulumi.get(self, "port")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersRequestMirrorFraction(dict):
-    """
-    Fraction represents the fraction of requests that should be
-    mirrored to BackendRef.
-
-    Only one of Fraction or Percent may be specified. If neither field
-    is specified, 100% of requests will be mirrored.
-    """
     def __init__(__self__, *,
                  numerator: _builtins.int,
                  denominator: Optional[_builtins.int] = None):
-        """
-        Fraction represents the fraction of requests that should be
-        mirrored to BackendRef.
-
-        Only one of Fraction or Percent may be specified. If neither field
-        is specified, 100% of requests will be mirrored.
-        """
         pulumi.set(__self__, "numerator", numerator)
         if denominator is not None:
             pulumi.set(__self__, "denominator", denominator)
@@ -13019,23 +4791,9 @@ class HTTPRouteSpecRulesBackendRefsFiltersRequestMirrorFraction(dict):
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersRequestMirrorFractionPatch(dict):
-    """
-    Fraction represents the fraction of requests that should be
-    mirrored to BackendRef.
-
-    Only one of Fraction or Percent may be specified. If neither field
-    is specified, 100% of requests will be mirrored.
-    """
     def __init__(__self__, *,
                  denominator: Optional[_builtins.int] = None,
                  numerator: Optional[_builtins.int] = None):
-        """
-        Fraction represents the fraction of requests that should be
-        mirrored to BackendRef.
-
-        Only one of Fraction or Percent may be specified. If neither field
-        is specified, 100% of requests will be mirrored.
-        """
         if denominator is not None:
             pulumi.set(__self__, "denominator", denominator)
         if numerator is not None:
@@ -13054,17 +4812,6 @@ class HTTPRouteSpecRulesBackendRefsFiltersRequestMirrorFractionPatch(dict):
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersRequestMirrorPatch(dict):
-    """
-    RequestMirror defines a schema for a filter that mirrors requests.
-    Requests are sent to the specified destination, but responses from
-    that destination are ignored.
-
-    This filter can be used multiple times within the same rule. Note that
-    not all implementations will be able to support mirroring to multiple
-    backends.
-
-    Support: Extended
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -13086,24 +4833,6 @@ class HTTPRouteSpecRulesBackendRefsFiltersRequestMirrorPatch(dict):
                  backend_ref: Optional['outputs.HTTPRouteSpecRulesBackendRefsFiltersRequestMirrorBackendRefPatch'] = None,
                  fraction: Optional['outputs.HTTPRouteSpecRulesBackendRefsFiltersRequestMirrorFractionPatch'] = None,
                  percent: Optional[_builtins.int] = None):
-        """
-        RequestMirror defines a schema for a filter that mirrors requests.
-        Requests are sent to the specified destination, but responses from
-        that destination are ignored.
-
-        This filter can be used multiple times within the same rule. Note that
-        not all implementations will be able to support mirroring to multiple
-        backends.
-
-        Support: Extended
-
-        :param _builtins.int percent: Percent represents the percentage of requests that should be
-               mirrored to BackendRef. Its minimum value is 0 (indicating 0% of
-               requests) and its maximum value is 100 (indicating 100% of requests).
-               
-               Only one of Fraction or Percent may be specified. If neither field
-               is specified, 100% of requests will be mirrored.
-        """
         if backend_ref is not None:
             pulumi.set(__self__, "backend_ref", backend_ref)
         if fraction is not None:
@@ -13124,25 +4853,11 @@ class HTTPRouteSpecRulesBackendRefsFiltersRequestMirrorPatch(dict):
     @_builtins.property
     @pulumi.getter
     def percent(self) -> Optional[_builtins.int]:
-        """
-        Percent represents the percentage of requests that should be
-        mirrored to BackendRef. Its minimum value is 0 (indicating 0% of
-        requests) and its maximum value is 100 (indicating 100% of requests).
-
-        Only one of Fraction or Percent may be specified. If neither field
-        is specified, 100% of requests will be mirrored.
-        """
         return pulumi.get(self, "percent")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersRequestRedirect(dict):
-    """
-    RequestRedirect defines a schema for a filter that responds to the
-    request with an HTTP redirection.
-
-    Support: Core
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -13166,64 +4881,6 @@ class HTTPRouteSpecRulesBackendRefsFiltersRequestRedirect(dict):
                  port: Optional[_builtins.int] = None,
                  scheme: Optional[_builtins.str] = None,
                  status_code: Optional[_builtins.int] = None):
-        """
-        RequestRedirect defines a schema for a filter that responds to the
-        request with an HTTP redirection.
-
-        Support: Core
-
-        :param _builtins.str hostname: Hostname is the hostname to be used in the value of the `Location`
-               header in the response.
-               When empty, the hostname in the `Host` header of the request is used.
-               
-               Support: Core
-        :param _builtins.int port: Port is the port to be used in the value of the `Location`
-               header in the response.
-               
-               If no port is specified, the redirect port MUST be derived using the
-               following rules:
-               
-               * If redirect scheme is not-empty, the redirect port MUST be the well-known
-                 port associated with the redirect scheme. Specifically "http" to port 80
-                 and "https" to port 443. If the redirect scheme does not have a
-                 well-known port, the listener port of the Gateway SHOULD be used.
-               * If redirect scheme is empty, the redirect port MUST be the Gateway
-                 Listener port.
-               
-               Implementations SHOULD NOT add the port number in the 'Location'
-               header in the following cases:
-               
-               * A Location header that will use HTTP (whether that is determined via
-                 the Listener protocol or the Scheme field) _and_ use port 80.
-               * A Location header that will use HTTPS (whether that is determined via
-                 the Listener protocol or the Scheme field) _and_ use port 443.
-               
-               Support: Extended
-        :param _builtins.str scheme: Scheme is the scheme to be used in the value of the `Location` header in
-               the response. When empty, the scheme of the request is used.
-               
-               Scheme redirects can affect the port of the redirect, for more information,
-               refer to the documentation for the port field of this filter.
-               
-               Note that values may be added to this enum, implementations
-               must ensure that unknown values will not cause a crash.
-               
-               Unknown values here must result in the implementation setting the
-               Accepted Condition for the Route to `status: False`, with a
-               Reason of `UnsupportedValue`.
-               
-               Support: Extended
-        :param _builtins.int status_code: StatusCode is the HTTP status code to be used in response.
-               
-               Note that values may be added to this enum, implementations
-               must ensure that unknown values will not cause a crash.
-               
-               Unknown values here must result in the implementation setting the
-               Accepted Condition for the Route to `status: False`, with a
-               Reason of `UnsupportedValue`.
-               
-               Support: Core
-        """
         if hostname is not None:
             pulumi.set(__self__, "hostname", hostname)
         if path is not None:
@@ -13238,13 +4895,6 @@ class HTTPRouteSpecRulesBackendRefsFiltersRequestRedirect(dict):
     @_builtins.property
     @pulumi.getter
     def hostname(self) -> Optional[_builtins.str]:
-        """
-        Hostname is the hostname to be used in the value of the `Location`
-        header in the response.
-        When empty, the hostname in the `Host` header of the request is used.
-
-        Support: Core
-        """
         return pulumi.get(self, "hostname")
 
     @_builtins.property
@@ -13255,79 +4905,21 @@ class HTTPRouteSpecRulesBackendRefsFiltersRequestRedirect(dict):
     @_builtins.property
     @pulumi.getter
     def port(self) -> Optional[_builtins.int]:
-        """
-        Port is the port to be used in the value of the `Location`
-        header in the response.
-
-        If no port is specified, the redirect port MUST be derived using the
-        following rules:
-
-        * If redirect scheme is not-empty, the redirect port MUST be the well-known
-          port associated with the redirect scheme. Specifically "http" to port 80
-          and "https" to port 443. If the redirect scheme does not have a
-          well-known port, the listener port of the Gateway SHOULD be used.
-        * If redirect scheme is empty, the redirect port MUST be the Gateway
-          Listener port.
-
-        Implementations SHOULD NOT add the port number in the 'Location'
-        header in the following cases:
-
-        * A Location header that will use HTTP (whether that is determined via
-          the Listener protocol or the Scheme field) _and_ use port 80.
-        * A Location header that will use HTTPS (whether that is determined via
-          the Listener protocol or the Scheme field) _and_ use port 443.
-
-        Support: Extended
-        """
         return pulumi.get(self, "port")
 
     @_builtins.property
     @pulumi.getter
     def scheme(self) -> Optional[_builtins.str]:
-        """
-        Scheme is the scheme to be used in the value of the `Location` header in
-        the response. When empty, the scheme of the request is used.
-
-        Scheme redirects can affect the port of the redirect, for more information,
-        refer to the documentation for the port field of this filter.
-
-        Note that values may be added to this enum, implementations
-        must ensure that unknown values will not cause a crash.
-
-        Unknown values here must result in the implementation setting the
-        Accepted Condition for the Route to `status: False`, with a
-        Reason of `UnsupportedValue`.
-
-        Support: Extended
-        """
         return pulumi.get(self, "scheme")
 
     @_builtins.property
     @pulumi.getter(name="statusCode")
     def status_code(self) -> Optional[_builtins.int]:
-        """
-        StatusCode is the HTTP status code to be used in response.
-
-        Note that values may be added to this enum, implementations
-        must ensure that unknown values will not cause a crash.
-
-        Unknown values here must result in the implementation setting the
-        Accepted Condition for the Route to `status: False`, with a
-        Reason of `UnsupportedValue`.
-
-        Support: Core
-        """
         return pulumi.get(self, "status_code")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersRequestRedirectPatch(dict):
-    """
-    RequestRedirect defines a schema for a filter that responds to the
-    request with an HTTP redirection.
-
-    Support: Core
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -13351,64 +4943,6 @@ class HTTPRouteSpecRulesBackendRefsFiltersRequestRedirectPatch(dict):
                  port: Optional[_builtins.int] = None,
                  scheme: Optional[_builtins.str] = None,
                  status_code: Optional[_builtins.int] = None):
-        """
-        RequestRedirect defines a schema for a filter that responds to the
-        request with an HTTP redirection.
-
-        Support: Core
-
-        :param _builtins.str hostname: Hostname is the hostname to be used in the value of the `Location`
-               header in the response.
-               When empty, the hostname in the `Host` header of the request is used.
-               
-               Support: Core
-        :param _builtins.int port: Port is the port to be used in the value of the `Location`
-               header in the response.
-               
-               If no port is specified, the redirect port MUST be derived using the
-               following rules:
-               
-               * If redirect scheme is not-empty, the redirect port MUST be the well-known
-                 port associated with the redirect scheme. Specifically "http" to port 80
-                 and "https" to port 443. If the redirect scheme does not have a
-                 well-known port, the listener port of the Gateway SHOULD be used.
-               * If redirect scheme is empty, the redirect port MUST be the Gateway
-                 Listener port.
-               
-               Implementations SHOULD NOT add the port number in the 'Location'
-               header in the following cases:
-               
-               * A Location header that will use HTTP (whether that is determined via
-                 the Listener protocol or the Scheme field) _and_ use port 80.
-               * A Location header that will use HTTPS (whether that is determined via
-                 the Listener protocol or the Scheme field) _and_ use port 443.
-               
-               Support: Extended
-        :param _builtins.str scheme: Scheme is the scheme to be used in the value of the `Location` header in
-               the response. When empty, the scheme of the request is used.
-               
-               Scheme redirects can affect the port of the redirect, for more information,
-               refer to the documentation for the port field of this filter.
-               
-               Note that values may be added to this enum, implementations
-               must ensure that unknown values will not cause a crash.
-               
-               Unknown values here must result in the implementation setting the
-               Accepted Condition for the Route to `status: False`, with a
-               Reason of `UnsupportedValue`.
-               
-               Support: Extended
-        :param _builtins.int status_code: StatusCode is the HTTP status code to be used in response.
-               
-               Note that values may be added to this enum, implementations
-               must ensure that unknown values will not cause a crash.
-               
-               Unknown values here must result in the implementation setting the
-               Accepted Condition for the Route to `status: False`, with a
-               Reason of `UnsupportedValue`.
-               
-               Support: Core
-        """
         if hostname is not None:
             pulumi.set(__self__, "hostname", hostname)
         if path is not None:
@@ -13423,13 +4957,6 @@ class HTTPRouteSpecRulesBackendRefsFiltersRequestRedirectPatch(dict):
     @_builtins.property
     @pulumi.getter
     def hostname(self) -> Optional[_builtins.str]:
-        """
-        Hostname is the hostname to be used in the value of the `Location`
-        header in the response.
-        When empty, the hostname in the `Host` header of the request is used.
-
-        Support: Core
-        """
         return pulumi.get(self, "hostname")
 
     @_builtins.property
@@ -13440,80 +4967,21 @@ class HTTPRouteSpecRulesBackendRefsFiltersRequestRedirectPatch(dict):
     @_builtins.property
     @pulumi.getter
     def port(self) -> Optional[_builtins.int]:
-        """
-        Port is the port to be used in the value of the `Location`
-        header in the response.
-
-        If no port is specified, the redirect port MUST be derived using the
-        following rules:
-
-        * If redirect scheme is not-empty, the redirect port MUST be the well-known
-          port associated with the redirect scheme. Specifically "http" to port 80
-          and "https" to port 443. If the redirect scheme does not have a
-          well-known port, the listener port of the Gateway SHOULD be used.
-        * If redirect scheme is empty, the redirect port MUST be the Gateway
-          Listener port.
-
-        Implementations SHOULD NOT add the port number in the 'Location'
-        header in the following cases:
-
-        * A Location header that will use HTTP (whether that is determined via
-          the Listener protocol or the Scheme field) _and_ use port 80.
-        * A Location header that will use HTTPS (whether that is determined via
-          the Listener protocol or the Scheme field) _and_ use port 443.
-
-        Support: Extended
-        """
         return pulumi.get(self, "port")
 
     @_builtins.property
     @pulumi.getter
     def scheme(self) -> Optional[_builtins.str]:
-        """
-        Scheme is the scheme to be used in the value of the `Location` header in
-        the response. When empty, the scheme of the request is used.
-
-        Scheme redirects can affect the port of the redirect, for more information,
-        refer to the documentation for the port field of this filter.
-
-        Note that values may be added to this enum, implementations
-        must ensure that unknown values will not cause a crash.
-
-        Unknown values here must result in the implementation setting the
-        Accepted Condition for the Route to `status: False`, with a
-        Reason of `UnsupportedValue`.
-
-        Support: Extended
-        """
         return pulumi.get(self, "scheme")
 
     @_builtins.property
     @pulumi.getter(name="statusCode")
     def status_code(self) -> Optional[_builtins.int]:
-        """
-        StatusCode is the HTTP status code to be used in response.
-
-        Note that values may be added to this enum, implementations
-        must ensure that unknown values will not cause a crash.
-
-        Unknown values here must result in the implementation setting the
-        Accepted Condition for the Route to `status: False`, with a
-        Reason of `UnsupportedValue`.
-
-        Support: Core
-        """
         return pulumi.get(self, "status_code")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersRequestRedirectPath(dict):
-    """
-    Path defines parameters used to modify the path of the incoming request.
-    The modified path is then used to construct the `Location` header. When
-    empty, the request path is used as-is.
-
-    Support: Extended
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -13537,41 +5005,6 @@ class HTTPRouteSpecRulesBackendRefsFiltersRequestRedirectPath(dict):
                  type: _builtins.str,
                  replace_full_path: Optional[_builtins.str] = None,
                  replace_prefix_match: Optional[_builtins.str] = None):
-        """
-        Path defines parameters used to modify the path of the incoming request.
-        The modified path is then used to construct the `Location` header. When
-        empty, the request path is used as-is.
-
-        Support: Extended
-
-        :param _builtins.str type: Type defines the type of path modifier. Additional types may be
-               added in a future release of the API.
-               
-               Note that values may be added to this enum, implementations
-               must ensure that unknown values will not cause a crash.
-               
-               Unknown values here must result in the implementation setting the
-               Accepted Condition for the Route to `status: False`, with a
-               Reason of `UnsupportedValue`.
-        :param _builtins.str replace_full_path: ReplaceFullPath specifies the value with which to replace the full path
-               of a request during a rewrite or redirect.
-        :param _builtins.str replace_prefix_match: ReplacePrefixMatch specifies the value with which to replace the prefix
-               match of a request during a rewrite or redirect. For example, a request
-               to "/foo/bar" with a prefix match of "/foo" and a ReplacePrefixMatch
-               of "/xyz" would be modified to "/xyz/bar".
-               
-               Note that this matches the behavior of the PathPrefix match type. This
-               matches full path elements. A path element refers to the list of labels
-               in the path split by the `/` separator. When specified, a trailing `/` is
-               ignored. For example, the paths `/abc`, `/abc/`, and `/abc/def` would all
-               match the prefix `/abc`, but the path `/abcd` would not.
-               
-               ReplacePrefixMatch is only compatible with a `PathPrefix` HTTPRouteMatch.
-               Using any other HTTPRouteMatch type on the same HTTPRouteRule will result in
-               the implementation setting the Accepted Condition for the Route to `status: False`.
-               
-               Request Path | Prefix Match | Replace Prefix | Modified Path
-        """
         pulumi.set(__self__, "type", type)
         if replace_full_path is not None:
             pulumi.set(__self__, "replace_full_path", replace_full_path)
@@ -13581,61 +5014,21 @@ class HTTPRouteSpecRulesBackendRefsFiltersRequestRedirectPath(dict):
     @_builtins.property
     @pulumi.getter
     def type(self) -> _builtins.str:
-        """
-        Type defines the type of path modifier. Additional types may be
-        added in a future release of the API.
-
-        Note that values may be added to this enum, implementations
-        must ensure that unknown values will not cause a crash.
-
-        Unknown values here must result in the implementation setting the
-        Accepted Condition for the Route to `status: False`, with a
-        Reason of `UnsupportedValue`.
-        """
         return pulumi.get(self, "type")
 
     @_builtins.property
     @pulumi.getter(name="replaceFullPath")
     def replace_full_path(self) -> Optional[_builtins.str]:
-        """
-        ReplaceFullPath specifies the value with which to replace the full path
-        of a request during a rewrite or redirect.
-        """
         return pulumi.get(self, "replace_full_path")
 
     @_builtins.property
     @pulumi.getter(name="replacePrefixMatch")
     def replace_prefix_match(self) -> Optional[_builtins.str]:
-        """
-        ReplacePrefixMatch specifies the value with which to replace the prefix
-        match of a request during a rewrite or redirect. For example, a request
-        to "/foo/bar" with a prefix match of "/foo" and a ReplacePrefixMatch
-        of "/xyz" would be modified to "/xyz/bar".
-
-        Note that this matches the behavior of the PathPrefix match type. This
-        matches full path elements. A path element refers to the list of labels
-        in the path split by the `/` separator. When specified, a trailing `/` is
-        ignored. For example, the paths `/abc`, `/abc/`, and `/abc/def` would all
-        match the prefix `/abc`, but the path `/abcd` would not.
-
-        ReplacePrefixMatch is only compatible with a `PathPrefix` HTTPRouteMatch.
-        Using any other HTTPRouteMatch type on the same HTTPRouteRule will result in
-        the implementation setting the Accepted Condition for the Route to `status: False`.
-
-        Request Path | Prefix Match | Replace Prefix | Modified Path
-        """
         return pulumi.get(self, "replace_prefix_match")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersRequestRedirectPathPatch(dict):
-    """
-    Path defines parameters used to modify the path of the incoming request.
-    The modified path is then used to construct the `Location` header. When
-    empty, the request path is used as-is.
-
-    Support: Extended
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -13659,41 +5052,6 @@ class HTTPRouteSpecRulesBackendRefsFiltersRequestRedirectPathPatch(dict):
                  replace_full_path: Optional[_builtins.str] = None,
                  replace_prefix_match: Optional[_builtins.str] = None,
                  type: Optional[_builtins.str] = None):
-        """
-        Path defines parameters used to modify the path of the incoming request.
-        The modified path is then used to construct the `Location` header. When
-        empty, the request path is used as-is.
-
-        Support: Extended
-
-        :param _builtins.str replace_full_path: ReplaceFullPath specifies the value with which to replace the full path
-               of a request during a rewrite or redirect.
-        :param _builtins.str replace_prefix_match: ReplacePrefixMatch specifies the value with which to replace the prefix
-               match of a request during a rewrite or redirect. For example, a request
-               to "/foo/bar" with a prefix match of "/foo" and a ReplacePrefixMatch
-               of "/xyz" would be modified to "/xyz/bar".
-               
-               Note that this matches the behavior of the PathPrefix match type. This
-               matches full path elements. A path element refers to the list of labels
-               in the path split by the `/` separator. When specified, a trailing `/` is
-               ignored. For example, the paths `/abc`, `/abc/`, and `/abc/def` would all
-               match the prefix `/abc`, but the path `/abcd` would not.
-               
-               ReplacePrefixMatch is only compatible with a `PathPrefix` HTTPRouteMatch.
-               Using any other HTTPRouteMatch type on the same HTTPRouteRule will result in
-               the implementation setting the Accepted Condition for the Route to `status: False`.
-               
-               Request Path | Prefix Match | Replace Prefix | Modified Path
-        :param _builtins.str type: Type defines the type of path modifier. Additional types may be
-               added in a future release of the API.
-               
-               Note that values may be added to this enum, implementations
-               must ensure that unknown values will not cause a crash.
-               
-               Unknown values here must result in the implementation setting the
-               Accepted Condition for the Route to `status: False`, with a
-               Reason of `UnsupportedValue`.
-        """
         if replace_full_path is not None:
             pulumi.set(__self__, "replace_full_path", replace_full_path)
         if replace_prefix_match is not None:
@@ -13704,119 +5062,25 @@ class HTTPRouteSpecRulesBackendRefsFiltersRequestRedirectPathPatch(dict):
     @_builtins.property
     @pulumi.getter(name="replaceFullPath")
     def replace_full_path(self) -> Optional[_builtins.str]:
-        """
-        ReplaceFullPath specifies the value with which to replace the full path
-        of a request during a rewrite or redirect.
-        """
         return pulumi.get(self, "replace_full_path")
 
     @_builtins.property
     @pulumi.getter(name="replacePrefixMatch")
     def replace_prefix_match(self) -> Optional[_builtins.str]:
-        """
-        ReplacePrefixMatch specifies the value with which to replace the prefix
-        match of a request during a rewrite or redirect. For example, a request
-        to "/foo/bar" with a prefix match of "/foo" and a ReplacePrefixMatch
-        of "/xyz" would be modified to "/xyz/bar".
-
-        Note that this matches the behavior of the PathPrefix match type. This
-        matches full path elements. A path element refers to the list of labels
-        in the path split by the `/` separator. When specified, a trailing `/` is
-        ignored. For example, the paths `/abc`, `/abc/`, and `/abc/def` would all
-        match the prefix `/abc`, but the path `/abcd` would not.
-
-        ReplacePrefixMatch is only compatible with a `PathPrefix` HTTPRouteMatch.
-        Using any other HTTPRouteMatch type on the same HTTPRouteRule will result in
-        the implementation setting the Accepted Condition for the Route to `status: False`.
-
-        Request Path | Prefix Match | Replace Prefix | Modified Path
-        """
         return pulumi.get(self, "replace_prefix_match")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        Type defines the type of path modifier. Additional types may be
-        added in a future release of the API.
-
-        Note that values may be added to this enum, implementations
-        must ensure that unknown values will not cause a crash.
-
-        Unknown values here must result in the implementation setting the
-        Accepted Condition for the Route to `status: False`, with a
-        Reason of `UnsupportedValue`.
-        """
         return pulumi.get(self, "type")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersResponseHeaderModifier(dict):
-    """
-    ResponseHeaderModifier defines a schema for a filter that modifies response
-    headers.
-
-    Support: Extended
-    """
     def __init__(__self__, *,
                  add: Optional[Sequence['outputs.HTTPRouteSpecRulesBackendRefsFiltersResponseHeaderModifierAdd']] = None,
                  remove: Optional[Sequence[_builtins.str]] = None,
                  set: Optional[Sequence['outputs.HTTPRouteSpecRulesBackendRefsFiltersResponseHeaderModifierSet']] = None):
-        """
-        ResponseHeaderModifier defines a schema for a filter that modifies response
-        headers.
-
-        Support: Extended
-
-        :param Sequence['HTTPRouteSpecRulesBackendRefsFiltersResponseHeaderModifierAddArgs'] add: Add adds the given header(s) (name, value) to the request
-               before the action. It appends to any existing values associated
-               with the header name.
-               
-               Input:
-                 GET /foo HTTP/1.1
-                 my-header: foo
-               
-               Config:
-                 add:
-                 - name: "my-header"
-                   value: "bar,baz"
-               
-               Output:
-                 GET /foo HTTP/1.1
-                 my-header: foo,bar,baz
-        :param Sequence[_builtins.str] remove: Remove the given header(s) from the HTTP request before the action. The
-               value of Remove is a list of HTTP header names. Note that the header
-               names are case-insensitive (see
-               https://datatracker.ietf.org/doc/html/rfc2616#section-4.2).
-               
-               Input:
-                 GET /foo HTTP/1.1
-                 my-header1: foo
-                 my-header2: bar
-                 my-header3: baz
-               
-               Config:
-                 remove: ["my-header1", "my-header3"]
-               
-               Output:
-                 GET /foo HTTP/1.1
-                 my-header2: bar
-        :param Sequence['HTTPRouteSpecRulesBackendRefsFiltersResponseHeaderModifierSetArgs'] set: Set overwrites the request with the given header (name, value)
-               before the action.
-               
-               Input:
-                 GET /foo HTTP/1.1
-                 my-header: foo
-               
-               Config:
-                 set:
-                 - name: "my-header"
-                   value: "bar"
-               
-               Output:
-                 GET /foo HTTP/1.1
-                 my-header: bar
-        """
         if add is not None:
             pulumi.set(__self__, "add", add)
         if remove is not None:
@@ -13827,151 +5091,43 @@ class HTTPRouteSpecRulesBackendRefsFiltersResponseHeaderModifier(dict):
     @_builtins.property
     @pulumi.getter
     def add(self) -> Optional[Sequence['outputs.HTTPRouteSpecRulesBackendRefsFiltersResponseHeaderModifierAdd']]:
-        """
-        Add adds the given header(s) (name, value) to the request
-        before the action. It appends to any existing values associated
-        with the header name.
-
-        Input:
-          GET /foo HTTP/1.1
-          my-header: foo
-
-        Config:
-          add:
-          - name: "my-header"
-            value: "bar,baz"
-
-        Output:
-          GET /foo HTTP/1.1
-          my-header: foo,bar,baz
-        """
         return pulumi.get(self, "add")
 
     @_builtins.property
     @pulumi.getter
     def remove(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        Remove the given header(s) from the HTTP request before the action. The
-        value of Remove is a list of HTTP header names. Note that the header
-        names are case-insensitive (see
-        https://datatracker.ietf.org/doc/html/rfc2616#section-4.2).
-
-        Input:
-          GET /foo HTTP/1.1
-          my-header1: foo
-          my-header2: bar
-          my-header3: baz
-
-        Config:
-          remove: ["my-header1", "my-header3"]
-
-        Output:
-          GET /foo HTTP/1.1
-          my-header2: bar
-        """
         return pulumi.get(self, "remove")
 
     @_builtins.property
     @pulumi.getter
     def set(self) -> Optional[Sequence['outputs.HTTPRouteSpecRulesBackendRefsFiltersResponseHeaderModifierSet']]:
-        """
-        Set overwrites the request with the given header (name, value)
-        before the action.
-
-        Input:
-          GET /foo HTTP/1.1
-          my-header: foo
-
-        Config:
-          set:
-          - name: "my-header"
-            value: "bar"
-
-        Output:
-          GET /foo HTTP/1.1
-          my-header: bar
-        """
         return pulumi.get(self, "set")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersResponseHeaderModifierAdd(dict):
-    """
-    HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-    """
     def __init__(__self__, *,
                  name: _builtins.str,
                  value: _builtins.str):
-        """
-        HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-
-        :param _builtins.str name: Name is the name of the HTTP Header to be matched. Name matching MUST be
-               case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-               
-               If multiple entries specify equivalent header names, the first entry with
-               an equivalent name MUST be considered for a match. Subsequent entries
-               with an equivalent header name MUST be ignored. Due to the
-               case-insensitivity of header names, "foo" and "Foo" are considered
-               equivalent.
-        :param _builtins.str value: Value is the value of HTTP Header to be matched.
-               
-               Must consist of printable US-ASCII characters, optionally separated
-               by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         pulumi.set(__self__, "name", name)
         pulumi.set(__self__, "value", value)
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the HTTP Header to be matched. Name matching MUST be
-        case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-
-        If multiple entries specify equivalent header names, the first entry with
-        an equivalent name MUST be considered for a match. Subsequent entries
-        with an equivalent header name MUST be ignored. Due to the
-        case-insensitivity of header names, "foo" and "Foo" are considered
-        equivalent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def value(self) -> _builtins.str:
-        """
-        Value is the value of HTTP Header to be matched.
-
-        Must consist of printable US-ASCII characters, optionally separated
-        by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         return pulumi.get(self, "value")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersResponseHeaderModifierAddPatch(dict):
-    """
-    HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-    """
     def __init__(__self__, *,
                  name: Optional[_builtins.str] = None,
                  value: Optional[_builtins.str] = None):
-        """
-        HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-
-        :param _builtins.str name: Name is the name of the HTTP Header to be matched. Name matching MUST be
-               case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-               
-               If multiple entries specify equivalent header names, the first entry with
-               an equivalent name MUST be considered for a match. Subsequent entries
-               with an equivalent header name MUST be ignored. Due to the
-               case-insensitivity of header names, "foo" and "Foo" are considered
-               equivalent.
-        :param _builtins.str value: Value is the value of HTTP Header to be matched.
-               
-               Must consist of printable US-ASCII characters, optionally separated
-               by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         if name is not None:
             pulumi.set(__self__, "name", name)
         if value is not None:
@@ -13980,97 +5136,20 @@ class HTTPRouteSpecRulesBackendRefsFiltersResponseHeaderModifierAddPatch(dict):
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the HTTP Header to be matched. Name matching MUST be
-        case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-
-        If multiple entries specify equivalent header names, the first entry with
-        an equivalent name MUST be considered for a match. Subsequent entries
-        with an equivalent header name MUST be ignored. Due to the
-        case-insensitivity of header names, "foo" and "Foo" are considered
-        equivalent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def value(self) -> Optional[_builtins.str]:
-        """
-        Value is the value of HTTP Header to be matched.
-
-        Must consist of printable US-ASCII characters, optionally separated
-        by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         return pulumi.get(self, "value")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersResponseHeaderModifierPatch(dict):
-    """
-    ResponseHeaderModifier defines a schema for a filter that modifies response
-    headers.
-
-    Support: Extended
-    """
     def __init__(__self__, *,
                  add: Optional[Sequence['outputs.HTTPRouteSpecRulesBackendRefsFiltersResponseHeaderModifierAddPatch']] = None,
                  remove: Optional[Sequence[_builtins.str]] = None,
                  set: Optional[Sequence['outputs.HTTPRouteSpecRulesBackendRefsFiltersResponseHeaderModifierSetPatch']] = None):
-        """
-        ResponseHeaderModifier defines a schema for a filter that modifies response
-        headers.
-
-        Support: Extended
-
-        :param Sequence['HTTPRouteSpecRulesBackendRefsFiltersResponseHeaderModifierAddPatchArgs'] add: Add adds the given header(s) (name, value) to the request
-               before the action. It appends to any existing values associated
-               with the header name.
-               
-               Input:
-                 GET /foo HTTP/1.1
-                 my-header: foo
-               
-               Config:
-                 add:
-                 - name: "my-header"
-                   value: "bar,baz"
-               
-               Output:
-                 GET /foo HTTP/1.1
-                 my-header: foo,bar,baz
-        :param Sequence[_builtins.str] remove: Remove the given header(s) from the HTTP request before the action. The
-               value of Remove is a list of HTTP header names. Note that the header
-               names are case-insensitive (see
-               https://datatracker.ietf.org/doc/html/rfc2616#section-4.2).
-               
-               Input:
-                 GET /foo HTTP/1.1
-                 my-header1: foo
-                 my-header2: bar
-                 my-header3: baz
-               
-               Config:
-                 remove: ["my-header1", "my-header3"]
-               
-               Output:
-                 GET /foo HTTP/1.1
-                 my-header2: bar
-        :param Sequence['HTTPRouteSpecRulesBackendRefsFiltersResponseHeaderModifierSetPatchArgs'] set: Set overwrites the request with the given header (name, value)
-               before the action.
-               
-               Input:
-                 GET /foo HTTP/1.1
-                 my-header: foo
-               
-               Config:
-                 set:
-                 - name: "my-header"
-                   value: "bar"
-               
-               Output:
-                 GET /foo HTTP/1.1
-                 my-header: bar
-        """
         if add is not None:
             pulumi.set(__self__, "add", add)
         if remove is not None:
@@ -14081,151 +5160,43 @@ class HTTPRouteSpecRulesBackendRefsFiltersResponseHeaderModifierPatch(dict):
     @_builtins.property
     @pulumi.getter
     def add(self) -> Optional[Sequence['outputs.HTTPRouteSpecRulesBackendRefsFiltersResponseHeaderModifierAddPatch']]:
-        """
-        Add adds the given header(s) (name, value) to the request
-        before the action. It appends to any existing values associated
-        with the header name.
-
-        Input:
-          GET /foo HTTP/1.1
-          my-header: foo
-
-        Config:
-          add:
-          - name: "my-header"
-            value: "bar,baz"
-
-        Output:
-          GET /foo HTTP/1.1
-          my-header: foo,bar,baz
-        """
         return pulumi.get(self, "add")
 
     @_builtins.property
     @pulumi.getter
     def remove(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        Remove the given header(s) from the HTTP request before the action. The
-        value of Remove is a list of HTTP header names. Note that the header
-        names are case-insensitive (see
-        https://datatracker.ietf.org/doc/html/rfc2616#section-4.2).
-
-        Input:
-          GET /foo HTTP/1.1
-          my-header1: foo
-          my-header2: bar
-          my-header3: baz
-
-        Config:
-          remove: ["my-header1", "my-header3"]
-
-        Output:
-          GET /foo HTTP/1.1
-          my-header2: bar
-        """
         return pulumi.get(self, "remove")
 
     @_builtins.property
     @pulumi.getter
     def set(self) -> Optional[Sequence['outputs.HTTPRouteSpecRulesBackendRefsFiltersResponseHeaderModifierSetPatch']]:
-        """
-        Set overwrites the request with the given header (name, value)
-        before the action.
-
-        Input:
-          GET /foo HTTP/1.1
-          my-header: foo
-
-        Config:
-          set:
-          - name: "my-header"
-            value: "bar"
-
-        Output:
-          GET /foo HTTP/1.1
-          my-header: bar
-        """
         return pulumi.get(self, "set")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersResponseHeaderModifierSet(dict):
-    """
-    HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-    """
     def __init__(__self__, *,
                  name: _builtins.str,
                  value: _builtins.str):
-        """
-        HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-
-        :param _builtins.str name: Name is the name of the HTTP Header to be matched. Name matching MUST be
-               case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-               
-               If multiple entries specify equivalent header names, the first entry with
-               an equivalent name MUST be considered for a match. Subsequent entries
-               with an equivalent header name MUST be ignored. Due to the
-               case-insensitivity of header names, "foo" and "Foo" are considered
-               equivalent.
-        :param _builtins.str value: Value is the value of HTTP Header to be matched.
-               
-               Must consist of printable US-ASCII characters, optionally separated
-               by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         pulumi.set(__self__, "name", name)
         pulumi.set(__self__, "value", value)
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the HTTP Header to be matched. Name matching MUST be
-        case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-
-        If multiple entries specify equivalent header names, the first entry with
-        an equivalent name MUST be considered for a match. Subsequent entries
-        with an equivalent header name MUST be ignored. Due to the
-        case-insensitivity of header names, "foo" and "Foo" are considered
-        equivalent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def value(self) -> _builtins.str:
-        """
-        Value is the value of HTTP Header to be matched.
-
-        Must consist of printable US-ASCII characters, optionally separated
-        by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         return pulumi.get(self, "value")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersResponseHeaderModifierSetPatch(dict):
-    """
-    HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-    """
     def __init__(__self__, *,
                  name: Optional[_builtins.str] = None,
                  value: Optional[_builtins.str] = None):
-        """
-        HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-
-        :param _builtins.str name: Name is the name of the HTTP Header to be matched. Name matching MUST be
-               case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-               
-               If multiple entries specify equivalent header names, the first entry with
-               an equivalent name MUST be considered for a match. Subsequent entries
-               with an equivalent header name MUST be ignored. Due to the
-               case-insensitivity of header names, "foo" and "Foo" are considered
-               equivalent.
-        :param _builtins.str value: Value is the value of HTTP Header to be matched.
-               
-               Must consist of printable US-ASCII characters, optionally separated
-               by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         if name is not None:
             pulumi.set(__self__, "name", name)
         if value is not None:
@@ -14234,50 +5205,19 @@ class HTTPRouteSpecRulesBackendRefsFiltersResponseHeaderModifierSetPatch(dict):
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the HTTP Header to be matched. Name matching MUST be
-        case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-
-        If multiple entries specify equivalent header names, the first entry with
-        an equivalent name MUST be considered for a match. Subsequent entries
-        with an equivalent header name MUST be ignored. Due to the
-        case-insensitivity of header names, "foo" and "Foo" are considered
-        equivalent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def value(self) -> Optional[_builtins.str]:
-        """
-        Value is the value of HTTP Header to be matched.
-
-        Must consist of printable US-ASCII characters, optionally separated
-        by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         return pulumi.get(self, "value")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersUrlRewrite(dict):
-    """
-    URLRewrite defines a schema for a filter that modifies a request during forwarding.
-
-    Support: Extended
-    """
     def __init__(__self__, *,
                  hostname: Optional[_builtins.str] = None,
                  path: Optional['outputs.HTTPRouteSpecRulesBackendRefsFiltersUrlRewritePath'] = None):
-        """
-        URLRewrite defines a schema for a filter that modifies a request during forwarding.
-
-        Support: Extended
-
-        :param _builtins.str hostname: Hostname is the value to be used to replace the Host header value during
-               forwarding.
-               
-               Support: Extended
-        """
         if hostname is not None:
             pulumi.set(__self__, "hostname", hostname)
         if path is not None:
@@ -14286,12 +5226,6 @@ class HTTPRouteSpecRulesBackendRefsFiltersUrlRewrite(dict):
     @_builtins.property
     @pulumi.getter
     def hostname(self) -> Optional[_builtins.str]:
-        """
-        Hostname is the value to be used to replace the Host header value during
-        forwarding.
-
-        Support: Extended
-        """
         return pulumi.get(self, "hostname")
 
     @_builtins.property
@@ -14302,24 +5236,9 @@ class HTTPRouteSpecRulesBackendRefsFiltersUrlRewrite(dict):
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersUrlRewritePatch(dict):
-    """
-    URLRewrite defines a schema for a filter that modifies a request during forwarding.
-
-    Support: Extended
-    """
     def __init__(__self__, *,
                  hostname: Optional[_builtins.str] = None,
                  path: Optional['outputs.HTTPRouteSpecRulesBackendRefsFiltersUrlRewritePathPatch'] = None):
-        """
-        URLRewrite defines a schema for a filter that modifies a request during forwarding.
-
-        Support: Extended
-
-        :param _builtins.str hostname: Hostname is the value to be used to replace the Host header value during
-               forwarding.
-               
-               Support: Extended
-        """
         if hostname is not None:
             pulumi.set(__self__, "hostname", hostname)
         if path is not None:
@@ -14328,12 +5247,6 @@ class HTTPRouteSpecRulesBackendRefsFiltersUrlRewritePatch(dict):
     @_builtins.property
     @pulumi.getter
     def hostname(self) -> Optional[_builtins.str]:
-        """
-        Hostname is the value to be used to replace the Host header value during
-        forwarding.
-
-        Support: Extended
-        """
         return pulumi.get(self, "hostname")
 
     @_builtins.property
@@ -14344,11 +5257,6 @@ class HTTPRouteSpecRulesBackendRefsFiltersUrlRewritePatch(dict):
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersUrlRewritePath(dict):
-    """
-    Path defines a path rewrite.
-
-    Support: Extended
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -14372,39 +5280,6 @@ class HTTPRouteSpecRulesBackendRefsFiltersUrlRewritePath(dict):
                  type: _builtins.str,
                  replace_full_path: Optional[_builtins.str] = None,
                  replace_prefix_match: Optional[_builtins.str] = None):
-        """
-        Path defines a path rewrite.
-
-        Support: Extended
-
-        :param _builtins.str type: Type defines the type of path modifier. Additional types may be
-               added in a future release of the API.
-               
-               Note that values may be added to this enum, implementations
-               must ensure that unknown values will not cause a crash.
-               
-               Unknown values here must result in the implementation setting the
-               Accepted Condition for the Route to `status: False`, with a
-               Reason of `UnsupportedValue`.
-        :param _builtins.str replace_full_path: ReplaceFullPath specifies the value with which to replace the full path
-               of a request during a rewrite or redirect.
-        :param _builtins.str replace_prefix_match: ReplacePrefixMatch specifies the value with which to replace the prefix
-               match of a request during a rewrite or redirect. For example, a request
-               to "/foo/bar" with a prefix match of "/foo" and a ReplacePrefixMatch
-               of "/xyz" would be modified to "/xyz/bar".
-               
-               Note that this matches the behavior of the PathPrefix match type. This
-               matches full path elements. A path element refers to the list of labels
-               in the path split by the `/` separator. When specified, a trailing `/` is
-               ignored. For example, the paths `/abc`, `/abc/`, and `/abc/def` would all
-               match the prefix `/abc`, but the path `/abcd` would not.
-               
-               ReplacePrefixMatch is only compatible with a `PathPrefix` HTTPRouteMatch.
-               Using any other HTTPRouteMatch type on the same HTTPRouteRule will result in
-               the implementation setting the Accepted Condition for the Route to `status: False`.
-               
-               Request Path | Prefix Match | Replace Prefix | Modified Path
-        """
         pulumi.set(__self__, "type", type)
         if replace_full_path is not None:
             pulumi.set(__self__, "replace_full_path", replace_full_path)
@@ -14414,59 +5289,21 @@ class HTTPRouteSpecRulesBackendRefsFiltersUrlRewritePath(dict):
     @_builtins.property
     @pulumi.getter
     def type(self) -> _builtins.str:
-        """
-        Type defines the type of path modifier. Additional types may be
-        added in a future release of the API.
-
-        Note that values may be added to this enum, implementations
-        must ensure that unknown values will not cause a crash.
-
-        Unknown values here must result in the implementation setting the
-        Accepted Condition for the Route to `status: False`, with a
-        Reason of `UnsupportedValue`.
-        """
         return pulumi.get(self, "type")
 
     @_builtins.property
     @pulumi.getter(name="replaceFullPath")
     def replace_full_path(self) -> Optional[_builtins.str]:
-        """
-        ReplaceFullPath specifies the value with which to replace the full path
-        of a request during a rewrite or redirect.
-        """
         return pulumi.get(self, "replace_full_path")
 
     @_builtins.property
     @pulumi.getter(name="replacePrefixMatch")
     def replace_prefix_match(self) -> Optional[_builtins.str]:
-        """
-        ReplacePrefixMatch specifies the value with which to replace the prefix
-        match of a request during a rewrite or redirect. For example, a request
-        to "/foo/bar" with a prefix match of "/foo" and a ReplacePrefixMatch
-        of "/xyz" would be modified to "/xyz/bar".
-
-        Note that this matches the behavior of the PathPrefix match type. This
-        matches full path elements. A path element refers to the list of labels
-        in the path split by the `/` separator. When specified, a trailing `/` is
-        ignored. For example, the paths `/abc`, `/abc/`, and `/abc/def` would all
-        match the prefix `/abc`, but the path `/abcd` would not.
-
-        ReplacePrefixMatch is only compatible with a `PathPrefix` HTTPRouteMatch.
-        Using any other HTTPRouteMatch type on the same HTTPRouteRule will result in
-        the implementation setting the Accepted Condition for the Route to `status: False`.
-
-        Request Path | Prefix Match | Replace Prefix | Modified Path
-        """
         return pulumi.get(self, "replace_prefix_match")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsFiltersUrlRewritePathPatch(dict):
-    """
-    Path defines a path rewrite.
-
-    Support: Extended
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -14490,39 +5327,6 @@ class HTTPRouteSpecRulesBackendRefsFiltersUrlRewritePathPatch(dict):
                  replace_full_path: Optional[_builtins.str] = None,
                  replace_prefix_match: Optional[_builtins.str] = None,
                  type: Optional[_builtins.str] = None):
-        """
-        Path defines a path rewrite.
-
-        Support: Extended
-
-        :param _builtins.str replace_full_path: ReplaceFullPath specifies the value with which to replace the full path
-               of a request during a rewrite or redirect.
-        :param _builtins.str replace_prefix_match: ReplacePrefixMatch specifies the value with which to replace the prefix
-               match of a request during a rewrite or redirect. For example, a request
-               to "/foo/bar" with a prefix match of "/foo" and a ReplacePrefixMatch
-               of "/xyz" would be modified to "/xyz/bar".
-               
-               Note that this matches the behavior of the PathPrefix match type. This
-               matches full path elements. A path element refers to the list of labels
-               in the path split by the `/` separator. When specified, a trailing `/` is
-               ignored. For example, the paths `/abc`, `/abc/`, and `/abc/def` would all
-               match the prefix `/abc`, but the path `/abcd` would not.
-               
-               ReplacePrefixMatch is only compatible with a `PathPrefix` HTTPRouteMatch.
-               Using any other HTTPRouteMatch type on the same HTTPRouteRule will result in
-               the implementation setting the Accepted Condition for the Route to `status: False`.
-               
-               Request Path | Prefix Match | Replace Prefix | Modified Path
-        :param _builtins.str type: Type defines the type of path modifier. Additional types may be
-               added in a future release of the API.
-               
-               Note that values may be added to this enum, implementations
-               must ensure that unknown values will not cause a crash.
-               
-               Unknown values here must result in the implementation setting the
-               Accepted Condition for the Route to `status: False`, with a
-               Reason of `UnsupportedValue`.
-        """
         if replace_full_path is not None:
             pulumi.set(__self__, "replace_full_path", replace_full_path)
         if replace_prefix_match is not None:
@@ -14533,76 +5337,21 @@ class HTTPRouteSpecRulesBackendRefsFiltersUrlRewritePathPatch(dict):
     @_builtins.property
     @pulumi.getter(name="replaceFullPath")
     def replace_full_path(self) -> Optional[_builtins.str]:
-        """
-        ReplaceFullPath specifies the value with which to replace the full path
-        of a request during a rewrite or redirect.
-        """
         return pulumi.get(self, "replace_full_path")
 
     @_builtins.property
     @pulumi.getter(name="replacePrefixMatch")
     def replace_prefix_match(self) -> Optional[_builtins.str]:
-        """
-        ReplacePrefixMatch specifies the value with which to replace the prefix
-        match of a request during a rewrite or redirect. For example, a request
-        to "/foo/bar" with a prefix match of "/foo" and a ReplacePrefixMatch
-        of "/xyz" would be modified to "/xyz/bar".
-
-        Note that this matches the behavior of the PathPrefix match type. This
-        matches full path elements. A path element refers to the list of labels
-        in the path split by the `/` separator. When specified, a trailing `/` is
-        ignored. For example, the paths `/abc`, `/abc/`, and `/abc/def` would all
-        match the prefix `/abc`, but the path `/abcd` would not.
-
-        ReplacePrefixMatch is only compatible with a `PathPrefix` HTTPRouteMatch.
-        Using any other HTTPRouteMatch type on the same HTTPRouteRule will result in
-        the implementation setting the Accepted Condition for the Route to `status: False`.
-
-        Request Path | Prefix Match | Replace Prefix | Modified Path
-        """
         return pulumi.get(self, "replace_prefix_match")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        Type defines the type of path modifier. Additional types may be
-        added in a future release of the API.
-
-        Note that values may be added to this enum, implementations
-        must ensure that unknown values will not cause a crash.
-
-        Unknown values here must result in the implementation setting the
-        Accepted Condition for the Route to `status: False`, with a
-        Reason of `UnsupportedValue`.
-        """
         return pulumi.get(self, "type")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesBackendRefsPatch(dict):
-    """
-    HTTPBackendRef defines how a HTTPRoute forwards a HTTP request.
-
-    Note that when a namespace different than the local namespace is specified, a
-    ReferenceGrant object is required in the referent namespace to allow that
-    namespace's owner to accept the reference. See the ReferenceGrant
-    documentation for details.
-
-    When the BackendRef points to a Kubernetes Service, implementations SHOULD
-    honor the appProtocol field if it is set for the target Service Port.
-
-    Implementations supporting appProtocol SHOULD recognize the Kubernetes
-    Standard Application Protocols defined in KEP-3726.
-
-    If a Service appProtocol isn't specified, an implementation MAY infer the
-    backend protocol through its own means. Implementations MAY infer the
-    protocol from the Route type referring to the backend Service.
-
-    If a Route is not able to send traffic to the backend using the specified
-    protocol then the backend is considered invalid. Implementations MUST set the
-    "ResolvedRefs" condition to "False" with the "UnsupportedProtocol" reason.
-    """
     def __init__(__self__, *,
                  filters: Optional[Sequence['outputs.HTTPRouteSpecRulesBackendRefsFiltersPatch']] = None,
                  group: Optional[_builtins.str] = None,
@@ -14611,78 +5360,6 @@ class HTTPRouteSpecRulesBackendRefsPatch(dict):
                  namespace: Optional[_builtins.str] = None,
                  port: Optional[_builtins.int] = None,
                  weight: Optional[_builtins.int] = None):
-        """
-        HTTPBackendRef defines how a HTTPRoute forwards a HTTP request.
-
-        Note that when a namespace different than the local namespace is specified, a
-        ReferenceGrant object is required in the referent namespace to allow that
-        namespace's owner to accept the reference. See the ReferenceGrant
-        documentation for details.
-
-        When the BackendRef points to a Kubernetes Service, implementations SHOULD
-        honor the appProtocol field if it is set for the target Service Port.
-
-        Implementations supporting appProtocol SHOULD recognize the Kubernetes
-        Standard Application Protocols defined in KEP-3726.
-
-        If a Service appProtocol isn't specified, an implementation MAY infer the
-        backend protocol through its own means. Implementations MAY infer the
-        protocol from the Route type referring to the backend Service.
-
-        If a Route is not able to send traffic to the backend using the specified
-        protocol then the backend is considered invalid. Implementations MUST set the
-        "ResolvedRefs" condition to "False" with the "UnsupportedProtocol" reason.
-
-        :param Sequence['HTTPRouteSpecRulesBackendRefsFiltersPatchArgs'] filters: Filters defined at this level should be executed if and only if the
-               request is being forwarded to the backend defined here.
-               
-               Support: Implementation-specific (For broader support of filters, use the
-               Filters field in HTTPRouteRule.)
-        :param _builtins.str group: Group is the group of the referent. For example, "gateway.networking.k8s.io".
-               When unspecified or empty string, core API group is inferred.
-        :param _builtins.str kind: Kind is the Kubernetes resource kind of the referent. For example
-               "Service".
-               
-               Defaults to "Service" when not specified.
-               
-               ExternalName services can refer to CNAME DNS records that may live
-               outside of the cluster and as such are difficult to reason about in
-               terms of conformance. They also may not be safe to forward to (see
-               CVE-2021-25740 for more information). Implementations SHOULD NOT
-               support ExternalName Services.
-               
-               Support: Core (Services with a type other than ExternalName)
-               
-               Support: Implementation-specific (Services with type ExternalName)
-        :param _builtins.str name: Name is the name of the referent.
-        :param _builtins.str namespace: Namespace is the namespace of the backend. When unspecified, the local
-               namespace is inferred.
-               
-               Note that when a namespace different than the local namespace is specified,
-               a ReferenceGrant object is required in the referent namespace to allow that
-               namespace's owner to accept the reference. See the ReferenceGrant
-               documentation for details.
-               
-               Support: Core
-        :param _builtins.int port: Port specifies the destination port number to use for this resource.
-               Port is required when the referent is a Kubernetes Service. In this
-               case, the port number is the service port number, not the target port.
-               For other resources, destination port might be derived from the referent
-               resource or this field.
-        :param _builtins.int weight: Weight specifies the proportion of requests forwarded to the referenced
-               backend. This is computed as weight/(sum of all weights in this
-               BackendRefs list). For non-zero values, there may be some epsilon from
-               the exact proportion defined here depending on the precision an
-               implementation supports. Weight is not a percentage and the sum of
-               weights does not need to equal 100.
-               
-               If only one backend is specified and it has a weight greater than 0, 100%
-               of the traffic is forwarded to that backend. If weight is set to 0, no
-               traffic should be forwarded for this entry. If unspecified, weight
-               defaults to 1.
-               
-               Support for this field varies based on the context where used.
-        """
         if filters is not None:
             pulumi.set(__self__, "filters", filters)
         if group is not None:
@@ -14701,112 +5378,41 @@ class HTTPRouteSpecRulesBackendRefsPatch(dict):
     @_builtins.property
     @pulumi.getter
     def filters(self) -> Optional[Sequence['outputs.HTTPRouteSpecRulesBackendRefsFiltersPatch']]:
-        """
-        Filters defined at this level should be executed if and only if the
-        request is being forwarded to the backend defined here.
-
-        Support: Implementation-specific (For broader support of filters, use the
-        Filters field in HTTPRouteRule.)
-        """
         return pulumi.get(self, "filters")
 
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the referent. For example, "gateway.networking.k8s.io".
-        When unspecified or empty string, core API group is inferred.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is the Kubernetes resource kind of the referent. For example
-        "Service".
-
-        Defaults to "Service" when not specified.
-
-        ExternalName services can refer to CNAME DNS records that may live
-        outside of the cluster and as such are difficult to reason about in
-        terms of conformance. They also may not be safe to forward to (see
-        CVE-2021-25740 for more information). Implementations SHOULD NOT
-        support ExternalName Services.
-
-        Support: Core (Services with a type other than ExternalName)
-
-        Support: Implementation-specific (Services with type ExternalName)
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def namespace(self) -> Optional[_builtins.str]:
-        """
-        Namespace is the namespace of the backend. When unspecified, the local
-        namespace is inferred.
-
-        Note that when a namespace different than the local namespace is specified,
-        a ReferenceGrant object is required in the referent namespace to allow that
-        namespace's owner to accept the reference. See the ReferenceGrant
-        documentation for details.
-
-        Support: Core
-        """
         return pulumi.get(self, "namespace")
 
     @_builtins.property
     @pulumi.getter
     def port(self) -> Optional[_builtins.int]:
-        """
-        Port specifies the destination port number to use for this resource.
-        Port is required when the referent is a Kubernetes Service. In this
-        case, the port number is the service port number, not the target port.
-        For other resources, destination port might be derived from the referent
-        resource or this field.
-        """
         return pulumi.get(self, "port")
 
     @_builtins.property
     @pulumi.getter
     def weight(self) -> Optional[_builtins.int]:
-        """
-        Weight specifies the proportion of requests forwarded to the referenced
-        backend. This is computed as weight/(sum of all weights in this
-        BackendRefs list). For non-zero values, there may be some epsilon from
-        the exact proportion defined here depending on the precision an
-        implementation supports. Weight is not a percentage and the sum of
-        weights does not need to equal 100.
-
-        If only one backend is specified and it has a weight greater than 0, 100%
-        of the traffic is forwarded to that backend. If weight is set to 0, no
-        traffic should be forwarded for this entry. If unspecified, weight
-        defaults to 1.
-
-        Support for this field varies based on the context where used.
-        """
         return pulumi.get(self, "weight")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFilters(dict):
-    """
-    HTTPRouteFilter defines processing steps that must be completed during the
-    request or response lifecycle. HTTPRouteFilters are meant as an extension
-    point to express processing that may be done in Gateway implementations. Some
-    examples include request or response modification, implementing
-    authentication strategies, rate-limiting, and traffic shaping. API
-    guarantee/conformance is defined based on the type of the filter.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -14846,47 +5452,6 @@ class HTTPRouteSpecRulesFilters(dict):
                  request_redirect: Optional['outputs.HTTPRouteSpecRulesFiltersRequestRedirect'] = None,
                  response_header_modifier: Optional['outputs.HTTPRouteSpecRulesFiltersResponseHeaderModifier'] = None,
                  url_rewrite: Optional['outputs.HTTPRouteSpecRulesFiltersUrlRewrite'] = None):
-        """
-        HTTPRouteFilter defines processing steps that must be completed during the
-        request or response lifecycle. HTTPRouteFilters are meant as an extension
-        point to express processing that may be done in Gateway implementations. Some
-        examples include request or response modification, implementing
-        authentication strategies, rate-limiting, and traffic shaping. API
-        guarantee/conformance is defined based on the type of the filter.
-
-        :param _builtins.str type: Type identifies the type of filter to apply. As with other API fields,
-               types are classified into three conformance levels:
-               
-               - Core: Filter types and their corresponding configuration defined by
-               "Support: Core" in this package, e.g. "RequestHeaderModifier". All
-               implementations must support core filters.
-               
-               - Extended: Filter types and their corresponding configuration defined by
-               "Support: Extended" in this package, e.g. "RequestMirror". Implementers
-               are encouraged to support extended filters.
-               
-               - Implementation-specific: Filters that are defined and supported by
-               specific vendors.
-               In the future, filters showing convergence in behavior across multiple
-               implementations will be considered for inclusion in extended or core
-               conformance levels. Filter-specific configuration for such filters
-               is specified using the ExtensionRef field. `Type` should be set to
-               "ExtensionRef" for custom filters.
-               
-               Implementers are encouraged to define custom implementation types to
-               extend the core API with implementation-specific behavior.
-               
-               If a reference to a custom filter type cannot be resolved, the filter
-               MUST NOT be skipped. Instead, requests that would have been processed by
-               that filter MUST receive a HTTP error response.
-               
-               Note that values may be added to this enum, implementations
-               must ensure that unknown values will not cause a crash.
-               
-               Unknown values here must result in the implementation setting the
-               Accepted Condition for the Route to `status: False`, with a
-               Reason of `UnsupportedValue`.
-        """
         pulumi.set(__self__, "type", type)
         if cors is not None:
             pulumi.set(__self__, "cors", cors)
@@ -14908,40 +5473,6 @@ class HTTPRouteSpecRulesFilters(dict):
     @_builtins.property
     @pulumi.getter
     def type(self) -> _builtins.str:
-        """
-        Type identifies the type of filter to apply. As with other API fields,
-        types are classified into three conformance levels:
-
-        - Core: Filter types and their corresponding configuration defined by
-        "Support: Core" in this package, e.g. "RequestHeaderModifier". All
-        implementations must support core filters.
-
-        - Extended: Filter types and their corresponding configuration defined by
-        "Support: Extended" in this package, e.g. "RequestMirror". Implementers
-        are encouraged to support extended filters.
-
-        - Implementation-specific: Filters that are defined and supported by
-        specific vendors.
-        In the future, filters showing convergence in behavior across multiple
-        implementations will be considered for inclusion in extended or core
-        conformance levels. Filter-specific configuration for such filters
-        is specified using the ExtensionRef field. `Type` should be set to
-        "ExtensionRef" for custom filters.
-
-        Implementers are encouraged to define custom implementation types to
-        extend the core API with implementation-specific behavior.
-
-        If a reference to a custom filter type cannot be resolved, the filter
-        MUST NOT be skipped. Instead, requests that would have been processed by
-        that filter MUST receive a HTTP error response.
-
-        Note that values may be added to this enum, implementations
-        must ensure that unknown values will not cause a crash.
-
-        Unknown values here must result in the implementation setting the
-        Accepted Condition for the Route to `status: False`, with a
-        Reason of `UnsupportedValue`.
-        """
         return pulumi.get(self, "type")
 
     @_builtins.property
@@ -14987,12 +5518,6 @@ class HTTPRouteSpecRulesFilters(dict):
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersCors(dict):
-    """
-    CORS defines a schema for a filter that responds to the
-    cross-origin request based on HTTP response header.
-
-    Support: Extended
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -15027,209 +5552,6 @@ class HTTPRouteSpecRulesFiltersCors(dict):
                  allow_origins: Optional[Sequence[_builtins.str]] = None,
                  expose_headers: Optional[Sequence[_builtins.str]] = None,
                  max_age: Optional[_builtins.int] = None):
-        """
-        CORS defines a schema for a filter that responds to the
-        cross-origin request based on HTTP response header.
-
-        Support: Extended
-
-        :param _builtins.bool allow_credentials: AllowCredentials indicates whether the actual cross-origin request allows
-               to include credentials.
-               
-               When set to true, the gateway will include the `Access-Control-Allow-Credentials`
-               response header with value true (case-sensitive).
-               
-               When set to false or omitted the gateway will omit the header
-               `Access-Control-Allow-Credentials` entirely (this is the standard CORS
-               behavior).
-               
-               Support: Extended
-        :param Sequence[_builtins.str] allow_headers: AllowHeaders indicates which HTTP request headers are supported for
-               accessing the requested resource.
-               
-               Header names are not case-sensitive.
-               
-               Multiple header names in the value of the `Access-Control-Allow-Headers`
-               response header are separated by a comma (",").
-               
-               When the `allowHeaders` field is configured with one or more headers, the
-               gateway must return the `Access-Control-Allow-Headers` response header
-               which value is present in the `allowHeaders` field.
-               
-               If any header name in the `Access-Control-Request-Headers` request header
-               is not included in the list of header names specified by the response
-               header `Access-Control-Allow-Headers`, it will present an error on the
-               client side.
-               
-               If any header name in the `Access-Control-Allow-Headers` response header
-               does not recognize by the client, it will also occur an error on the
-               client side.
-               
-               A wildcard indicates that the requests with all HTTP headers are allowed.
-               
-               If the configuration contains the wildcard `*` in `allowHeaders` and
-               `allowCredentials` is set to `false`, the `Access-Control-Allow-Headers`
-               response header may either contain the wildcard `*` or echo the value
-               of the `Access-Control-Request-Headers` request header.
-               
-               If the configuration contains the wildcard `*` in `allowHeaders` and
-               `allowCredentials` is set to `true`, the gateway must not return `*`
-               in the `Access-Control-Allow-Headers` response header. Instead, it must
-               return one or more header names matching the value of the
-               `Access-Control-Request-Headers` request header.
-               If the `Access-Control-Request-Headers` header is not present in the
-               request, the gateway must omit the `Access-Control-Allow-Headers`
-               response header.
-               
-               Support: Extended
-        :param Sequence[_builtins.str] allow_methods: AllowMethods indicates which HTTP methods are supported for accessing the
-               requested resource.
-               
-               Valid values are any method defined by RFC9110, along with the special
-               value `*`, which represents all HTTP methods are allowed.
-               
-               Method names are case-sensitive, so these values are also case-sensitive.
-               (See https://www.rfc-editor.org/rfc/rfc2616#section-5.1.1)
-               
-               Multiple method names in the value of the `Access-Control-Allow-Methods`
-               response header are separated by a comma (",").
-               
-               A CORS-safelisted method is a method that is `GET`, `HEAD`, or `POST`.
-               (See https://fetch.spec.whatwg.org/#cors-safelisted-method) The
-               CORS-safelisted methods are always allowed, regardless of whether they
-               are specified in the `allowMethods` field.
-               
-               When the `allowMethods` field is configured with one or more methods, the
-               gateway must return the `Access-Control-Allow-Methods` response header
-               which value is present in the `allowMethods` field.
-               
-               If the HTTP method of the `Access-Control-Request-Method` request header
-               is not included in the list of methods specified by the response header
-               `Access-Control-Allow-Methods`, it will present an error on the client
-               side.
-               
-               If the configuration contains the wildcard `*` in `allowMethods` and
-               `allowCredentials` is set to `false`, the `Access-Control-Allow-Methods`
-               response header may either contain the wildcard `*` or echo the value
-               of the `Access-Control-Request-Method` request header.
-               
-               If the configuration contains the wildcard `*` in `allowMethods` and
-               `allowCredentials` is set to `true`, the gateway must not return `*`
-               in the `Access-Control-Allow-Methods` response header. Instead, it must
-               return a single HTTP method matching the value of the
-               `Access-Control-Request-Method` request header.
-               If the `Access-Control-Request-Method` header is not present in the request,
-               the gateway must omit the `Access-Control-Allow-Methods` response header.
-               
-               Support: Extended
-        :param Sequence[_builtins.str] allow_origins: AllowOrigins indicates whether the response can be shared with requested
-               resource from the given `Origin`.
-               
-               The `Origin` consists of a scheme and a host, with an optional port, and
-               takes the form `<scheme>://<host>(:<port>)`.
-               
-               Valid values for scheme are: `http` and `https`.
-               
-               Valid values for port are any integer between 1 and 65535 (the list of
-               available TCP/UDP ports). Note that, if not included, port `80` is
-               assumed for `http` scheme origins, and port `443` is assumed for `https`
-               origins. This may affect origin matching.
-               
-               The host part of the origin may contain the wildcard character `*`. These
-               wildcard characters behave as follows:
-               
-               * `*` is a greedy match to the _left_, including any number of
-                 DNS labels to the left of its position. This also means that
-                 `*` will include any number of period `.` characters to the
-                 left of its position.
-               * A wildcard by itself matches all hosts.
-               
-               An origin value that includes _only_ the `*` character indicates requests
-               from all `Origin`s are allowed.
-               
-               When the `allowOrigins` field is configured with multiple origins, it
-               means the server supports clients from multiple origins. If the request
-               `Origin` matches the configured allowed origins, the gateway must return
-               the given `Origin` and sets value of the header
-               `Access-Control-Allow-Origin` same as the `Origin` header provided by the
-               client.
-               
-               The status code of a successful response to a "preflight" request is
-               always an OK status (i.e., 204 or 200).
-               
-               If the request `Origin` does not match the configured allowed origins,
-               the gateway returns 204/200 response but doesn't set the relevant
-               cross-origin response headers. Alternatively, the gateway responds with
-               403 status to the "preflight" request is denied, coupled with omitting
-               the CORS headers. The cross-origin request fails on the client side.
-               Therefore, the client doesn't attempt the actual cross-origin request.
-               
-               Conversely, if the request `Origin` matches one of the configured
-               allowed origins, the gateway sets the response header
-               `Access-Control-Allow-Origin` to the same value as the `Origin`
-               header provided by the client.
-               
-               If the configuration contains the wildcard `*` in `allowOrigins` and
-               `allowCredentials` is set to `false`, the `Access-Control-Allow-Origin`
-               response header may either contain the wildcard `*` or echo the value
-               of the `Origin` request header.
-               
-               If the configuration contains the wildcard `*` in `allowOrigins` and
-               `allowCredentials` is set to `true`, the gateway must not return `*`
-               in the `Access-Control-Allow-Origin` response header. Instead, it must
-               return a single origin matching the value of the `Origin` request header.
-               
-               Support: Extended
-        :param Sequence[_builtins.str] expose_headers: ExposeHeaders indicates which HTTP response headers can be exposed
-               to client-side scripts in response to a cross-origin request.
-               
-               A CORS-safelisted response header is an HTTP header in a CORS response
-               that it is considered safe to expose to the client scripts.
-               The CORS-safelisted response headers include the following headers:
-               `Cache-Control`
-               `Content-Language`
-               `Content-Length`
-               `Content-Type`
-               `Expires`
-               `Last-Modified`
-               `Pragma`
-               (See https://fetch.spec.whatwg.org/#cors-safelisted-response-header-name)
-               The CORS-safelisted response headers are exposed to client by default.
-               
-               When an HTTP header name is specified using the `exposeHeaders` field,
-               this additional header will be exposed as part of the response to the
-               client.
-               
-               Header names are not case-sensitive.
-               
-               Multiple header names in the value of the `Access-Control-Expose-Headers`
-               response header are separated by a comma (",").
-               
-               A wildcard indicates that the responses with all HTTP headers are exposed
-               to clients.
-               
-               If the configuration contains the wildcard `*` in `exposeHeaders` and
-               `allowCredentials` is set to `false`, the `Access-Control-Expose-Headers`
-               response header can contain the wildcard `*`.
-               
-               If the configuration contains the wildcard `*` in `exposeHeaders` and
-               `allowCredentials` is set to `true`, the gateway cannot use the `*`
-               in the `Access-Control-Expose-Headers` response header.
-               
-               Support: Extended
-        :param _builtins.int max_age: MaxAge indicates the duration (in seconds) for the client to cache the
-               results of a "preflight" request.
-               
-               The information provided by the `Access-Control-Allow-Methods` and
-               `Access-Control-Allow-Headers` response headers can be cached by the
-               client until the time specified by `Access-Control-Max-Age` elapses.
-               
-               The default value of `Access-Control-Max-Age` response header is 5
-               (seconds).
-               
-               When the `MaxAge` field is unspecified, the gateway sets the response
-               header "Access-Control-Max-Age: 5" by default.
-        """
         if allow_credentials is not None:
             pulumi.set(__self__, "allow_credentials", allow_credentials)
         if allow_headers is not None:
@@ -15246,250 +5568,36 @@ class HTTPRouteSpecRulesFiltersCors(dict):
     @_builtins.property
     @pulumi.getter(name="allowCredentials")
     def allow_credentials(self) -> Optional[_builtins.bool]:
-        """
-        AllowCredentials indicates whether the actual cross-origin request allows
-        to include credentials.
-
-        When set to true, the gateway will include the `Access-Control-Allow-Credentials`
-        response header with value true (case-sensitive).
-
-        When set to false or omitted the gateway will omit the header
-        `Access-Control-Allow-Credentials` entirely (this is the standard CORS
-        behavior).
-
-        Support: Extended
-        """
         return pulumi.get(self, "allow_credentials")
 
     @_builtins.property
     @pulumi.getter(name="allowHeaders")
     def allow_headers(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        AllowHeaders indicates which HTTP request headers are supported for
-        accessing the requested resource.
-
-        Header names are not case-sensitive.
-
-        Multiple header names in the value of the `Access-Control-Allow-Headers`
-        response header are separated by a comma (",").
-
-        When the `allowHeaders` field is configured with one or more headers, the
-        gateway must return the `Access-Control-Allow-Headers` response header
-        which value is present in the `allowHeaders` field.
-
-        If any header name in the `Access-Control-Request-Headers` request header
-        is not included in the list of header names specified by the response
-        header `Access-Control-Allow-Headers`, it will present an error on the
-        client side.
-
-        If any header name in the `Access-Control-Allow-Headers` response header
-        does not recognize by the client, it will also occur an error on the
-        client side.
-
-        A wildcard indicates that the requests with all HTTP headers are allowed.
-
-        If the configuration contains the wildcard `*` in `allowHeaders` and
-        `allowCredentials` is set to `false`, the `Access-Control-Allow-Headers`
-        response header may either contain the wildcard `*` or echo the value
-        of the `Access-Control-Request-Headers` request header.
-
-        If the configuration contains the wildcard `*` in `allowHeaders` and
-        `allowCredentials` is set to `true`, the gateway must not return `*`
-        in the `Access-Control-Allow-Headers` response header. Instead, it must
-        return one or more header names matching the value of the
-        `Access-Control-Request-Headers` request header.
-        If the `Access-Control-Request-Headers` header is not present in the
-        request, the gateway must omit the `Access-Control-Allow-Headers`
-        response header.
-
-        Support: Extended
-        """
         return pulumi.get(self, "allow_headers")
 
     @_builtins.property
     @pulumi.getter(name="allowMethods")
     def allow_methods(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        AllowMethods indicates which HTTP methods are supported for accessing the
-        requested resource.
-
-        Valid values are any method defined by RFC9110, along with the special
-        value `*`, which represents all HTTP methods are allowed.
-
-        Method names are case-sensitive, so these values are also case-sensitive.
-        (See https://www.rfc-editor.org/rfc/rfc2616#section-5.1.1)
-
-        Multiple method names in the value of the `Access-Control-Allow-Methods`
-        response header are separated by a comma (",").
-
-        A CORS-safelisted method is a method that is `GET`, `HEAD`, or `POST`.
-        (See https://fetch.spec.whatwg.org/#cors-safelisted-method) The
-        CORS-safelisted methods are always allowed, regardless of whether they
-        are specified in the `allowMethods` field.
-
-        When the `allowMethods` field is configured with one or more methods, the
-        gateway must return the `Access-Control-Allow-Methods` response header
-        which value is present in the `allowMethods` field.
-
-        If the HTTP method of the `Access-Control-Request-Method` request header
-        is not included in the list of methods specified by the response header
-        `Access-Control-Allow-Methods`, it will present an error on the client
-        side.
-
-        If the configuration contains the wildcard `*` in `allowMethods` and
-        `allowCredentials` is set to `false`, the `Access-Control-Allow-Methods`
-        response header may either contain the wildcard `*` or echo the value
-        of the `Access-Control-Request-Method` request header.
-
-        If the configuration contains the wildcard `*` in `allowMethods` and
-        `allowCredentials` is set to `true`, the gateway must not return `*`
-        in the `Access-Control-Allow-Methods` response header. Instead, it must
-        return a single HTTP method matching the value of the
-        `Access-Control-Request-Method` request header.
-        If the `Access-Control-Request-Method` header is not present in the request,
-        the gateway must omit the `Access-Control-Allow-Methods` response header.
-
-        Support: Extended
-        """
         return pulumi.get(self, "allow_methods")
 
     @_builtins.property
     @pulumi.getter(name="allowOrigins")
     def allow_origins(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        AllowOrigins indicates whether the response can be shared with requested
-        resource from the given `Origin`.
-
-        The `Origin` consists of a scheme and a host, with an optional port, and
-        takes the form `<scheme>://<host>(:<port>)`.
-
-        Valid values for scheme are: `http` and `https`.
-
-        Valid values for port are any integer between 1 and 65535 (the list of
-        available TCP/UDP ports). Note that, if not included, port `80` is
-        assumed for `http` scheme origins, and port `443` is assumed for `https`
-        origins. This may affect origin matching.
-
-        The host part of the origin may contain the wildcard character `*`. These
-        wildcard characters behave as follows:
-
-        * `*` is a greedy match to the _left_, including any number of
-          DNS labels to the left of its position. This also means that
-          `*` will include any number of period `.` characters to the
-          left of its position.
-        * A wildcard by itself matches all hosts.
-
-        An origin value that includes _only_ the `*` character indicates requests
-        from all `Origin`s are allowed.
-
-        When the `allowOrigins` field is configured with multiple origins, it
-        means the server supports clients from multiple origins. If the request
-        `Origin` matches the configured allowed origins, the gateway must return
-        the given `Origin` and sets value of the header
-        `Access-Control-Allow-Origin` same as the `Origin` header provided by the
-        client.
-
-        The status code of a successful response to a "preflight" request is
-        always an OK status (i.e., 204 or 200).
-
-        If the request `Origin` does not match the configured allowed origins,
-        the gateway returns 204/200 response but doesn't set the relevant
-        cross-origin response headers. Alternatively, the gateway responds with
-        403 status to the "preflight" request is denied, coupled with omitting
-        the CORS headers. The cross-origin request fails on the client side.
-        Therefore, the client doesn't attempt the actual cross-origin request.
-
-        Conversely, if the request `Origin` matches one of the configured
-        allowed origins, the gateway sets the response header
-        `Access-Control-Allow-Origin` to the same value as the `Origin`
-        header provided by the client.
-
-        If the configuration contains the wildcard `*` in `allowOrigins` and
-        `allowCredentials` is set to `false`, the `Access-Control-Allow-Origin`
-        response header may either contain the wildcard `*` or echo the value
-        of the `Origin` request header.
-
-        If the configuration contains the wildcard `*` in `allowOrigins` and
-        `allowCredentials` is set to `true`, the gateway must not return `*`
-        in the `Access-Control-Allow-Origin` response header. Instead, it must
-        return a single origin matching the value of the `Origin` request header.
-
-        Support: Extended
-        """
         return pulumi.get(self, "allow_origins")
 
     @_builtins.property
     @pulumi.getter(name="exposeHeaders")
     def expose_headers(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        ExposeHeaders indicates which HTTP response headers can be exposed
-        to client-side scripts in response to a cross-origin request.
-
-        A CORS-safelisted response header is an HTTP header in a CORS response
-        that it is considered safe to expose to the client scripts.
-        The CORS-safelisted response headers include the following headers:
-        `Cache-Control`
-        `Content-Language`
-        `Content-Length`
-        `Content-Type`
-        `Expires`
-        `Last-Modified`
-        `Pragma`
-        (See https://fetch.spec.whatwg.org/#cors-safelisted-response-header-name)
-        The CORS-safelisted response headers are exposed to client by default.
-
-        When an HTTP header name is specified using the `exposeHeaders` field,
-        this additional header will be exposed as part of the response to the
-        client.
-
-        Header names are not case-sensitive.
-
-        Multiple header names in the value of the `Access-Control-Expose-Headers`
-        response header are separated by a comma (",").
-
-        A wildcard indicates that the responses with all HTTP headers are exposed
-        to clients.
-
-        If the configuration contains the wildcard `*` in `exposeHeaders` and
-        `allowCredentials` is set to `false`, the `Access-Control-Expose-Headers`
-        response header can contain the wildcard `*`.
-
-        If the configuration contains the wildcard `*` in `exposeHeaders` and
-        `allowCredentials` is set to `true`, the gateway cannot use the `*`
-        in the `Access-Control-Expose-Headers` response header.
-
-        Support: Extended
-        """
         return pulumi.get(self, "expose_headers")
 
     @_builtins.property
     @pulumi.getter(name="maxAge")
     def max_age(self) -> Optional[_builtins.int]:
-        """
-        MaxAge indicates the duration (in seconds) for the client to cache the
-        results of a "preflight" request.
-
-        The information provided by the `Access-Control-Allow-Methods` and
-        `Access-Control-Allow-Headers` response headers can be cached by the
-        client until the time specified by `Access-Control-Max-Age` elapses.
-
-        The default value of `Access-Control-Max-Age` response header is 5
-        (seconds).
-
-        When the `MaxAge` field is unspecified, the gateway sets the response
-        header "Access-Control-Max-Age: 5" by default.
-        """
         return pulumi.get(self, "max_age")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersCorsPatch(dict):
-    """
-    CORS defines a schema for a filter that responds to the
-    cross-origin request based on HTTP response header.
-
-    Support: Extended
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -15524,209 +5632,6 @@ class HTTPRouteSpecRulesFiltersCorsPatch(dict):
                  allow_origins: Optional[Sequence[_builtins.str]] = None,
                  expose_headers: Optional[Sequence[_builtins.str]] = None,
                  max_age: Optional[_builtins.int] = None):
-        """
-        CORS defines a schema for a filter that responds to the
-        cross-origin request based on HTTP response header.
-
-        Support: Extended
-
-        :param _builtins.bool allow_credentials: AllowCredentials indicates whether the actual cross-origin request allows
-               to include credentials.
-               
-               When set to true, the gateway will include the `Access-Control-Allow-Credentials`
-               response header with value true (case-sensitive).
-               
-               When set to false or omitted the gateway will omit the header
-               `Access-Control-Allow-Credentials` entirely (this is the standard CORS
-               behavior).
-               
-               Support: Extended
-        :param Sequence[_builtins.str] allow_headers: AllowHeaders indicates which HTTP request headers are supported for
-               accessing the requested resource.
-               
-               Header names are not case-sensitive.
-               
-               Multiple header names in the value of the `Access-Control-Allow-Headers`
-               response header are separated by a comma (",").
-               
-               When the `allowHeaders` field is configured with one or more headers, the
-               gateway must return the `Access-Control-Allow-Headers` response header
-               which value is present in the `allowHeaders` field.
-               
-               If any header name in the `Access-Control-Request-Headers` request header
-               is not included in the list of header names specified by the response
-               header `Access-Control-Allow-Headers`, it will present an error on the
-               client side.
-               
-               If any header name in the `Access-Control-Allow-Headers` response header
-               does not recognize by the client, it will also occur an error on the
-               client side.
-               
-               A wildcard indicates that the requests with all HTTP headers are allowed.
-               
-               If the configuration contains the wildcard `*` in `allowHeaders` and
-               `allowCredentials` is set to `false`, the `Access-Control-Allow-Headers`
-               response header may either contain the wildcard `*` or echo the value
-               of the `Access-Control-Request-Headers` request header.
-               
-               If the configuration contains the wildcard `*` in `allowHeaders` and
-               `allowCredentials` is set to `true`, the gateway must not return `*`
-               in the `Access-Control-Allow-Headers` response header. Instead, it must
-               return one or more header names matching the value of the
-               `Access-Control-Request-Headers` request header.
-               If the `Access-Control-Request-Headers` header is not present in the
-               request, the gateway must omit the `Access-Control-Allow-Headers`
-               response header.
-               
-               Support: Extended
-        :param Sequence[_builtins.str] allow_methods: AllowMethods indicates which HTTP methods are supported for accessing the
-               requested resource.
-               
-               Valid values are any method defined by RFC9110, along with the special
-               value `*`, which represents all HTTP methods are allowed.
-               
-               Method names are case-sensitive, so these values are also case-sensitive.
-               (See https://www.rfc-editor.org/rfc/rfc2616#section-5.1.1)
-               
-               Multiple method names in the value of the `Access-Control-Allow-Methods`
-               response header are separated by a comma (",").
-               
-               A CORS-safelisted method is a method that is `GET`, `HEAD`, or `POST`.
-               (See https://fetch.spec.whatwg.org/#cors-safelisted-method) The
-               CORS-safelisted methods are always allowed, regardless of whether they
-               are specified in the `allowMethods` field.
-               
-               When the `allowMethods` field is configured with one or more methods, the
-               gateway must return the `Access-Control-Allow-Methods` response header
-               which value is present in the `allowMethods` field.
-               
-               If the HTTP method of the `Access-Control-Request-Method` request header
-               is not included in the list of methods specified by the response header
-               `Access-Control-Allow-Methods`, it will present an error on the client
-               side.
-               
-               If the configuration contains the wildcard `*` in `allowMethods` and
-               `allowCredentials` is set to `false`, the `Access-Control-Allow-Methods`
-               response header may either contain the wildcard `*` or echo the value
-               of the `Access-Control-Request-Method` request header.
-               
-               If the configuration contains the wildcard `*` in `allowMethods` and
-               `allowCredentials` is set to `true`, the gateway must not return `*`
-               in the `Access-Control-Allow-Methods` response header. Instead, it must
-               return a single HTTP method matching the value of the
-               `Access-Control-Request-Method` request header.
-               If the `Access-Control-Request-Method` header is not present in the request,
-               the gateway must omit the `Access-Control-Allow-Methods` response header.
-               
-               Support: Extended
-        :param Sequence[_builtins.str] allow_origins: AllowOrigins indicates whether the response can be shared with requested
-               resource from the given `Origin`.
-               
-               The `Origin` consists of a scheme and a host, with an optional port, and
-               takes the form `<scheme>://<host>(:<port>)`.
-               
-               Valid values for scheme are: `http` and `https`.
-               
-               Valid values for port are any integer between 1 and 65535 (the list of
-               available TCP/UDP ports). Note that, if not included, port `80` is
-               assumed for `http` scheme origins, and port `443` is assumed for `https`
-               origins. This may affect origin matching.
-               
-               The host part of the origin may contain the wildcard character `*`. These
-               wildcard characters behave as follows:
-               
-               * `*` is a greedy match to the _left_, including any number of
-                 DNS labels to the left of its position. This also means that
-                 `*` will include any number of period `.` characters to the
-                 left of its position.
-               * A wildcard by itself matches all hosts.
-               
-               An origin value that includes _only_ the `*` character indicates requests
-               from all `Origin`s are allowed.
-               
-               When the `allowOrigins` field is configured with multiple origins, it
-               means the server supports clients from multiple origins. If the request
-               `Origin` matches the configured allowed origins, the gateway must return
-               the given `Origin` and sets value of the header
-               `Access-Control-Allow-Origin` same as the `Origin` header provided by the
-               client.
-               
-               The status code of a successful response to a "preflight" request is
-               always an OK status (i.e., 204 or 200).
-               
-               If the request `Origin` does not match the configured allowed origins,
-               the gateway returns 204/200 response but doesn't set the relevant
-               cross-origin response headers. Alternatively, the gateway responds with
-               403 status to the "preflight" request is denied, coupled with omitting
-               the CORS headers. The cross-origin request fails on the client side.
-               Therefore, the client doesn't attempt the actual cross-origin request.
-               
-               Conversely, if the request `Origin` matches one of the configured
-               allowed origins, the gateway sets the response header
-               `Access-Control-Allow-Origin` to the same value as the `Origin`
-               header provided by the client.
-               
-               If the configuration contains the wildcard `*` in `allowOrigins` and
-               `allowCredentials` is set to `false`, the `Access-Control-Allow-Origin`
-               response header may either contain the wildcard `*` or echo the value
-               of the `Origin` request header.
-               
-               If the configuration contains the wildcard `*` in `allowOrigins` and
-               `allowCredentials` is set to `true`, the gateway must not return `*`
-               in the `Access-Control-Allow-Origin` response header. Instead, it must
-               return a single origin matching the value of the `Origin` request header.
-               
-               Support: Extended
-        :param Sequence[_builtins.str] expose_headers: ExposeHeaders indicates which HTTP response headers can be exposed
-               to client-side scripts in response to a cross-origin request.
-               
-               A CORS-safelisted response header is an HTTP header in a CORS response
-               that it is considered safe to expose to the client scripts.
-               The CORS-safelisted response headers include the following headers:
-               `Cache-Control`
-               `Content-Language`
-               `Content-Length`
-               `Content-Type`
-               `Expires`
-               `Last-Modified`
-               `Pragma`
-               (See https://fetch.spec.whatwg.org/#cors-safelisted-response-header-name)
-               The CORS-safelisted response headers are exposed to client by default.
-               
-               When an HTTP header name is specified using the `exposeHeaders` field,
-               this additional header will be exposed as part of the response to the
-               client.
-               
-               Header names are not case-sensitive.
-               
-               Multiple header names in the value of the `Access-Control-Expose-Headers`
-               response header are separated by a comma (",").
-               
-               A wildcard indicates that the responses with all HTTP headers are exposed
-               to clients.
-               
-               If the configuration contains the wildcard `*` in `exposeHeaders` and
-               `allowCredentials` is set to `false`, the `Access-Control-Expose-Headers`
-               response header can contain the wildcard `*`.
-               
-               If the configuration contains the wildcard `*` in `exposeHeaders` and
-               `allowCredentials` is set to `true`, the gateway cannot use the `*`
-               in the `Access-Control-Expose-Headers` response header.
-               
-               Support: Extended
-        :param _builtins.int max_age: MaxAge indicates the duration (in seconds) for the client to cache the
-               results of a "preflight" request.
-               
-               The information provided by the `Access-Control-Allow-Methods` and
-               `Access-Control-Allow-Headers` response headers can be cached by the
-               client until the time specified by `Access-Control-Max-Age` elapses.
-               
-               The default value of `Access-Control-Max-Age` response header is 5
-               (seconds).
-               
-               When the `MaxAge` field is unspecified, the gateway sets the response
-               header "Access-Control-Max-Age: 5" by default.
-        """
         if allow_credentials is not None:
             pulumi.set(__self__, "allow_credentials", allow_credentials)
         if allow_headers is not None:
@@ -15743,273 +5648,40 @@ class HTTPRouteSpecRulesFiltersCorsPatch(dict):
     @_builtins.property
     @pulumi.getter(name="allowCredentials")
     def allow_credentials(self) -> Optional[_builtins.bool]:
-        """
-        AllowCredentials indicates whether the actual cross-origin request allows
-        to include credentials.
-
-        When set to true, the gateway will include the `Access-Control-Allow-Credentials`
-        response header with value true (case-sensitive).
-
-        When set to false or omitted the gateway will omit the header
-        `Access-Control-Allow-Credentials` entirely (this is the standard CORS
-        behavior).
-
-        Support: Extended
-        """
         return pulumi.get(self, "allow_credentials")
 
     @_builtins.property
     @pulumi.getter(name="allowHeaders")
     def allow_headers(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        AllowHeaders indicates which HTTP request headers are supported for
-        accessing the requested resource.
-
-        Header names are not case-sensitive.
-
-        Multiple header names in the value of the `Access-Control-Allow-Headers`
-        response header are separated by a comma (",").
-
-        When the `allowHeaders` field is configured with one or more headers, the
-        gateway must return the `Access-Control-Allow-Headers` response header
-        which value is present in the `allowHeaders` field.
-
-        If any header name in the `Access-Control-Request-Headers` request header
-        is not included in the list of header names specified by the response
-        header `Access-Control-Allow-Headers`, it will present an error on the
-        client side.
-
-        If any header name in the `Access-Control-Allow-Headers` response header
-        does not recognize by the client, it will also occur an error on the
-        client side.
-
-        A wildcard indicates that the requests with all HTTP headers are allowed.
-
-        If the configuration contains the wildcard `*` in `allowHeaders` and
-        `allowCredentials` is set to `false`, the `Access-Control-Allow-Headers`
-        response header may either contain the wildcard `*` or echo the value
-        of the `Access-Control-Request-Headers` request header.
-
-        If the configuration contains the wildcard `*` in `allowHeaders` and
-        `allowCredentials` is set to `true`, the gateway must not return `*`
-        in the `Access-Control-Allow-Headers` response header. Instead, it must
-        return one or more header names matching the value of the
-        `Access-Control-Request-Headers` request header.
-        If the `Access-Control-Request-Headers` header is not present in the
-        request, the gateway must omit the `Access-Control-Allow-Headers`
-        response header.
-
-        Support: Extended
-        """
         return pulumi.get(self, "allow_headers")
 
     @_builtins.property
     @pulumi.getter(name="allowMethods")
     def allow_methods(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        AllowMethods indicates which HTTP methods are supported for accessing the
-        requested resource.
-
-        Valid values are any method defined by RFC9110, along with the special
-        value `*`, which represents all HTTP methods are allowed.
-
-        Method names are case-sensitive, so these values are also case-sensitive.
-        (See https://www.rfc-editor.org/rfc/rfc2616#section-5.1.1)
-
-        Multiple method names in the value of the `Access-Control-Allow-Methods`
-        response header are separated by a comma (",").
-
-        A CORS-safelisted method is a method that is `GET`, `HEAD`, or `POST`.
-        (See https://fetch.spec.whatwg.org/#cors-safelisted-method) The
-        CORS-safelisted methods are always allowed, regardless of whether they
-        are specified in the `allowMethods` field.
-
-        When the `allowMethods` field is configured with one or more methods, the
-        gateway must return the `Access-Control-Allow-Methods` response header
-        which value is present in the `allowMethods` field.
-
-        If the HTTP method of the `Access-Control-Request-Method` request header
-        is not included in the list of methods specified by the response header
-        `Access-Control-Allow-Methods`, it will present an error on the client
-        side.
-
-        If the configuration contains the wildcard `*` in `allowMethods` and
-        `allowCredentials` is set to `false`, the `Access-Control-Allow-Methods`
-        response header may either contain the wildcard `*` or echo the value
-        of the `Access-Control-Request-Method` request header.
-
-        If the configuration contains the wildcard `*` in `allowMethods` and
-        `allowCredentials` is set to `true`, the gateway must not return `*`
-        in the `Access-Control-Allow-Methods` response header. Instead, it must
-        return a single HTTP method matching the value of the
-        `Access-Control-Request-Method` request header.
-        If the `Access-Control-Request-Method` header is not present in the request,
-        the gateway must omit the `Access-Control-Allow-Methods` response header.
-
-        Support: Extended
-        """
         return pulumi.get(self, "allow_methods")
 
     @_builtins.property
     @pulumi.getter(name="allowOrigins")
     def allow_origins(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        AllowOrigins indicates whether the response can be shared with requested
-        resource from the given `Origin`.
-
-        The `Origin` consists of a scheme and a host, with an optional port, and
-        takes the form `<scheme>://<host>(:<port>)`.
-
-        Valid values for scheme are: `http` and `https`.
-
-        Valid values for port are any integer between 1 and 65535 (the list of
-        available TCP/UDP ports). Note that, if not included, port `80` is
-        assumed for `http` scheme origins, and port `443` is assumed for `https`
-        origins. This may affect origin matching.
-
-        The host part of the origin may contain the wildcard character `*`. These
-        wildcard characters behave as follows:
-
-        * `*` is a greedy match to the _left_, including any number of
-          DNS labels to the left of its position. This also means that
-          `*` will include any number of period `.` characters to the
-          left of its position.
-        * A wildcard by itself matches all hosts.
-
-        An origin value that includes _only_ the `*` character indicates requests
-        from all `Origin`s are allowed.
-
-        When the `allowOrigins` field is configured with multiple origins, it
-        means the server supports clients from multiple origins. If the request
-        `Origin` matches the configured allowed origins, the gateway must return
-        the given `Origin` and sets value of the header
-        `Access-Control-Allow-Origin` same as the `Origin` header provided by the
-        client.
-
-        The status code of a successful response to a "preflight" request is
-        always an OK status (i.e., 204 or 200).
-
-        If the request `Origin` does not match the configured allowed origins,
-        the gateway returns 204/200 response but doesn't set the relevant
-        cross-origin response headers. Alternatively, the gateway responds with
-        403 status to the "preflight" request is denied, coupled with omitting
-        the CORS headers. The cross-origin request fails on the client side.
-        Therefore, the client doesn't attempt the actual cross-origin request.
-
-        Conversely, if the request `Origin` matches one of the configured
-        allowed origins, the gateway sets the response header
-        `Access-Control-Allow-Origin` to the same value as the `Origin`
-        header provided by the client.
-
-        If the configuration contains the wildcard `*` in `allowOrigins` and
-        `allowCredentials` is set to `false`, the `Access-Control-Allow-Origin`
-        response header may either contain the wildcard `*` or echo the value
-        of the `Origin` request header.
-
-        If the configuration contains the wildcard `*` in `allowOrigins` and
-        `allowCredentials` is set to `true`, the gateway must not return `*`
-        in the `Access-Control-Allow-Origin` response header. Instead, it must
-        return a single origin matching the value of the `Origin` request header.
-
-        Support: Extended
-        """
         return pulumi.get(self, "allow_origins")
 
     @_builtins.property
     @pulumi.getter(name="exposeHeaders")
     def expose_headers(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        ExposeHeaders indicates which HTTP response headers can be exposed
-        to client-side scripts in response to a cross-origin request.
-
-        A CORS-safelisted response header is an HTTP header in a CORS response
-        that it is considered safe to expose to the client scripts.
-        The CORS-safelisted response headers include the following headers:
-        `Cache-Control`
-        `Content-Language`
-        `Content-Length`
-        `Content-Type`
-        `Expires`
-        `Last-Modified`
-        `Pragma`
-        (See https://fetch.spec.whatwg.org/#cors-safelisted-response-header-name)
-        The CORS-safelisted response headers are exposed to client by default.
-
-        When an HTTP header name is specified using the `exposeHeaders` field,
-        this additional header will be exposed as part of the response to the
-        client.
-
-        Header names are not case-sensitive.
-
-        Multiple header names in the value of the `Access-Control-Expose-Headers`
-        response header are separated by a comma (",").
-
-        A wildcard indicates that the responses with all HTTP headers are exposed
-        to clients.
-
-        If the configuration contains the wildcard `*` in `exposeHeaders` and
-        `allowCredentials` is set to `false`, the `Access-Control-Expose-Headers`
-        response header can contain the wildcard `*`.
-
-        If the configuration contains the wildcard `*` in `exposeHeaders` and
-        `allowCredentials` is set to `true`, the gateway cannot use the `*`
-        in the `Access-Control-Expose-Headers` response header.
-
-        Support: Extended
-        """
         return pulumi.get(self, "expose_headers")
 
     @_builtins.property
     @pulumi.getter(name="maxAge")
     def max_age(self) -> Optional[_builtins.int]:
-        """
-        MaxAge indicates the duration (in seconds) for the client to cache the
-        results of a "preflight" request.
-
-        The information provided by the `Access-Control-Allow-Methods` and
-        `Access-Control-Allow-Headers` response headers can be cached by the
-        client until the time specified by `Access-Control-Max-Age` elapses.
-
-        The default value of `Access-Control-Max-Age` response header is 5
-        (seconds).
-
-        When the `MaxAge` field is unspecified, the gateway sets the response
-        header "Access-Control-Max-Age: 5" by default.
-        """
         return pulumi.get(self, "max_age")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersExtensionRef(dict):
-    """
-    ExtensionRef is an optional, implementation-specific extension to the
-    "filter" behavior.  For example, resource "myroutefilter" in group
-    "networking.example.net"). ExtensionRef MUST NOT be used for core and
-    extended filters.
-
-    This filter can be used multiple times within the same rule.
-
-    Support: Implementation-specific
-    """
     def __init__(__self__, *,
                  group: _builtins.str,
                  kind: _builtins.str,
                  name: _builtins.str):
-        """
-        ExtensionRef is an optional, implementation-specific extension to the
-        "filter" behavior.  For example, resource "myroutefilter" in group
-        "networking.example.net"). ExtensionRef MUST NOT be used for core and
-        extended filters.
-
-        This filter can be used multiple times within the same rule.
-
-        Support: Implementation-specific
-
-        :param _builtins.str group: Group is the group of the referent. For example, "gateway.networking.k8s.io".
-               When unspecified or empty string, core API group is inferred.
-        :param _builtins.str kind: Kind is kind of the referent. For example "HTTPRoute" or "Service".
-        :param _builtins.str name: Name is the name of the referent.
-        """
         pulumi.set(__self__, "group", group)
         pulumi.set(__self__, "kind", kind)
         pulumi.set(__self__, "name", name)
@@ -16017,60 +5689,25 @@ class HTTPRouteSpecRulesFiltersExtensionRef(dict):
     @_builtins.property
     @pulumi.getter
     def group(self) -> _builtins.str:
-        """
-        Group is the group of the referent. For example, "gateway.networking.k8s.io".
-        When unspecified or empty string, core API group is inferred.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> _builtins.str:
-        """
-        Kind is kind of the referent. For example "HTTPRoute" or "Service".
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the referent.
-        """
         return pulumi.get(self, "name")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersExtensionRefPatch(dict):
-    """
-    ExtensionRef is an optional, implementation-specific extension to the
-    "filter" behavior.  For example, resource "myroutefilter" in group
-    "networking.example.net"). ExtensionRef MUST NOT be used for core and
-    extended filters.
-
-    This filter can be used multiple times within the same rule.
-
-    Support: Implementation-specific
-    """
     def __init__(__self__, *,
                  group: Optional[_builtins.str] = None,
                  kind: Optional[_builtins.str] = None,
                  name: Optional[_builtins.str] = None):
-        """
-        ExtensionRef is an optional, implementation-specific extension to the
-        "filter" behavior.  For example, resource "myroutefilter" in group
-        "networking.example.net"). ExtensionRef MUST NOT be used for core and
-        extended filters.
-
-        This filter can be used multiple times within the same rule.
-
-        Support: Implementation-specific
-
-        :param _builtins.str group: Group is the group of the referent. For example, "gateway.networking.k8s.io".
-               When unspecified or empty string, core API group is inferred.
-        :param _builtins.str kind: Kind is kind of the referent. For example "HTTPRoute" or "Service".
-        :param _builtins.str name: Name is the name of the referent.
-        """
         if group is not None:
             pulumi.set(__self__, "group", group)
         if kind is not None:
@@ -16081,41 +5718,21 @@ class HTTPRouteSpecRulesFiltersExtensionRefPatch(dict):
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the referent. For example, "gateway.networking.k8s.io".
-        When unspecified or empty string, core API group is inferred.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is kind of the referent. For example "HTTPRoute" or "Service".
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the referent.
-        """
         return pulumi.get(self, "name")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersExternalAuth(dict):
-    """
-    ExternalAuth configures settings related to sending request details
-    to an external auth service. The external service MUST authenticate
-    the request, and MAY authorize the request as well.
-
-    If there is any problem communicating with the external service,
-    this filter MUST fail closed.
-
-    Support: Extended
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -16141,32 +5758,6 @@ class HTTPRouteSpecRulesFiltersExternalAuth(dict):
                  forward_body: Optional['outputs.HTTPRouteSpecRulesFiltersExternalAuthForwardBody'] = None,
                  grpc: Optional['outputs.HTTPRouteSpecRulesFiltersExternalAuthGrpc'] = None,
                  http: Optional['outputs.HTTPRouteSpecRulesFiltersExternalAuthHttp'] = None):
-        """
-        ExternalAuth configures settings related to sending request details
-        to an external auth service. The external service MUST authenticate
-        the request, and MAY authorize the request as well.
-
-        If there is any problem communicating with the external service,
-        this filter MUST fail closed.
-
-        Support: Extended
-
-        :param _builtins.str protocol: ExternalAuthProtocol describes which protocol to use when communicating with an
-               ext_authz authorization server.
-               
-               When this is set to GRPC, each backend must use the Envoy ext_authz protocol
-               on the port specified in `backendRefs`. Requests and responses are defined
-               in the protobufs explained at:
-               https://www.envoyproxy.io/docs/envoy/latest/api-v3/service/auth/v3/external_auth.proto
-               
-               When this is set to HTTP, each backend must respond with a `200` status
-               code in on a successful authorization. Any other code is considered
-               an authorization failure.
-               
-               Feature Names:
-               GRPC Support - HTTPRouteExternalAuthGRPC
-               HTTP Support - HTTPRouteExternalAuthHTTP
-        """
         pulumi.set(__self__, "backend_ref", backend_ref)
         pulumi.set(__self__, "protocol", protocol)
         if forward_body is not None:
@@ -16184,23 +5775,6 @@ class HTTPRouteSpecRulesFiltersExternalAuth(dict):
     @_builtins.property
     @pulumi.getter
     def protocol(self) -> _builtins.str:
-        """
-        ExternalAuthProtocol describes which protocol to use when communicating with an
-        ext_authz authorization server.
-
-        When this is set to GRPC, each backend must use the Envoy ext_authz protocol
-        on the port specified in `backendRefs`. Requests and responses are defined
-        in the protobufs explained at:
-        https://www.envoyproxy.io/docs/envoy/latest/api-v3/service/auth/v3/external_auth.proto
-
-        When this is set to HTTP, each backend must respond with a `200` status
-        code in on a successful authorization. Any other code is considered
-        an authorization failure.
-
-        Feature Names:
-        GRPC Support - HTTPRouteExternalAuthGRPC
-        HTTP Support - HTTPRouteExternalAuthHTTP
-        """
         return pulumi.get(self, "protocol")
 
     @_builtins.property
@@ -16221,66 +5795,12 @@ class HTTPRouteSpecRulesFiltersExternalAuth(dict):
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersExternalAuthBackendRef(dict):
-    """
-    BackendRef is a reference to a backend to send authorization
-    requests to.
-
-    The backend must speak the selected protocol (GRPC or HTTP) on the
-    referenced port.
-
-    If the backend service requires TLS, use BackendTLSPolicy to tell the
-    implementation to supply the TLS details to be used to connect to that
-    backend.
-    """
     def __init__(__self__, *,
                  name: _builtins.str,
                  group: Optional[_builtins.str] = None,
                  kind: Optional[_builtins.str] = None,
                  namespace: Optional[_builtins.str] = None,
                  port: Optional[_builtins.int] = None):
-        """
-        BackendRef is a reference to a backend to send authorization
-        requests to.
-
-        The backend must speak the selected protocol (GRPC or HTTP) on the
-        referenced port.
-
-        If the backend service requires TLS, use BackendTLSPolicy to tell the
-        implementation to supply the TLS details to be used to connect to that
-        backend.
-
-        :param _builtins.str name: Name is the name of the referent.
-        :param _builtins.str group: Group is the group of the referent. For example, "gateway.networking.k8s.io".
-               When unspecified or empty string, core API group is inferred.
-        :param _builtins.str kind: Kind is the Kubernetes resource kind of the referent. For example
-               "Service".
-               
-               Defaults to "Service" when not specified.
-               
-               ExternalName services can refer to CNAME DNS records that may live
-               outside of the cluster and as such are difficult to reason about in
-               terms of conformance. They also may not be safe to forward to (see
-               CVE-2021-25740 for more information). Implementations SHOULD NOT
-               support ExternalName Services.
-               
-               Support: Core (Services with a type other than ExternalName)
-               
-               Support: Implementation-specific (Services with type ExternalName)
-        :param _builtins.str namespace: Namespace is the namespace of the backend. When unspecified, the local
-               namespace is inferred.
-               
-               Note that when a namespace different than the local namespace is specified,
-               a ReferenceGrant object is required in the referent namespace to allow that
-               namespace's owner to accept the reference. See the ReferenceGrant
-               documentation for details.
-               
-               Support: Core
-        :param _builtins.int port: Port specifies the destination port number to use for this resource.
-               Port is required when the referent is a Kubernetes Service. In this
-               case, the port number is the service port number, not the target port.
-               For other resources, destination port might be derived from the referent
-               resource or this field.
-        """
         pulumi.set(__self__, "name", name)
         if group is not None:
             pulumi.set(__self__, "group", group)
@@ -16294,132 +5814,37 @@ class HTTPRouteSpecRulesFiltersExternalAuthBackendRef(dict):
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the referent. For example, "gateway.networking.k8s.io".
-        When unspecified or empty string, core API group is inferred.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is the Kubernetes resource kind of the referent. For example
-        "Service".
-
-        Defaults to "Service" when not specified.
-
-        ExternalName services can refer to CNAME DNS records that may live
-        outside of the cluster and as such are difficult to reason about in
-        terms of conformance. They also may not be safe to forward to (see
-        CVE-2021-25740 for more information). Implementations SHOULD NOT
-        support ExternalName Services.
-
-        Support: Core (Services with a type other than ExternalName)
-
-        Support: Implementation-specific (Services with type ExternalName)
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def namespace(self) -> Optional[_builtins.str]:
-        """
-        Namespace is the namespace of the backend. When unspecified, the local
-        namespace is inferred.
-
-        Note that when a namespace different than the local namespace is specified,
-        a ReferenceGrant object is required in the referent namespace to allow that
-        namespace's owner to accept the reference. See the ReferenceGrant
-        documentation for details.
-
-        Support: Core
-        """
         return pulumi.get(self, "namespace")
 
     @_builtins.property
     @pulumi.getter
     def port(self) -> Optional[_builtins.int]:
-        """
-        Port specifies the destination port number to use for this resource.
-        Port is required when the referent is a Kubernetes Service. In this
-        case, the port number is the service port number, not the target port.
-        For other resources, destination port might be derived from the referent
-        resource or this field.
-        """
         return pulumi.get(self, "port")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersExternalAuthBackendRefPatch(dict):
-    """
-    BackendRef is a reference to a backend to send authorization
-    requests to.
-
-    The backend must speak the selected protocol (GRPC or HTTP) on the
-    referenced port.
-
-    If the backend service requires TLS, use BackendTLSPolicy to tell the
-    implementation to supply the TLS details to be used to connect to that
-    backend.
-    """
     def __init__(__self__, *,
                  group: Optional[_builtins.str] = None,
                  kind: Optional[_builtins.str] = None,
                  name: Optional[_builtins.str] = None,
                  namespace: Optional[_builtins.str] = None,
                  port: Optional[_builtins.int] = None):
-        """
-        BackendRef is a reference to a backend to send authorization
-        requests to.
-
-        The backend must speak the selected protocol (GRPC or HTTP) on the
-        referenced port.
-
-        If the backend service requires TLS, use BackendTLSPolicy to tell the
-        implementation to supply the TLS details to be used to connect to that
-        backend.
-
-        :param _builtins.str group: Group is the group of the referent. For example, "gateway.networking.k8s.io".
-               When unspecified or empty string, core API group is inferred.
-        :param _builtins.str kind: Kind is the Kubernetes resource kind of the referent. For example
-               "Service".
-               
-               Defaults to "Service" when not specified.
-               
-               ExternalName services can refer to CNAME DNS records that may live
-               outside of the cluster and as such are difficult to reason about in
-               terms of conformance. They also may not be safe to forward to (see
-               CVE-2021-25740 for more information). Implementations SHOULD NOT
-               support ExternalName Services.
-               
-               Support: Core (Services with a type other than ExternalName)
-               
-               Support: Implementation-specific (Services with type ExternalName)
-        :param _builtins.str name: Name is the name of the referent.
-        :param _builtins.str namespace: Namespace is the namespace of the backend. When unspecified, the local
-               namespace is inferred.
-               
-               Note that when a namespace different than the local namespace is specified,
-               a ReferenceGrant object is required in the referent namespace to allow that
-               namespace's owner to accept the reference. See the ReferenceGrant
-               documentation for details.
-               
-               Support: Core
-        :param _builtins.int port: Port specifies the destination port number to use for this resource.
-               Port is required when the referent is a Kubernetes Service. In this
-               case, the port number is the service port number, not the target port.
-               For other resources, destination port might be derived from the referent
-               resource or this field.
-        """
         if group is not None:
             pulumi.set(__self__, "group", group)
         if kind is not None:
@@ -16434,87 +5859,31 @@ class HTTPRouteSpecRulesFiltersExternalAuthBackendRefPatch(dict):
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the referent. For example, "gateway.networking.k8s.io".
-        When unspecified or empty string, core API group is inferred.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is the Kubernetes resource kind of the referent. For example
-        "Service".
-
-        Defaults to "Service" when not specified.
-
-        ExternalName services can refer to CNAME DNS records that may live
-        outside of the cluster and as such are difficult to reason about in
-        terms of conformance. They also may not be safe to forward to (see
-        CVE-2021-25740 for more information). Implementations SHOULD NOT
-        support ExternalName Services.
-
-        Support: Core (Services with a type other than ExternalName)
-
-        Support: Implementation-specific (Services with type ExternalName)
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def namespace(self) -> Optional[_builtins.str]:
-        """
-        Namespace is the namespace of the backend. When unspecified, the local
-        namespace is inferred.
-
-        Note that when a namespace different than the local namespace is specified,
-        a ReferenceGrant object is required in the referent namespace to allow that
-        namespace's owner to accept the reference. See the ReferenceGrant
-        documentation for details.
-
-        Support: Core
-        """
         return pulumi.get(self, "namespace")
 
     @_builtins.property
     @pulumi.getter
     def port(self) -> Optional[_builtins.int]:
-        """
-        Port specifies the destination port number to use for this resource.
-        Port is required when the referent is a Kubernetes Service. In this
-        case, the port number is the service port number, not the target port.
-        For other resources, destination port might be derived from the referent
-        resource or this field.
-        """
         return pulumi.get(self, "port")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersExternalAuthForwardBody(dict):
-    """
-    ForwardBody controls if requests to the authorization server should include
-    the body of the client request; and if so, how big that body is allowed
-    to be.
-
-    It is expected that implementations will buffer the request body up to
-    `forwardBody.maxSize` bytes. Bodies over that size must be rejected with a
-    4xx series error (413 or 403 are common examples), and fail processing
-    of the filter.
-
-    If unset, or `forwardBody.maxSize` is set to `0`, then the body will not
-    be forwarded.
-
-    Feature Name: HTTPRouteExternalAuthForwardBody
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -16534,72 +5903,17 @@ class HTTPRouteSpecRulesFiltersExternalAuthForwardBody(dict):
 
     def __init__(__self__, *,
                  max_size: Optional[_builtins.int] = None):
-        """
-        ForwardBody controls if requests to the authorization server should include
-        the body of the client request; and if so, how big that body is allowed
-        to be.
-
-        It is expected that implementations will buffer the request body up to
-        `forwardBody.maxSize` bytes. Bodies over that size must be rejected with a
-        4xx series error (413 or 403 are common examples), and fail processing
-        of the filter.
-
-        If unset, or `forwardBody.maxSize` is set to `0`, then the body will not
-        be forwarded.
-
-        Feature Name: HTTPRouteExternalAuthForwardBody
-
-        :param _builtins.int max_size: MaxSize specifies how large in bytes the largest body that will be buffered
-               and sent to the authorization server. If the body size is larger than
-               `maxSize`, then the body sent to the authorization server must be
-               truncated to `maxSize` bytes.
-               
-               Experimental note: This behavior needs to be checked against
-               various dataplanes; it may need to be changed.
-               See https://github.com/kubernetes-sigs/gateway-api/pull/4001#discussion_r2291405746
-               for more.
-               
-               If 0, the body will not be sent to the authorization server.
-        """
         if max_size is not None:
             pulumi.set(__self__, "max_size", max_size)
 
     @_builtins.property
     @pulumi.getter(name="maxSize")
     def max_size(self) -> Optional[_builtins.int]:
-        """
-        MaxSize specifies how large in bytes the largest body that will be buffered
-        and sent to the authorization server. If the body size is larger than
-        `maxSize`, then the body sent to the authorization server must be
-        truncated to `maxSize` bytes.
-
-        Experimental note: This behavior needs to be checked against
-        various dataplanes; it may need to be changed.
-        See https://github.com/kubernetes-sigs/gateway-api/pull/4001#discussion_r2291405746
-        for more.
-
-        If 0, the body will not be sent to the authorization server.
-        """
         return pulumi.get(self, "max_size")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersExternalAuthForwardBodyPatch(dict):
-    """
-    ForwardBody controls if requests to the authorization server should include
-    the body of the client request; and if so, how big that body is allowed
-    to be.
-
-    It is expected that implementations will buffer the request body up to
-    `forwardBody.maxSize` bytes. Bodies over that size must be rejected with a
-    4xx series error (413 or 403 are common examples), and fail processing
-    of the filter.
-
-    If unset, or `forwardBody.maxSize` is set to `0`, then the body will not
-    be forwarded.
-
-    Feature Name: HTTPRouteExternalAuthForwardBody
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -16619,64 +5933,17 @@ class HTTPRouteSpecRulesFiltersExternalAuthForwardBodyPatch(dict):
 
     def __init__(__self__, *,
                  max_size: Optional[_builtins.int] = None):
-        """
-        ForwardBody controls if requests to the authorization server should include
-        the body of the client request; and if so, how big that body is allowed
-        to be.
-
-        It is expected that implementations will buffer the request body up to
-        `forwardBody.maxSize` bytes. Bodies over that size must be rejected with a
-        4xx series error (413 or 403 are common examples), and fail processing
-        of the filter.
-
-        If unset, or `forwardBody.maxSize` is set to `0`, then the body will not
-        be forwarded.
-
-        Feature Name: HTTPRouteExternalAuthForwardBody
-
-        :param _builtins.int max_size: MaxSize specifies how large in bytes the largest body that will be buffered
-               and sent to the authorization server. If the body size is larger than
-               `maxSize`, then the body sent to the authorization server must be
-               truncated to `maxSize` bytes.
-               
-               Experimental note: This behavior needs to be checked against
-               various dataplanes; it may need to be changed.
-               See https://github.com/kubernetes-sigs/gateway-api/pull/4001#discussion_r2291405746
-               for more.
-               
-               If 0, the body will not be sent to the authorization server.
-        """
         if max_size is not None:
             pulumi.set(__self__, "max_size", max_size)
 
     @_builtins.property
     @pulumi.getter(name="maxSize")
     def max_size(self) -> Optional[_builtins.int]:
-        """
-        MaxSize specifies how large in bytes the largest body that will be buffered
-        and sent to the authorization server. If the body size is larger than
-        `maxSize`, then the body sent to the authorization server must be
-        truncated to `maxSize` bytes.
-
-        Experimental note: This behavior needs to be checked against
-        various dataplanes; it may need to be changed.
-        See https://github.com/kubernetes-sigs/gateway-api/pull/4001#discussion_r2291405746
-        for more.
-
-        If 0, the body will not be sent to the authorization server.
-        """
         return pulumi.get(self, "max_size")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersExternalAuthGrpc(dict):
-    """
-    GRPCAuthConfig contains configuration for communication with ext_authz
-    protocol-speaking backends.
-
-    If unset, implementations must assume the default behavior for each
-    included field is intended.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -16696,46 +5963,17 @@ class HTTPRouteSpecRulesFiltersExternalAuthGrpc(dict):
 
     def __init__(__self__, *,
                  allowed_headers: Optional[Sequence[_builtins.str]] = None):
-        """
-        GRPCAuthConfig contains configuration for communication with ext_authz
-        protocol-speaking backends.
-
-        If unset, implementations must assume the default behavior for each
-        included field is intended.
-
-        :param Sequence[_builtins.str] allowed_headers: AllowedRequestHeaders specifies what headers from the client request
-               will be sent to the authorization server.
-               
-               If this list is empty, then all headers must be sent.
-               
-               If the list has entries, only those entries must be sent.
-        """
         if allowed_headers is not None:
             pulumi.set(__self__, "allowed_headers", allowed_headers)
 
     @_builtins.property
     @pulumi.getter(name="allowedHeaders")
     def allowed_headers(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        AllowedRequestHeaders specifies what headers from the client request
-        will be sent to the authorization server.
-
-        If this list is empty, then all headers must be sent.
-
-        If the list has entries, only those entries must be sent.
-        """
         return pulumi.get(self, "allowed_headers")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersExternalAuthGrpcPatch(dict):
-    """
-    GRPCAuthConfig contains configuration for communication with ext_authz
-    protocol-speaking backends.
-
-    If unset, implementations must assume the default behavior for each
-    included field is intended.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -16755,46 +5993,17 @@ class HTTPRouteSpecRulesFiltersExternalAuthGrpcPatch(dict):
 
     def __init__(__self__, *,
                  allowed_headers: Optional[Sequence[_builtins.str]] = None):
-        """
-        GRPCAuthConfig contains configuration for communication with ext_authz
-        protocol-speaking backends.
-
-        If unset, implementations must assume the default behavior for each
-        included field is intended.
-
-        :param Sequence[_builtins.str] allowed_headers: AllowedRequestHeaders specifies what headers from the client request
-               will be sent to the authorization server.
-               
-               If this list is empty, then all headers must be sent.
-               
-               If the list has entries, only those entries must be sent.
-        """
         if allowed_headers is not None:
             pulumi.set(__self__, "allowed_headers", allowed_headers)
 
     @_builtins.property
     @pulumi.getter(name="allowedHeaders")
     def allowed_headers(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        AllowedRequestHeaders specifies what headers from the client request
-        will be sent to the authorization server.
-
-        If this list is empty, then all headers must be sent.
-
-        If the list has entries, only those entries must be sent.
-        """
         return pulumi.get(self, "allowed_headers")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersExternalAuthHttp(dict):
-    """
-    HTTPAuthConfig contains configuration for communication with HTTP-speaking
-    backends.
-
-    If unset, implementations must assume the default behavior for each
-    included field is intended.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -16818,51 +6027,6 @@ class HTTPRouteSpecRulesFiltersExternalAuthHttp(dict):
                  allowed_headers: Optional[Sequence[_builtins.str]] = None,
                  allowed_response_headers: Optional[Sequence[_builtins.str]] = None,
                  path: Optional[_builtins.str] = None):
-        """
-        HTTPAuthConfig contains configuration for communication with HTTP-speaking
-        backends.
-
-        If unset, implementations must assume the default behavior for each
-        included field is intended.
-
-        :param Sequence[_builtins.str] allowed_headers: AllowedRequestHeaders specifies what additional headers from the client request
-               will be sent to the authorization server.
-               
-               The following headers must always be sent to the authorization server,
-               regardless of this setting:
-               
-               * `Host`
-               * `Method`
-               * `Path`
-               * `Content-Length`
-               * `Authorization`
-               
-               If this list is empty, then only those headers must be sent.
-               
-               Note that `Content-Length` has a special behavior, in that the length
-               sent must be correct for the actual request to the external authorization
-               server - that is, it must reflect the actual number of bytes sent in the
-               body of the request to the authorization server.
-               
-               So if the `forwardBody` stanza is unset, or `forwardBody.maxSize` is set
-               to `0`, then `Content-Length` must be `0`. If `forwardBody.maxSize` is set
-               to anything other than `0`, then the `Content-Length` of the authorization
-               request must be set to the actual number of bytes forwarded.
-        :param Sequence[_builtins.str] allowed_response_headers: AllowedResponseHeaders specifies what headers from the authorization response
-               will be copied into the request to the backend.
-               
-               If this list is empty, then all headers from the authorization server
-               except Authority or Host must be copied.
-        :param _builtins.str path: Path sets the prefix that paths from the client request will have added
-               when forwarded to the authorization server.
-               
-               When empty or unspecified, no prefix is added.
-               
-               Valid values are the same as the "value" regex for path values in the `match`
-               stanza, and the validation regex will screen out invalid paths in the same way.
-               Even with the validation, implementations MUST sanitize this input before using it
-               directly.
-        """
         if allowed_headers is not None:
             pulumi.set(__self__, "allowed_headers", allowed_headers)
         if allowed_response_headers is not None:
@@ -16873,71 +6037,21 @@ class HTTPRouteSpecRulesFiltersExternalAuthHttp(dict):
     @_builtins.property
     @pulumi.getter(name="allowedHeaders")
     def allowed_headers(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        AllowedRequestHeaders specifies what additional headers from the client request
-        will be sent to the authorization server.
-
-        The following headers must always be sent to the authorization server,
-        regardless of this setting:
-
-        * `Host`
-        * `Method`
-        * `Path`
-        * `Content-Length`
-        * `Authorization`
-
-        If this list is empty, then only those headers must be sent.
-
-        Note that `Content-Length` has a special behavior, in that the length
-        sent must be correct for the actual request to the external authorization
-        server - that is, it must reflect the actual number of bytes sent in the
-        body of the request to the authorization server.
-
-        So if the `forwardBody` stanza is unset, or `forwardBody.maxSize` is set
-        to `0`, then `Content-Length` must be `0`. If `forwardBody.maxSize` is set
-        to anything other than `0`, then the `Content-Length` of the authorization
-        request must be set to the actual number of bytes forwarded.
-        """
         return pulumi.get(self, "allowed_headers")
 
     @_builtins.property
     @pulumi.getter(name="allowedResponseHeaders")
     def allowed_response_headers(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        AllowedResponseHeaders specifies what headers from the authorization response
-        will be copied into the request to the backend.
-
-        If this list is empty, then all headers from the authorization server
-        except Authority or Host must be copied.
-        """
         return pulumi.get(self, "allowed_response_headers")
 
     @_builtins.property
     @pulumi.getter
     def path(self) -> Optional[_builtins.str]:
-        """
-        Path sets the prefix that paths from the client request will have added
-        when forwarded to the authorization server.
-
-        When empty or unspecified, no prefix is added.
-
-        Valid values are the same as the "value" regex for path values in the `match`
-        stanza, and the validation regex will screen out invalid paths in the same way.
-        Even with the validation, implementations MUST sanitize this input before using it
-        directly.
-        """
         return pulumi.get(self, "path")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersExternalAuthHttpPatch(dict):
-    """
-    HTTPAuthConfig contains configuration for communication with HTTP-speaking
-    backends.
-
-    If unset, implementations must assume the default behavior for each
-    included field is intended.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -16961,51 +6075,6 @@ class HTTPRouteSpecRulesFiltersExternalAuthHttpPatch(dict):
                  allowed_headers: Optional[Sequence[_builtins.str]] = None,
                  allowed_response_headers: Optional[Sequence[_builtins.str]] = None,
                  path: Optional[_builtins.str] = None):
-        """
-        HTTPAuthConfig contains configuration for communication with HTTP-speaking
-        backends.
-
-        If unset, implementations must assume the default behavior for each
-        included field is intended.
-
-        :param Sequence[_builtins.str] allowed_headers: AllowedRequestHeaders specifies what additional headers from the client request
-               will be sent to the authorization server.
-               
-               The following headers must always be sent to the authorization server,
-               regardless of this setting:
-               
-               * `Host`
-               * `Method`
-               * `Path`
-               * `Content-Length`
-               * `Authorization`
-               
-               If this list is empty, then only those headers must be sent.
-               
-               Note that `Content-Length` has a special behavior, in that the length
-               sent must be correct for the actual request to the external authorization
-               server - that is, it must reflect the actual number of bytes sent in the
-               body of the request to the authorization server.
-               
-               So if the `forwardBody` stanza is unset, or `forwardBody.maxSize` is set
-               to `0`, then `Content-Length` must be `0`. If `forwardBody.maxSize` is set
-               to anything other than `0`, then the `Content-Length` of the authorization
-               request must be set to the actual number of bytes forwarded.
-        :param Sequence[_builtins.str] allowed_response_headers: AllowedResponseHeaders specifies what headers from the authorization response
-               will be copied into the request to the backend.
-               
-               If this list is empty, then all headers from the authorization server
-               except Authority or Host must be copied.
-        :param _builtins.str path: Path sets the prefix that paths from the client request will have added
-               when forwarded to the authorization server.
-               
-               When empty or unspecified, no prefix is added.
-               
-               Valid values are the same as the "value" regex for path values in the `match`
-               stanza, and the validation regex will screen out invalid paths in the same way.
-               Even with the validation, implementations MUST sanitize this input before using it
-               directly.
-        """
         if allowed_headers is not None:
             pulumi.set(__self__, "allowed_headers", allowed_headers)
         if allowed_response_headers is not None:
@@ -17016,74 +6085,21 @@ class HTTPRouteSpecRulesFiltersExternalAuthHttpPatch(dict):
     @_builtins.property
     @pulumi.getter(name="allowedHeaders")
     def allowed_headers(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        AllowedRequestHeaders specifies what additional headers from the client request
-        will be sent to the authorization server.
-
-        The following headers must always be sent to the authorization server,
-        regardless of this setting:
-
-        * `Host`
-        * `Method`
-        * `Path`
-        * `Content-Length`
-        * `Authorization`
-
-        If this list is empty, then only those headers must be sent.
-
-        Note that `Content-Length` has a special behavior, in that the length
-        sent must be correct for the actual request to the external authorization
-        server - that is, it must reflect the actual number of bytes sent in the
-        body of the request to the authorization server.
-
-        So if the `forwardBody` stanza is unset, or `forwardBody.maxSize` is set
-        to `0`, then `Content-Length` must be `0`. If `forwardBody.maxSize` is set
-        to anything other than `0`, then the `Content-Length` of the authorization
-        request must be set to the actual number of bytes forwarded.
-        """
         return pulumi.get(self, "allowed_headers")
 
     @_builtins.property
     @pulumi.getter(name="allowedResponseHeaders")
     def allowed_response_headers(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        AllowedResponseHeaders specifies what headers from the authorization response
-        will be copied into the request to the backend.
-
-        If this list is empty, then all headers from the authorization server
-        except Authority or Host must be copied.
-        """
         return pulumi.get(self, "allowed_response_headers")
 
     @_builtins.property
     @pulumi.getter
     def path(self) -> Optional[_builtins.str]:
-        """
-        Path sets the prefix that paths from the client request will have added
-        when forwarded to the authorization server.
-
-        When empty or unspecified, no prefix is added.
-
-        Valid values are the same as the "value" regex for path values in the `match`
-        stanza, and the validation regex will screen out invalid paths in the same way.
-        Even with the validation, implementations MUST sanitize this input before using it
-        directly.
-        """
         return pulumi.get(self, "path")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersExternalAuthPatch(dict):
-    """
-    ExternalAuth configures settings related to sending request details
-    to an external auth service. The external service MUST authenticate
-    the request, and MAY authorize the request as well.
-
-    If there is any problem communicating with the external service,
-    this filter MUST fail closed.
-
-    Support: Extended
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -17109,32 +6125,6 @@ class HTTPRouteSpecRulesFiltersExternalAuthPatch(dict):
                  grpc: Optional['outputs.HTTPRouteSpecRulesFiltersExternalAuthGrpcPatch'] = None,
                  http: Optional['outputs.HTTPRouteSpecRulesFiltersExternalAuthHttpPatch'] = None,
                  protocol: Optional[_builtins.str] = None):
-        """
-        ExternalAuth configures settings related to sending request details
-        to an external auth service. The external service MUST authenticate
-        the request, and MAY authorize the request as well.
-
-        If there is any problem communicating with the external service,
-        this filter MUST fail closed.
-
-        Support: Extended
-
-        :param _builtins.str protocol: ExternalAuthProtocol describes which protocol to use when communicating with an
-               ext_authz authorization server.
-               
-               When this is set to GRPC, each backend must use the Envoy ext_authz protocol
-               on the port specified in `backendRefs`. Requests and responses are defined
-               in the protobufs explained at:
-               https://www.envoyproxy.io/docs/envoy/latest/api-v3/service/auth/v3/external_auth.proto
-               
-               When this is set to HTTP, each backend must respond with a `200` status
-               code in on a successful authorization. Any other code is considered
-               an authorization failure.
-               
-               Feature Names:
-               GRPC Support - HTTPRouteExternalAuthGRPC
-               HTTP Support - HTTPRouteExternalAuthHTTP
-        """
         if backend_ref is not None:
             pulumi.set(__self__, "backend_ref", backend_ref)
         if forward_body is not None:
@@ -17169,36 +6159,11 @@ class HTTPRouteSpecRulesFiltersExternalAuthPatch(dict):
     @_builtins.property
     @pulumi.getter
     def protocol(self) -> Optional[_builtins.str]:
-        """
-        ExternalAuthProtocol describes which protocol to use when communicating with an
-        ext_authz authorization server.
-
-        When this is set to GRPC, each backend must use the Envoy ext_authz protocol
-        on the port specified in `backendRefs`. Requests and responses are defined
-        in the protobufs explained at:
-        https://www.envoyproxy.io/docs/envoy/latest/api-v3/service/auth/v3/external_auth.proto
-
-        When this is set to HTTP, each backend must respond with a `200` status
-        code in on a successful authorization. Any other code is considered
-        an authorization failure.
-
-        Feature Names:
-        GRPC Support - HTTPRouteExternalAuthGRPC
-        HTTP Support - HTTPRouteExternalAuthHTTP
-        """
         return pulumi.get(self, "protocol")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersPatch(dict):
-    """
-    HTTPRouteFilter defines processing steps that must be completed during the
-    request or response lifecycle. HTTPRouteFilters are meant as an extension
-    point to express processing that may be done in Gateway implementations. Some
-    examples include request or response modification, implementing
-    authentication strategies, rate-limiting, and traffic shaping. API
-    guarantee/conformance is defined based on the type of the filter.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -17238,47 +6203,6 @@ class HTTPRouteSpecRulesFiltersPatch(dict):
                  response_header_modifier: Optional['outputs.HTTPRouteSpecRulesFiltersResponseHeaderModifierPatch'] = None,
                  type: Optional[_builtins.str] = None,
                  url_rewrite: Optional['outputs.HTTPRouteSpecRulesFiltersUrlRewritePatch'] = None):
-        """
-        HTTPRouteFilter defines processing steps that must be completed during the
-        request or response lifecycle. HTTPRouteFilters are meant as an extension
-        point to express processing that may be done in Gateway implementations. Some
-        examples include request or response modification, implementing
-        authentication strategies, rate-limiting, and traffic shaping. API
-        guarantee/conformance is defined based on the type of the filter.
-
-        :param _builtins.str type: Type identifies the type of filter to apply. As with other API fields,
-               types are classified into three conformance levels:
-               
-               - Core: Filter types and their corresponding configuration defined by
-               "Support: Core" in this package, e.g. "RequestHeaderModifier". All
-               implementations must support core filters.
-               
-               - Extended: Filter types and their corresponding configuration defined by
-               "Support: Extended" in this package, e.g. "RequestMirror". Implementers
-               are encouraged to support extended filters.
-               
-               - Implementation-specific: Filters that are defined and supported by
-               specific vendors.
-               In the future, filters showing convergence in behavior across multiple
-               implementations will be considered for inclusion in extended or core
-               conformance levels. Filter-specific configuration for such filters
-               is specified using the ExtensionRef field. `Type` should be set to
-               "ExtensionRef" for custom filters.
-               
-               Implementers are encouraged to define custom implementation types to
-               extend the core API with implementation-specific behavior.
-               
-               If a reference to a custom filter type cannot be resolved, the filter
-               MUST NOT be skipped. Instead, requests that would have been processed by
-               that filter MUST receive a HTTP error response.
-               
-               Note that values may be added to this enum, implementations
-               must ensure that unknown values will not cause a crash.
-               
-               Unknown values here must result in the implementation setting the
-               Accepted Condition for the Route to `status: False`, with a
-               Reason of `UnsupportedValue`.
-        """
         if cors is not None:
             pulumi.set(__self__, "cors", cors)
         if extension_ref is not None:
@@ -17336,40 +6260,6 @@ class HTTPRouteSpecRulesFiltersPatch(dict):
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        Type identifies the type of filter to apply. As with other API fields,
-        types are classified into three conformance levels:
-
-        - Core: Filter types and their corresponding configuration defined by
-        "Support: Core" in this package, e.g. "RequestHeaderModifier". All
-        implementations must support core filters.
-
-        - Extended: Filter types and their corresponding configuration defined by
-        "Support: Extended" in this package, e.g. "RequestMirror". Implementers
-        are encouraged to support extended filters.
-
-        - Implementation-specific: Filters that are defined and supported by
-        specific vendors.
-        In the future, filters showing convergence in behavior across multiple
-        implementations will be considered for inclusion in extended or core
-        conformance levels. Filter-specific configuration for such filters
-        is specified using the ExtensionRef field. `Type` should be set to
-        "ExtensionRef" for custom filters.
-
-        Implementers are encouraged to define custom implementation types to
-        extend the core API with implementation-specific behavior.
-
-        If a reference to a custom filter type cannot be resolved, the filter
-        MUST NOT be skipped. Instead, requests that would have been processed by
-        that filter MUST receive a HTTP error response.
-
-        Note that values may be added to this enum, implementations
-        must ensure that unknown values will not cause a crash.
-
-        Unknown values here must result in the implementation setting the
-        Accepted Condition for the Route to `status: False`, with a
-        Reason of `UnsupportedValue`.
-        """
         return pulumi.get(self, "type")
 
     @_builtins.property
@@ -17380,71 +6270,10 @@ class HTTPRouteSpecRulesFiltersPatch(dict):
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersRequestHeaderModifier(dict):
-    """
-    RequestHeaderModifier defines a schema for a filter that modifies request
-    headers.
-
-    Support: Core
-    """
     def __init__(__self__, *,
                  add: Optional[Sequence['outputs.HTTPRouteSpecRulesFiltersRequestHeaderModifierAdd']] = None,
                  remove: Optional[Sequence[_builtins.str]] = None,
                  set: Optional[Sequence['outputs.HTTPRouteSpecRulesFiltersRequestHeaderModifierSet']] = None):
-        """
-        RequestHeaderModifier defines a schema for a filter that modifies request
-        headers.
-
-        Support: Core
-
-        :param Sequence['HTTPRouteSpecRulesFiltersRequestHeaderModifierAddArgs'] add: Add adds the given header(s) (name, value) to the request
-               before the action. It appends to any existing values associated
-               with the header name.
-               
-               Input:
-                 GET /foo HTTP/1.1
-                 my-header: foo
-               
-               Config:
-                 add:
-                 - name: "my-header"
-                   value: "bar,baz"
-               
-               Output:
-                 GET /foo HTTP/1.1
-                 my-header: foo,bar,baz
-        :param Sequence[_builtins.str] remove: Remove the given header(s) from the HTTP request before the action. The
-               value of Remove is a list of HTTP header names. Note that the header
-               names are case-insensitive (see
-               https://datatracker.ietf.org/doc/html/rfc2616#section-4.2).
-               
-               Input:
-                 GET /foo HTTP/1.1
-                 my-header1: foo
-                 my-header2: bar
-                 my-header3: baz
-               
-               Config:
-                 remove: ["my-header1", "my-header3"]
-               
-               Output:
-                 GET /foo HTTP/1.1
-                 my-header2: bar
-        :param Sequence['HTTPRouteSpecRulesFiltersRequestHeaderModifierSetArgs'] set: Set overwrites the request with the given header (name, value)
-               before the action.
-               
-               Input:
-                 GET /foo HTTP/1.1
-                 my-header: foo
-               
-               Config:
-                 set:
-                 - name: "my-header"
-                   value: "bar"
-               
-               Output:
-                 GET /foo HTTP/1.1
-                 my-header: bar
-        """
         if add is not None:
             pulumi.set(__self__, "add", add)
         if remove is not None:
@@ -17455,151 +6284,43 @@ class HTTPRouteSpecRulesFiltersRequestHeaderModifier(dict):
     @_builtins.property
     @pulumi.getter
     def add(self) -> Optional[Sequence['outputs.HTTPRouteSpecRulesFiltersRequestHeaderModifierAdd']]:
-        """
-        Add adds the given header(s) (name, value) to the request
-        before the action. It appends to any existing values associated
-        with the header name.
-
-        Input:
-          GET /foo HTTP/1.1
-          my-header: foo
-
-        Config:
-          add:
-          - name: "my-header"
-            value: "bar,baz"
-
-        Output:
-          GET /foo HTTP/1.1
-          my-header: foo,bar,baz
-        """
         return pulumi.get(self, "add")
 
     @_builtins.property
     @pulumi.getter
     def remove(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        Remove the given header(s) from the HTTP request before the action. The
-        value of Remove is a list of HTTP header names. Note that the header
-        names are case-insensitive (see
-        https://datatracker.ietf.org/doc/html/rfc2616#section-4.2).
-
-        Input:
-          GET /foo HTTP/1.1
-          my-header1: foo
-          my-header2: bar
-          my-header3: baz
-
-        Config:
-          remove: ["my-header1", "my-header3"]
-
-        Output:
-          GET /foo HTTP/1.1
-          my-header2: bar
-        """
         return pulumi.get(self, "remove")
 
     @_builtins.property
     @pulumi.getter
     def set(self) -> Optional[Sequence['outputs.HTTPRouteSpecRulesFiltersRequestHeaderModifierSet']]:
-        """
-        Set overwrites the request with the given header (name, value)
-        before the action.
-
-        Input:
-          GET /foo HTTP/1.1
-          my-header: foo
-
-        Config:
-          set:
-          - name: "my-header"
-            value: "bar"
-
-        Output:
-          GET /foo HTTP/1.1
-          my-header: bar
-        """
         return pulumi.get(self, "set")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersRequestHeaderModifierAdd(dict):
-    """
-    HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-    """
     def __init__(__self__, *,
                  name: _builtins.str,
                  value: _builtins.str):
-        """
-        HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-
-        :param _builtins.str name: Name is the name of the HTTP Header to be matched. Name matching MUST be
-               case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-               
-               If multiple entries specify equivalent header names, the first entry with
-               an equivalent name MUST be considered for a match. Subsequent entries
-               with an equivalent header name MUST be ignored. Due to the
-               case-insensitivity of header names, "foo" and "Foo" are considered
-               equivalent.
-        :param _builtins.str value: Value is the value of HTTP Header to be matched.
-               
-               Must consist of printable US-ASCII characters, optionally separated
-               by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         pulumi.set(__self__, "name", name)
         pulumi.set(__self__, "value", value)
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the HTTP Header to be matched. Name matching MUST be
-        case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-
-        If multiple entries specify equivalent header names, the first entry with
-        an equivalent name MUST be considered for a match. Subsequent entries
-        with an equivalent header name MUST be ignored. Due to the
-        case-insensitivity of header names, "foo" and "Foo" are considered
-        equivalent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def value(self) -> _builtins.str:
-        """
-        Value is the value of HTTP Header to be matched.
-
-        Must consist of printable US-ASCII characters, optionally separated
-        by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         return pulumi.get(self, "value")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersRequestHeaderModifierAddPatch(dict):
-    """
-    HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-    """
     def __init__(__self__, *,
                  name: Optional[_builtins.str] = None,
                  value: Optional[_builtins.str] = None):
-        """
-        HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-
-        :param _builtins.str name: Name is the name of the HTTP Header to be matched. Name matching MUST be
-               case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-               
-               If multiple entries specify equivalent header names, the first entry with
-               an equivalent name MUST be considered for a match. Subsequent entries
-               with an equivalent header name MUST be ignored. Due to the
-               case-insensitivity of header names, "foo" and "Foo" are considered
-               equivalent.
-        :param _builtins.str value: Value is the value of HTTP Header to be matched.
-               
-               Must consist of printable US-ASCII characters, optionally separated
-               by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         if name is not None:
             pulumi.set(__self__, "name", name)
         if value is not None:
@@ -17608,97 +6329,20 @@ class HTTPRouteSpecRulesFiltersRequestHeaderModifierAddPatch(dict):
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the HTTP Header to be matched. Name matching MUST be
-        case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-
-        If multiple entries specify equivalent header names, the first entry with
-        an equivalent name MUST be considered for a match. Subsequent entries
-        with an equivalent header name MUST be ignored. Due to the
-        case-insensitivity of header names, "foo" and "Foo" are considered
-        equivalent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def value(self) -> Optional[_builtins.str]:
-        """
-        Value is the value of HTTP Header to be matched.
-
-        Must consist of printable US-ASCII characters, optionally separated
-        by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         return pulumi.get(self, "value")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersRequestHeaderModifierPatch(dict):
-    """
-    RequestHeaderModifier defines a schema for a filter that modifies request
-    headers.
-
-    Support: Core
-    """
     def __init__(__self__, *,
                  add: Optional[Sequence['outputs.HTTPRouteSpecRulesFiltersRequestHeaderModifierAddPatch']] = None,
                  remove: Optional[Sequence[_builtins.str]] = None,
                  set: Optional[Sequence['outputs.HTTPRouteSpecRulesFiltersRequestHeaderModifierSetPatch']] = None):
-        """
-        RequestHeaderModifier defines a schema for a filter that modifies request
-        headers.
-
-        Support: Core
-
-        :param Sequence['HTTPRouteSpecRulesFiltersRequestHeaderModifierAddPatchArgs'] add: Add adds the given header(s) (name, value) to the request
-               before the action. It appends to any existing values associated
-               with the header name.
-               
-               Input:
-                 GET /foo HTTP/1.1
-                 my-header: foo
-               
-               Config:
-                 add:
-                 - name: "my-header"
-                   value: "bar,baz"
-               
-               Output:
-                 GET /foo HTTP/1.1
-                 my-header: foo,bar,baz
-        :param Sequence[_builtins.str] remove: Remove the given header(s) from the HTTP request before the action. The
-               value of Remove is a list of HTTP header names. Note that the header
-               names are case-insensitive (see
-               https://datatracker.ietf.org/doc/html/rfc2616#section-4.2).
-               
-               Input:
-                 GET /foo HTTP/1.1
-                 my-header1: foo
-                 my-header2: bar
-                 my-header3: baz
-               
-               Config:
-                 remove: ["my-header1", "my-header3"]
-               
-               Output:
-                 GET /foo HTTP/1.1
-                 my-header2: bar
-        :param Sequence['HTTPRouteSpecRulesFiltersRequestHeaderModifierSetPatchArgs'] set: Set overwrites the request with the given header (name, value)
-               before the action.
-               
-               Input:
-                 GET /foo HTTP/1.1
-                 my-header: foo
-               
-               Config:
-                 set:
-                 - name: "my-header"
-                   value: "bar"
-               
-               Output:
-                 GET /foo HTTP/1.1
-                 my-header: bar
-        """
         if add is not None:
             pulumi.set(__self__, "add", add)
         if remove is not None:
@@ -17709,151 +6353,43 @@ class HTTPRouteSpecRulesFiltersRequestHeaderModifierPatch(dict):
     @_builtins.property
     @pulumi.getter
     def add(self) -> Optional[Sequence['outputs.HTTPRouteSpecRulesFiltersRequestHeaderModifierAddPatch']]:
-        """
-        Add adds the given header(s) (name, value) to the request
-        before the action. It appends to any existing values associated
-        with the header name.
-
-        Input:
-          GET /foo HTTP/1.1
-          my-header: foo
-
-        Config:
-          add:
-          - name: "my-header"
-            value: "bar,baz"
-
-        Output:
-          GET /foo HTTP/1.1
-          my-header: foo,bar,baz
-        """
         return pulumi.get(self, "add")
 
     @_builtins.property
     @pulumi.getter
     def remove(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        Remove the given header(s) from the HTTP request before the action. The
-        value of Remove is a list of HTTP header names. Note that the header
-        names are case-insensitive (see
-        https://datatracker.ietf.org/doc/html/rfc2616#section-4.2).
-
-        Input:
-          GET /foo HTTP/1.1
-          my-header1: foo
-          my-header2: bar
-          my-header3: baz
-
-        Config:
-          remove: ["my-header1", "my-header3"]
-
-        Output:
-          GET /foo HTTP/1.1
-          my-header2: bar
-        """
         return pulumi.get(self, "remove")
 
     @_builtins.property
     @pulumi.getter
     def set(self) -> Optional[Sequence['outputs.HTTPRouteSpecRulesFiltersRequestHeaderModifierSetPatch']]:
-        """
-        Set overwrites the request with the given header (name, value)
-        before the action.
-
-        Input:
-          GET /foo HTTP/1.1
-          my-header: foo
-
-        Config:
-          set:
-          - name: "my-header"
-            value: "bar"
-
-        Output:
-          GET /foo HTTP/1.1
-          my-header: bar
-        """
         return pulumi.get(self, "set")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersRequestHeaderModifierSet(dict):
-    """
-    HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-    """
     def __init__(__self__, *,
                  name: _builtins.str,
                  value: _builtins.str):
-        """
-        HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-
-        :param _builtins.str name: Name is the name of the HTTP Header to be matched. Name matching MUST be
-               case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-               
-               If multiple entries specify equivalent header names, the first entry with
-               an equivalent name MUST be considered for a match. Subsequent entries
-               with an equivalent header name MUST be ignored. Due to the
-               case-insensitivity of header names, "foo" and "Foo" are considered
-               equivalent.
-        :param _builtins.str value: Value is the value of HTTP Header to be matched.
-               
-               Must consist of printable US-ASCII characters, optionally separated
-               by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         pulumi.set(__self__, "name", name)
         pulumi.set(__self__, "value", value)
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the HTTP Header to be matched. Name matching MUST be
-        case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-
-        If multiple entries specify equivalent header names, the first entry with
-        an equivalent name MUST be considered for a match. Subsequent entries
-        with an equivalent header name MUST be ignored. Due to the
-        case-insensitivity of header names, "foo" and "Foo" are considered
-        equivalent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def value(self) -> _builtins.str:
-        """
-        Value is the value of HTTP Header to be matched.
-
-        Must consist of printable US-ASCII characters, optionally separated
-        by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         return pulumi.get(self, "value")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersRequestHeaderModifierSetPatch(dict):
-    """
-    HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-    """
     def __init__(__self__, *,
                  name: Optional[_builtins.str] = None,
                  value: Optional[_builtins.str] = None):
-        """
-        HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-
-        :param _builtins.str name: Name is the name of the HTTP Header to be matched. Name matching MUST be
-               case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-               
-               If multiple entries specify equivalent header names, the first entry with
-               an equivalent name MUST be considered for a match. Subsequent entries
-               with an equivalent header name MUST be ignored. Due to the
-               case-insensitivity of header names, "foo" and "Foo" are considered
-               equivalent.
-        :param _builtins.str value: Value is the value of HTTP Header to be matched.
-               
-               Must consist of printable US-ASCII characters, optionally separated
-               by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         if name is not None:
             pulumi.set(__self__, "name", name)
         if value is not None:
@@ -17862,43 +6398,16 @@ class HTTPRouteSpecRulesFiltersRequestHeaderModifierSetPatch(dict):
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the HTTP Header to be matched. Name matching MUST be
-        case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-
-        If multiple entries specify equivalent header names, the first entry with
-        an equivalent name MUST be considered for a match. Subsequent entries
-        with an equivalent header name MUST be ignored. Due to the
-        case-insensitivity of header names, "foo" and "Foo" are considered
-        equivalent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def value(self) -> Optional[_builtins.str]:
-        """
-        Value is the value of HTTP Header to be matched.
-
-        Must consist of printable US-ASCII characters, optionally separated
-        by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         return pulumi.get(self, "value")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersRequestMirror(dict):
-    """
-    RequestMirror defines a schema for a filter that mirrors requests.
-    Requests are sent to the specified destination, but responses from
-    that destination are ignored.
-
-    This filter can be used multiple times within the same rule. Note that
-    not all implementations will be able to support mirroring to multiple
-    backends.
-
-    Support: Extended
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -17920,24 +6429,6 @@ class HTTPRouteSpecRulesFiltersRequestMirror(dict):
                  backend_ref: 'outputs.HTTPRouteSpecRulesFiltersRequestMirrorBackendRef',
                  fraction: Optional['outputs.HTTPRouteSpecRulesFiltersRequestMirrorFraction'] = None,
                  percent: Optional[_builtins.int] = None):
-        """
-        RequestMirror defines a schema for a filter that mirrors requests.
-        Requests are sent to the specified destination, but responses from
-        that destination are ignored.
-
-        This filter can be used multiple times within the same rule. Note that
-        not all implementations will be able to support mirroring to multiple
-        backends.
-
-        Support: Extended
-
-        :param _builtins.int percent: Percent represents the percentage of requests that should be
-               mirrored to BackendRef. Its minimum value is 0 (indicating 0% of
-               requests) and its maximum value is 100 (indicating 100% of requests).
-               
-               Only one of Fraction or Percent may be specified. If neither field
-               is specified, 100% of requests will be mirrored.
-        """
         pulumi.set(__self__, "backend_ref", backend_ref)
         if fraction is not None:
             pulumi.set(__self__, "fraction", fraction)
@@ -17957,115 +6448,17 @@ class HTTPRouteSpecRulesFiltersRequestMirror(dict):
     @_builtins.property
     @pulumi.getter
     def percent(self) -> Optional[_builtins.int]:
-        """
-        Percent represents the percentage of requests that should be
-        mirrored to BackendRef. Its minimum value is 0 (indicating 0% of
-        requests) and its maximum value is 100 (indicating 100% of requests).
-
-        Only one of Fraction or Percent may be specified. If neither field
-        is specified, 100% of requests will be mirrored.
-        """
         return pulumi.get(self, "percent")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersRequestMirrorBackendRef(dict):
-    """
-    BackendRef references a resource where mirrored requests are sent.
-
-    Mirrored requests must be sent only to a single destination endpoint
-    within this BackendRef, irrespective of how many endpoints are present
-    within this BackendRef.
-
-    If the referent cannot be found, this BackendRef is invalid and must be
-    dropped from the Gateway. The controller must ensure the "ResolvedRefs"
-    condition on the Route status is set to `status: False` and not configure
-    this backend in the underlying implementation.
-
-    If there is a cross-namespace reference to an *existing* object
-    that is not allowed by a ReferenceGrant, the controller must ensure the
-    "ResolvedRefs"  condition on the Route is set to `status: False`,
-    with the "RefNotPermitted" reason and not configure this backend in the
-    underlying implementation.
-
-    In either error case, the Message of the `ResolvedRefs` Condition
-    should be used to provide more detail about the problem.
-
-    Support: Extended for Kubernetes Service
-
-    Support: Implementation-specific for any other resource
-
-    If the backend service requires TLS, use BackendTLSPolicy to tell the
-    implementation to supply the TLS details to be used to connect to that
-    backend.
-    """
     def __init__(__self__, *,
                  name: _builtins.str,
                  group: Optional[_builtins.str] = None,
                  kind: Optional[_builtins.str] = None,
                  namespace: Optional[_builtins.str] = None,
                  port: Optional[_builtins.int] = None):
-        """
-        BackendRef references a resource where mirrored requests are sent.
-
-        Mirrored requests must be sent only to a single destination endpoint
-        within this BackendRef, irrespective of how many endpoints are present
-        within this BackendRef.
-
-        If the referent cannot be found, this BackendRef is invalid and must be
-        dropped from the Gateway. The controller must ensure the "ResolvedRefs"
-        condition on the Route status is set to `status: False` and not configure
-        this backend in the underlying implementation.
-
-        If there is a cross-namespace reference to an *existing* object
-        that is not allowed by a ReferenceGrant, the controller must ensure the
-        "ResolvedRefs"  condition on the Route is set to `status: False`,
-        with the "RefNotPermitted" reason and not configure this backend in the
-        underlying implementation.
-
-        In either error case, the Message of the `ResolvedRefs` Condition
-        should be used to provide more detail about the problem.
-
-        Support: Extended for Kubernetes Service
-
-        Support: Implementation-specific for any other resource
-
-        If the backend service requires TLS, use BackendTLSPolicy to tell the
-        implementation to supply the TLS details to be used to connect to that
-        backend.
-
-        :param _builtins.str name: Name is the name of the referent.
-        :param _builtins.str group: Group is the group of the referent. For example, "gateway.networking.k8s.io".
-               When unspecified or empty string, core API group is inferred.
-        :param _builtins.str kind: Kind is the Kubernetes resource kind of the referent. For example
-               "Service".
-               
-               Defaults to "Service" when not specified.
-               
-               ExternalName services can refer to CNAME DNS records that may live
-               outside of the cluster and as such are difficult to reason about in
-               terms of conformance. They also may not be safe to forward to (see
-               CVE-2021-25740 for more information). Implementations SHOULD NOT
-               support ExternalName Services.
-               
-               Support: Core (Services with a type other than ExternalName)
-               
-               Support: Implementation-specific (Services with type ExternalName)
-        :param _builtins.str namespace: Namespace is the namespace of the backend. When unspecified, the local
-               namespace is inferred.
-               
-               Note that when a namespace different than the local namespace is specified,
-               a ReferenceGrant object is required in the referent namespace to allow that
-               namespace's owner to accept the reference. See the ReferenceGrant
-               documentation for details.
-               
-               Support: Core
-        :param _builtins.int port: Port specifies the destination port number to use for this resource.
-               Port is required when the referent is a Kubernetes Service. In this
-               case, the port number is the service port number, not the target port.
-               For other resources, destination port might be derived from the referent
-               resource or this field.
-        """
         pulumi.set(__self__, "name", name)
         if group is not None:
             pulumi.set(__self__, "group", group)
@@ -18079,168 +6472,37 @@ class HTTPRouteSpecRulesFiltersRequestMirrorBackendRef(dict):
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the referent. For example, "gateway.networking.k8s.io".
-        When unspecified or empty string, core API group is inferred.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is the Kubernetes resource kind of the referent. For example
-        "Service".
-
-        Defaults to "Service" when not specified.
-
-        ExternalName services can refer to CNAME DNS records that may live
-        outside of the cluster and as such are difficult to reason about in
-        terms of conformance. They also may not be safe to forward to (see
-        CVE-2021-25740 for more information). Implementations SHOULD NOT
-        support ExternalName Services.
-
-        Support: Core (Services with a type other than ExternalName)
-
-        Support: Implementation-specific (Services with type ExternalName)
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def namespace(self) -> Optional[_builtins.str]:
-        """
-        Namespace is the namespace of the backend. When unspecified, the local
-        namespace is inferred.
-
-        Note that when a namespace different than the local namespace is specified,
-        a ReferenceGrant object is required in the referent namespace to allow that
-        namespace's owner to accept the reference. See the ReferenceGrant
-        documentation for details.
-
-        Support: Core
-        """
         return pulumi.get(self, "namespace")
 
     @_builtins.property
     @pulumi.getter
     def port(self) -> Optional[_builtins.int]:
-        """
-        Port specifies the destination port number to use for this resource.
-        Port is required when the referent is a Kubernetes Service. In this
-        case, the port number is the service port number, not the target port.
-        For other resources, destination port might be derived from the referent
-        resource or this field.
-        """
         return pulumi.get(self, "port")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersRequestMirrorBackendRefPatch(dict):
-    """
-    BackendRef references a resource where mirrored requests are sent.
-
-    Mirrored requests must be sent only to a single destination endpoint
-    within this BackendRef, irrespective of how many endpoints are present
-    within this BackendRef.
-
-    If the referent cannot be found, this BackendRef is invalid and must be
-    dropped from the Gateway. The controller must ensure the "ResolvedRefs"
-    condition on the Route status is set to `status: False` and not configure
-    this backend in the underlying implementation.
-
-    If there is a cross-namespace reference to an *existing* object
-    that is not allowed by a ReferenceGrant, the controller must ensure the
-    "ResolvedRefs"  condition on the Route is set to `status: False`,
-    with the "RefNotPermitted" reason and not configure this backend in the
-    underlying implementation.
-
-    In either error case, the Message of the `ResolvedRefs` Condition
-    should be used to provide more detail about the problem.
-
-    Support: Extended for Kubernetes Service
-
-    Support: Implementation-specific for any other resource
-
-    If the backend service requires TLS, use BackendTLSPolicy to tell the
-    implementation to supply the TLS details to be used to connect to that
-    backend.
-    """
     def __init__(__self__, *,
                  group: Optional[_builtins.str] = None,
                  kind: Optional[_builtins.str] = None,
                  name: Optional[_builtins.str] = None,
                  namespace: Optional[_builtins.str] = None,
                  port: Optional[_builtins.int] = None):
-        """
-        BackendRef references a resource where mirrored requests are sent.
-
-        Mirrored requests must be sent only to a single destination endpoint
-        within this BackendRef, irrespective of how many endpoints are present
-        within this BackendRef.
-
-        If the referent cannot be found, this BackendRef is invalid and must be
-        dropped from the Gateway. The controller must ensure the "ResolvedRefs"
-        condition on the Route status is set to `status: False` and not configure
-        this backend in the underlying implementation.
-
-        If there is a cross-namespace reference to an *existing* object
-        that is not allowed by a ReferenceGrant, the controller must ensure the
-        "ResolvedRefs"  condition on the Route is set to `status: False`,
-        with the "RefNotPermitted" reason and not configure this backend in the
-        underlying implementation.
-
-        In either error case, the Message of the `ResolvedRefs` Condition
-        should be used to provide more detail about the problem.
-
-        Support: Extended for Kubernetes Service
-
-        Support: Implementation-specific for any other resource
-
-        If the backend service requires TLS, use BackendTLSPolicy to tell the
-        implementation to supply the TLS details to be used to connect to that
-        backend.
-
-        :param _builtins.str group: Group is the group of the referent. For example, "gateway.networking.k8s.io".
-               When unspecified or empty string, core API group is inferred.
-        :param _builtins.str kind: Kind is the Kubernetes resource kind of the referent. For example
-               "Service".
-               
-               Defaults to "Service" when not specified.
-               
-               ExternalName services can refer to CNAME DNS records that may live
-               outside of the cluster and as such are difficult to reason about in
-               terms of conformance. They also may not be safe to forward to (see
-               CVE-2021-25740 for more information). Implementations SHOULD NOT
-               support ExternalName Services.
-               
-               Support: Core (Services with a type other than ExternalName)
-               
-               Support: Implementation-specific (Services with type ExternalName)
-        :param _builtins.str name: Name is the name of the referent.
-        :param _builtins.str namespace: Namespace is the namespace of the backend. When unspecified, the local
-               namespace is inferred.
-               
-               Note that when a namespace different than the local namespace is specified,
-               a ReferenceGrant object is required in the referent namespace to allow that
-               namespace's owner to accept the reference. See the ReferenceGrant
-               documentation for details.
-               
-               Support: Core
-        :param _builtins.int port: Port specifies the destination port number to use for this resource.
-               Port is required when the referent is a Kubernetes Service. In this
-               case, the port number is the service port number, not the target port.
-               For other resources, destination port might be derived from the referent
-               resource or this field.
-        """
         if group is not None:
             pulumi.set(__self__, "group", group)
         if kind is not None:
@@ -18255,89 +6517,34 @@ class HTTPRouteSpecRulesFiltersRequestMirrorBackendRefPatch(dict):
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the referent. For example, "gateway.networking.k8s.io".
-        When unspecified or empty string, core API group is inferred.
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is the Kubernetes resource kind of the referent. For example
-        "Service".
-
-        Defaults to "Service" when not specified.
-
-        ExternalName services can refer to CNAME DNS records that may live
-        outside of the cluster and as such are difficult to reason about in
-        terms of conformance. They also may not be safe to forward to (see
-        CVE-2021-25740 for more information). Implementations SHOULD NOT
-        support ExternalName Services.
-
-        Support: Core (Services with a type other than ExternalName)
-
-        Support: Implementation-specific (Services with type ExternalName)
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the referent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def namespace(self) -> Optional[_builtins.str]:
-        """
-        Namespace is the namespace of the backend. When unspecified, the local
-        namespace is inferred.
-
-        Note that when a namespace different than the local namespace is specified,
-        a ReferenceGrant object is required in the referent namespace to allow that
-        namespace's owner to accept the reference. See the ReferenceGrant
-        documentation for details.
-
-        Support: Core
-        """
         return pulumi.get(self, "namespace")
 
     @_builtins.property
     @pulumi.getter
     def port(self) -> Optional[_builtins.int]:
-        """
-        Port specifies the destination port number to use for this resource.
-        Port is required when the referent is a Kubernetes Service. In this
-        case, the port number is the service port number, not the target port.
-        For other resources, destination port might be derived from the referent
-        resource or this field.
-        """
         return pulumi.get(self, "port")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersRequestMirrorFraction(dict):
-    """
-    Fraction represents the fraction of requests that should be
-    mirrored to BackendRef.
-
-    Only one of Fraction or Percent may be specified. If neither field
-    is specified, 100% of requests will be mirrored.
-    """
     def __init__(__self__, *,
                  numerator: _builtins.int,
                  denominator: Optional[_builtins.int] = None):
-        """
-        Fraction represents the fraction of requests that should be
-        mirrored to BackendRef.
-
-        Only one of Fraction or Percent may be specified. If neither field
-        is specified, 100% of requests will be mirrored.
-        """
         pulumi.set(__self__, "numerator", numerator)
         if denominator is not None:
             pulumi.set(__self__, "denominator", denominator)
@@ -18355,23 +6562,9 @@ class HTTPRouteSpecRulesFiltersRequestMirrorFraction(dict):
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersRequestMirrorFractionPatch(dict):
-    """
-    Fraction represents the fraction of requests that should be
-    mirrored to BackendRef.
-
-    Only one of Fraction or Percent may be specified. If neither field
-    is specified, 100% of requests will be mirrored.
-    """
     def __init__(__self__, *,
                  denominator: Optional[_builtins.int] = None,
                  numerator: Optional[_builtins.int] = None):
-        """
-        Fraction represents the fraction of requests that should be
-        mirrored to BackendRef.
-
-        Only one of Fraction or Percent may be specified. If neither field
-        is specified, 100% of requests will be mirrored.
-        """
         if denominator is not None:
             pulumi.set(__self__, "denominator", denominator)
         if numerator is not None:
@@ -18390,17 +6583,6 @@ class HTTPRouteSpecRulesFiltersRequestMirrorFractionPatch(dict):
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersRequestMirrorPatch(dict):
-    """
-    RequestMirror defines a schema for a filter that mirrors requests.
-    Requests are sent to the specified destination, but responses from
-    that destination are ignored.
-
-    This filter can be used multiple times within the same rule. Note that
-    not all implementations will be able to support mirroring to multiple
-    backends.
-
-    Support: Extended
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -18422,24 +6604,6 @@ class HTTPRouteSpecRulesFiltersRequestMirrorPatch(dict):
                  backend_ref: Optional['outputs.HTTPRouteSpecRulesFiltersRequestMirrorBackendRefPatch'] = None,
                  fraction: Optional['outputs.HTTPRouteSpecRulesFiltersRequestMirrorFractionPatch'] = None,
                  percent: Optional[_builtins.int] = None):
-        """
-        RequestMirror defines a schema for a filter that mirrors requests.
-        Requests are sent to the specified destination, but responses from
-        that destination are ignored.
-
-        This filter can be used multiple times within the same rule. Note that
-        not all implementations will be able to support mirroring to multiple
-        backends.
-
-        Support: Extended
-
-        :param _builtins.int percent: Percent represents the percentage of requests that should be
-               mirrored to BackendRef. Its minimum value is 0 (indicating 0% of
-               requests) and its maximum value is 100 (indicating 100% of requests).
-               
-               Only one of Fraction or Percent may be specified. If neither field
-               is specified, 100% of requests will be mirrored.
-        """
         if backend_ref is not None:
             pulumi.set(__self__, "backend_ref", backend_ref)
         if fraction is not None:
@@ -18460,25 +6624,11 @@ class HTTPRouteSpecRulesFiltersRequestMirrorPatch(dict):
     @_builtins.property
     @pulumi.getter
     def percent(self) -> Optional[_builtins.int]:
-        """
-        Percent represents the percentage of requests that should be
-        mirrored to BackendRef. Its minimum value is 0 (indicating 0% of
-        requests) and its maximum value is 100 (indicating 100% of requests).
-
-        Only one of Fraction or Percent may be specified. If neither field
-        is specified, 100% of requests will be mirrored.
-        """
         return pulumi.get(self, "percent")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersRequestRedirect(dict):
-    """
-    RequestRedirect defines a schema for a filter that responds to the
-    request with an HTTP redirection.
-
-    Support: Core
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -18502,64 +6652,6 @@ class HTTPRouteSpecRulesFiltersRequestRedirect(dict):
                  port: Optional[_builtins.int] = None,
                  scheme: Optional[_builtins.str] = None,
                  status_code: Optional[_builtins.int] = None):
-        """
-        RequestRedirect defines a schema for a filter that responds to the
-        request with an HTTP redirection.
-
-        Support: Core
-
-        :param _builtins.str hostname: Hostname is the hostname to be used in the value of the `Location`
-               header in the response.
-               When empty, the hostname in the `Host` header of the request is used.
-               
-               Support: Core
-        :param _builtins.int port: Port is the port to be used in the value of the `Location`
-               header in the response.
-               
-               If no port is specified, the redirect port MUST be derived using the
-               following rules:
-               
-               * If redirect scheme is not-empty, the redirect port MUST be the well-known
-                 port associated with the redirect scheme. Specifically "http" to port 80
-                 and "https" to port 443. If the redirect scheme does not have a
-                 well-known port, the listener port of the Gateway SHOULD be used.
-               * If redirect scheme is empty, the redirect port MUST be the Gateway
-                 Listener port.
-               
-               Implementations SHOULD NOT add the port number in the 'Location'
-               header in the following cases:
-               
-               * A Location header that will use HTTP (whether that is determined via
-                 the Listener protocol or the Scheme field) _and_ use port 80.
-               * A Location header that will use HTTPS (whether that is determined via
-                 the Listener protocol or the Scheme field) _and_ use port 443.
-               
-               Support: Extended
-        :param _builtins.str scheme: Scheme is the scheme to be used in the value of the `Location` header in
-               the response. When empty, the scheme of the request is used.
-               
-               Scheme redirects can affect the port of the redirect, for more information,
-               refer to the documentation for the port field of this filter.
-               
-               Note that values may be added to this enum, implementations
-               must ensure that unknown values will not cause a crash.
-               
-               Unknown values here must result in the implementation setting the
-               Accepted Condition for the Route to `status: False`, with a
-               Reason of `UnsupportedValue`.
-               
-               Support: Extended
-        :param _builtins.int status_code: StatusCode is the HTTP status code to be used in response.
-               
-               Note that values may be added to this enum, implementations
-               must ensure that unknown values will not cause a crash.
-               
-               Unknown values here must result in the implementation setting the
-               Accepted Condition for the Route to `status: False`, with a
-               Reason of `UnsupportedValue`.
-               
-               Support: Core
-        """
         if hostname is not None:
             pulumi.set(__self__, "hostname", hostname)
         if path is not None:
@@ -18574,13 +6666,6 @@ class HTTPRouteSpecRulesFiltersRequestRedirect(dict):
     @_builtins.property
     @pulumi.getter
     def hostname(self) -> Optional[_builtins.str]:
-        """
-        Hostname is the hostname to be used in the value of the `Location`
-        header in the response.
-        When empty, the hostname in the `Host` header of the request is used.
-
-        Support: Core
-        """
         return pulumi.get(self, "hostname")
 
     @_builtins.property
@@ -18591,79 +6676,21 @@ class HTTPRouteSpecRulesFiltersRequestRedirect(dict):
     @_builtins.property
     @pulumi.getter
     def port(self) -> Optional[_builtins.int]:
-        """
-        Port is the port to be used in the value of the `Location`
-        header in the response.
-
-        If no port is specified, the redirect port MUST be derived using the
-        following rules:
-
-        * If redirect scheme is not-empty, the redirect port MUST be the well-known
-          port associated with the redirect scheme. Specifically "http" to port 80
-          and "https" to port 443. If the redirect scheme does not have a
-          well-known port, the listener port of the Gateway SHOULD be used.
-        * If redirect scheme is empty, the redirect port MUST be the Gateway
-          Listener port.
-
-        Implementations SHOULD NOT add the port number in the 'Location'
-        header in the following cases:
-
-        * A Location header that will use HTTP (whether that is determined via
-          the Listener protocol or the Scheme field) _and_ use port 80.
-        * A Location header that will use HTTPS (whether that is determined via
-          the Listener protocol or the Scheme field) _and_ use port 443.
-
-        Support: Extended
-        """
         return pulumi.get(self, "port")
 
     @_builtins.property
     @pulumi.getter
     def scheme(self) -> Optional[_builtins.str]:
-        """
-        Scheme is the scheme to be used in the value of the `Location` header in
-        the response. When empty, the scheme of the request is used.
-
-        Scheme redirects can affect the port of the redirect, for more information,
-        refer to the documentation for the port field of this filter.
-
-        Note that values may be added to this enum, implementations
-        must ensure that unknown values will not cause a crash.
-
-        Unknown values here must result in the implementation setting the
-        Accepted Condition for the Route to `status: False`, with a
-        Reason of `UnsupportedValue`.
-
-        Support: Extended
-        """
         return pulumi.get(self, "scheme")
 
     @_builtins.property
     @pulumi.getter(name="statusCode")
     def status_code(self) -> Optional[_builtins.int]:
-        """
-        StatusCode is the HTTP status code to be used in response.
-
-        Note that values may be added to this enum, implementations
-        must ensure that unknown values will not cause a crash.
-
-        Unknown values here must result in the implementation setting the
-        Accepted Condition for the Route to `status: False`, with a
-        Reason of `UnsupportedValue`.
-
-        Support: Core
-        """
         return pulumi.get(self, "status_code")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersRequestRedirectPatch(dict):
-    """
-    RequestRedirect defines a schema for a filter that responds to the
-    request with an HTTP redirection.
-
-    Support: Core
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -18687,64 +6714,6 @@ class HTTPRouteSpecRulesFiltersRequestRedirectPatch(dict):
                  port: Optional[_builtins.int] = None,
                  scheme: Optional[_builtins.str] = None,
                  status_code: Optional[_builtins.int] = None):
-        """
-        RequestRedirect defines a schema for a filter that responds to the
-        request with an HTTP redirection.
-
-        Support: Core
-
-        :param _builtins.str hostname: Hostname is the hostname to be used in the value of the `Location`
-               header in the response.
-               When empty, the hostname in the `Host` header of the request is used.
-               
-               Support: Core
-        :param _builtins.int port: Port is the port to be used in the value of the `Location`
-               header in the response.
-               
-               If no port is specified, the redirect port MUST be derived using the
-               following rules:
-               
-               * If redirect scheme is not-empty, the redirect port MUST be the well-known
-                 port associated with the redirect scheme. Specifically "http" to port 80
-                 and "https" to port 443. If the redirect scheme does not have a
-                 well-known port, the listener port of the Gateway SHOULD be used.
-               * If redirect scheme is empty, the redirect port MUST be the Gateway
-                 Listener port.
-               
-               Implementations SHOULD NOT add the port number in the 'Location'
-               header in the following cases:
-               
-               * A Location header that will use HTTP (whether that is determined via
-                 the Listener protocol or the Scheme field) _and_ use port 80.
-               * A Location header that will use HTTPS (whether that is determined via
-                 the Listener protocol or the Scheme field) _and_ use port 443.
-               
-               Support: Extended
-        :param _builtins.str scheme: Scheme is the scheme to be used in the value of the `Location` header in
-               the response. When empty, the scheme of the request is used.
-               
-               Scheme redirects can affect the port of the redirect, for more information,
-               refer to the documentation for the port field of this filter.
-               
-               Note that values may be added to this enum, implementations
-               must ensure that unknown values will not cause a crash.
-               
-               Unknown values here must result in the implementation setting the
-               Accepted Condition for the Route to `status: False`, with a
-               Reason of `UnsupportedValue`.
-               
-               Support: Extended
-        :param _builtins.int status_code: StatusCode is the HTTP status code to be used in response.
-               
-               Note that values may be added to this enum, implementations
-               must ensure that unknown values will not cause a crash.
-               
-               Unknown values here must result in the implementation setting the
-               Accepted Condition for the Route to `status: False`, with a
-               Reason of `UnsupportedValue`.
-               
-               Support: Core
-        """
         if hostname is not None:
             pulumi.set(__self__, "hostname", hostname)
         if path is not None:
@@ -18759,13 +6728,6 @@ class HTTPRouteSpecRulesFiltersRequestRedirectPatch(dict):
     @_builtins.property
     @pulumi.getter
     def hostname(self) -> Optional[_builtins.str]:
-        """
-        Hostname is the hostname to be used in the value of the `Location`
-        header in the response.
-        When empty, the hostname in the `Host` header of the request is used.
-
-        Support: Core
-        """
         return pulumi.get(self, "hostname")
 
     @_builtins.property
@@ -18776,80 +6738,21 @@ class HTTPRouteSpecRulesFiltersRequestRedirectPatch(dict):
     @_builtins.property
     @pulumi.getter
     def port(self) -> Optional[_builtins.int]:
-        """
-        Port is the port to be used in the value of the `Location`
-        header in the response.
-
-        If no port is specified, the redirect port MUST be derived using the
-        following rules:
-
-        * If redirect scheme is not-empty, the redirect port MUST be the well-known
-          port associated with the redirect scheme. Specifically "http" to port 80
-          and "https" to port 443. If the redirect scheme does not have a
-          well-known port, the listener port of the Gateway SHOULD be used.
-        * If redirect scheme is empty, the redirect port MUST be the Gateway
-          Listener port.
-
-        Implementations SHOULD NOT add the port number in the 'Location'
-        header in the following cases:
-
-        * A Location header that will use HTTP (whether that is determined via
-          the Listener protocol or the Scheme field) _and_ use port 80.
-        * A Location header that will use HTTPS (whether that is determined via
-          the Listener protocol or the Scheme field) _and_ use port 443.
-
-        Support: Extended
-        """
         return pulumi.get(self, "port")
 
     @_builtins.property
     @pulumi.getter
     def scheme(self) -> Optional[_builtins.str]:
-        """
-        Scheme is the scheme to be used in the value of the `Location` header in
-        the response. When empty, the scheme of the request is used.
-
-        Scheme redirects can affect the port of the redirect, for more information,
-        refer to the documentation for the port field of this filter.
-
-        Note that values may be added to this enum, implementations
-        must ensure that unknown values will not cause a crash.
-
-        Unknown values here must result in the implementation setting the
-        Accepted Condition for the Route to `status: False`, with a
-        Reason of `UnsupportedValue`.
-
-        Support: Extended
-        """
         return pulumi.get(self, "scheme")
 
     @_builtins.property
     @pulumi.getter(name="statusCode")
     def status_code(self) -> Optional[_builtins.int]:
-        """
-        StatusCode is the HTTP status code to be used in response.
-
-        Note that values may be added to this enum, implementations
-        must ensure that unknown values will not cause a crash.
-
-        Unknown values here must result in the implementation setting the
-        Accepted Condition for the Route to `status: False`, with a
-        Reason of `UnsupportedValue`.
-
-        Support: Core
-        """
         return pulumi.get(self, "status_code")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersRequestRedirectPath(dict):
-    """
-    Path defines parameters used to modify the path of the incoming request.
-    The modified path is then used to construct the `Location` header. When
-    empty, the request path is used as-is.
-
-    Support: Extended
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -18873,41 +6776,6 @@ class HTTPRouteSpecRulesFiltersRequestRedirectPath(dict):
                  type: _builtins.str,
                  replace_full_path: Optional[_builtins.str] = None,
                  replace_prefix_match: Optional[_builtins.str] = None):
-        """
-        Path defines parameters used to modify the path of the incoming request.
-        The modified path is then used to construct the `Location` header. When
-        empty, the request path is used as-is.
-
-        Support: Extended
-
-        :param _builtins.str type: Type defines the type of path modifier. Additional types may be
-               added in a future release of the API.
-               
-               Note that values may be added to this enum, implementations
-               must ensure that unknown values will not cause a crash.
-               
-               Unknown values here must result in the implementation setting the
-               Accepted Condition for the Route to `status: False`, with a
-               Reason of `UnsupportedValue`.
-        :param _builtins.str replace_full_path: ReplaceFullPath specifies the value with which to replace the full path
-               of a request during a rewrite or redirect.
-        :param _builtins.str replace_prefix_match: ReplacePrefixMatch specifies the value with which to replace the prefix
-               match of a request during a rewrite or redirect. For example, a request
-               to "/foo/bar" with a prefix match of "/foo" and a ReplacePrefixMatch
-               of "/xyz" would be modified to "/xyz/bar".
-               
-               Note that this matches the behavior of the PathPrefix match type. This
-               matches full path elements. A path element refers to the list of labels
-               in the path split by the `/` separator. When specified, a trailing `/` is
-               ignored. For example, the paths `/abc`, `/abc/`, and `/abc/def` would all
-               match the prefix `/abc`, but the path `/abcd` would not.
-               
-               ReplacePrefixMatch is only compatible with a `PathPrefix` HTTPRouteMatch.
-               Using any other HTTPRouteMatch type on the same HTTPRouteRule will result in
-               the implementation setting the Accepted Condition for the Route to `status: False`.
-               
-               Request Path | Prefix Match | Replace Prefix | Modified Path
-        """
         pulumi.set(__self__, "type", type)
         if replace_full_path is not None:
             pulumi.set(__self__, "replace_full_path", replace_full_path)
@@ -18917,61 +6785,21 @@ class HTTPRouteSpecRulesFiltersRequestRedirectPath(dict):
     @_builtins.property
     @pulumi.getter
     def type(self) -> _builtins.str:
-        """
-        Type defines the type of path modifier. Additional types may be
-        added in a future release of the API.
-
-        Note that values may be added to this enum, implementations
-        must ensure that unknown values will not cause a crash.
-
-        Unknown values here must result in the implementation setting the
-        Accepted Condition for the Route to `status: False`, with a
-        Reason of `UnsupportedValue`.
-        """
         return pulumi.get(self, "type")
 
     @_builtins.property
     @pulumi.getter(name="replaceFullPath")
     def replace_full_path(self) -> Optional[_builtins.str]:
-        """
-        ReplaceFullPath specifies the value with which to replace the full path
-        of a request during a rewrite or redirect.
-        """
         return pulumi.get(self, "replace_full_path")
 
     @_builtins.property
     @pulumi.getter(name="replacePrefixMatch")
     def replace_prefix_match(self) -> Optional[_builtins.str]:
-        """
-        ReplacePrefixMatch specifies the value with which to replace the prefix
-        match of a request during a rewrite or redirect. For example, a request
-        to "/foo/bar" with a prefix match of "/foo" and a ReplacePrefixMatch
-        of "/xyz" would be modified to "/xyz/bar".
-
-        Note that this matches the behavior of the PathPrefix match type. This
-        matches full path elements. A path element refers to the list of labels
-        in the path split by the `/` separator. When specified, a trailing `/` is
-        ignored. For example, the paths `/abc`, `/abc/`, and `/abc/def` would all
-        match the prefix `/abc`, but the path `/abcd` would not.
-
-        ReplacePrefixMatch is only compatible with a `PathPrefix` HTTPRouteMatch.
-        Using any other HTTPRouteMatch type on the same HTTPRouteRule will result in
-        the implementation setting the Accepted Condition for the Route to `status: False`.
-
-        Request Path | Prefix Match | Replace Prefix | Modified Path
-        """
         return pulumi.get(self, "replace_prefix_match")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersRequestRedirectPathPatch(dict):
-    """
-    Path defines parameters used to modify the path of the incoming request.
-    The modified path is then used to construct the `Location` header. When
-    empty, the request path is used as-is.
-
-    Support: Extended
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -18995,41 +6823,6 @@ class HTTPRouteSpecRulesFiltersRequestRedirectPathPatch(dict):
                  replace_full_path: Optional[_builtins.str] = None,
                  replace_prefix_match: Optional[_builtins.str] = None,
                  type: Optional[_builtins.str] = None):
-        """
-        Path defines parameters used to modify the path of the incoming request.
-        The modified path is then used to construct the `Location` header. When
-        empty, the request path is used as-is.
-
-        Support: Extended
-
-        :param _builtins.str replace_full_path: ReplaceFullPath specifies the value with which to replace the full path
-               of a request during a rewrite or redirect.
-        :param _builtins.str replace_prefix_match: ReplacePrefixMatch specifies the value with which to replace the prefix
-               match of a request during a rewrite or redirect. For example, a request
-               to "/foo/bar" with a prefix match of "/foo" and a ReplacePrefixMatch
-               of "/xyz" would be modified to "/xyz/bar".
-               
-               Note that this matches the behavior of the PathPrefix match type. This
-               matches full path elements. A path element refers to the list of labels
-               in the path split by the `/` separator. When specified, a trailing `/` is
-               ignored. For example, the paths `/abc`, `/abc/`, and `/abc/def` would all
-               match the prefix `/abc`, but the path `/abcd` would not.
-               
-               ReplacePrefixMatch is only compatible with a `PathPrefix` HTTPRouteMatch.
-               Using any other HTTPRouteMatch type on the same HTTPRouteRule will result in
-               the implementation setting the Accepted Condition for the Route to `status: False`.
-               
-               Request Path | Prefix Match | Replace Prefix | Modified Path
-        :param _builtins.str type: Type defines the type of path modifier. Additional types may be
-               added in a future release of the API.
-               
-               Note that values may be added to this enum, implementations
-               must ensure that unknown values will not cause a crash.
-               
-               Unknown values here must result in the implementation setting the
-               Accepted Condition for the Route to `status: False`, with a
-               Reason of `UnsupportedValue`.
-        """
         if replace_full_path is not None:
             pulumi.set(__self__, "replace_full_path", replace_full_path)
         if replace_prefix_match is not None:
@@ -19040,119 +6833,25 @@ class HTTPRouteSpecRulesFiltersRequestRedirectPathPatch(dict):
     @_builtins.property
     @pulumi.getter(name="replaceFullPath")
     def replace_full_path(self) -> Optional[_builtins.str]:
-        """
-        ReplaceFullPath specifies the value with which to replace the full path
-        of a request during a rewrite or redirect.
-        """
         return pulumi.get(self, "replace_full_path")
 
     @_builtins.property
     @pulumi.getter(name="replacePrefixMatch")
     def replace_prefix_match(self) -> Optional[_builtins.str]:
-        """
-        ReplacePrefixMatch specifies the value with which to replace the prefix
-        match of a request during a rewrite or redirect. For example, a request
-        to "/foo/bar" with a prefix match of "/foo" and a ReplacePrefixMatch
-        of "/xyz" would be modified to "/xyz/bar".
-
-        Note that this matches the behavior of the PathPrefix match type. This
-        matches full path elements. A path element refers to the list of labels
-        in the path split by the `/` separator. When specified, a trailing `/` is
-        ignored. For example, the paths `/abc`, `/abc/`, and `/abc/def` would all
-        match the prefix `/abc`, but the path `/abcd` would not.
-
-        ReplacePrefixMatch is only compatible with a `PathPrefix` HTTPRouteMatch.
-        Using any other HTTPRouteMatch type on the same HTTPRouteRule will result in
-        the implementation setting the Accepted Condition for the Route to `status: False`.
-
-        Request Path | Prefix Match | Replace Prefix | Modified Path
-        """
         return pulumi.get(self, "replace_prefix_match")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        Type defines the type of path modifier. Additional types may be
-        added in a future release of the API.
-
-        Note that values may be added to this enum, implementations
-        must ensure that unknown values will not cause a crash.
-
-        Unknown values here must result in the implementation setting the
-        Accepted Condition for the Route to `status: False`, with a
-        Reason of `UnsupportedValue`.
-        """
         return pulumi.get(self, "type")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersResponseHeaderModifier(dict):
-    """
-    ResponseHeaderModifier defines a schema for a filter that modifies response
-    headers.
-
-    Support: Extended
-    """
     def __init__(__self__, *,
                  add: Optional[Sequence['outputs.HTTPRouteSpecRulesFiltersResponseHeaderModifierAdd']] = None,
                  remove: Optional[Sequence[_builtins.str]] = None,
                  set: Optional[Sequence['outputs.HTTPRouteSpecRulesFiltersResponseHeaderModifierSet']] = None):
-        """
-        ResponseHeaderModifier defines a schema for a filter that modifies response
-        headers.
-
-        Support: Extended
-
-        :param Sequence['HTTPRouteSpecRulesFiltersResponseHeaderModifierAddArgs'] add: Add adds the given header(s) (name, value) to the request
-               before the action. It appends to any existing values associated
-               with the header name.
-               
-               Input:
-                 GET /foo HTTP/1.1
-                 my-header: foo
-               
-               Config:
-                 add:
-                 - name: "my-header"
-                   value: "bar,baz"
-               
-               Output:
-                 GET /foo HTTP/1.1
-                 my-header: foo,bar,baz
-        :param Sequence[_builtins.str] remove: Remove the given header(s) from the HTTP request before the action. The
-               value of Remove is a list of HTTP header names. Note that the header
-               names are case-insensitive (see
-               https://datatracker.ietf.org/doc/html/rfc2616#section-4.2).
-               
-               Input:
-                 GET /foo HTTP/1.1
-                 my-header1: foo
-                 my-header2: bar
-                 my-header3: baz
-               
-               Config:
-                 remove: ["my-header1", "my-header3"]
-               
-               Output:
-                 GET /foo HTTP/1.1
-                 my-header2: bar
-        :param Sequence['HTTPRouteSpecRulesFiltersResponseHeaderModifierSetArgs'] set: Set overwrites the request with the given header (name, value)
-               before the action.
-               
-               Input:
-                 GET /foo HTTP/1.1
-                 my-header: foo
-               
-               Config:
-                 set:
-                 - name: "my-header"
-                   value: "bar"
-               
-               Output:
-                 GET /foo HTTP/1.1
-                 my-header: bar
-        """
         if add is not None:
             pulumi.set(__self__, "add", add)
         if remove is not None:
@@ -19163,151 +6862,43 @@ class HTTPRouteSpecRulesFiltersResponseHeaderModifier(dict):
     @_builtins.property
     @pulumi.getter
     def add(self) -> Optional[Sequence['outputs.HTTPRouteSpecRulesFiltersResponseHeaderModifierAdd']]:
-        """
-        Add adds the given header(s) (name, value) to the request
-        before the action. It appends to any existing values associated
-        with the header name.
-
-        Input:
-          GET /foo HTTP/1.1
-          my-header: foo
-
-        Config:
-          add:
-          - name: "my-header"
-            value: "bar,baz"
-
-        Output:
-          GET /foo HTTP/1.1
-          my-header: foo,bar,baz
-        """
         return pulumi.get(self, "add")
 
     @_builtins.property
     @pulumi.getter
     def remove(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        Remove the given header(s) from the HTTP request before the action. The
-        value of Remove is a list of HTTP header names. Note that the header
-        names are case-insensitive (see
-        https://datatracker.ietf.org/doc/html/rfc2616#section-4.2).
-
-        Input:
-          GET /foo HTTP/1.1
-          my-header1: foo
-          my-header2: bar
-          my-header3: baz
-
-        Config:
-          remove: ["my-header1", "my-header3"]
-
-        Output:
-          GET /foo HTTP/1.1
-          my-header2: bar
-        """
         return pulumi.get(self, "remove")
 
     @_builtins.property
     @pulumi.getter
     def set(self) -> Optional[Sequence['outputs.HTTPRouteSpecRulesFiltersResponseHeaderModifierSet']]:
-        """
-        Set overwrites the request with the given header (name, value)
-        before the action.
-
-        Input:
-          GET /foo HTTP/1.1
-          my-header: foo
-
-        Config:
-          set:
-          - name: "my-header"
-            value: "bar"
-
-        Output:
-          GET /foo HTTP/1.1
-          my-header: bar
-        """
         return pulumi.get(self, "set")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersResponseHeaderModifierAdd(dict):
-    """
-    HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-    """
     def __init__(__self__, *,
                  name: _builtins.str,
                  value: _builtins.str):
-        """
-        HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-
-        :param _builtins.str name: Name is the name of the HTTP Header to be matched. Name matching MUST be
-               case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-               
-               If multiple entries specify equivalent header names, the first entry with
-               an equivalent name MUST be considered for a match. Subsequent entries
-               with an equivalent header name MUST be ignored. Due to the
-               case-insensitivity of header names, "foo" and "Foo" are considered
-               equivalent.
-        :param _builtins.str value: Value is the value of HTTP Header to be matched.
-               
-               Must consist of printable US-ASCII characters, optionally separated
-               by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         pulumi.set(__self__, "name", name)
         pulumi.set(__self__, "value", value)
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the HTTP Header to be matched. Name matching MUST be
-        case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-
-        If multiple entries specify equivalent header names, the first entry with
-        an equivalent name MUST be considered for a match. Subsequent entries
-        with an equivalent header name MUST be ignored. Due to the
-        case-insensitivity of header names, "foo" and "Foo" are considered
-        equivalent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def value(self) -> _builtins.str:
-        """
-        Value is the value of HTTP Header to be matched.
-
-        Must consist of printable US-ASCII characters, optionally separated
-        by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         return pulumi.get(self, "value")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersResponseHeaderModifierAddPatch(dict):
-    """
-    HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-    """
     def __init__(__self__, *,
                  name: Optional[_builtins.str] = None,
                  value: Optional[_builtins.str] = None):
-        """
-        HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-
-        :param _builtins.str name: Name is the name of the HTTP Header to be matched. Name matching MUST be
-               case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-               
-               If multiple entries specify equivalent header names, the first entry with
-               an equivalent name MUST be considered for a match. Subsequent entries
-               with an equivalent header name MUST be ignored. Due to the
-               case-insensitivity of header names, "foo" and "Foo" are considered
-               equivalent.
-        :param _builtins.str value: Value is the value of HTTP Header to be matched.
-               
-               Must consist of printable US-ASCII characters, optionally separated
-               by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         if name is not None:
             pulumi.set(__self__, "name", name)
         if value is not None:
@@ -19316,97 +6907,20 @@ class HTTPRouteSpecRulesFiltersResponseHeaderModifierAddPatch(dict):
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the HTTP Header to be matched. Name matching MUST be
-        case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-
-        If multiple entries specify equivalent header names, the first entry with
-        an equivalent name MUST be considered for a match. Subsequent entries
-        with an equivalent header name MUST be ignored. Due to the
-        case-insensitivity of header names, "foo" and "Foo" are considered
-        equivalent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def value(self) -> Optional[_builtins.str]:
-        """
-        Value is the value of HTTP Header to be matched.
-
-        Must consist of printable US-ASCII characters, optionally separated
-        by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         return pulumi.get(self, "value")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersResponseHeaderModifierPatch(dict):
-    """
-    ResponseHeaderModifier defines a schema for a filter that modifies response
-    headers.
-
-    Support: Extended
-    """
     def __init__(__self__, *,
                  add: Optional[Sequence['outputs.HTTPRouteSpecRulesFiltersResponseHeaderModifierAddPatch']] = None,
                  remove: Optional[Sequence[_builtins.str]] = None,
                  set: Optional[Sequence['outputs.HTTPRouteSpecRulesFiltersResponseHeaderModifierSetPatch']] = None):
-        """
-        ResponseHeaderModifier defines a schema for a filter that modifies response
-        headers.
-
-        Support: Extended
-
-        :param Sequence['HTTPRouteSpecRulesFiltersResponseHeaderModifierAddPatchArgs'] add: Add adds the given header(s) (name, value) to the request
-               before the action. It appends to any existing values associated
-               with the header name.
-               
-               Input:
-                 GET /foo HTTP/1.1
-                 my-header: foo
-               
-               Config:
-                 add:
-                 - name: "my-header"
-                   value: "bar,baz"
-               
-               Output:
-                 GET /foo HTTP/1.1
-                 my-header: foo,bar,baz
-        :param Sequence[_builtins.str] remove: Remove the given header(s) from the HTTP request before the action. The
-               value of Remove is a list of HTTP header names. Note that the header
-               names are case-insensitive (see
-               https://datatracker.ietf.org/doc/html/rfc2616#section-4.2).
-               
-               Input:
-                 GET /foo HTTP/1.1
-                 my-header1: foo
-                 my-header2: bar
-                 my-header3: baz
-               
-               Config:
-                 remove: ["my-header1", "my-header3"]
-               
-               Output:
-                 GET /foo HTTP/1.1
-                 my-header2: bar
-        :param Sequence['HTTPRouteSpecRulesFiltersResponseHeaderModifierSetPatchArgs'] set: Set overwrites the request with the given header (name, value)
-               before the action.
-               
-               Input:
-                 GET /foo HTTP/1.1
-                 my-header: foo
-               
-               Config:
-                 set:
-                 - name: "my-header"
-                   value: "bar"
-               
-               Output:
-                 GET /foo HTTP/1.1
-                 my-header: bar
-        """
         if add is not None:
             pulumi.set(__self__, "add", add)
         if remove is not None:
@@ -19417,151 +6931,43 @@ class HTTPRouteSpecRulesFiltersResponseHeaderModifierPatch(dict):
     @_builtins.property
     @pulumi.getter
     def add(self) -> Optional[Sequence['outputs.HTTPRouteSpecRulesFiltersResponseHeaderModifierAddPatch']]:
-        """
-        Add adds the given header(s) (name, value) to the request
-        before the action. It appends to any existing values associated
-        with the header name.
-
-        Input:
-          GET /foo HTTP/1.1
-          my-header: foo
-
-        Config:
-          add:
-          - name: "my-header"
-            value: "bar,baz"
-
-        Output:
-          GET /foo HTTP/1.1
-          my-header: foo,bar,baz
-        """
         return pulumi.get(self, "add")
 
     @_builtins.property
     @pulumi.getter
     def remove(self) -> Optional[Sequence[_builtins.str]]:
-        """
-        Remove the given header(s) from the HTTP request before the action. The
-        value of Remove is a list of HTTP header names. Note that the header
-        names are case-insensitive (see
-        https://datatracker.ietf.org/doc/html/rfc2616#section-4.2).
-
-        Input:
-          GET /foo HTTP/1.1
-          my-header1: foo
-          my-header2: bar
-          my-header3: baz
-
-        Config:
-          remove: ["my-header1", "my-header3"]
-
-        Output:
-          GET /foo HTTP/1.1
-          my-header2: bar
-        """
         return pulumi.get(self, "remove")
 
     @_builtins.property
     @pulumi.getter
     def set(self) -> Optional[Sequence['outputs.HTTPRouteSpecRulesFiltersResponseHeaderModifierSetPatch']]:
-        """
-        Set overwrites the request with the given header (name, value)
-        before the action.
-
-        Input:
-          GET /foo HTTP/1.1
-          my-header: foo
-
-        Config:
-          set:
-          - name: "my-header"
-            value: "bar"
-
-        Output:
-          GET /foo HTTP/1.1
-          my-header: bar
-        """
         return pulumi.get(self, "set")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersResponseHeaderModifierSet(dict):
-    """
-    HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-    """
     def __init__(__self__, *,
                  name: _builtins.str,
                  value: _builtins.str):
-        """
-        HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-
-        :param _builtins.str name: Name is the name of the HTTP Header to be matched. Name matching MUST be
-               case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-               
-               If multiple entries specify equivalent header names, the first entry with
-               an equivalent name MUST be considered for a match. Subsequent entries
-               with an equivalent header name MUST be ignored. Due to the
-               case-insensitivity of header names, "foo" and "Foo" are considered
-               equivalent.
-        :param _builtins.str value: Value is the value of HTTP Header to be matched.
-               
-               Must consist of printable US-ASCII characters, optionally separated
-               by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         pulumi.set(__self__, "name", name)
         pulumi.set(__self__, "value", value)
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the HTTP Header to be matched. Name matching MUST be
-        case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-
-        If multiple entries specify equivalent header names, the first entry with
-        an equivalent name MUST be considered for a match. Subsequent entries
-        with an equivalent header name MUST be ignored. Due to the
-        case-insensitivity of header names, "foo" and "Foo" are considered
-        equivalent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def value(self) -> _builtins.str:
-        """
-        Value is the value of HTTP Header to be matched.
-
-        Must consist of printable US-ASCII characters, optionally separated
-        by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         return pulumi.get(self, "value")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersResponseHeaderModifierSetPatch(dict):
-    """
-    HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-    """
     def __init__(__self__, *,
                  name: Optional[_builtins.str] = None,
                  value: Optional[_builtins.str] = None):
-        """
-        HTTPHeader represents an HTTP Header name and value as defined by RFC 7230.
-
-        :param _builtins.str name: Name is the name of the HTTP Header to be matched. Name matching MUST be
-               case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-               
-               If multiple entries specify equivalent header names, the first entry with
-               an equivalent name MUST be considered for a match. Subsequent entries
-               with an equivalent header name MUST be ignored. Due to the
-               case-insensitivity of header names, "foo" and "Foo" are considered
-               equivalent.
-        :param _builtins.str value: Value is the value of HTTP Header to be matched.
-               
-               Must consist of printable US-ASCII characters, optionally separated
-               by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         if name is not None:
             pulumi.set(__self__, "name", name)
         if value is not None:
@@ -19570,50 +6976,19 @@ class HTTPRouteSpecRulesFiltersResponseHeaderModifierSetPatch(dict):
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the HTTP Header to be matched. Name matching MUST be
-        case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-
-        If multiple entries specify equivalent header names, the first entry with
-        an equivalent name MUST be considered for a match. Subsequent entries
-        with an equivalent header name MUST be ignored. Due to the
-        case-insensitivity of header names, "foo" and "Foo" are considered
-        equivalent.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def value(self) -> Optional[_builtins.str]:
-        """
-        Value is the value of HTTP Header to be matched.
-
-        Must consist of printable US-ASCII characters, optionally separated
-        by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         return pulumi.get(self, "value")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersUrlRewrite(dict):
-    """
-    URLRewrite defines a schema for a filter that modifies a request during forwarding.
-
-    Support: Extended
-    """
     def __init__(__self__, *,
                  hostname: Optional[_builtins.str] = None,
                  path: Optional['outputs.HTTPRouteSpecRulesFiltersUrlRewritePath'] = None):
-        """
-        URLRewrite defines a schema for a filter that modifies a request during forwarding.
-
-        Support: Extended
-
-        :param _builtins.str hostname: Hostname is the value to be used to replace the Host header value during
-               forwarding.
-               
-               Support: Extended
-        """
         if hostname is not None:
             pulumi.set(__self__, "hostname", hostname)
         if path is not None:
@@ -19622,12 +6997,6 @@ class HTTPRouteSpecRulesFiltersUrlRewrite(dict):
     @_builtins.property
     @pulumi.getter
     def hostname(self) -> Optional[_builtins.str]:
-        """
-        Hostname is the value to be used to replace the Host header value during
-        forwarding.
-
-        Support: Extended
-        """
         return pulumi.get(self, "hostname")
 
     @_builtins.property
@@ -19638,24 +7007,9 @@ class HTTPRouteSpecRulesFiltersUrlRewrite(dict):
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersUrlRewritePatch(dict):
-    """
-    URLRewrite defines a schema for a filter that modifies a request during forwarding.
-
-    Support: Extended
-    """
     def __init__(__self__, *,
                  hostname: Optional[_builtins.str] = None,
                  path: Optional['outputs.HTTPRouteSpecRulesFiltersUrlRewritePathPatch'] = None):
-        """
-        URLRewrite defines a schema for a filter that modifies a request during forwarding.
-
-        Support: Extended
-
-        :param _builtins.str hostname: Hostname is the value to be used to replace the Host header value during
-               forwarding.
-               
-               Support: Extended
-        """
         if hostname is not None:
             pulumi.set(__self__, "hostname", hostname)
         if path is not None:
@@ -19664,12 +7018,6 @@ class HTTPRouteSpecRulesFiltersUrlRewritePatch(dict):
     @_builtins.property
     @pulumi.getter
     def hostname(self) -> Optional[_builtins.str]:
-        """
-        Hostname is the value to be used to replace the Host header value during
-        forwarding.
-
-        Support: Extended
-        """
         return pulumi.get(self, "hostname")
 
     @_builtins.property
@@ -19680,11 +7028,6 @@ class HTTPRouteSpecRulesFiltersUrlRewritePatch(dict):
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersUrlRewritePath(dict):
-    """
-    Path defines a path rewrite.
-
-    Support: Extended
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -19708,39 +7051,6 @@ class HTTPRouteSpecRulesFiltersUrlRewritePath(dict):
                  type: _builtins.str,
                  replace_full_path: Optional[_builtins.str] = None,
                  replace_prefix_match: Optional[_builtins.str] = None):
-        """
-        Path defines a path rewrite.
-
-        Support: Extended
-
-        :param _builtins.str type: Type defines the type of path modifier. Additional types may be
-               added in a future release of the API.
-               
-               Note that values may be added to this enum, implementations
-               must ensure that unknown values will not cause a crash.
-               
-               Unknown values here must result in the implementation setting the
-               Accepted Condition for the Route to `status: False`, with a
-               Reason of `UnsupportedValue`.
-        :param _builtins.str replace_full_path: ReplaceFullPath specifies the value with which to replace the full path
-               of a request during a rewrite or redirect.
-        :param _builtins.str replace_prefix_match: ReplacePrefixMatch specifies the value with which to replace the prefix
-               match of a request during a rewrite or redirect. For example, a request
-               to "/foo/bar" with a prefix match of "/foo" and a ReplacePrefixMatch
-               of "/xyz" would be modified to "/xyz/bar".
-               
-               Note that this matches the behavior of the PathPrefix match type. This
-               matches full path elements. A path element refers to the list of labels
-               in the path split by the `/` separator. When specified, a trailing `/` is
-               ignored. For example, the paths `/abc`, `/abc/`, and `/abc/def` would all
-               match the prefix `/abc`, but the path `/abcd` would not.
-               
-               ReplacePrefixMatch is only compatible with a `PathPrefix` HTTPRouteMatch.
-               Using any other HTTPRouteMatch type on the same HTTPRouteRule will result in
-               the implementation setting the Accepted Condition for the Route to `status: False`.
-               
-               Request Path | Prefix Match | Replace Prefix | Modified Path
-        """
         pulumi.set(__self__, "type", type)
         if replace_full_path is not None:
             pulumi.set(__self__, "replace_full_path", replace_full_path)
@@ -19750,59 +7060,21 @@ class HTTPRouteSpecRulesFiltersUrlRewritePath(dict):
     @_builtins.property
     @pulumi.getter
     def type(self) -> _builtins.str:
-        """
-        Type defines the type of path modifier. Additional types may be
-        added in a future release of the API.
-
-        Note that values may be added to this enum, implementations
-        must ensure that unknown values will not cause a crash.
-
-        Unknown values here must result in the implementation setting the
-        Accepted Condition for the Route to `status: False`, with a
-        Reason of `UnsupportedValue`.
-        """
         return pulumi.get(self, "type")
 
     @_builtins.property
     @pulumi.getter(name="replaceFullPath")
     def replace_full_path(self) -> Optional[_builtins.str]:
-        """
-        ReplaceFullPath specifies the value with which to replace the full path
-        of a request during a rewrite or redirect.
-        """
         return pulumi.get(self, "replace_full_path")
 
     @_builtins.property
     @pulumi.getter(name="replacePrefixMatch")
     def replace_prefix_match(self) -> Optional[_builtins.str]:
-        """
-        ReplacePrefixMatch specifies the value with which to replace the prefix
-        match of a request during a rewrite or redirect. For example, a request
-        to "/foo/bar" with a prefix match of "/foo" and a ReplacePrefixMatch
-        of "/xyz" would be modified to "/xyz/bar".
-
-        Note that this matches the behavior of the PathPrefix match type. This
-        matches full path elements. A path element refers to the list of labels
-        in the path split by the `/` separator. When specified, a trailing `/` is
-        ignored. For example, the paths `/abc`, `/abc/`, and `/abc/def` would all
-        match the prefix `/abc`, but the path `/abcd` would not.
-
-        ReplacePrefixMatch is only compatible with a `PathPrefix` HTTPRouteMatch.
-        Using any other HTTPRouteMatch type on the same HTTPRouteRule will result in
-        the implementation setting the Accepted Condition for the Route to `status: False`.
-
-        Request Path | Prefix Match | Replace Prefix | Modified Path
-        """
         return pulumi.get(self, "replace_prefix_match")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesFiltersUrlRewritePathPatch(dict):
-    """
-    Path defines a path rewrite.
-
-    Support: Extended
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -19826,39 +7098,6 @@ class HTTPRouteSpecRulesFiltersUrlRewritePathPatch(dict):
                  replace_full_path: Optional[_builtins.str] = None,
                  replace_prefix_match: Optional[_builtins.str] = None,
                  type: Optional[_builtins.str] = None):
-        """
-        Path defines a path rewrite.
-
-        Support: Extended
-
-        :param _builtins.str replace_full_path: ReplaceFullPath specifies the value with which to replace the full path
-               of a request during a rewrite or redirect.
-        :param _builtins.str replace_prefix_match: ReplacePrefixMatch specifies the value with which to replace the prefix
-               match of a request during a rewrite or redirect. For example, a request
-               to "/foo/bar" with a prefix match of "/foo" and a ReplacePrefixMatch
-               of "/xyz" would be modified to "/xyz/bar".
-               
-               Note that this matches the behavior of the PathPrefix match type. This
-               matches full path elements. A path element refers to the list of labels
-               in the path split by the `/` separator. When specified, a trailing `/` is
-               ignored. For example, the paths `/abc`, `/abc/`, and `/abc/def` would all
-               match the prefix `/abc`, but the path `/abcd` would not.
-               
-               ReplacePrefixMatch is only compatible with a `PathPrefix` HTTPRouteMatch.
-               Using any other HTTPRouteMatch type on the same HTTPRouteRule will result in
-               the implementation setting the Accepted Condition for the Route to `status: False`.
-               
-               Request Path | Prefix Match | Replace Prefix | Modified Path
-        :param _builtins.str type: Type defines the type of path modifier. Additional types may be
-               added in a future release of the API.
-               
-               Note that values may be added to this enum, implementations
-               must ensure that unknown values will not cause a crash.
-               
-               Unknown values here must result in the implementation setting the
-               Accepted Condition for the Route to `status: False`, with a
-               Reason of `UnsupportedValue`.
-        """
         if replace_full_path is not None:
             pulumi.set(__self__, "replace_full_path", replace_full_path)
         if replace_prefix_match is not None:
@@ -19869,73 +7108,21 @@ class HTTPRouteSpecRulesFiltersUrlRewritePathPatch(dict):
     @_builtins.property
     @pulumi.getter(name="replaceFullPath")
     def replace_full_path(self) -> Optional[_builtins.str]:
-        """
-        ReplaceFullPath specifies the value with which to replace the full path
-        of a request during a rewrite or redirect.
-        """
         return pulumi.get(self, "replace_full_path")
 
     @_builtins.property
     @pulumi.getter(name="replacePrefixMatch")
     def replace_prefix_match(self) -> Optional[_builtins.str]:
-        """
-        ReplacePrefixMatch specifies the value with which to replace the prefix
-        match of a request during a rewrite or redirect. For example, a request
-        to "/foo/bar" with a prefix match of "/foo" and a ReplacePrefixMatch
-        of "/xyz" would be modified to "/xyz/bar".
-
-        Note that this matches the behavior of the PathPrefix match type. This
-        matches full path elements. A path element refers to the list of labels
-        in the path split by the `/` separator. When specified, a trailing `/` is
-        ignored. For example, the paths `/abc`, `/abc/`, and `/abc/def` would all
-        match the prefix `/abc`, but the path `/abcd` would not.
-
-        ReplacePrefixMatch is only compatible with a `PathPrefix` HTTPRouteMatch.
-        Using any other HTTPRouteMatch type on the same HTTPRouteRule will result in
-        the implementation setting the Accepted Condition for the Route to `status: False`.
-
-        Request Path | Prefix Match | Replace Prefix | Modified Path
-        """
         return pulumi.get(self, "replace_prefix_match")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        Type defines the type of path modifier. Additional types may be
-        added in a future release of the API.
-
-        Note that values may be added to this enum, implementations
-        must ensure that unknown values will not cause a crash.
-
-        Unknown values here must result in the implementation setting the
-        Accepted Condition for the Route to `status: False`, with a
-        Reason of `UnsupportedValue`.
-        """
         return pulumi.get(self, "type")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesMatches(dict):
-    """
-    HTTPRouteMatch defines the predicate used to match requests to a given
-    action. Multiple match types are ANDed together, i.e. the match will
-    evaluate to true only if all conditions are satisfied.
-
-    For example, the match below will match a HTTP request only if its path
-    starts with `/foo` AND it contains the `version: v1` header:
-
-    ```
-    match:
-
-    	path:
-    	  value: "/foo"
-    	headers:
-    	- name: "version"
-    	  value "v1"
-
-    ```
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -19958,39 +7145,6 @@ class HTTPRouteSpecRulesMatches(dict):
                  method: Optional[_builtins.str] = None,
                  path: Optional['outputs.HTTPRouteSpecRulesMatchesPath'] = None,
                  query_params: Optional[Sequence['outputs.HTTPRouteSpecRulesMatchesQueryParams']] = None):
-        """
-        HTTPRouteMatch defines the predicate used to match requests to a given
-        action. Multiple match types are ANDed together, i.e. the match will
-        evaluate to true only if all conditions are satisfied.
-
-        For example, the match below will match a HTTP request only if its path
-        starts with `/foo` AND it contains the `version: v1` header:
-
-        ```
-        match:
-
-        	path:
-        	  value: "/foo"
-        	headers:
-        	- name: "version"
-        	  value "v1"
-
-        ```
-
-        :param Sequence['HTTPRouteSpecRulesMatchesHeadersArgs'] headers: Headers specifies HTTP request header matchers. Multiple match values are
-               ANDed together, meaning, a request must match all the specified headers
-               to select the route.
-        :param _builtins.str method: Method specifies HTTP method matcher.
-               When specified, this route will be matched only if the request has the
-               specified method.
-               
-               Support: Extended
-        :param Sequence['HTTPRouteSpecRulesMatchesQueryParamsArgs'] query_params: QueryParams specifies HTTP query parameter matchers. Multiple match
-               values are ANDed together, meaning, a request must match all the
-               specified query parameters to select the route.
-               
-               Support: Extended
-        """
         if headers is not None:
             pulumi.set(__self__, "headers", headers)
         if method is not None:
@@ -20003,23 +7157,11 @@ class HTTPRouteSpecRulesMatches(dict):
     @_builtins.property
     @pulumi.getter
     def headers(self) -> Optional[Sequence['outputs.HTTPRouteSpecRulesMatchesHeaders']]:
-        """
-        Headers specifies HTTP request header matchers. Multiple match values are
-        ANDed together, meaning, a request must match all the specified headers
-        to select the route.
-        """
         return pulumi.get(self, "headers")
 
     @_builtins.property
     @pulumi.getter
     def method(self) -> Optional[_builtins.str]:
-        """
-        Method specifies HTTP method matcher.
-        When specified, this route will be matched only if the request has the
-        specified method.
-
-        Support: Extended
-        """
         return pulumi.get(self, "method")
 
     @_builtins.property
@@ -20030,59 +7172,15 @@ class HTTPRouteSpecRulesMatches(dict):
     @_builtins.property
     @pulumi.getter(name="queryParams")
     def query_params(self) -> Optional[Sequence['outputs.HTTPRouteSpecRulesMatchesQueryParams']]:
-        """
-        QueryParams specifies HTTP query parameter matchers. Multiple match
-        values are ANDed together, meaning, a request must match all the
-        specified query parameters to select the route.
-
-        Support: Extended
-        """
         return pulumi.get(self, "query_params")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesMatchesHeaders(dict):
-    """
-    HTTPHeaderMatch describes how to select a HTTP route by matching HTTP request
-    headers.
-    """
     def __init__(__self__, *,
                  name: _builtins.str,
                  value: _builtins.str,
                  type: Optional[_builtins.str] = None):
-        """
-        HTTPHeaderMatch describes how to select a HTTP route by matching HTTP request
-        headers.
-
-        :param _builtins.str name: Name is the name of the HTTP Header to be matched. Name matching MUST be
-               case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-               
-               If multiple entries specify equivalent header names, only the first
-               entry with an equivalent name MUST be considered for a match. Subsequent
-               entries with an equivalent header name MUST be ignored. Due to the
-               case-insensitivity of header names, "foo" and "Foo" are considered
-               equivalent.
-               
-               When a header is repeated in an HTTP request, it is
-               implementation-specific behavior as to how this is represented.
-               Generally, proxies should follow the guidance from the RFC:
-               https://www.rfc-editor.org/rfc/rfc7230.html#section-3.2.2 regarding
-               processing a repeated header, with special handling for "Set-Cookie".
-        :param _builtins.str value: Value is the value of HTTP Header to be matched.
-               
-               Must consist of printable US-ASCII characters, optionally separated
-               by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        :param _builtins.str type: Type specifies how to match against the value of the header.
-               
-               Support: Core (Exact)
-               
-               Support: Implementation-specific (RegularExpression)
-               
-               Since RegularExpression HeaderMatchType has implementation-specific
-               conformance, implementations can support POSIX, PCRE or any other dialects
-               of regular expressions. Please read the implementation's documentation to
-               determine the supported dialect.
-        """
         pulumi.set(__self__, "name", name)
         pulumi.set(__self__, "value", value)
         if type is not None:
@@ -20091,96 +7189,25 @@ class HTTPRouteSpecRulesMatchesHeaders(dict):
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the HTTP Header to be matched. Name matching MUST be
-        case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-
-        If multiple entries specify equivalent header names, only the first
-        entry with an equivalent name MUST be considered for a match. Subsequent
-        entries with an equivalent header name MUST be ignored. Due to the
-        case-insensitivity of header names, "foo" and "Foo" are considered
-        equivalent.
-
-        When a header is repeated in an HTTP request, it is
-        implementation-specific behavior as to how this is represented.
-        Generally, proxies should follow the guidance from the RFC:
-        https://www.rfc-editor.org/rfc/rfc7230.html#section-3.2.2 regarding
-        processing a repeated header, with special handling for "Set-Cookie".
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def value(self) -> _builtins.str:
-        """
-        Value is the value of HTTP Header to be matched.
-
-        Must consist of printable US-ASCII characters, optionally separated
-        by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         return pulumi.get(self, "value")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        Type specifies how to match against the value of the header.
-
-        Support: Core (Exact)
-
-        Support: Implementation-specific (RegularExpression)
-
-        Since RegularExpression HeaderMatchType has implementation-specific
-        conformance, implementations can support POSIX, PCRE or any other dialects
-        of regular expressions. Please read the implementation's documentation to
-        determine the supported dialect.
-        """
         return pulumi.get(self, "type")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesMatchesHeadersPatch(dict):
-    """
-    HTTPHeaderMatch describes how to select a HTTP route by matching HTTP request
-    headers.
-    """
     def __init__(__self__, *,
                  name: Optional[_builtins.str] = None,
                  type: Optional[_builtins.str] = None,
                  value: Optional[_builtins.str] = None):
-        """
-        HTTPHeaderMatch describes how to select a HTTP route by matching HTTP request
-        headers.
-
-        :param _builtins.str name: Name is the name of the HTTP Header to be matched. Name matching MUST be
-               case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-               
-               If multiple entries specify equivalent header names, only the first
-               entry with an equivalent name MUST be considered for a match. Subsequent
-               entries with an equivalent header name MUST be ignored. Due to the
-               case-insensitivity of header names, "foo" and "Foo" are considered
-               equivalent.
-               
-               When a header is repeated in an HTTP request, it is
-               implementation-specific behavior as to how this is represented.
-               Generally, proxies should follow the guidance from the RFC:
-               https://www.rfc-editor.org/rfc/rfc7230.html#section-3.2.2 regarding
-               processing a repeated header, with special handling for "Set-Cookie".
-        :param _builtins.str type: Type specifies how to match against the value of the header.
-               
-               Support: Core (Exact)
-               
-               Support: Implementation-specific (RegularExpression)
-               
-               Since RegularExpression HeaderMatchType has implementation-specific
-               conformance, implementations can support POSIX, PCRE or any other dialects
-               of regular expressions. Please read the implementation's documentation to
-               determine the supported dialect.
-        :param _builtins.str value: Value is the value of HTTP Header to be matched.
-               
-               Must consist of printable US-ASCII characters, optionally separated
-               by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         if name is not None:
             pulumi.set(__self__, "name", name)
         if type is not None:
@@ -20191,74 +7218,21 @@ class HTTPRouteSpecRulesMatchesHeadersPatch(dict):
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the HTTP Header to be matched. Name matching MUST be
-        case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
-
-        If multiple entries specify equivalent header names, only the first
-        entry with an equivalent name MUST be considered for a match. Subsequent
-        entries with an equivalent header name MUST be ignored. Due to the
-        case-insensitivity of header names, "foo" and "Foo" are considered
-        equivalent.
-
-        When a header is repeated in an HTTP request, it is
-        implementation-specific behavior as to how this is represented.
-        Generally, proxies should follow the guidance from the RFC:
-        https://www.rfc-editor.org/rfc/rfc7230.html#section-3.2.2 regarding
-        processing a repeated header, with special handling for "Set-Cookie".
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        Type specifies how to match against the value of the header.
-
-        Support: Core (Exact)
-
-        Support: Implementation-specific (RegularExpression)
-
-        Since RegularExpression HeaderMatchType has implementation-specific
-        conformance, implementations can support POSIX, PCRE or any other dialects
-        of regular expressions. Please read the implementation's documentation to
-        determine the supported dialect.
-        """
         return pulumi.get(self, "type")
 
     @_builtins.property
     @pulumi.getter
     def value(self) -> Optional[_builtins.str]:
-        """
-        Value is the value of HTTP Header to be matched.
-
-        Must consist of printable US-ASCII characters, optionally separated
-        by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
-        """
         return pulumi.get(self, "value")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesMatchesPatch(dict):
-    """
-    HTTPRouteMatch defines the predicate used to match requests to a given
-    action. Multiple match types are ANDed together, i.e. the match will
-    evaluate to true only if all conditions are satisfied.
-
-    For example, the match below will match a HTTP request only if its path
-    starts with `/foo` AND it contains the `version: v1` header:
-
-    ```
-    match:
-
-    	path:
-    	  value: "/foo"
-    	headers:
-    	- name: "version"
-    	  value "v1"
-
-    ```
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -20281,39 +7255,6 @@ class HTTPRouteSpecRulesMatchesPatch(dict):
                  method: Optional[_builtins.str] = None,
                  path: Optional['outputs.HTTPRouteSpecRulesMatchesPathPatch'] = None,
                  query_params: Optional[Sequence['outputs.HTTPRouteSpecRulesMatchesQueryParamsPatch']] = None):
-        """
-        HTTPRouteMatch defines the predicate used to match requests to a given
-        action. Multiple match types are ANDed together, i.e. the match will
-        evaluate to true only if all conditions are satisfied.
-
-        For example, the match below will match a HTTP request only if its path
-        starts with `/foo` AND it contains the `version: v1` header:
-
-        ```
-        match:
-
-        	path:
-        	  value: "/foo"
-        	headers:
-        	- name: "version"
-        	  value "v1"
-
-        ```
-
-        :param Sequence['HTTPRouteSpecRulesMatchesHeadersPatchArgs'] headers: Headers specifies HTTP request header matchers. Multiple match values are
-               ANDed together, meaning, a request must match all the specified headers
-               to select the route.
-        :param _builtins.str method: Method specifies HTTP method matcher.
-               When specified, this route will be matched only if the request has the
-               specified method.
-               
-               Support: Extended
-        :param Sequence['HTTPRouteSpecRulesMatchesQueryParamsPatchArgs'] query_params: QueryParams specifies HTTP query parameter matchers. Multiple match
-               values are ANDed together, meaning, a request must match all the
-               specified query parameters to select the route.
-               
-               Support: Extended
-        """
         if headers is not None:
             pulumi.set(__self__, "headers", headers)
         if method is not None:
@@ -20326,23 +7267,11 @@ class HTTPRouteSpecRulesMatchesPatch(dict):
     @_builtins.property
     @pulumi.getter
     def headers(self) -> Optional[Sequence['outputs.HTTPRouteSpecRulesMatchesHeadersPatch']]:
-        """
-        Headers specifies HTTP request header matchers. Multiple match values are
-        ANDed together, meaning, a request must match all the specified headers
-        to select the route.
-        """
         return pulumi.get(self, "headers")
 
     @_builtins.property
     @pulumi.getter
     def method(self) -> Optional[_builtins.str]:
-        """
-        Method specifies HTTP method matcher.
-        When specified, this route will be matched only if the request has the
-        specified method.
-
-        Support: Extended
-        """
         return pulumi.get(self, "method")
 
     @_builtins.property
@@ -20353,36 +7282,14 @@ class HTTPRouteSpecRulesMatchesPatch(dict):
     @_builtins.property
     @pulumi.getter(name="queryParams")
     def query_params(self) -> Optional[Sequence['outputs.HTTPRouteSpecRulesMatchesQueryParamsPatch']]:
-        """
-        QueryParams specifies HTTP query parameter matchers. Multiple match
-        values are ANDed together, meaning, a request must match all the
-        specified query parameters to select the route.
-
-        Support: Extended
-        """
         return pulumi.get(self, "query_params")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesMatchesPath(dict):
-    """
-    Path specifies a HTTP request path matcher. If this field is not
-    specified, a default prefix match on the "/" path is provided.
-    """
     def __init__(__self__, *,
                  type: Optional[_builtins.str] = None,
                  value: Optional[_builtins.str] = None):
-        """
-        Path specifies a HTTP request path matcher. If this field is not
-        specified, a default prefix match on the "/" path is provided.
-
-        :param _builtins.str type: Type specifies how to match against the path Value.
-               
-               Support: Core (Exact, PathPrefix)
-               
-               Support: Implementation-specific (RegularExpression)
-        :param _builtins.str value: Value of the HTTP path to match against.
-        """
         if type is not None:
             pulumi.set(__self__, "type", type)
         if value is not None:
@@ -20391,44 +7298,19 @@ class HTTPRouteSpecRulesMatchesPath(dict):
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        Type specifies how to match against the path Value.
-
-        Support: Core (Exact, PathPrefix)
-
-        Support: Implementation-specific (RegularExpression)
-        """
         return pulumi.get(self, "type")
 
     @_builtins.property
     @pulumi.getter
     def value(self) -> Optional[_builtins.str]:
-        """
-        Value of the HTTP path to match against.
-        """
         return pulumi.get(self, "value")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesMatchesPathPatch(dict):
-    """
-    Path specifies a HTTP request path matcher. If this field is not
-    specified, a default prefix match on the "/" path is provided.
-    """
     def __init__(__self__, *,
                  type: Optional[_builtins.str] = None,
                  value: Optional[_builtins.str] = None):
-        """
-        Path specifies a HTTP request path matcher. If this field is not
-        specified, a default prefix match on the "/" path is provided.
-
-        :param _builtins.str type: Type specifies how to match against the path Value.
-               
-               Support: Core (Exact, PathPrefix)
-               
-               Support: Implementation-specific (RegularExpression)
-        :param _builtins.str value: Value of the HTTP path to match against.
-        """
         if type is not None:
             pulumi.set(__self__, "type", type)
         if value is not None:
@@ -20437,67 +7319,20 @@ class HTTPRouteSpecRulesMatchesPathPatch(dict):
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        Type specifies how to match against the path Value.
-
-        Support: Core (Exact, PathPrefix)
-
-        Support: Implementation-specific (RegularExpression)
-        """
         return pulumi.get(self, "type")
 
     @_builtins.property
     @pulumi.getter
     def value(self) -> Optional[_builtins.str]:
-        """
-        Value of the HTTP path to match against.
-        """
         return pulumi.get(self, "value")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesMatchesQueryParams(dict):
-    """
-    HTTPQueryParamMatch describes how to select a HTTP route by matching HTTP
-    query parameters.
-    """
     def __init__(__self__, *,
                  name: _builtins.str,
                  value: _builtins.str,
                  type: Optional[_builtins.str] = None):
-        """
-        HTTPQueryParamMatch describes how to select a HTTP route by matching HTTP
-        query parameters.
-
-        :param _builtins.str name: Name is the name of the HTTP query param to be matched. This must be an
-               exact string match. (See
-               https://tools.ietf.org/html/rfc7230#section-2.7.3).
-               
-               If multiple entries specify equivalent query param names, only the first
-               entry with an equivalent name MUST be considered for a match. Subsequent
-               entries with an equivalent query param name MUST be ignored.
-               
-               If a query param is repeated in an HTTP request, the behavior is
-               purposely left undefined, since different data planes have different
-               capabilities. However, it is *recommended* that implementations should
-               match against the first value of the param if the data plane supports it,
-               as this behavior is expected in other load balancing contexts outside of
-               the Gateway API.
-               
-               Users SHOULD NOT route traffic based on repeated query params to guard
-               themselves against potential differences in the implementations.
-        :param _builtins.str value: Value is the value of HTTP query param to be matched.
-        :param _builtins.str type: Type specifies how to match against the value of the query parameter.
-               
-               Support: Extended (Exact)
-               
-               Support: Implementation-specific (RegularExpression)
-               
-               Since RegularExpression QueryParamMatchType has Implementation-specific
-               conformance, implementations can support POSIX, PCRE or any other
-               dialects of regular expressions. Please read the implementation's
-               documentation to determine the supported dialect.
-        """
         pulumi.set(__self__, "name", name)
         pulumi.set(__self__, "value", value)
         if type is not None:
@@ -20506,96 +7341,25 @@ class HTTPRouteSpecRulesMatchesQueryParams(dict):
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the HTTP query param to be matched. This must be an
-        exact string match. (See
-        https://tools.ietf.org/html/rfc7230#section-2.7.3).
-
-        If multiple entries specify equivalent query param names, only the first
-        entry with an equivalent name MUST be considered for a match. Subsequent
-        entries with an equivalent query param name MUST be ignored.
-
-        If a query param is repeated in an HTTP request, the behavior is
-        purposely left undefined, since different data planes have different
-        capabilities. However, it is *recommended* that implementations should
-        match against the first value of the param if the data plane supports it,
-        as this behavior is expected in other load balancing contexts outside of
-        the Gateway API.
-
-        Users SHOULD NOT route traffic based on repeated query params to guard
-        themselves against potential differences in the implementations.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def value(self) -> _builtins.str:
-        """
-        Value is the value of HTTP query param to be matched.
-        """
         return pulumi.get(self, "value")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        Type specifies how to match against the value of the query parameter.
-
-        Support: Extended (Exact)
-
-        Support: Implementation-specific (RegularExpression)
-
-        Since RegularExpression QueryParamMatchType has Implementation-specific
-        conformance, implementations can support POSIX, PCRE or any other
-        dialects of regular expressions. Please read the implementation's
-        documentation to determine the supported dialect.
-        """
         return pulumi.get(self, "type")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesMatchesQueryParamsPatch(dict):
-    """
-    HTTPQueryParamMatch describes how to select a HTTP route by matching HTTP
-    query parameters.
-    """
     def __init__(__self__, *,
                  name: Optional[_builtins.str] = None,
                  type: Optional[_builtins.str] = None,
                  value: Optional[_builtins.str] = None):
-        """
-        HTTPQueryParamMatch describes how to select a HTTP route by matching HTTP
-        query parameters.
-
-        :param _builtins.str name: Name is the name of the HTTP query param to be matched. This must be an
-               exact string match. (See
-               https://tools.ietf.org/html/rfc7230#section-2.7.3).
-               
-               If multiple entries specify equivalent query param names, only the first
-               entry with an equivalent name MUST be considered for a match. Subsequent
-               entries with an equivalent query param name MUST be ignored.
-               
-               If a query param is repeated in an HTTP request, the behavior is
-               purposely left undefined, since different data planes have different
-               capabilities. However, it is *recommended* that implementations should
-               match against the first value of the param if the data plane supports it,
-               as this behavior is expected in other load balancing contexts outside of
-               the Gateway API.
-               
-               Users SHOULD NOT route traffic based on repeated query params to guard
-               themselves against potential differences in the implementations.
-        :param _builtins.str type: Type specifies how to match against the value of the query parameter.
-               
-               Support: Extended (Exact)
-               
-               Support: Implementation-specific (RegularExpression)
-               
-               Since RegularExpression QueryParamMatchType has Implementation-specific
-               conformance, implementations can support POSIX, PCRE or any other
-               dialects of regular expressions. Please read the implementation's
-               documentation to determine the supported dialect.
-        :param _builtins.str value: Value is the value of HTTP query param to be matched.
-        """
         if name is not None:
             pulumi.set(__self__, "name", name)
         if type is not None:
@@ -20606,60 +7370,21 @@ class HTTPRouteSpecRulesMatchesQueryParamsPatch(dict):
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the HTTP query param to be matched. This must be an
-        exact string match. (See
-        https://tools.ietf.org/html/rfc7230#section-2.7.3).
-
-        If multiple entries specify equivalent query param names, only the first
-        entry with an equivalent name MUST be considered for a match. Subsequent
-        entries with an equivalent query param name MUST be ignored.
-
-        If a query param is repeated in an HTTP request, the behavior is
-        purposely left undefined, since different data planes have different
-        capabilities. However, it is *recommended* that implementations should
-        match against the first value of the param if the data plane supports it,
-        as this behavior is expected in other load balancing contexts outside of
-        the Gateway API.
-
-        Users SHOULD NOT route traffic based on repeated query params to guard
-        themselves against potential differences in the implementations.
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        Type specifies how to match against the value of the query parameter.
-
-        Support: Extended (Exact)
-
-        Support: Implementation-specific (RegularExpression)
-
-        Since RegularExpression QueryParamMatchType has Implementation-specific
-        conformance, implementations can support POSIX, PCRE or any other
-        dialects of regular expressions. Please read the implementation's
-        documentation to determine the supported dialect.
-        """
         return pulumi.get(self, "type")
 
     @_builtins.property
     @pulumi.getter
     def value(self) -> Optional[_builtins.str]:
-        """
-        Value is the value of HTTP query param to be matched.
-        """
         return pulumi.get(self, "value")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesPatch(dict):
-    """
-    HTTPRouteRule defines semantics for matching an HTTP request based on
-    conditions (matches), processing it (filters), and forwarding the request to
-    an API object (backendRefs).
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -20687,142 +7412,6 @@ class HTTPRouteSpecRulesPatch(dict):
                  retry: Optional['outputs.HTTPRouteSpecRulesRetryPatch'] = None,
                  session_persistence: Optional['outputs.HTTPRouteSpecRulesSessionPersistencePatch'] = None,
                  timeouts: Optional['outputs.HTTPRouteSpecRulesTimeoutsPatch'] = None):
-        """
-        HTTPRouteRule defines semantics for matching an HTTP request based on
-        conditions (matches), processing it (filters), and forwarding the request to
-        an API object (backendRefs).
-
-        :param Sequence['HTTPRouteSpecRulesBackendRefsPatchArgs'] backend_refs: BackendRefs defines the backend(s) where matching requests should be
-               sent.
-               
-               Failure behavior here depends on how many BackendRefs are specified and
-               how many are invalid.
-               
-               If *all* entries in BackendRefs are invalid, and there are also no filters
-               specified in this route rule, *all* traffic which matches this rule MUST
-               receive a 500 status code.
-               
-               See the HTTPBackendRef definition for the rules about what makes a single
-               HTTPBackendRef invalid.
-               
-               When a HTTPBackendRef is invalid, 500 status codes MUST be returned for
-               requests that would have otherwise been routed to an invalid backend. If
-               multiple backends are specified, and some are invalid, the proportion of
-               requests that would otherwise have been routed to an invalid backend
-               MUST receive a 500 status code.
-               
-               For example, if two backends are specified with equal weights, and one is
-               invalid, 50 percent of traffic must receive a 500. Implementations may
-               choose how that 50 percent is determined.
-               
-               When a HTTPBackendRef refers to a Service that has no ready endpoints,
-               implementations SHOULD return a 503 for requests to that backend instead.
-               If an implementation chooses to do this, all of the above rules for 500 responses
-               MUST also apply for responses that return a 503.
-               
-               Support: Core for Kubernetes Service
-               
-               Support: Extended for Kubernetes ServiceImport
-               
-               Support: Implementation-specific for any other resource
-               
-               Support for weight: Core
-        :param Sequence['HTTPRouteSpecRulesFiltersPatchArgs'] filters: Filters define the filters that are applied to requests that match
-               this rule.
-               
-               Wherever possible, implementations SHOULD implement filters in the order
-               they are specified.
-               
-               Implementations MAY choose to implement this ordering strictly, rejecting
-               any combination or order of filters that cannot be supported. If implementations
-               choose a strict interpretation of filter ordering, they MUST clearly document
-               that behavior.
-               
-               To reject an invalid combination or order of filters, implementations SHOULD
-               consider the Route Rules with this configuration invalid. If all Route Rules
-               in a Route are invalid, the entire Route would be considered invalid. If only
-               a portion of Route Rules are invalid, implementations MUST set the
-               "PartiallyInvalid" condition for the Route.
-               
-               Conformance-levels at this level are defined based on the type of filter:
-               
-               - ALL core filters MUST be supported by all implementations.
-               - Implementers are encouraged to support extended filters.
-               - Implementation-specific custom filters have no API guarantees across
-                 implementations.
-               
-               Specifying the same filter multiple times is not supported unless explicitly
-               indicated in the filter.
-               
-               All filters are expected to be compatible with each other except for the
-               URLRewrite and RequestRedirect filters, which may not be combined. If an
-               implementation cannot support other combinations of filters, they must clearly
-               document that limitation. In cases where incompatible or unsupported
-               filters are specified and cause the `Accepted` condition to be set to status
-               `False`, implementations may use the `IncompatibleFilters` reason to specify
-               this configuration error.
-               
-               Support: Core
-        :param Sequence['HTTPRouteSpecRulesMatchesPatchArgs'] matches: Matches define conditions used for matching the rule against incoming
-               HTTP requests. Each match is independent, i.e. this rule will be matched
-               if **any** one of the matches is satisfied.
-               
-               For example, take the following matches configuration:
-               
-               ```
-               matches:
-               - path:
-                   value: "/foo"
-                 headers:
-                 - name: "version"
-                   value: "v2"
-               - path:
-                   value: "/v2/foo"
-               ```
-               
-               For a request to match against this rule, a request must satisfy
-               EITHER of the two conditions:
-               
-               - path prefixed with `/foo` AND contains the header `version: v2`
-               - path prefix of `/v2/foo`
-               
-               See the documentation for HTTPRouteMatch on how to specify multiple
-               match conditions that should be ANDed together.
-               
-               If no matches are specified, the default is a prefix
-               path match on "/", which has the effect of matching every
-               HTTP request.
-               
-               Proxy or Load Balancer routing configuration generated from HTTPRoutes
-               MUST prioritize matches based on the following criteria, continuing on
-               ties. Across all rules specified on applicable Routes, precedence must be
-               given to the match having:
-               
-               * "Exact" path match.
-               * "Prefix" path match with largest number of characters.
-               * Method match.
-               * Largest number of header matches.
-               * Largest number of query param matches.
-               
-               Note: The precedence of RegularExpression path matches are implementation-specific.
-               
-               If ties still exist across multiple Routes, matching precedence MUST be
-               determined in order of the following criteria, continuing on ties:
-               
-               * The oldest Route based on creation timestamp.
-               * The Route appearing first in alphabetical order by
-                 "{namespace}/{name}".
-               
-               If ties still exist within an HTTPRoute, matching precedence MUST be granted
-               to the FIRST matching rule (in list order) with a match meeting the above
-               criteria.
-               
-               When no rules matching a request have been successfully attached to the
-               parent a request is coming from, a HTTP 404 status code MUST be returned.
-        :param _builtins.str name: Name is the name of the route rule. This name MUST be unique within a Route if it is set.
-               
-               Support: Extended
-        """
         if backend_refs is not None:
             pulumi.set(__self__, "backend_refs", backend_refs)
         if filters is not None:
@@ -20841,159 +7430,21 @@ class HTTPRouteSpecRulesPatch(dict):
     @_builtins.property
     @pulumi.getter(name="backendRefs")
     def backend_refs(self) -> Optional[Sequence['outputs.HTTPRouteSpecRulesBackendRefsPatch']]:
-        """
-        BackendRefs defines the backend(s) where matching requests should be
-        sent.
-
-        Failure behavior here depends on how many BackendRefs are specified and
-        how many are invalid.
-
-        If *all* entries in BackendRefs are invalid, and there are also no filters
-        specified in this route rule, *all* traffic which matches this rule MUST
-        receive a 500 status code.
-
-        See the HTTPBackendRef definition for the rules about what makes a single
-        HTTPBackendRef invalid.
-
-        When a HTTPBackendRef is invalid, 500 status codes MUST be returned for
-        requests that would have otherwise been routed to an invalid backend. If
-        multiple backends are specified, and some are invalid, the proportion of
-        requests that would otherwise have been routed to an invalid backend
-        MUST receive a 500 status code.
-
-        For example, if two backends are specified with equal weights, and one is
-        invalid, 50 percent of traffic must receive a 500. Implementations may
-        choose how that 50 percent is determined.
-
-        When a HTTPBackendRef refers to a Service that has no ready endpoints,
-        implementations SHOULD return a 503 for requests to that backend instead.
-        If an implementation chooses to do this, all of the above rules for 500 responses
-        MUST also apply for responses that return a 503.
-
-        Support: Core for Kubernetes Service
-
-        Support: Extended for Kubernetes ServiceImport
-
-        Support: Implementation-specific for any other resource
-
-        Support for weight: Core
-        """
         return pulumi.get(self, "backend_refs")
 
     @_builtins.property
     @pulumi.getter
     def filters(self) -> Optional[Sequence['outputs.HTTPRouteSpecRulesFiltersPatch']]:
-        """
-        Filters define the filters that are applied to requests that match
-        this rule.
-
-        Wherever possible, implementations SHOULD implement filters in the order
-        they are specified.
-
-        Implementations MAY choose to implement this ordering strictly, rejecting
-        any combination or order of filters that cannot be supported. If implementations
-        choose a strict interpretation of filter ordering, they MUST clearly document
-        that behavior.
-
-        To reject an invalid combination or order of filters, implementations SHOULD
-        consider the Route Rules with this configuration invalid. If all Route Rules
-        in a Route are invalid, the entire Route would be considered invalid. If only
-        a portion of Route Rules are invalid, implementations MUST set the
-        "PartiallyInvalid" condition for the Route.
-
-        Conformance-levels at this level are defined based on the type of filter:
-
-        - ALL core filters MUST be supported by all implementations.
-        - Implementers are encouraged to support extended filters.
-        - Implementation-specific custom filters have no API guarantees across
-          implementations.
-
-        Specifying the same filter multiple times is not supported unless explicitly
-        indicated in the filter.
-
-        All filters are expected to be compatible with each other except for the
-        URLRewrite and RequestRedirect filters, which may not be combined. If an
-        implementation cannot support other combinations of filters, they must clearly
-        document that limitation. In cases where incompatible or unsupported
-        filters are specified and cause the `Accepted` condition to be set to status
-        `False`, implementations may use the `IncompatibleFilters` reason to specify
-        this configuration error.
-
-        Support: Core
-        """
         return pulumi.get(self, "filters")
 
     @_builtins.property
     @pulumi.getter
     def matches(self) -> Optional[Sequence['outputs.HTTPRouteSpecRulesMatchesPatch']]:
-        """
-        Matches define conditions used for matching the rule against incoming
-        HTTP requests. Each match is independent, i.e. this rule will be matched
-        if **any** one of the matches is satisfied.
-
-        For example, take the following matches configuration:
-
-        ```
-        matches:
-        - path:
-            value: "/foo"
-          headers:
-          - name: "version"
-            value: "v2"
-        - path:
-            value: "/v2/foo"
-        ```
-
-        For a request to match against this rule, a request must satisfy
-        EITHER of the two conditions:
-
-        - path prefixed with `/foo` AND contains the header `version: v2`
-        - path prefix of `/v2/foo`
-
-        See the documentation for HTTPRouteMatch on how to specify multiple
-        match conditions that should be ANDed together.
-
-        If no matches are specified, the default is a prefix
-        path match on "/", which has the effect of matching every
-        HTTP request.
-
-        Proxy or Load Balancer routing configuration generated from HTTPRoutes
-        MUST prioritize matches based on the following criteria, continuing on
-        ties. Across all rules specified on applicable Routes, precedence must be
-        given to the match having:
-
-        * "Exact" path match.
-        * "Prefix" path match with largest number of characters.
-        * Method match.
-        * Largest number of header matches.
-        * Largest number of query param matches.
-
-        Note: The precedence of RegularExpression path matches are implementation-specific.
-
-        If ties still exist across multiple Routes, matching precedence MUST be
-        determined in order of the following criteria, continuing on ties:
-
-        * The oldest Route based on creation timestamp.
-        * The Route appearing first in alphabetical order by
-          "{namespace}/{name}".
-
-        If ties still exist within an HTTPRoute, matching precedence MUST be granted
-        to the FIRST matching rule (in list order) with a match meeting the above
-        criteria.
-
-        When no rules matching a request have been successfully attached to the
-        parent a request is coming from, a HTTP 404 status code MUST be returned.
-        """
         return pulumi.get(self, "matches")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the route rule. This name MUST be unique within a Route if it is set.
-
-        Support: Extended
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
@@ -21014,71 +7465,10 @@ class HTTPRouteSpecRulesPatch(dict):
 
 @pulumi.output_type
 class HTTPRouteSpecRulesRetry(dict):
-    """
-    Retry defines the configuration for when to retry an HTTP request.
-
-    Support: Extended
-    """
     def __init__(__self__, *,
                  attempts: Optional[_builtins.int] = None,
                  backoff: Optional[_builtins.str] = None,
                  codes: Optional[Sequence[_builtins.int]] = None):
-        """
-        Retry defines the configuration for when to retry an HTTP request.
-
-        Support: Extended
-
-        :param _builtins.int attempts: Attempts specifies the maximum number of times an individual request
-               from the gateway to a backend should be retried.
-               
-               If the maximum number of retries has been attempted without a successful
-               response from the backend, the Gateway MUST return an error.
-               
-               When this field is unspecified, the number of times to attempt to retry
-               a backend request is implementation-specific.
-               
-               Support: Extended
-        :param _builtins.str backoff: Backoff specifies the minimum duration a Gateway should wait between
-               retry attempts and is represented in Gateway API Duration formatting.
-               
-               For example, setting the `rules[].retry.backoff` field to the value
-               `100ms` will cause a backend request to first be retried approximately
-               100 milliseconds after timing out or receiving a response code configured
-               to be retriable.
-               
-               An implementation MAY use an exponential or alternative backoff strategy
-               for subsequent retry attempts, MAY cap the maximum backoff duration to
-               some amount greater than the specified minimum, and MAY add arbitrary
-               jitter to stagger requests, as long as unsuccessful backend requests are
-               not retried before the configured minimum duration.
-               
-               If a Request timeout (`rules[].timeouts.request`) is configured on the
-               route, the entire duration of the initial request and any retry attempts
-               MUST not exceed the Request timeout duration. If any retry attempts are
-               still in progress when the Request timeout duration has been reached,
-               these SHOULD be canceled if possible and the Gateway MUST immediately
-               return a timeout error.
-               
-               If a BackendRequest timeout (`rules[].timeouts.backendRequest`) is
-               configured on the route, any retry attempts which reach the configured
-               BackendRequest timeout duration without a response SHOULD be canceled if
-               possible and the Gateway should wait for at least the specified backoff
-               duration before attempting to retry the backend request again.
-               
-               If a BackendRequest timeout is _not_ configured on the route, retry
-               attempts MAY time out after an implementation default duration, or MAY
-               remain pending until a configured Request timeout or implementation
-               default duration for total request time is reached.
-               
-               When this field is unspecified, the time to wait between retry attempts
-               is implementation-specific.
-               
-               Support: Extended
-        :param Sequence[_builtins.int] codes: Codes defines the HTTP response status codes for which a backend request
-               should be retried.
-               
-               Support: Extended
-        """
         if attempts is not None:
             pulumi.set(__self__, "attempts", attempts)
         if backoff is not None:
@@ -21089,142 +7479,25 @@ class HTTPRouteSpecRulesRetry(dict):
     @_builtins.property
     @pulumi.getter
     def attempts(self) -> Optional[_builtins.int]:
-        """
-        Attempts specifies the maximum number of times an individual request
-        from the gateway to a backend should be retried.
-
-        If the maximum number of retries has been attempted without a successful
-        response from the backend, the Gateway MUST return an error.
-
-        When this field is unspecified, the number of times to attempt to retry
-        a backend request is implementation-specific.
-
-        Support: Extended
-        """
         return pulumi.get(self, "attempts")
 
     @_builtins.property
     @pulumi.getter
     def backoff(self) -> Optional[_builtins.str]:
-        """
-        Backoff specifies the minimum duration a Gateway should wait between
-        retry attempts and is represented in Gateway API Duration formatting.
-
-        For example, setting the `rules[].retry.backoff` field to the value
-        `100ms` will cause a backend request to first be retried approximately
-        100 milliseconds after timing out or receiving a response code configured
-        to be retriable.
-
-        An implementation MAY use an exponential or alternative backoff strategy
-        for subsequent retry attempts, MAY cap the maximum backoff duration to
-        some amount greater than the specified minimum, and MAY add arbitrary
-        jitter to stagger requests, as long as unsuccessful backend requests are
-        not retried before the configured minimum duration.
-
-        If a Request timeout (`rules[].timeouts.request`) is configured on the
-        route, the entire duration of the initial request and any retry attempts
-        MUST not exceed the Request timeout duration. If any retry attempts are
-        still in progress when the Request timeout duration has been reached,
-        these SHOULD be canceled if possible and the Gateway MUST immediately
-        return a timeout error.
-
-        If a BackendRequest timeout (`rules[].timeouts.backendRequest`) is
-        configured on the route, any retry attempts which reach the configured
-        BackendRequest timeout duration without a response SHOULD be canceled if
-        possible and the Gateway should wait for at least the specified backoff
-        duration before attempting to retry the backend request again.
-
-        If a BackendRequest timeout is _not_ configured on the route, retry
-        attempts MAY time out after an implementation default duration, or MAY
-        remain pending until a configured Request timeout or implementation
-        default duration for total request time is reached.
-
-        When this field is unspecified, the time to wait between retry attempts
-        is implementation-specific.
-
-        Support: Extended
-        """
         return pulumi.get(self, "backoff")
 
     @_builtins.property
     @pulumi.getter
     def codes(self) -> Optional[Sequence[_builtins.int]]:
-        """
-        Codes defines the HTTP response status codes for which a backend request
-        should be retried.
-
-        Support: Extended
-        """
         return pulumi.get(self, "codes")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesRetryPatch(dict):
-    """
-    Retry defines the configuration for when to retry an HTTP request.
-
-    Support: Extended
-    """
     def __init__(__self__, *,
                  attempts: Optional[_builtins.int] = None,
                  backoff: Optional[_builtins.str] = None,
                  codes: Optional[Sequence[_builtins.int]] = None):
-        """
-        Retry defines the configuration for when to retry an HTTP request.
-
-        Support: Extended
-
-        :param _builtins.int attempts: Attempts specifies the maximum number of times an individual request
-               from the gateway to a backend should be retried.
-               
-               If the maximum number of retries has been attempted without a successful
-               response from the backend, the Gateway MUST return an error.
-               
-               When this field is unspecified, the number of times to attempt to retry
-               a backend request is implementation-specific.
-               
-               Support: Extended
-        :param _builtins.str backoff: Backoff specifies the minimum duration a Gateway should wait between
-               retry attempts and is represented in Gateway API Duration formatting.
-               
-               For example, setting the `rules[].retry.backoff` field to the value
-               `100ms` will cause a backend request to first be retried approximately
-               100 milliseconds after timing out or receiving a response code configured
-               to be retriable.
-               
-               An implementation MAY use an exponential or alternative backoff strategy
-               for subsequent retry attempts, MAY cap the maximum backoff duration to
-               some amount greater than the specified minimum, and MAY add arbitrary
-               jitter to stagger requests, as long as unsuccessful backend requests are
-               not retried before the configured minimum duration.
-               
-               If a Request timeout (`rules[].timeouts.request`) is configured on the
-               route, the entire duration of the initial request and any retry attempts
-               MUST not exceed the Request timeout duration. If any retry attempts are
-               still in progress when the Request timeout duration has been reached,
-               these SHOULD be canceled if possible and the Gateway MUST immediately
-               return a timeout error.
-               
-               If a BackendRequest timeout (`rules[].timeouts.backendRequest`) is
-               configured on the route, any retry attempts which reach the configured
-               BackendRequest timeout duration without a response SHOULD be canceled if
-               possible and the Gateway should wait for at least the specified backoff
-               duration before attempting to retry the backend request again.
-               
-               If a BackendRequest timeout is _not_ configured on the route, retry
-               attempts MAY time out after an implementation default duration, or MAY
-               remain pending until a configured Request timeout or implementation
-               default duration for total request time is reached.
-               
-               When this field is unspecified, the time to wait between retry attempts
-               is implementation-specific.
-               
-               Support: Extended
-        :param Sequence[_builtins.int] codes: Codes defines the HTTP response status codes for which a backend request
-               should be retried.
-               
-               Support: Extended
-        """
         if attempts is not None:
             pulumi.set(__self__, "attempts", attempts)
         if backoff is not None:
@@ -21235,83 +7508,21 @@ class HTTPRouteSpecRulesRetryPatch(dict):
     @_builtins.property
     @pulumi.getter
     def attempts(self) -> Optional[_builtins.int]:
-        """
-        Attempts specifies the maximum number of times an individual request
-        from the gateway to a backend should be retried.
-
-        If the maximum number of retries has been attempted without a successful
-        response from the backend, the Gateway MUST return an error.
-
-        When this field is unspecified, the number of times to attempt to retry
-        a backend request is implementation-specific.
-
-        Support: Extended
-        """
         return pulumi.get(self, "attempts")
 
     @_builtins.property
     @pulumi.getter
     def backoff(self) -> Optional[_builtins.str]:
-        """
-        Backoff specifies the minimum duration a Gateway should wait between
-        retry attempts and is represented in Gateway API Duration formatting.
-
-        For example, setting the `rules[].retry.backoff` field to the value
-        `100ms` will cause a backend request to first be retried approximately
-        100 milliseconds after timing out or receiving a response code configured
-        to be retriable.
-
-        An implementation MAY use an exponential or alternative backoff strategy
-        for subsequent retry attempts, MAY cap the maximum backoff duration to
-        some amount greater than the specified minimum, and MAY add arbitrary
-        jitter to stagger requests, as long as unsuccessful backend requests are
-        not retried before the configured minimum duration.
-
-        If a Request timeout (`rules[].timeouts.request`) is configured on the
-        route, the entire duration of the initial request and any retry attempts
-        MUST not exceed the Request timeout duration. If any retry attempts are
-        still in progress when the Request timeout duration has been reached,
-        these SHOULD be canceled if possible and the Gateway MUST immediately
-        return a timeout error.
-
-        If a BackendRequest timeout (`rules[].timeouts.backendRequest`) is
-        configured on the route, any retry attempts which reach the configured
-        BackendRequest timeout duration without a response SHOULD be canceled if
-        possible and the Gateway should wait for at least the specified backoff
-        duration before attempting to retry the backend request again.
-
-        If a BackendRequest timeout is _not_ configured on the route, retry
-        attempts MAY time out after an implementation default duration, or MAY
-        remain pending until a configured Request timeout or implementation
-        default duration for total request time is reached.
-
-        When this field is unspecified, the time to wait between retry attempts
-        is implementation-specific.
-
-        Support: Extended
-        """
         return pulumi.get(self, "backoff")
 
     @_builtins.property
     @pulumi.getter
     def codes(self) -> Optional[Sequence[_builtins.int]]:
-        """
-        Codes defines the HTTP response status codes for which a backend request
-        should be retried.
-
-        Support: Extended
-        """
         return pulumi.get(self, "codes")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesSessionPersistence(dict):
-    """
-    SessionPersistence defines and configures session persistence
-    for the route rule.
-
-    Support: Extended
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -21338,31 +7549,6 @@ class HTTPRouteSpecRulesSessionPersistence(dict):
                  cookie_config: Optional['outputs.HTTPRouteSpecRulesSessionPersistenceCookieConfig'] = None,
                  session_name: Optional[_builtins.str] = None,
                  type: Optional[_builtins.str] = None):
-        """
-        SessionPersistence defines and configures session persistence
-        for the route rule.
-
-        Support: Extended
-
-        :param _builtins.str absolute_timeout: AbsoluteTimeout defines the absolute timeout of the persistent
-               session. Once the AbsoluteTimeout duration has elapsed, the
-               session becomes invalid.
-               
-               Support: Extended
-        :param _builtins.str session_name: SessionName defines the name of the persistent session token
-               which may be reflected in the cookie or the header. Users
-               should avoid reusing session names to prevent unintended
-               consequences, such as rejection or unpredictable behavior.
-               
-               Support: Implementation-specific
-        :param _builtins.str type: Type defines the type of session persistence such as through
-               the use of a header or cookie. Defaults to cookie based session
-               persistence.
-               
-               Support: Core for "Cookie" type
-               
-               Support: Extended for "Header" type
-        """
         if absolute_timeout is not None:
             pulumi.set(__self__, "absolute_timeout", absolute_timeout)
         if cookie_config is not None:
@@ -21375,13 +7561,6 @@ class HTTPRouteSpecRulesSessionPersistence(dict):
     @_builtins.property
     @pulumi.getter(name="absoluteTimeout")
     def absolute_timeout(self) -> Optional[_builtins.str]:
-        """
-        AbsoluteTimeout defines the absolute timeout of the persistent
-        session. Once the AbsoluteTimeout duration has elapsed, the
-        session becomes invalid.
-
-        Support: Extended
-        """
         return pulumi.get(self, "absolute_timeout")
 
     @_builtins.property
@@ -21392,39 +7571,16 @@ class HTTPRouteSpecRulesSessionPersistence(dict):
     @_builtins.property
     @pulumi.getter(name="sessionName")
     def session_name(self) -> Optional[_builtins.str]:
-        """
-        SessionName defines the name of the persistent session token
-        which may be reflected in the cookie or the header. Users
-        should avoid reusing session names to prevent unintended
-        consequences, such as rejection or unpredictable behavior.
-
-        Support: Implementation-specific
-        """
         return pulumi.get(self, "session_name")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        Type defines the type of session persistence such as through
-        the use of a header or cookie. Defaults to cookie based session
-        persistence.
-
-        Support: Core for "Cookie" type
-
-        Support: Extended for "Header" type
-        """
         return pulumi.get(self, "type")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesSessionPersistenceCookieConfig(dict):
-    """
-    CookieConfig provides configuration settings that are specific
-    to cookie-based session persistence.
-
-    Support: Core
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -21444,70 +7600,17 @@ class HTTPRouteSpecRulesSessionPersistenceCookieConfig(dict):
 
     def __init__(__self__, *,
                  lifetime_type: Optional[_builtins.str] = None):
-        """
-        CookieConfig provides configuration settings that are specific
-        to cookie-based session persistence.
-
-        Support: Core
-
-        :param _builtins.str lifetime_type: LifetimeType specifies whether the cookie has a permanent or
-               session-based lifetime. A permanent cookie persists until its
-               specified expiry time, defined by the Expires or Max-Age cookie
-               attributes, while a session cookie is deleted when the current
-               session ends.
-               
-               When set to "Permanent", AbsoluteTimeout indicates the
-               cookie's lifetime via the Expires or Max-Age cookie attributes
-               and is required.
-               
-               When set to "Session", AbsoluteTimeout indicates the
-               absolute lifetime of the cookie tracked by the gateway and
-               is optional.
-               
-               Defaults to "Session".
-               
-               Support: Core for "Session" type
-               
-               Support: Extended for "Permanent" type
-        """
         if lifetime_type is not None:
             pulumi.set(__self__, "lifetime_type", lifetime_type)
 
     @_builtins.property
     @pulumi.getter(name="lifetimeType")
     def lifetime_type(self) -> Optional[_builtins.str]:
-        """
-        LifetimeType specifies whether the cookie has a permanent or
-        session-based lifetime. A permanent cookie persists until its
-        specified expiry time, defined by the Expires or Max-Age cookie
-        attributes, while a session cookie is deleted when the current
-        session ends.
-
-        When set to "Permanent", AbsoluteTimeout indicates the
-        cookie's lifetime via the Expires or Max-Age cookie attributes
-        and is required.
-
-        When set to "Session", AbsoluteTimeout indicates the
-        absolute lifetime of the cookie tracked by the gateway and
-        is optional.
-
-        Defaults to "Session".
-
-        Support: Core for "Session" type
-
-        Support: Extended for "Permanent" type
-        """
         return pulumi.get(self, "lifetime_type")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesSessionPersistenceCookieConfigPatch(dict):
-    """
-    CookieConfig provides configuration settings that are specific
-    to cookie-based session persistence.
-
-    Support: Core
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -21527,70 +7630,17 @@ class HTTPRouteSpecRulesSessionPersistenceCookieConfigPatch(dict):
 
     def __init__(__self__, *,
                  lifetime_type: Optional[_builtins.str] = None):
-        """
-        CookieConfig provides configuration settings that are specific
-        to cookie-based session persistence.
-
-        Support: Core
-
-        :param _builtins.str lifetime_type: LifetimeType specifies whether the cookie has a permanent or
-               session-based lifetime. A permanent cookie persists until its
-               specified expiry time, defined by the Expires or Max-Age cookie
-               attributes, while a session cookie is deleted when the current
-               session ends.
-               
-               When set to "Permanent", AbsoluteTimeout indicates the
-               cookie's lifetime via the Expires or Max-Age cookie attributes
-               and is required.
-               
-               When set to "Session", AbsoluteTimeout indicates the
-               absolute lifetime of the cookie tracked by the gateway and
-               is optional.
-               
-               Defaults to "Session".
-               
-               Support: Core for "Session" type
-               
-               Support: Extended for "Permanent" type
-        """
         if lifetime_type is not None:
             pulumi.set(__self__, "lifetime_type", lifetime_type)
 
     @_builtins.property
     @pulumi.getter(name="lifetimeType")
     def lifetime_type(self) -> Optional[_builtins.str]:
-        """
-        LifetimeType specifies whether the cookie has a permanent or
-        session-based lifetime. A permanent cookie persists until its
-        specified expiry time, defined by the Expires or Max-Age cookie
-        attributes, while a session cookie is deleted when the current
-        session ends.
-
-        When set to "Permanent", AbsoluteTimeout indicates the
-        cookie's lifetime via the Expires or Max-Age cookie attributes
-        and is required.
-
-        When set to "Session", AbsoluteTimeout indicates the
-        absolute lifetime of the cookie tracked by the gateway and
-        is optional.
-
-        Defaults to "Session".
-
-        Support: Core for "Session" type
-
-        Support: Extended for "Permanent" type
-        """
         return pulumi.get(self, "lifetime_type")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesSessionPersistencePatch(dict):
-    """
-    SessionPersistence defines and configures session persistence
-    for the route rule.
-
-    Support: Extended
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -21617,31 +7667,6 @@ class HTTPRouteSpecRulesSessionPersistencePatch(dict):
                  cookie_config: Optional['outputs.HTTPRouteSpecRulesSessionPersistenceCookieConfigPatch'] = None,
                  session_name: Optional[_builtins.str] = None,
                  type: Optional[_builtins.str] = None):
-        """
-        SessionPersistence defines and configures session persistence
-        for the route rule.
-
-        Support: Extended
-
-        :param _builtins.str absolute_timeout: AbsoluteTimeout defines the absolute timeout of the persistent
-               session. Once the AbsoluteTimeout duration has elapsed, the
-               session becomes invalid.
-               
-               Support: Extended
-        :param _builtins.str session_name: SessionName defines the name of the persistent session token
-               which may be reflected in the cookie or the header. Users
-               should avoid reusing session names to prevent unintended
-               consequences, such as rejection or unpredictable behavior.
-               
-               Support: Implementation-specific
-        :param _builtins.str type: Type defines the type of session persistence such as through
-               the use of a header or cookie. Defaults to cookie based session
-               persistence.
-               
-               Support: Core for "Cookie" type
-               
-               Support: Extended for "Header" type
-        """
         if absolute_timeout is not None:
             pulumi.set(__self__, "absolute_timeout", absolute_timeout)
         if cookie_config is not None:
@@ -21654,13 +7679,6 @@ class HTTPRouteSpecRulesSessionPersistencePatch(dict):
     @_builtins.property
     @pulumi.getter(name="absoluteTimeout")
     def absolute_timeout(self) -> Optional[_builtins.str]:
-        """
-        AbsoluteTimeout defines the absolute timeout of the persistent
-        session. Once the AbsoluteTimeout duration has elapsed, the
-        session becomes invalid.
-
-        Support: Extended
-        """
         return pulumi.get(self, "absolute_timeout")
 
     @_builtins.property
@@ -21671,38 +7689,16 @@ class HTTPRouteSpecRulesSessionPersistencePatch(dict):
     @_builtins.property
     @pulumi.getter(name="sessionName")
     def session_name(self) -> Optional[_builtins.str]:
-        """
-        SessionName defines the name of the persistent session token
-        which may be reflected in the cookie or the header. Users
-        should avoid reusing session names to prevent unintended
-        consequences, such as rejection or unpredictable behavior.
-
-        Support: Implementation-specific
-        """
         return pulumi.get(self, "session_name")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        Type defines the type of session persistence such as through
-        the use of a header or cookie. Defaults to cookie based session
-        persistence.
-
-        Support: Core for "Cookie" type
-
-        Support: Extended for "Header" type
-        """
         return pulumi.get(self, "type")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesTimeouts(dict):
-    """
-    Timeouts defines the timeouts that can be configured for an HTTP request.
-
-    Support: Extended
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -21723,53 +7719,6 @@ class HTTPRouteSpecRulesTimeouts(dict):
     def __init__(__self__, *,
                  backend_request: Optional[_builtins.str] = None,
                  request: Optional[_builtins.str] = None):
-        """
-        Timeouts defines the timeouts that can be configured for an HTTP request.
-
-        Support: Extended
-
-        :param _builtins.str backend_request: BackendRequest specifies a timeout for an individual request from the gateway
-               to a backend. This covers the time from when the request first starts being
-               sent from the gateway to when the full response has been received from the backend.
-               
-               Setting a timeout to the zero duration (e.g. "0s") SHOULD disable the timeout
-               completely. Implementations that cannot completely disable the timeout MUST
-               instead interpret the zero duration as the longest possible value to which
-               the timeout can be set.
-               
-               An entire client HTTP transaction with a gateway, covered by the Request timeout,
-               may result in more than one call from the gateway to the destination backend,
-               for example, if automatic retries are supported.
-               
-               The value of BackendRequest must be a Gateway API Duration string as defined by
-               GEP-2257.  When this field is unspecified, its behavior is implementation-specific;
-               when specified, the value of BackendRequest must be no more than the value of the
-               Request timeout (since the Request timeout encompasses the BackendRequest timeout).
-               
-               Support: Extended
-        :param _builtins.str request: Request specifies the maximum duration for a gateway to respond to an HTTP request.
-               If the gateway has not been able to respond before this deadline is met, the gateway
-               MUST return a timeout error.
-               
-               For example, setting the `rules.timeouts.request` field to the value `10s` in an
-               `HTTPRoute` will cause a timeout if a client request is taking longer than 10 seconds
-               to complete.
-               
-               Setting a timeout to the zero duration (e.g. "0s") SHOULD disable the timeout
-               completely. Implementations that cannot completely disable the timeout MUST
-               instead interpret the zero duration as the longest possible value to which
-               the timeout can be set.
-               
-               This timeout is intended to cover as close to the whole request-response transaction
-               as possible although an implementation MAY choose to start the timeout after the entire
-               request stream has been received instead of immediately after the transaction is
-               initiated by the client.
-               
-               The value of Request is a Gateway API Duration string as defined by GEP-2257. When this
-               field is unspecified, request timeout behavior is implementation-specific.
-               
-               Support: Extended
-        """
         if backend_request is not None:
             pulumi.set(__self__, "backend_request", backend_request)
         if request is not None:
@@ -21778,66 +7727,16 @@ class HTTPRouteSpecRulesTimeouts(dict):
     @_builtins.property
     @pulumi.getter(name="backendRequest")
     def backend_request(self) -> Optional[_builtins.str]:
-        """
-        BackendRequest specifies a timeout for an individual request from the gateway
-        to a backend. This covers the time from when the request first starts being
-        sent from the gateway to when the full response has been received from the backend.
-
-        Setting a timeout to the zero duration (e.g. "0s") SHOULD disable the timeout
-        completely. Implementations that cannot completely disable the timeout MUST
-        instead interpret the zero duration as the longest possible value to which
-        the timeout can be set.
-
-        An entire client HTTP transaction with a gateway, covered by the Request timeout,
-        may result in more than one call from the gateway to the destination backend,
-        for example, if automatic retries are supported.
-
-        The value of BackendRequest must be a Gateway API Duration string as defined by
-        GEP-2257.  When this field is unspecified, its behavior is implementation-specific;
-        when specified, the value of BackendRequest must be no more than the value of the
-        Request timeout (since the Request timeout encompasses the BackendRequest timeout).
-
-        Support: Extended
-        """
         return pulumi.get(self, "backend_request")
 
     @_builtins.property
     @pulumi.getter
     def request(self) -> Optional[_builtins.str]:
-        """
-        Request specifies the maximum duration for a gateway to respond to an HTTP request.
-        If the gateway has not been able to respond before this deadline is met, the gateway
-        MUST return a timeout error.
-
-        For example, setting the `rules.timeouts.request` field to the value `10s` in an
-        `HTTPRoute` will cause a timeout if a client request is taking longer than 10 seconds
-        to complete.
-
-        Setting a timeout to the zero duration (e.g. "0s") SHOULD disable the timeout
-        completely. Implementations that cannot completely disable the timeout MUST
-        instead interpret the zero duration as the longest possible value to which
-        the timeout can be set.
-
-        This timeout is intended to cover as close to the whole request-response transaction
-        as possible although an implementation MAY choose to start the timeout after the entire
-        request stream has been received instead of immediately after the transaction is
-        initiated by the client.
-
-        The value of Request is a Gateway API Duration string as defined by GEP-2257. When this
-        field is unspecified, request timeout behavior is implementation-specific.
-
-        Support: Extended
-        """
         return pulumi.get(self, "request")
 
 
 @pulumi.output_type
 class HTTPRouteSpecRulesTimeoutsPatch(dict):
-    """
-    Timeouts defines the timeouts that can be configured for an HTTP request.
-
-    Support: Extended
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -21858,53 +7757,6 @@ class HTTPRouteSpecRulesTimeoutsPatch(dict):
     def __init__(__self__, *,
                  backend_request: Optional[_builtins.str] = None,
                  request: Optional[_builtins.str] = None):
-        """
-        Timeouts defines the timeouts that can be configured for an HTTP request.
-
-        Support: Extended
-
-        :param _builtins.str backend_request: BackendRequest specifies a timeout for an individual request from the gateway
-               to a backend. This covers the time from when the request first starts being
-               sent from the gateway to when the full response has been received from the backend.
-               
-               Setting a timeout to the zero duration (e.g. "0s") SHOULD disable the timeout
-               completely. Implementations that cannot completely disable the timeout MUST
-               instead interpret the zero duration as the longest possible value to which
-               the timeout can be set.
-               
-               An entire client HTTP transaction with a gateway, covered by the Request timeout,
-               may result in more than one call from the gateway to the destination backend,
-               for example, if automatic retries are supported.
-               
-               The value of BackendRequest must be a Gateway API Duration string as defined by
-               GEP-2257.  When this field is unspecified, its behavior is implementation-specific;
-               when specified, the value of BackendRequest must be no more than the value of the
-               Request timeout (since the Request timeout encompasses the BackendRequest timeout).
-               
-               Support: Extended
-        :param _builtins.str request: Request specifies the maximum duration for a gateway to respond to an HTTP request.
-               If the gateway has not been able to respond before this deadline is met, the gateway
-               MUST return a timeout error.
-               
-               For example, setting the `rules.timeouts.request` field to the value `10s` in an
-               `HTTPRoute` will cause a timeout if a client request is taking longer than 10 seconds
-               to complete.
-               
-               Setting a timeout to the zero duration (e.g. "0s") SHOULD disable the timeout
-               completely. Implementations that cannot completely disable the timeout MUST
-               instead interpret the zero duration as the longest possible value to which
-               the timeout can be set.
-               
-               This timeout is intended to cover as close to the whole request-response transaction
-               as possible although an implementation MAY choose to start the timeout after the entire
-               request stream has been received instead of immediately after the transaction is
-               initiated by the client.
-               
-               The value of Request is a Gateway API Duration string as defined by GEP-2257. When this
-               field is unspecified, request timeout behavior is implementation-specific.
-               
-               Support: Extended
-        """
         if backend_request is not None:
             pulumi.set(__self__, "backend_request", backend_request)
         if request is not None:
@@ -21913,114 +7765,28 @@ class HTTPRouteSpecRulesTimeoutsPatch(dict):
     @_builtins.property
     @pulumi.getter(name="backendRequest")
     def backend_request(self) -> Optional[_builtins.str]:
-        """
-        BackendRequest specifies a timeout for an individual request from the gateway
-        to a backend. This covers the time from when the request first starts being
-        sent from the gateway to when the full response has been received from the backend.
-
-        Setting a timeout to the zero duration (e.g. "0s") SHOULD disable the timeout
-        completely. Implementations that cannot completely disable the timeout MUST
-        instead interpret the zero duration as the longest possible value to which
-        the timeout can be set.
-
-        An entire client HTTP transaction with a gateway, covered by the Request timeout,
-        may result in more than one call from the gateway to the destination backend,
-        for example, if automatic retries are supported.
-
-        The value of BackendRequest must be a Gateway API Duration string as defined by
-        GEP-2257.  When this field is unspecified, its behavior is implementation-specific;
-        when specified, the value of BackendRequest must be no more than the value of the
-        Request timeout (since the Request timeout encompasses the BackendRequest timeout).
-
-        Support: Extended
-        """
         return pulumi.get(self, "backend_request")
 
     @_builtins.property
     @pulumi.getter
     def request(self) -> Optional[_builtins.str]:
-        """
-        Request specifies the maximum duration for a gateway to respond to an HTTP request.
-        If the gateway has not been able to respond before this deadline is met, the gateway
-        MUST return a timeout error.
-
-        For example, setting the `rules.timeouts.request` field to the value `10s` in an
-        `HTTPRoute` will cause a timeout if a client request is taking longer than 10 seconds
-        to complete.
-
-        Setting a timeout to the zero duration (e.g. "0s") SHOULD disable the timeout
-        completely. Implementations that cannot completely disable the timeout MUST
-        instead interpret the zero duration as the longest possible value to which
-        the timeout can be set.
-
-        This timeout is intended to cover as close to the whole request-response transaction
-        as possible although an implementation MAY choose to start the timeout after the entire
-        request stream has been received instead of immediately after the transaction is
-        initiated by the client.
-
-        The value of Request is a Gateway API Duration string as defined by GEP-2257. When this
-        field is unspecified, request timeout behavior is implementation-specific.
-
-        Support: Extended
-        """
         return pulumi.get(self, "request")
 
 
 @pulumi.output_type
 class HTTPRouteStatus(dict):
-    """
-    Status defines the current state of HTTPRoute.
-    """
     def __init__(__self__, *,
                  parents: Sequence['outputs.HTTPRouteStatusParents']):
-        """
-        Status defines the current state of HTTPRoute.
-
-        :param Sequence['HTTPRouteStatusParentsArgs'] parents: Parents is a list of parent resources (usually Gateways) that are
-               associated with the route, and the status of the route with respect to
-               each parent. When this route attaches to a parent, the controller that
-               manages the parent must add an entry to this list when the controller
-               first sees the route and should update the entry as appropriate when the
-               route or gateway is modified.
-               
-               Note that parent references that cannot be resolved by an implementation
-               of this API will not be added to this list. Implementations of this API
-               can only populate Route status for the Gateways/parent resources they are
-               responsible for.
-               
-               A maximum of 32 Gateways will be represented in this list. An empty list
-               means the route has not been attached to any Gateway.
-        """
         pulumi.set(__self__, "parents", parents)
 
     @_builtins.property
     @pulumi.getter
     def parents(self) -> Sequence['outputs.HTTPRouteStatusParents']:
-        """
-        Parents is a list of parent resources (usually Gateways) that are
-        associated with the route, and the status of the route with respect to
-        each parent. When this route attaches to a parent, the controller that
-        manages the parent must add an entry to this list when the controller
-        first sees the route and should update the entry as appropriate when the
-        route or gateway is modified.
-
-        Note that parent references that cannot be resolved by an implementation
-        of this API will not be added to this list. Implementations of this API
-        can only populate Route status for the Gateways/parent resources they are
-        responsible for.
-
-        A maximum of 32 Gateways will be represented in this list. An empty list
-        means the route has not been attached to any Gateway.
-        """
         return pulumi.get(self, "parents")
 
 
 @pulumi.output_type
 class HTTPRouteStatusParents(dict):
-    """
-    RouteParentStatus describes the status of a route with respect to an
-    associated Parent.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -22044,43 +7810,6 @@ class HTTPRouteStatusParents(dict):
                  conditions: Sequence['outputs.HTTPRouteStatusParentsConditions'],
                  controller_name: _builtins.str,
                  parent_ref: 'outputs.HTTPRouteStatusParentsParentRef'):
-        """
-        RouteParentStatus describes the status of a route with respect to an
-        associated Parent.
-
-        :param Sequence['HTTPRouteStatusParentsConditionsArgs'] conditions: Conditions describes the status of the route with respect to the Gateway.
-               Note that the route's availability is also subject to the Gateway's own
-               status conditions and listener status.
-               
-               If the Route's ParentRef specifies an existing Gateway that supports
-               Routes of this kind AND that Gateway's controller has sufficient access,
-               then that Gateway's controller MUST set the "Accepted" condition on the
-               Route, to indicate whether the route has been accepted or rejected by the
-               Gateway, and why.
-               
-               A Route MUST be considered "Accepted" if at least one of the Route's
-               rules is implemented by the Gateway.
-               
-               There are a number of cases where the "Accepted" condition may not be set
-               due to lack of controller visibility, that includes when:
-               
-               * The Route refers to a nonexistent parent.
-               * The Route is of a type that the controller does not support.
-               * The Route is in a namespace to which the controller does not have access.
-        :param _builtins.str controller_name: ControllerName is a domain/path string that indicates the name of the
-               controller that wrote this status. This corresponds with the
-               controllerName field on GatewayClass.
-               
-               Example: "example.net/gateway-controller".
-               
-               The format of this field is DOMAIN "/" PATH, where DOMAIN and PATH are
-               valid Kubernetes names
-               (https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names).
-               
-               Controllers MUST populate this field when writing status. Controllers should ensure that
-               entries to status populated with their ControllerName are cleaned up when they are no
-               longer necessary.
-        """
         pulumi.set(__self__, "conditions", conditions)
         pulumi.set(__self__, "controller_name", controller_name)
         pulumi.set(__self__, "parent_ref", parent_ref)
@@ -22088,47 +7817,11 @@ class HTTPRouteStatusParents(dict):
     @_builtins.property
     @pulumi.getter
     def conditions(self) -> Sequence['outputs.HTTPRouteStatusParentsConditions']:
-        """
-        Conditions describes the status of the route with respect to the Gateway.
-        Note that the route's availability is also subject to the Gateway's own
-        status conditions and listener status.
-
-        If the Route's ParentRef specifies an existing Gateway that supports
-        Routes of this kind AND that Gateway's controller has sufficient access,
-        then that Gateway's controller MUST set the "Accepted" condition on the
-        Route, to indicate whether the route has been accepted or rejected by the
-        Gateway, and why.
-
-        A Route MUST be considered "Accepted" if at least one of the Route's
-        rules is implemented by the Gateway.
-
-        There are a number of cases where the "Accepted" condition may not be set
-        due to lack of controller visibility, that includes when:
-
-        * The Route refers to a nonexistent parent.
-        * The Route is of a type that the controller does not support.
-        * The Route is in a namespace to which the controller does not have access.
-        """
         return pulumi.get(self, "conditions")
 
     @_builtins.property
     @pulumi.getter(name="controllerName")
     def controller_name(self) -> _builtins.str:
-        """
-        ControllerName is a domain/path string that indicates the name of the
-        controller that wrote this status. This corresponds with the
-        controllerName field on GatewayClass.
-
-        Example: "example.net/gateway-controller".
-
-        The format of this field is DOMAIN "/" PATH, where DOMAIN and PATH are
-        valid Kubernetes names
-        (https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names).
-
-        Controllers MUST populate this field when writing status. Controllers should ensure that
-        entries to status populated with their ControllerName are cleaned up when they are no
-        longer necessary.
-        """
         return pulumi.get(self, "controller_name")
 
     @_builtins.property
@@ -22139,9 +7832,6 @@ class HTTPRouteStatusParents(dict):
 
 @pulumi.output_type
 class HTTPRouteStatusParentsConditions(dict):
-    """
-    Condition contains details for one aspect of the current state of this API Resource.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -22168,24 +7858,6 @@ class HTTPRouteStatusParentsConditions(dict):
                  status: _builtins.str,
                  type: _builtins.str,
                  observed_generation: Optional[_builtins.int] = None):
-        """
-        Condition contains details for one aspect of the current state of this API Resource.
-
-        :param _builtins.str last_transition_time: lastTransitionTime is the last time the condition transitioned from one status to another.
-               This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        :param _builtins.str message: message is a human readable message indicating details about the transition.
-               This may be an empty string.
-        :param _builtins.str reason: reason contains a programmatic identifier indicating the reason for the condition's last transition.
-               Producers of specific condition types may define expected values and meanings for this field,
-               and whether the values are considered a guaranteed API.
-               The value should be a CamelCase string.
-               This field may not be empty.
-        :param _builtins.str status: status of the condition, one of True, False, Unknown.
-        :param _builtins.str type: type of condition in CamelCase or in foo.example.com/CamelCase.
-        :param _builtins.int observed_generation: observedGeneration represents the .metadata.generation that the condition was set based upon.
-               For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-               with respect to the current state of the instance.
-        """
         pulumi.set(__self__, "last_transition_time", last_transition_time)
         pulumi.set(__self__, "message", message)
         pulumi.set(__self__, "reason", reason)
@@ -22197,65 +7869,36 @@ class HTTPRouteStatusParentsConditions(dict):
     @_builtins.property
     @pulumi.getter(name="lastTransitionTime")
     def last_transition_time(self) -> _builtins.str:
-        """
-        lastTransitionTime is the last time the condition transitioned from one status to another.
-        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        """
         return pulumi.get(self, "last_transition_time")
 
     @_builtins.property
     @pulumi.getter
     def message(self) -> _builtins.str:
-        """
-        message is a human readable message indicating details about the transition.
-        This may be an empty string.
-        """
         return pulumi.get(self, "message")
 
     @_builtins.property
     @pulumi.getter
     def reason(self) -> _builtins.str:
-        """
-        reason contains a programmatic identifier indicating the reason for the condition's last transition.
-        Producers of specific condition types may define expected values and meanings for this field,
-        and whether the values are considered a guaranteed API.
-        The value should be a CamelCase string.
-        This field may not be empty.
-        """
         return pulumi.get(self, "reason")
 
     @_builtins.property
     @pulumi.getter
     def status(self) -> _builtins.str:
-        """
-        status of the condition, one of True, False, Unknown.
-        """
         return pulumi.get(self, "status")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> _builtins.str:
-        """
-        type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
         return pulumi.get(self, "type")
 
     @_builtins.property
     @pulumi.getter(name="observedGeneration")
     def observed_generation(self) -> Optional[_builtins.int]:
-        """
-        observedGeneration represents the .metadata.generation that the condition was set based upon.
-        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-        with respect to the current state of the instance.
-        """
         return pulumi.get(self, "observed_generation")
 
 
 @pulumi.output_type
 class HTTPRouteStatusParentsConditionsPatch(dict):
-    """
-    Condition contains details for one aspect of the current state of this API Resource.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -22282,24 +7925,6 @@ class HTTPRouteStatusParentsConditionsPatch(dict):
                  reason: Optional[_builtins.str] = None,
                  status: Optional[_builtins.str] = None,
                  type: Optional[_builtins.str] = None):
-        """
-        Condition contains details for one aspect of the current state of this API Resource.
-
-        :param _builtins.str last_transition_time: lastTransitionTime is the last time the condition transitioned from one status to another.
-               This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        :param _builtins.str message: message is a human readable message indicating details about the transition.
-               This may be an empty string.
-        :param _builtins.int observed_generation: observedGeneration represents the .metadata.generation that the condition was set based upon.
-               For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-               with respect to the current state of the instance.
-        :param _builtins.str reason: reason contains a programmatic identifier indicating the reason for the condition's last transition.
-               Producers of specific condition types may define expected values and meanings for this field,
-               and whether the values are considered a guaranteed API.
-               The value should be a CamelCase string.
-               This field may not be empty.
-        :param _builtins.str status: status of the condition, one of True, False, Unknown.
-        :param _builtins.str type: type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
         if last_transition_time is not None:
             pulumi.set(__self__, "last_transition_time", last_transition_time)
         if message is not None:
@@ -22316,66 +7941,36 @@ class HTTPRouteStatusParentsConditionsPatch(dict):
     @_builtins.property
     @pulumi.getter(name="lastTransitionTime")
     def last_transition_time(self) -> Optional[_builtins.str]:
-        """
-        lastTransitionTime is the last time the condition transitioned from one status to another.
-        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-        """
         return pulumi.get(self, "last_transition_time")
 
     @_builtins.property
     @pulumi.getter
     def message(self) -> Optional[_builtins.str]:
-        """
-        message is a human readable message indicating details about the transition.
-        This may be an empty string.
-        """
         return pulumi.get(self, "message")
 
     @_builtins.property
     @pulumi.getter(name="observedGeneration")
     def observed_generation(self) -> Optional[_builtins.int]:
-        """
-        observedGeneration represents the .metadata.generation that the condition was set based upon.
-        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-        with respect to the current state of the instance.
-        """
         return pulumi.get(self, "observed_generation")
 
     @_builtins.property
     @pulumi.getter
     def reason(self) -> Optional[_builtins.str]:
-        """
-        reason contains a programmatic identifier indicating the reason for the condition's last transition.
-        Producers of specific condition types may define expected values and meanings for this field,
-        and whether the values are considered a guaranteed API.
-        The value should be a CamelCase string.
-        This field may not be empty.
-        """
         return pulumi.get(self, "reason")
 
     @_builtins.property
     @pulumi.getter
     def status(self) -> Optional[_builtins.str]:
-        """
-        status of the condition, one of True, False, Unknown.
-        """
         return pulumi.get(self, "status")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        type of condition in CamelCase or in foo.example.com/CamelCase.
-        """
         return pulumi.get(self, "type")
 
 
 @pulumi.output_type
 class HTTPRouteStatusParentsParentRef(dict):
-    """
-    ParentRef corresponds with a ParentRef in the spec that this
-    RouteParentStatus struct describes the status of.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -22400,100 +7995,6 @@ class HTTPRouteStatusParentsParentRef(dict):
                  namespace: Optional[_builtins.str] = None,
                  port: Optional[_builtins.int] = None,
                  section_name: Optional[_builtins.str] = None):
-        """
-        ParentRef corresponds with a ParentRef in the spec that this
-        RouteParentStatus struct describes the status of.
-
-        :param _builtins.str name: Name is the name of the referent.
-               
-               Support: Core
-        :param _builtins.str group: Group is the group of the referent.
-               When unspecified, "gateway.networking.k8s.io" is inferred.
-               To set the core API group (such as for a "Service" kind referent),
-               Group must be explicitly set to "" (empty string).
-               
-               Support: Core
-        :param _builtins.str kind: Kind is kind of the referent.
-               
-               There are two kinds of parent resources with "Core" support:
-               
-               * Gateway (Gateway conformance profile)
-               * Service (Mesh conformance profile, ClusterIP Services only)
-               
-               Support for other resources is Implementation-Specific.
-        :param _builtins.str namespace: Namespace is the namespace of the referent. When unspecified, this refers
-               to the local namespace of the Route.
-               
-               Note that there are specific rules for ParentRefs which cross namespace
-               boundaries. Cross-namespace references are only valid if they are explicitly
-               allowed by something in the namespace they are referring to. For example:
-               Gateway has the AllowedRoutes field, and ReferenceGrant provides a
-               generic way to enable any other kind of cross-namespace reference.
-               
-               ParentRefs from a Route to a Service in the same namespace are "producer"
-               routes, which apply default routing rules to inbound connections from
-               any namespace to the Service.
-               
-               ParentRefs from a Route to a Service in a different namespace are
-               "consumer" routes, and these routing rules are only applied to outbound
-               connections originating from the same namespace as the Route, for which
-               the intended destination of the connections are a Service targeted as a
-               ParentRef of the Route.
-               
-               Support: Core
-        :param _builtins.int port: Port is the network port this Route targets. It can be interpreted
-               differently based on the type of parent resource.
-               
-               When the parent resource is a Gateway, this targets all listeners
-               listening on the specified port that also support this kind of Route(and
-               select this Route). It's not recommended to set `Port` unless the
-               networking behaviors specified in a Route must apply to a specific port
-               as opposed to a listener(s) whose port(s) may be changed. When both Port
-               and SectionName are specified, the name and port of the selected listener
-               must match both specified values.
-               
-               When the parent resource is a Service, this targets a specific port in the
-               Service spec. When both Port (experimental) and SectionName are specified,
-               the name and port of the selected port must match both specified values.
-               
-               Implementations MAY choose to support other parent resources.
-               Implementations supporting other types of parent resources MUST clearly
-               document how/if Port is interpreted.
-               
-               For the purpose of status, an attachment is considered successful as
-               long as the parent resource accepts it partially. For example, Gateway
-               listeners can restrict which Routes can attach to them by Route kind,
-               namespace, or hostname. If 1 of 2 Gateway listeners accept attachment
-               from the referencing Route, the Route MUST be considered successfully
-               attached. If no Gateway listeners accept attachment from this Route,
-               the Route MUST be considered detached from the Gateway.
-               
-               Support: Extended
-        :param _builtins.str section_name: SectionName is the name of a section within the target resource. In the
-               following resources, SectionName is interpreted as the following:
-               
-               * Gateway: Listener name. When both Port (experimental) and SectionName
-                 are specified, the name and port of the selected listener must match
-                 both specified values.
-               * Service: Port name. When both Port (experimental) and SectionName
-                 are specified, the name and port of the selected listener must match
-                 both specified values.
-               
-               Implementations MAY choose to support attaching Routes to other resources.
-               If that is the case, they MUST clearly document how SectionName is
-               interpreted.
-               
-               When unspecified (empty string), this will reference the entire resource.
-               For the purpose of status, an attachment is considered successful if at
-               least one section in the parent resource accepts it. For example, Gateway
-               listeners can restrict which Routes can attach to them by Route kind,
-               namespace, or hostname. If 1 of 2 Gateway listeners accept attachment from
-               the referencing Route, the Route MUST be considered successfully
-               attached. If no Gateway listeners accept attachment from this Route, the
-               Route MUST be considered detached from the Gateway.
-               
-               Support: Core
-        """
         pulumi.set(__self__, "name", name)
         if group is not None:
             pulumi.set(__self__, "group", group)
@@ -22509,141 +8010,36 @@ class HTTPRouteStatusParentsParentRef(dict):
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
-        """
-        Name is the name of the referent.
-
-        Support: Core
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the referent.
-        When unspecified, "gateway.networking.k8s.io" is inferred.
-        To set the core API group (such as for a "Service" kind referent),
-        Group must be explicitly set to "" (empty string).
-
-        Support: Core
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is kind of the referent.
-
-        There are two kinds of parent resources with "Core" support:
-
-        * Gateway (Gateway conformance profile)
-        * Service (Mesh conformance profile, ClusterIP Services only)
-
-        Support for other resources is Implementation-Specific.
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def namespace(self) -> Optional[_builtins.str]:
-        """
-        Namespace is the namespace of the referent. When unspecified, this refers
-        to the local namespace of the Route.
-
-        Note that there are specific rules for ParentRefs which cross namespace
-        boundaries. Cross-namespace references are only valid if they are explicitly
-        allowed by something in the namespace they are referring to. For example:
-        Gateway has the AllowedRoutes field, and ReferenceGrant provides a
-        generic way to enable any other kind of cross-namespace reference.
-
-        ParentRefs from a Route to a Service in the same namespace are "producer"
-        routes, which apply default routing rules to inbound connections from
-        any namespace to the Service.
-
-        ParentRefs from a Route to a Service in a different namespace are
-        "consumer" routes, and these routing rules are only applied to outbound
-        connections originating from the same namespace as the Route, for which
-        the intended destination of the connections are a Service targeted as a
-        ParentRef of the Route.
-
-        Support: Core
-        """
         return pulumi.get(self, "namespace")
 
     @_builtins.property
     @pulumi.getter
     def port(self) -> Optional[_builtins.int]:
-        """
-        Port is the network port this Route targets. It can be interpreted
-        differently based on the type of parent resource.
-
-        When the parent resource is a Gateway, this targets all listeners
-        listening on the specified port that also support this kind of Route(and
-        select this Route). It's not recommended to set `Port` unless the
-        networking behaviors specified in a Route must apply to a specific port
-        as opposed to a listener(s) whose port(s) may be changed. When both Port
-        and SectionName are specified, the name and port of the selected listener
-        must match both specified values.
-
-        When the parent resource is a Service, this targets a specific port in the
-        Service spec. When both Port (experimental) and SectionName are specified,
-        the name and port of the selected port must match both specified values.
-
-        Implementations MAY choose to support other parent resources.
-        Implementations supporting other types of parent resources MUST clearly
-        document how/if Port is interpreted.
-
-        For the purpose of status, an attachment is considered successful as
-        long as the parent resource accepts it partially. For example, Gateway
-        listeners can restrict which Routes can attach to them by Route kind,
-        namespace, or hostname. If 1 of 2 Gateway listeners accept attachment
-        from the referencing Route, the Route MUST be considered successfully
-        attached. If no Gateway listeners accept attachment from this Route,
-        the Route MUST be considered detached from the Gateway.
-
-        Support: Extended
-        """
         return pulumi.get(self, "port")
 
     @_builtins.property
     @pulumi.getter(name="sectionName")
     def section_name(self) -> Optional[_builtins.str]:
-        """
-        SectionName is the name of a section within the target resource. In the
-        following resources, SectionName is interpreted as the following:
-
-        * Gateway: Listener name. When both Port (experimental) and SectionName
-          are specified, the name and port of the selected listener must match
-          both specified values.
-        * Service: Port name. When both Port (experimental) and SectionName
-          are specified, the name and port of the selected listener must match
-          both specified values.
-
-        Implementations MAY choose to support attaching Routes to other resources.
-        If that is the case, they MUST clearly document how SectionName is
-        interpreted.
-
-        When unspecified (empty string), this will reference the entire resource.
-        For the purpose of status, an attachment is considered successful if at
-        least one section in the parent resource accepts it. For example, Gateway
-        listeners can restrict which Routes can attach to them by Route kind,
-        namespace, or hostname. If 1 of 2 Gateway listeners accept attachment from
-        the referencing Route, the Route MUST be considered successfully
-        attached. If no Gateway listeners accept attachment from this Route, the
-        Route MUST be considered detached from the Gateway.
-
-        Support: Core
-        """
         return pulumi.get(self, "section_name")
 
 
 @pulumi.output_type
 class HTTPRouteStatusParentsParentRefPatch(dict):
-    """
-    ParentRef corresponds with a ParentRef in the spec that this
-    RouteParentStatus struct describes the status of.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -22668,100 +8064,6 @@ class HTTPRouteStatusParentsParentRefPatch(dict):
                  namespace: Optional[_builtins.str] = None,
                  port: Optional[_builtins.int] = None,
                  section_name: Optional[_builtins.str] = None):
-        """
-        ParentRef corresponds with a ParentRef in the spec that this
-        RouteParentStatus struct describes the status of.
-
-        :param _builtins.str group: Group is the group of the referent.
-               When unspecified, "gateway.networking.k8s.io" is inferred.
-               To set the core API group (such as for a "Service" kind referent),
-               Group must be explicitly set to "" (empty string).
-               
-               Support: Core
-        :param _builtins.str kind: Kind is kind of the referent.
-               
-               There are two kinds of parent resources with "Core" support:
-               
-               * Gateway (Gateway conformance profile)
-               * Service (Mesh conformance profile, ClusterIP Services only)
-               
-               Support for other resources is Implementation-Specific.
-        :param _builtins.str name: Name is the name of the referent.
-               
-               Support: Core
-        :param _builtins.str namespace: Namespace is the namespace of the referent. When unspecified, this refers
-               to the local namespace of the Route.
-               
-               Note that there are specific rules for ParentRefs which cross namespace
-               boundaries. Cross-namespace references are only valid if they are explicitly
-               allowed by something in the namespace they are referring to. For example:
-               Gateway has the AllowedRoutes field, and ReferenceGrant provides a
-               generic way to enable any other kind of cross-namespace reference.
-               
-               ParentRefs from a Route to a Service in the same namespace are "producer"
-               routes, which apply default routing rules to inbound connections from
-               any namespace to the Service.
-               
-               ParentRefs from a Route to a Service in a different namespace are
-               "consumer" routes, and these routing rules are only applied to outbound
-               connections originating from the same namespace as the Route, for which
-               the intended destination of the connections are a Service targeted as a
-               ParentRef of the Route.
-               
-               Support: Core
-        :param _builtins.int port: Port is the network port this Route targets. It can be interpreted
-               differently based on the type of parent resource.
-               
-               When the parent resource is a Gateway, this targets all listeners
-               listening on the specified port that also support this kind of Route(and
-               select this Route). It's not recommended to set `Port` unless the
-               networking behaviors specified in a Route must apply to a specific port
-               as opposed to a listener(s) whose port(s) may be changed. When both Port
-               and SectionName are specified, the name and port of the selected listener
-               must match both specified values.
-               
-               When the parent resource is a Service, this targets a specific port in the
-               Service spec. When both Port (experimental) and SectionName are specified,
-               the name and port of the selected port must match both specified values.
-               
-               Implementations MAY choose to support other parent resources.
-               Implementations supporting other types of parent resources MUST clearly
-               document how/if Port is interpreted.
-               
-               For the purpose of status, an attachment is considered successful as
-               long as the parent resource accepts it partially. For example, Gateway
-               listeners can restrict which Routes can attach to them by Route kind,
-               namespace, or hostname. If 1 of 2 Gateway listeners accept attachment
-               from the referencing Route, the Route MUST be considered successfully
-               attached. If no Gateway listeners accept attachment from this Route,
-               the Route MUST be considered detached from the Gateway.
-               
-               Support: Extended
-        :param _builtins.str section_name: SectionName is the name of a section within the target resource. In the
-               following resources, SectionName is interpreted as the following:
-               
-               * Gateway: Listener name. When both Port (experimental) and SectionName
-                 are specified, the name and port of the selected listener must match
-                 both specified values.
-               * Service: Port name. When both Port (experimental) and SectionName
-                 are specified, the name and port of the selected listener must match
-                 both specified values.
-               
-               Implementations MAY choose to support attaching Routes to other resources.
-               If that is the case, they MUST clearly document how SectionName is
-               interpreted.
-               
-               When unspecified (empty string), this will reference the entire resource.
-               For the purpose of status, an attachment is considered successful if at
-               least one section in the parent resource accepts it. For example, Gateway
-               listeners can restrict which Routes can attach to them by Route kind,
-               namespace, or hostname. If 1 of 2 Gateway listeners accept attachment from
-               the referencing Route, the Route MUST be considered successfully
-               attached. If no Gateway listeners accept attachment from this Route, the
-               Route MUST be considered detached from the Gateway.
-               
-               Support: Core
-        """
         if group is not None:
             pulumi.set(__self__, "group", group)
         if kind is not None:
@@ -22778,141 +8080,36 @@ class HTTPRouteStatusParentsParentRefPatch(dict):
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the referent.
-        When unspecified, "gateway.networking.k8s.io" is inferred.
-        To set the core API group (such as for a "Service" kind referent),
-        Group must be explicitly set to "" (empty string).
-
-        Support: Core
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is kind of the referent.
-
-        There are two kinds of parent resources with "Core" support:
-
-        * Gateway (Gateway conformance profile)
-        * Service (Mesh conformance profile, ClusterIP Services only)
-
-        Support for other resources is Implementation-Specific.
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the referent.
-
-        Support: Core
-        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def namespace(self) -> Optional[_builtins.str]:
-        """
-        Namespace is the namespace of the referent. When unspecified, this refers
-        to the local namespace of the Route.
-
-        Note that there are specific rules for ParentRefs which cross namespace
-        boundaries. Cross-namespace references are only valid if they are explicitly
-        allowed by something in the namespace they are referring to. For example:
-        Gateway has the AllowedRoutes field, and ReferenceGrant provides a
-        generic way to enable any other kind of cross-namespace reference.
-
-        ParentRefs from a Route to a Service in the same namespace are "producer"
-        routes, which apply default routing rules to inbound connections from
-        any namespace to the Service.
-
-        ParentRefs from a Route to a Service in a different namespace are
-        "consumer" routes, and these routing rules are only applied to outbound
-        connections originating from the same namespace as the Route, for which
-        the intended destination of the connections are a Service targeted as a
-        ParentRef of the Route.
-
-        Support: Core
-        """
         return pulumi.get(self, "namespace")
 
     @_builtins.property
     @pulumi.getter
     def port(self) -> Optional[_builtins.int]:
-        """
-        Port is the network port this Route targets. It can be interpreted
-        differently based on the type of parent resource.
-
-        When the parent resource is a Gateway, this targets all listeners
-        listening on the specified port that also support this kind of Route(and
-        select this Route). It's not recommended to set `Port` unless the
-        networking behaviors specified in a Route must apply to a specific port
-        as opposed to a listener(s) whose port(s) may be changed. When both Port
-        and SectionName are specified, the name and port of the selected listener
-        must match both specified values.
-
-        When the parent resource is a Service, this targets a specific port in the
-        Service spec. When both Port (experimental) and SectionName are specified,
-        the name and port of the selected port must match both specified values.
-
-        Implementations MAY choose to support other parent resources.
-        Implementations supporting other types of parent resources MUST clearly
-        document how/if Port is interpreted.
-
-        For the purpose of status, an attachment is considered successful as
-        long as the parent resource accepts it partially. For example, Gateway
-        listeners can restrict which Routes can attach to them by Route kind,
-        namespace, or hostname. If 1 of 2 Gateway listeners accept attachment
-        from the referencing Route, the Route MUST be considered successfully
-        attached. If no Gateway listeners accept attachment from this Route,
-        the Route MUST be considered detached from the Gateway.
-
-        Support: Extended
-        """
         return pulumi.get(self, "port")
 
     @_builtins.property
     @pulumi.getter(name="sectionName")
     def section_name(self) -> Optional[_builtins.str]:
-        """
-        SectionName is the name of a section within the target resource. In the
-        following resources, SectionName is interpreted as the following:
-
-        * Gateway: Listener name. When both Port (experimental) and SectionName
-          are specified, the name and port of the selected listener must match
-          both specified values.
-        * Service: Port name. When both Port (experimental) and SectionName
-          are specified, the name and port of the selected listener must match
-          both specified values.
-
-        Implementations MAY choose to support attaching Routes to other resources.
-        If that is the case, they MUST clearly document how SectionName is
-        interpreted.
-
-        When unspecified (empty string), this will reference the entire resource.
-        For the purpose of status, an attachment is considered successful if at
-        least one section in the parent resource accepts it. For example, Gateway
-        listeners can restrict which Routes can attach to them by Route kind,
-        namespace, or hostname. If 1 of 2 Gateway listeners accept attachment from
-        the referencing Route, the Route MUST be considered successfully
-        attached. If no Gateway listeners accept attachment from this Route, the
-        Route MUST be considered detached from the Gateway.
-
-        Support: Core
-        """
         return pulumi.get(self, "section_name")
 
 
 @pulumi.output_type
 class HTTPRouteStatusParentsPatch(dict):
-    """
-    RouteParentStatus describes the status of a route with respect to an
-    associated Parent.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -22936,43 +8133,6 @@ class HTTPRouteStatusParentsPatch(dict):
                  conditions: Optional[Sequence['outputs.HTTPRouteStatusParentsConditionsPatch']] = None,
                  controller_name: Optional[_builtins.str] = None,
                  parent_ref: Optional['outputs.HTTPRouteStatusParentsParentRefPatch'] = None):
-        """
-        RouteParentStatus describes the status of a route with respect to an
-        associated Parent.
-
-        :param Sequence['HTTPRouteStatusParentsConditionsPatchArgs'] conditions: Conditions describes the status of the route with respect to the Gateway.
-               Note that the route's availability is also subject to the Gateway's own
-               status conditions and listener status.
-               
-               If the Route's ParentRef specifies an existing Gateway that supports
-               Routes of this kind AND that Gateway's controller has sufficient access,
-               then that Gateway's controller MUST set the "Accepted" condition on the
-               Route, to indicate whether the route has been accepted or rejected by the
-               Gateway, and why.
-               
-               A Route MUST be considered "Accepted" if at least one of the Route's
-               rules is implemented by the Gateway.
-               
-               There are a number of cases where the "Accepted" condition may not be set
-               due to lack of controller visibility, that includes when:
-               
-               * The Route refers to a nonexistent parent.
-               * The Route is of a type that the controller does not support.
-               * The Route is in a namespace to which the controller does not have access.
-        :param _builtins.str controller_name: ControllerName is a domain/path string that indicates the name of the
-               controller that wrote this status. This corresponds with the
-               controllerName field on GatewayClass.
-               
-               Example: "example.net/gateway-controller".
-               
-               The format of this field is DOMAIN "/" PATH, where DOMAIN and PATH are
-               valid Kubernetes names
-               (https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names).
-               
-               Controllers MUST populate this field when writing status. Controllers should ensure that
-               entries to status populated with their ControllerName are cleaned up when they are no
-               longer necessary.
-        """
         if conditions is not None:
             pulumi.set(__self__, "conditions", conditions)
         if controller_name is not None:
@@ -22983,47 +8143,11 @@ class HTTPRouteStatusParentsPatch(dict):
     @_builtins.property
     @pulumi.getter
     def conditions(self) -> Optional[Sequence['outputs.HTTPRouteStatusParentsConditionsPatch']]:
-        """
-        Conditions describes the status of the route with respect to the Gateway.
-        Note that the route's availability is also subject to the Gateway's own
-        status conditions and listener status.
-
-        If the Route's ParentRef specifies an existing Gateway that supports
-        Routes of this kind AND that Gateway's controller has sufficient access,
-        then that Gateway's controller MUST set the "Accepted" condition on the
-        Route, to indicate whether the route has been accepted or rejected by the
-        Gateway, and why.
-
-        A Route MUST be considered "Accepted" if at least one of the Route's
-        rules is implemented by the Gateway.
-
-        There are a number of cases where the "Accepted" condition may not be set
-        due to lack of controller visibility, that includes when:
-
-        * The Route refers to a nonexistent parent.
-        * The Route is of a type that the controller does not support.
-        * The Route is in a namespace to which the controller does not have access.
-        """
         return pulumi.get(self, "conditions")
 
     @_builtins.property
     @pulumi.getter(name="controllerName")
     def controller_name(self) -> Optional[_builtins.str]:
-        """
-        ControllerName is a domain/path string that indicates the name of the
-        controller that wrote this status. This corresponds with the
-        controllerName field on GatewayClass.
-
-        Example: "example.net/gateway-controller".
-
-        The format of this field is DOMAIN "/" PATH, where DOMAIN and PATH are
-        valid Kubernetes names
-        (https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names).
-
-        Controllers MUST populate this field when writing status. Controllers should ensure that
-        entries to status populated with their ControllerName are cleaned up when they are no
-        longer necessary.
-        """
         return pulumi.get(self, "controller_name")
 
     @_builtins.property
@@ -23034,74 +8158,19 @@ class HTTPRouteStatusParentsPatch(dict):
 
 @pulumi.output_type
 class HTTPRouteStatusPatch(dict):
-    """
-    Status defines the current state of HTTPRoute.
-    """
     def __init__(__self__, *,
                  parents: Optional[Sequence['outputs.HTTPRouteStatusParentsPatch']] = None):
-        """
-        Status defines the current state of HTTPRoute.
-
-        :param Sequence['HTTPRouteStatusParentsPatchArgs'] parents: Parents is a list of parent resources (usually Gateways) that are
-               associated with the route, and the status of the route with respect to
-               each parent. When this route attaches to a parent, the controller that
-               manages the parent must add an entry to this list when the controller
-               first sees the route and should update the entry as appropriate when the
-               route or gateway is modified.
-               
-               Note that parent references that cannot be resolved by an implementation
-               of this API will not be added to this list. Implementations of this API
-               can only populate Route status for the Gateways/parent resources they are
-               responsible for.
-               
-               A maximum of 32 Gateways will be represented in this list. An empty list
-               means the route has not been attached to any Gateway.
-        """
         if parents is not None:
             pulumi.set(__self__, "parents", parents)
 
     @_builtins.property
     @pulumi.getter
     def parents(self) -> Optional[Sequence['outputs.HTTPRouteStatusParentsPatch']]:
-        """
-        Parents is a list of parent resources (usually Gateways) that are
-        associated with the route, and the status of the route with respect to
-        each parent. When this route attaches to a parent, the controller that
-        manages the parent must add an entry to this list when the controller
-        first sees the route and should update the entry as appropriate when the
-        route or gateway is modified.
-
-        Note that parent references that cannot be resolved by an implementation
-        of this API will not be added to this list. Implementations of this API
-        can only populate Route status for the Gateways/parent resources they are
-        responsible for.
-
-        A maximum of 32 Gateways will be represented in this list. An empty list
-        means the route has not been attached to any Gateway.
-        """
         return pulumi.get(self, "parents")
 
 
 @pulumi.output_type
 class ReferenceGrant(dict):
-    """
-    ReferenceGrant identifies kinds of resources in other namespaces that are
-    trusted to reference the specified kinds of resources in the same namespace
-    as the policy.
-
-    Each ReferenceGrant can be used to represent a unique trust relationship.
-    Additional Reference Grants can be used to add to the set of trusted
-    sources of inbound references for the namespace they are defined within.
-
-    All cross-namespace references in Gateway API (with the exception of cross-namespace
-    Gateway-route attachment) require a ReferenceGrant.
-
-    ReferenceGrant is a form of runtime verification allowing users to assert
-    which cross-namespace object references are permitted. Implementations that
-    support ReferenceGrant MUST NOT permit cross-namespace references which have
-    no grant, and MUST respond to the removal of a grant by revoking the access
-    that the grant allowed.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -23125,23 +8194,6 @@ class ReferenceGrant(dict):
                  kind: Optional[Literal['ReferenceGrant']] = None,
                  metadata: Optional['pulumi_kubernetes.meta.v1.outputs.ObjectMeta'] = None):
         """
-        ReferenceGrant identifies kinds of resources in other namespaces that are
-        trusted to reference the specified kinds of resources in the same namespace
-        as the policy.
-
-        Each ReferenceGrant can be used to represent a unique trust relationship.
-        Additional Reference Grants can be used to add to the set of trusted
-        sources of inbound references for the namespace they are defined within.
-
-        All cross-namespace references in Gateway API (with the exception of cross-namespace
-        Gateway-route attachment) require a ReferenceGrant.
-
-        ReferenceGrant is a form of runtime verification allowing users to assert
-        which cross-namespace object references are permitted. Implementations that
-        support ReferenceGrant MUST NOT permit cross-namespace references which have
-        no grant, and MUST respond to the removal of a grant by revoking the access
-        that the grant allowed.
-
         :param Literal['gateway.networking.k8s.io/v1beta1'] api_version: APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
         :param Literal['ReferenceGrant'] kind: Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
         :param 'pulumi_kubernetes.meta.v1.ObjectMetaArgs' metadata: Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
@@ -23186,9 +8238,6 @@ class ReferenceGrant(dict):
 
 @pulumi.output_type
 class ReferenceGrantSpec(dict):
-    """
-    Spec defines the desired state of ReferenceGrant.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -23209,87 +8258,26 @@ class ReferenceGrantSpec(dict):
     def __init__(__self__, *,
                  from_: Sequence['outputs.ReferenceGrantSpecFrom'],
                  to: Sequence['outputs.ReferenceGrantSpecTo']):
-        """
-        Spec defines the desired state of ReferenceGrant.
-
-        :param Sequence['ReferenceGrantSpecFromArgs'] from_: From describes the trusted namespaces and kinds that can reference the
-               resources described in "To". Each entry in this list MUST be considered
-               to be an additional place that references can be valid from, or to put
-               this another way, entries MUST be combined using OR.
-               
-               Support: Core
-        :param Sequence['ReferenceGrantSpecToArgs'] to: To describes the resources that may be referenced by the resources
-               described in "From". Each entry in this list MUST be considered to be an
-               additional place that references can be valid to, or to put this another
-               way, entries MUST be combined using OR.
-               
-               Support: Core
-        """
         pulumi.set(__self__, "from_", from_)
         pulumi.set(__self__, "to", to)
 
     @_builtins.property
     @pulumi.getter(name="from")
     def from_(self) -> Sequence['outputs.ReferenceGrantSpecFrom']:
-        """
-        From describes the trusted namespaces and kinds that can reference the
-        resources described in "To". Each entry in this list MUST be considered
-        to be an additional place that references can be valid from, or to put
-        this another way, entries MUST be combined using OR.
-
-        Support: Core
-        """
         return pulumi.get(self, "from_")
 
     @_builtins.property
     @pulumi.getter
     def to(self) -> Sequence['outputs.ReferenceGrantSpecTo']:
-        """
-        To describes the resources that may be referenced by the resources
-        described in "From". Each entry in this list MUST be considered to be an
-        additional place that references can be valid to, or to put this another
-        way, entries MUST be combined using OR.
-
-        Support: Core
-        """
         return pulumi.get(self, "to")
 
 
 @pulumi.output_type
 class ReferenceGrantSpecFrom(dict):
-    """
-    ReferenceGrantFrom describes trusted namespaces and kinds.
-    """
     def __init__(__self__, *,
                  group: _builtins.str,
                  kind: _builtins.str,
                  namespace: _builtins.str):
-        """
-        ReferenceGrantFrom describes trusted namespaces and kinds.
-
-        :param _builtins.str group: Group is the group of the referent.
-               When empty, the Kubernetes core API group is inferred.
-               
-               Support: Core
-        :param _builtins.str kind: Kind is the kind of the referent. Although implementations may support
-               additional resources, the following types are part of the "Core"
-               support level for this field.
-               
-               When used to permit a SecretObjectReference:
-               
-               * Gateway
-               
-               When used to permit a BackendObjectReference:
-               
-               * GRPCRoute
-               * HTTPRoute
-               * TCPRoute
-               * TLSRoute
-               * UDPRoute
-        :param _builtins.str namespace: Namespace is the namespace of the referent.
-               
-               Support: Core
-        """
         pulumi.set(__self__, "group", group)
         pulumi.set(__self__, "kind", kind)
         pulumi.set(__self__, "namespace", namespace)
@@ -23297,82 +8285,25 @@ class ReferenceGrantSpecFrom(dict):
     @_builtins.property
     @pulumi.getter
     def group(self) -> _builtins.str:
-        """
-        Group is the group of the referent.
-        When empty, the Kubernetes core API group is inferred.
-
-        Support: Core
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> _builtins.str:
-        """
-        Kind is the kind of the referent. Although implementations may support
-        additional resources, the following types are part of the "Core"
-        support level for this field.
-
-        When used to permit a SecretObjectReference:
-
-        * Gateway
-
-        When used to permit a BackendObjectReference:
-
-        * GRPCRoute
-        * HTTPRoute
-        * TCPRoute
-        * TLSRoute
-        * UDPRoute
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def namespace(self) -> _builtins.str:
-        """
-        Namespace is the namespace of the referent.
-
-        Support: Core
-        """
         return pulumi.get(self, "namespace")
 
 
 @pulumi.output_type
 class ReferenceGrantSpecFromPatch(dict):
-    """
-    ReferenceGrantFrom describes trusted namespaces and kinds.
-    """
     def __init__(__self__, *,
                  group: Optional[_builtins.str] = None,
                  kind: Optional[_builtins.str] = None,
                  namespace: Optional[_builtins.str] = None):
-        """
-        ReferenceGrantFrom describes trusted namespaces and kinds.
-
-        :param _builtins.str group: Group is the group of the referent.
-               When empty, the Kubernetes core API group is inferred.
-               
-               Support: Core
-        :param _builtins.str kind: Kind is the kind of the referent. Although implementations may support
-               additional resources, the following types are part of the "Core"
-               support level for this field.
-               
-               When used to permit a SecretObjectReference:
-               
-               * Gateway
-               
-               When used to permit a BackendObjectReference:
-               
-               * GRPCRoute
-               * HTTPRoute
-               * TCPRoute
-               * TLSRoute
-               * UDPRoute
-        :param _builtins.str namespace: Namespace is the namespace of the referent.
-               
-               Support: Core
-        """
         if group is not None:
             pulumi.set(__self__, "group", group)
         if kind is not None:
@@ -23383,52 +8314,21 @@ class ReferenceGrantSpecFromPatch(dict):
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the referent.
-        When empty, the Kubernetes core API group is inferred.
-
-        Support: Core
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is the kind of the referent. Although implementations may support
-        additional resources, the following types are part of the "Core"
-        support level for this field.
-
-        When used to permit a SecretObjectReference:
-
-        * Gateway
-
-        When used to permit a BackendObjectReference:
-
-        * GRPCRoute
-        * HTTPRoute
-        * TCPRoute
-        * TLSRoute
-        * UDPRoute
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def namespace(self) -> Optional[_builtins.str]:
-        """
-        Namespace is the namespace of the referent.
-
-        Support: Core
-        """
         return pulumi.get(self, "namespace")
 
 
 @pulumi.output_type
 class ReferenceGrantSpecPatch(dict):
-    """
-    Spec defines the desired state of ReferenceGrant.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -23449,22 +8349,6 @@ class ReferenceGrantSpecPatch(dict):
     def __init__(__self__, *,
                  from_: Optional[Sequence['outputs.ReferenceGrantSpecFromPatch']] = None,
                  to: Optional[Sequence['outputs.ReferenceGrantSpecToPatch']] = None):
-        """
-        Spec defines the desired state of ReferenceGrant.
-
-        :param Sequence['ReferenceGrantSpecFromPatchArgs'] from_: From describes the trusted namespaces and kinds that can reference the
-               resources described in "To". Each entry in this list MUST be considered
-               to be an additional place that references can be valid from, or to put
-               this another way, entries MUST be combined using OR.
-               
-               Support: Core
-        :param Sequence['ReferenceGrantSpecToPatchArgs'] to: To describes the resources that may be referenced by the resources
-               described in "From". Each entry in this list MUST be considered to be an
-               additional place that references can be valid to, or to put this another
-               way, entries MUST be combined using OR.
-               
-               Support: Core
-        """
         if from_ is not None:
             pulumi.set(__self__, "from_", from_)
         if to is not None:
@@ -23473,58 +8357,20 @@ class ReferenceGrantSpecPatch(dict):
     @_builtins.property
     @pulumi.getter(name="from")
     def from_(self) -> Optional[Sequence['outputs.ReferenceGrantSpecFromPatch']]:
-        """
-        From describes the trusted namespaces and kinds that can reference the
-        resources described in "To". Each entry in this list MUST be considered
-        to be an additional place that references can be valid from, or to put
-        this another way, entries MUST be combined using OR.
-
-        Support: Core
-        """
         return pulumi.get(self, "from_")
 
     @_builtins.property
     @pulumi.getter
     def to(self) -> Optional[Sequence['outputs.ReferenceGrantSpecToPatch']]:
-        """
-        To describes the resources that may be referenced by the resources
-        described in "From". Each entry in this list MUST be considered to be an
-        additional place that references can be valid to, or to put this another
-        way, entries MUST be combined using OR.
-
-        Support: Core
-        """
         return pulumi.get(self, "to")
 
 
 @pulumi.output_type
 class ReferenceGrantSpecTo(dict):
-    """
-    ReferenceGrantTo describes what Kinds are allowed as targets of the
-    references.
-    """
     def __init__(__self__, *,
                  group: _builtins.str,
                  kind: _builtins.str,
                  name: Optional[_builtins.str] = None):
-        """
-        ReferenceGrantTo describes what Kinds are allowed as targets of the
-        references.
-
-        :param _builtins.str group: Group is the group of the referent.
-               When empty, the Kubernetes core API group is inferred.
-               
-               Support: Core
-        :param _builtins.str kind: Kind is the kind of the referent. Although implementations may support
-               additional resources, the following types are part of the "Core"
-               support level for this field:
-               
-               * Secret when used to permit a SecretObjectReference
-               * Service when used to permit a BackendObjectReference
-        :param _builtins.str name: Name is the name of the referent. When unspecified, this policy
-               refers to all resources of the specified Group and Kind in the local
-               namespace.
-        """
         pulumi.set(__self__, "group", group)
         pulumi.set(__self__, "kind", kind)
         if name is not None:
@@ -23533,66 +8379,25 @@ class ReferenceGrantSpecTo(dict):
     @_builtins.property
     @pulumi.getter
     def group(self) -> _builtins.str:
-        """
-        Group is the group of the referent.
-        When empty, the Kubernetes core API group is inferred.
-
-        Support: Core
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> _builtins.str:
-        """
-        Kind is the kind of the referent. Although implementations may support
-        additional resources, the following types are part of the "Core"
-        support level for this field:
-
-        * Secret when used to permit a SecretObjectReference
-        * Service when used to permit a BackendObjectReference
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the referent. When unspecified, this policy
-        refers to all resources of the specified Group and Kind in the local
-        namespace.
-        """
         return pulumi.get(self, "name")
 
 
 @pulumi.output_type
 class ReferenceGrantSpecToPatch(dict):
-    """
-    ReferenceGrantTo describes what Kinds are allowed as targets of the
-    references.
-    """
     def __init__(__self__, *,
                  group: Optional[_builtins.str] = None,
                  kind: Optional[_builtins.str] = None,
                  name: Optional[_builtins.str] = None):
-        """
-        ReferenceGrantTo describes what Kinds are allowed as targets of the
-        references.
-
-        :param _builtins.str group: Group is the group of the referent.
-               When empty, the Kubernetes core API group is inferred.
-               
-               Support: Core
-        :param _builtins.str kind: Kind is the kind of the referent. Although implementations may support
-               additional resources, the following types are part of the "Core"
-               support level for this field:
-               
-               * Secret when used to permit a SecretObjectReference
-               * Service when used to permit a BackendObjectReference
-        :param _builtins.str name: Name is the name of the referent. When unspecified, this policy
-               refers to all resources of the specified Group and Kind in the local
-               namespace.
-        """
         if group is not None:
             pulumi.set(__self__, "group", group)
         if kind is not None:
@@ -23603,35 +8408,16 @@ class ReferenceGrantSpecToPatch(dict):
     @_builtins.property
     @pulumi.getter
     def group(self) -> Optional[_builtins.str]:
-        """
-        Group is the group of the referent.
-        When empty, the Kubernetes core API group is inferred.
-
-        Support: Core
-        """
         return pulumi.get(self, "group")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[_builtins.str]:
-        """
-        Kind is the kind of the referent. Although implementations may support
-        additional resources, the following types are part of the "Core"
-        support level for this field:
-
-        * Secret when used to permit a SecretObjectReference
-        * Service when used to permit a BackendObjectReference
-        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
-        """
-        Name is the name of the referent. When unspecified, this policy
-        refers to all resources of the specified Group and Kind in the local
-        namespace.
-        """
         return pulumi.get(self, "name")
 
 

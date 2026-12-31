@@ -99,10 +99,7 @@ class Gateway(pulumi.CustomResource):
                  spec: pulumi.Input[Optional[Union['GatewaySpecArgs', 'GatewaySpecArgsDict', 'outputs.GatewaySpec']]] = None,
                  __props__=None):
         """
-        Gateway represents an instance of a service-traffic handling infrastructure
-        by binding Listeners to a set of IP addresses.
-        A Gateway name SHOULD be compliant with RFC 1035, consisting of a maximum of 63 lower case alphanumeric
-        characters or hyphens ('-'), and MUST start and end with an alphanumeric character.
+        Create a Gateway resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
@@ -117,10 +114,7 @@ class Gateway(pulumi.CustomResource):
                  args: GatewayInitArgs,
                  opts: Optional[pulumi.ResourceOptions] = None):
         """
-        Gateway represents an instance of a service-traffic handling infrastructure
-        by binding Listeners to a set of IP addresses.
-        A Gateway name SHOULD be compliant with RFC 1035, consisting of a maximum of 63 lower case alphanumeric
-        characters or hyphens ('-'), and MUST start and end with an alphanumeric character.
+        Create a Gateway resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param GatewayInitArgs args: The arguments to use to populate this resource's properties.

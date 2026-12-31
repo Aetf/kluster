@@ -9,14 +9,8 @@ import typing
 from .Certificate import *
 from .CertificateList import *
 from .CertificatePatch import *
-from .CertificateRequest import *
-from .CertificateRequestList import *
-from .CertificateRequestPatch import *
 from .ClusterIssuer import *
 from .ClusterIssuerList import *
 from .ClusterIssuerPatch import *
-from .Issuer import *
-from .IssuerList import *
-from .IssuerPatch import *
 from ._inputs import *
 from . import outputs

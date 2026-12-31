@@ -30,11 +30,6 @@ __all__ = [
 
 @pulumi.output_type
 class SealedSecret(dict):
-    """
-    SealedSecret is the K8s representation of a "sealed Secret" - a
-    regular k8s Secret that has been sealed (encrypted) using the
-    controller's key.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -59,10 +54,6 @@ class SealedSecret(dict):
                  metadata: Optional['pulumi_kubernetes.meta.v1.outputs.ObjectMeta'] = None,
                  status: Optional['outputs.SealedSecretStatus'] = None):
         """
-        SealedSecret is the K8s representation of a "sealed Secret" - a
-        regular k8s Secret that has been sealed (encrypted) using the
-        controller's key.
-
         :param Literal['bitnami.com/v1alpha1'] api_version: APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
         :param Literal['SealedSecret'] kind: Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
         :param 'pulumi_kubernetes.meta.v1.ObjectMetaArgs' metadata: Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
@@ -114,9 +105,6 @@ class SealedSecret(dict):
 
 @pulumi.output_type
 class SealedSecretSpec(dict):
-    """
-    SealedSecretSpec is the specification of a SealedSecret.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -138,11 +126,6 @@ class SealedSecretSpec(dict):
                  encrypted_data: Mapping[str, Any],
                  data: Optional[_builtins.str] = None,
                  template: Optional['outputs.SealedSecretSpecTemplate'] = None):
-        """
-        SealedSecretSpec is the specification of a SealedSecret.
-
-        :param _builtins.str data: Data is deprecated and will be removed eventually. Use per-value EncryptedData instead.
-        """
         pulumi.set(__self__, "encrypted_data", encrypted_data)
         if data is not None:
             pulumi.set(__self__, "data", data)
@@ -157,9 +140,6 @@ class SealedSecretSpec(dict):
     @_builtins.property
     @pulumi.getter
     def data(self) -> Optional[_builtins.str]:
-        """
-        Data is deprecated and will be removed eventually. Use per-value EncryptedData instead.
-        """
         return pulumi.get(self, "data")
 
     @_builtins.property
@@ -170,9 +150,6 @@ class SealedSecretSpec(dict):
 
 @pulumi.output_type
 class SealedSecretSpecPatch(dict):
-    """
-    SealedSecretSpec is the specification of a SealedSecret.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -194,11 +171,6 @@ class SealedSecretSpecPatch(dict):
                  data: Optional[_builtins.str] = None,
                  encrypted_data: Optional[Mapping[str, Any]] = None,
                  template: Optional['outputs.SealedSecretSpecTemplatePatch'] = None):
-        """
-        SealedSecretSpec is the specification of a SealedSecret.
-
-        :param _builtins.str data: Data is deprecated and will be removed eventually. Use per-value EncryptedData instead.
-        """
         if data is not None:
             pulumi.set(__self__, "data", data)
         if encrypted_data is not None:
@@ -209,9 +181,6 @@ class SealedSecretSpecPatch(dict):
     @_builtins.property
     @pulumi.getter
     def data(self) -> Optional[_builtins.str]:
-        """
-        Data is deprecated and will be removed eventually. Use per-value EncryptedData instead.
-        """
         return pulumi.get(self, "data")
 
     @_builtins.property
@@ -227,28 +196,11 @@ class SealedSecretSpecPatch(dict):
 
 @pulumi.output_type
 class SealedSecretSpecTemplate(dict):
-    """
-    Template defines the structure of the Secret that will be
-    created from this sealed secret.
-    """
     def __init__(__self__, *,
                  data: Optional[Mapping[str, _builtins.str]] = None,
                  immutable: Optional[_builtins.bool] = None,
                  metadata: Optional[Mapping[str, Any]] = None,
                  type: Optional[_builtins.str] = None):
-        """
-        Template defines the structure of the Secret that will be
-        created from this sealed secret.
-
-        :param Mapping[str, _builtins.str] data: Keys that should be templated using decrypted data.
-        :param _builtins.bool immutable: Immutable, if set to true, ensures that data stored in the Secret cannot
-               be updated (only object metadata can be modified).
-               If not set to true, the field can be modified at any time.
-               Defaulted to nil.
-        :param Mapping[str, Any] metadata: Standard object's metadata.
-               More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
-        :param _builtins.str type: Used to facilitate programmatic handling of secret data.
-        """
         if data is not None:
             pulumi.set(__self__, "data", data)
         if immutable is not None:
@@ -261,64 +213,31 @@ class SealedSecretSpecTemplate(dict):
     @_builtins.property
     @pulumi.getter
     def data(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        Keys that should be templated using decrypted data.
-        """
         return pulumi.get(self, "data")
 
     @_builtins.property
     @pulumi.getter
     def immutable(self) -> Optional[_builtins.bool]:
-        """
-        Immutable, if set to true, ensures that data stored in the Secret cannot
-        be updated (only object metadata can be modified).
-        If not set to true, the field can be modified at any time.
-        Defaulted to nil.
-        """
         return pulumi.get(self, "immutable")
 
     @_builtins.property
     @pulumi.getter
     def metadata(self) -> Optional[Mapping[str, Any]]:
-        """
-        Standard object's metadata.
-        More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
-        """
         return pulumi.get(self, "metadata")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        Used to facilitate programmatic handling of secret data.
-        """
         return pulumi.get(self, "type")
 
 
 @pulumi.output_type
 class SealedSecretSpecTemplatePatch(dict):
-    """
-    Template defines the structure of the Secret that will be
-    created from this sealed secret.
-    """
     def __init__(__self__, *,
                  data: Optional[Mapping[str, _builtins.str]] = None,
                  immutable: Optional[_builtins.bool] = None,
                  metadata: Optional[Mapping[str, Any]] = None,
                  type: Optional[_builtins.str] = None):
-        """
-        Template defines the structure of the Secret that will be
-        created from this sealed secret.
-
-        :param Mapping[str, _builtins.str] data: Keys that should be templated using decrypted data.
-        :param _builtins.bool immutable: Immutable, if set to true, ensures that data stored in the Secret cannot
-               be updated (only object metadata can be modified).
-               If not set to true, the field can be modified at any time.
-               Defaulted to nil.
-        :param Mapping[str, Any] metadata: Standard object's metadata.
-               More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
-        :param _builtins.str type: Used to facilitate programmatic handling of secret data.
-        """
         if data is not None:
             pulumi.set(__self__, "data", data)
         if immutable is not None:
@@ -331,45 +250,26 @@ class SealedSecretSpecTemplatePatch(dict):
     @_builtins.property
     @pulumi.getter
     def data(self) -> Optional[Mapping[str, _builtins.str]]:
-        """
-        Keys that should be templated using decrypted data.
-        """
         return pulumi.get(self, "data")
 
     @_builtins.property
     @pulumi.getter
     def immutable(self) -> Optional[_builtins.bool]:
-        """
-        Immutable, if set to true, ensures that data stored in the Secret cannot
-        be updated (only object metadata can be modified).
-        If not set to true, the field can be modified at any time.
-        Defaulted to nil.
-        """
         return pulumi.get(self, "immutable")
 
     @_builtins.property
     @pulumi.getter
     def metadata(self) -> Optional[Mapping[str, Any]]:
-        """
-        Standard object's metadata.
-        More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
-        """
         return pulumi.get(self, "metadata")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        Used to facilitate programmatic handling of secret data.
-        """
         return pulumi.get(self, "type")
 
 
 @pulumi.output_type
 class SealedSecretStatus(dict):
-    """
-    SealedSecretStatus is the most recently observed status of the SealedSecret.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -390,12 +290,6 @@ class SealedSecretStatus(dict):
     def __init__(__self__, *,
                  conditions: Optional[Sequence['outputs.SealedSecretStatusConditions']] = None,
                  observed_generation: Optional[_builtins.int] = None):
-        """
-        SealedSecretStatus is the most recently observed status of the SealedSecret.
-
-        :param Sequence['SealedSecretStatusConditionsArgs'] conditions: Represents the latest available observations of a sealed secret's current state.
-        :param _builtins.int observed_generation: ObservedGeneration reflects the generation most recently observed by the sealed-secrets controller.
-        """
         if conditions is not None:
             pulumi.set(__self__, "conditions", conditions)
         if observed_generation is not None:
@@ -404,25 +298,16 @@ class SealedSecretStatus(dict):
     @_builtins.property
     @pulumi.getter
     def conditions(self) -> Optional[Sequence['outputs.SealedSecretStatusConditions']]:
-        """
-        Represents the latest available observations of a sealed secret's current state.
-        """
         return pulumi.get(self, "conditions")
 
     @_builtins.property
     @pulumi.getter(name="observedGeneration")
     def observed_generation(self) -> Optional[_builtins.int]:
-        """
-        ObservedGeneration reflects the generation most recently observed by the sealed-secrets controller.
-        """
         return pulumi.get(self, "observed_generation")
 
 
 @pulumi.output_type
 class SealedSecretStatusConditions(dict):
-    """
-    SealedSecretCondition describes the state of a sealed secret at a certain point.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -449,18 +334,6 @@ class SealedSecretStatusConditions(dict):
                  last_update_time: Optional[_builtins.str] = None,
                  message: Optional[_builtins.str] = None,
                  reason: Optional[_builtins.str] = None):
-        """
-        SealedSecretCondition describes the state of a sealed secret at a certain point.
-
-        :param _builtins.str status: Status of the condition for a sealed secret.
-               Valid values for "Synced": "True", "False", or "Unknown".
-        :param _builtins.str type: Type of condition for a sealed secret.
-               Valid value: "Synced"
-        :param _builtins.str last_transition_time: Last time the condition transitioned from one status to another.
-        :param _builtins.str last_update_time: The last time this condition was updated.
-        :param _builtins.str message: A human readable message indicating details about the transition.
-        :param _builtins.str reason: The reason for the condition's last transition.
-        """
         pulumi.set(__self__, "status", status)
         pulumi.set(__self__, "type", type)
         if last_transition_time is not None:
@@ -475,59 +348,36 @@ class SealedSecretStatusConditions(dict):
     @_builtins.property
     @pulumi.getter
     def status(self) -> _builtins.str:
-        """
-        Status of the condition for a sealed secret.
-        Valid values for "Synced": "True", "False", or "Unknown".
-        """
         return pulumi.get(self, "status")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> _builtins.str:
-        """
-        Type of condition for a sealed secret.
-        Valid value: "Synced"
-        """
         return pulumi.get(self, "type")
 
     @_builtins.property
     @pulumi.getter(name="lastTransitionTime")
     def last_transition_time(self) -> Optional[_builtins.str]:
-        """
-        Last time the condition transitioned from one status to another.
-        """
         return pulumi.get(self, "last_transition_time")
 
     @_builtins.property
     @pulumi.getter(name="lastUpdateTime")
     def last_update_time(self) -> Optional[_builtins.str]:
-        """
-        The last time this condition was updated.
-        """
         return pulumi.get(self, "last_update_time")
 
     @_builtins.property
     @pulumi.getter
     def message(self) -> Optional[_builtins.str]:
-        """
-        A human readable message indicating details about the transition.
-        """
         return pulumi.get(self, "message")
 
     @_builtins.property
     @pulumi.getter
     def reason(self) -> Optional[_builtins.str]:
-        """
-        The reason for the condition's last transition.
-        """
         return pulumi.get(self, "reason")
 
 
 @pulumi.output_type
 class SealedSecretStatusConditionsPatch(dict):
-    """
-    SealedSecretCondition describes the state of a sealed secret at a certain point.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -554,18 +404,6 @@ class SealedSecretStatusConditionsPatch(dict):
                  reason: Optional[_builtins.str] = None,
                  status: Optional[_builtins.str] = None,
                  type: Optional[_builtins.str] = None):
-        """
-        SealedSecretCondition describes the state of a sealed secret at a certain point.
-
-        :param _builtins.str last_transition_time: Last time the condition transitioned from one status to another.
-        :param _builtins.str last_update_time: The last time this condition was updated.
-        :param _builtins.str message: A human readable message indicating details about the transition.
-        :param _builtins.str reason: The reason for the condition's last transition.
-        :param _builtins.str status: Status of the condition for a sealed secret.
-               Valid values for "Synced": "True", "False", or "Unknown".
-        :param _builtins.str type: Type of condition for a sealed secret.
-               Valid value: "Synced"
-        """
         if last_transition_time is not None:
             pulumi.set(__self__, "last_transition_time", last_transition_time)
         if last_update_time is not None:
@@ -582,59 +420,36 @@ class SealedSecretStatusConditionsPatch(dict):
     @_builtins.property
     @pulumi.getter(name="lastTransitionTime")
     def last_transition_time(self) -> Optional[_builtins.str]:
-        """
-        Last time the condition transitioned from one status to another.
-        """
         return pulumi.get(self, "last_transition_time")
 
     @_builtins.property
     @pulumi.getter(name="lastUpdateTime")
     def last_update_time(self) -> Optional[_builtins.str]:
-        """
-        The last time this condition was updated.
-        """
         return pulumi.get(self, "last_update_time")
 
     @_builtins.property
     @pulumi.getter
     def message(self) -> Optional[_builtins.str]:
-        """
-        A human readable message indicating details about the transition.
-        """
         return pulumi.get(self, "message")
 
     @_builtins.property
     @pulumi.getter
     def reason(self) -> Optional[_builtins.str]:
-        """
-        The reason for the condition's last transition.
-        """
         return pulumi.get(self, "reason")
 
     @_builtins.property
     @pulumi.getter
     def status(self) -> Optional[_builtins.str]:
-        """
-        Status of the condition for a sealed secret.
-        Valid values for "Synced": "True", "False", or "Unknown".
-        """
         return pulumi.get(self, "status")
 
     @_builtins.property
     @pulumi.getter
     def type(self) -> Optional[_builtins.str]:
-        """
-        Type of condition for a sealed secret.
-        Valid value: "Synced"
-        """
         return pulumi.get(self, "type")
 
 
 @pulumi.output_type
 class SealedSecretStatusPatch(dict):
-    """
-    SealedSecretStatus is the most recently observed status of the SealedSecret.
-    """
     @staticmethod
     def __key_warning(key: str):
         suggest = None
@@ -655,12 +470,6 @@ class SealedSecretStatusPatch(dict):
     def __init__(__self__, *,
                  conditions: Optional[Sequence['outputs.SealedSecretStatusConditionsPatch']] = None,
                  observed_generation: Optional[_builtins.int] = None):
-        """
-        SealedSecretStatus is the most recently observed status of the SealedSecret.
-
-        :param Sequence['SealedSecretStatusConditionsPatchArgs'] conditions: Represents the latest available observations of a sealed secret's current state.
-        :param _builtins.int observed_generation: ObservedGeneration reflects the generation most recently observed by the sealed-secrets controller.
-        """
         if conditions is not None:
             pulumi.set(__self__, "conditions", conditions)
         if observed_generation is not None:
@@ -669,17 +478,11 @@ class SealedSecretStatusPatch(dict):
     @_builtins.property
     @pulumi.getter
     def conditions(self) -> Optional[Sequence['outputs.SealedSecretStatusConditionsPatch']]:
-        """
-        Represents the latest available observations of a sealed secret's current state.
-        """
         return pulumi.get(self, "conditions")
 
     @_builtins.property
     @pulumi.getter(name="observedGeneration")
     def observed_generation(self) -> Optional[_builtins.int]:
-        """
-        ObservedGeneration reflects the generation most recently observed by the sealed-secrets controller.
-        """
         return pulumi.get(self, "observed_generation")
 
 

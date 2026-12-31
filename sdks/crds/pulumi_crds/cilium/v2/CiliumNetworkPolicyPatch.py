@@ -33,7 +33,6 @@ class CiliumNetworkPolicyPatchArgs:
         :param pulumi.Input[Literal['cilium.io/v2']] api_version: APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
         :param pulumi.Input[Literal['CiliumNetworkPolicy']] kind: Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
         :param pulumi.Input['pulumi_kubernetes.meta.v1.ObjectMetaPatchArgs'] metadata: Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
-        :param pulumi.Input[Sequence[pulumi.Input['CiliumNetworkPolicySpecsPatchArgs']]] specs: Specs is a list of desired Cilium specific rule specification.
         """
         if api_version is not None:
             pulumi.set(__self__, "api_version", 'cilium.io/v2')
@@ -94,9 +93,6 @@ class CiliumNetworkPolicyPatchArgs:
     @_builtins.property
     @pulumi.getter
     def specs(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['CiliumNetworkPolicySpecsPatchArgs']]]]:
-        """
-        Specs is a list of desired Cilium specific rule specification.
-        """
         return pulumi.get(self, "specs")
 
     @specs.setter
@@ -123,15 +119,13 @@ class CiliumNetworkPolicyPatch(pulumi.CustomResource):
         Conflicts will result in an error by default, but can be forced using the "pulumi.com/patchForce" annotation. See the
         [Server-Side Apply Docs](https://www.pulumi.com/registry/packages/kubernetes/how-to-guides/managing-resources-with-server-side-apply/) for
         additional information about using Server-Side Apply to manage Kubernetes resources with Pulumi.
-        CiliumNetworkPolicy is a Kubernetes third-party resource with an extended
-        version of NetworkPolicy.
+
 
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
         :param pulumi.Input[Literal['cilium.io/v2']] api_version: APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
         :param pulumi.Input[Literal['CiliumNetworkPolicy']] kind: Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
         :param pulumi.Input[pulumi.InputType['pulumi_kubernetes.meta.v1.ObjectMetaPatchArgs']] metadata: Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
-        :param pulumi.Input[Sequence[pulumi.Input[Union['CiliumNetworkPolicySpecsPatchArgs', 'CiliumNetworkPolicySpecsPatchArgsDict', 'outputs.CiliumNetworkPolicySpecsPatch']]]] specs: Specs is a list of desired Cilium specific rule specification.
         """
         ...
     @overload
@@ -146,8 +140,7 @@ class CiliumNetworkPolicyPatch(pulumi.CustomResource):
         Conflicts will result in an error by default, but can be forced using the "pulumi.com/patchForce" annotation. See the
         [Server-Side Apply Docs](https://www.pulumi.com/registry/packages/kubernetes/how-to-guides/managing-resources-with-server-side-apply/) for
         additional information about using Server-Side Apply to manage Kubernetes resources with Pulumi.
-        CiliumNetworkPolicy is a Kubernetes third-party resource with an extended
-        version of NetworkPolicy.
+
 
         :param str resource_name: The name of the resource.
         :param CiliumNetworkPolicyPatchArgs args: The arguments to use to populate this resource's properties.
@@ -253,9 +246,6 @@ class CiliumNetworkPolicyPatch(pulumi.CustomResource):
     @_builtins.property
     @pulumi.getter
     def specs(self) -> pulumi.Output[Optional[Sequence['outputs.CiliumNetworkPolicySpecsPatch']]]:
-        """
-        Specs is a list of desired Cilium specific rule specification.
-        """
         return pulumi.get(self, "specs")
 
     @_builtins.property

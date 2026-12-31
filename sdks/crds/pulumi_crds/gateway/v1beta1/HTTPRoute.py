@@ -99,10 +99,7 @@ class HTTPRoute(pulumi.CustomResource):
                  spec: pulumi.Input[Optional[Union['HTTPRouteSpecArgs', 'HTTPRouteSpecArgsDict', 'outputs.HTTPRouteSpec']]] = None,
                  __props__=None):
         """
-        HTTPRoute provides a way to route HTTP requests. This includes the capability
-        to match requests by hostname, path, header, or query param. Filters can be
-        used to specify additional processing steps. Backends specify where matching
-        requests should be routed.
+        Create a HTTPRoute resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
@@ -117,10 +114,7 @@ class HTTPRoute(pulumi.CustomResource):
                  args: HTTPRouteInitArgs,
                  opts: Optional[pulumi.ResourceOptions] = None):
         """
-        HTTPRoute provides a way to route HTTP requests. This includes the capability
-        to match requests by hostname, path, header, or query param. Filters can be
-        used to specify additional processing steps. Backends specify where matching
-        requests should be routed.
+        Create a HTTPRoute resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param HTTPRouteInitArgs args: The arguments to use to populate this resource's properties.

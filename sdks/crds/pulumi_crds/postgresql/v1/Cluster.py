@@ -98,8 +98,7 @@ class Cluster(pulumi.CustomResource):
                  spec: pulumi.Input[Optional[Union['ClusterSpecArgs', 'ClusterSpecArgsDict', 'outputs.ClusterSpec']]] = None,
                  __props__=None):
         """
-        Cluster defines the API schema for a highly available PostgreSQL database cluster
-        managed by CloudNativePG.
+        Create a Cluster resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
@@ -114,8 +113,7 @@ class Cluster(pulumi.CustomResource):
                  args: ClusterInitArgs,
                  opts: Optional[pulumi.ResourceOptions] = None):
         """
-        Cluster defines the API schema for a highly available PostgreSQL database cluster
-        managed by CloudNativePG.
+        Create a Cluster resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param ClusterInitArgs args: The arguments to use to populate this resource's properties.

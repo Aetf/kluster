@@ -98,7 +98,7 @@ class Database(pulumi.CustomResource):
                  spec: pulumi.Input[Optional[Union['DatabaseSpecArgs', 'DatabaseSpecArgsDict', 'outputs.DatabaseSpec']]] = None,
                  __props__=None):
         """
-        Database is the Schema for the databases API
+        Create a Database resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
@@ -113,7 +113,7 @@ class Database(pulumi.CustomResource):
                  args: DatabaseInitArgs,
                  opts: Optional[pulumi.ResourceOptions] = None):
         """
-        Database is the Schema for the databases API
+        Create a Database resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param DatabaseInitArgs args: The arguments to use to populate this resource's properties.
