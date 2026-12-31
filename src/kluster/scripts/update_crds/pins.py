@@ -97,14 +97,12 @@ RECORDED_SUBCHARTS: Mapping[str, Sequence[str]] = {
 
 #: Groups that reach the renderer but must not reach the bundle.
 #:
-#: `fpga.intel.com` rides along in the Intel operator chart and belongs to the
-#: retired FPGA plugin; `gateway.networking.x-k8s.io` is the experimental
-#: channel's *extended* group (XBackend, XMesh, XBackendTrafficPolicy), which
-#: nothing here declares and whose module name collides with the standard
-#: group's: the generator names a group's module after its first segment.
+#: `gateway.networking.x-k8s.io` is the experimental channel's *extended*
+#: group (XBackend, XMesh, XBackendTrafficPolicy), which nothing here declares
+#: and whose module name collides with the standard group's: the generator
+#: names a group's module after its first segment.
 DROPPED_GROUPS: frozenset[str] = frozenset(
     {
-        'fpga.intel.com',
         'gateway.networking.x-k8s.io',
     }
 )

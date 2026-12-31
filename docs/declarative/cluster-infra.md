@@ -877,8 +877,9 @@ classes its objects fall into (§1.2):
     plugin's chart is installed behind them, which orders the writes to
     the API; the API server takes the policy in through its informers,
     after its write. The operator writes the DaemonSet only when it
-    creates it and when the image, the initialization container, the node
-    selector, the arguments or the tolerations it sets change, so a
+    creates it and when the image, the volumes, the initialization
+    container, the node selector, the arguments, the tolerations or the
+    service account it sets change, so a
     DaemonSet written before the policy took effect keeps no class until
     its next write. That write is
     `kubectl -n inteldeviceplugins-system rollout restart daemonset/intel-gpu-plugin-gpu`,

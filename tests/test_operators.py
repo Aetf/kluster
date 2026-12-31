@@ -59,14 +59,14 @@ PRIORITY_CLASS = 'kubernetes:scheduling.k8s.io/v1:PriorityClass'
 
 #: The label the GPU plugin chart's `NodeFeatureRule` puts on a node with an
 #: Intel display-class PCI device whose kernel has `i915` or `xe`
-#: (`templates/gpu.yaml` of `intel-device-plugins-gpu` 0.36.0).
+#: (`templates/gpu.yaml` of `intel-device-plugins-gpu` 0.37.3).
 INTEL_GPU_NODE_LABEL = 'intel.feature.node.kubernetes.io/gpu'
 
 
 def operators_daemonset(plugin: str) -> str:
     """The name the device-plugin operator gives the DaemonSet it creates for the `GpuDevicePlugin` named `plugin`.
 
-    `NewDaemonSet` in its `pkg/controllers/gpu/controller.go` at v0.36.0
+    `NewDaemonSet` in its `pkg/controllers/gpu/controller.go` at v0.37.3
     suffixes the name of the DaemonSet in its embedded manifest,
     `intel-gpu-plugin`, with the plugin's name, joined by `-`.
     """
@@ -168,7 +168,7 @@ def test_the_device_plugin_operator_runs_the_gpus_controller_alone(applied: Run)
 
 
 def serving_certificate(**spec: Any) -> dict[str, Any]:
-    """The operator's `Certificate` as its chart renders it (`templates/operator.yaml` at 0.36.0), with `spec` added."""
+    """The operator's `Certificate` as its chart renders it (`templates/operator.yaml` at 0.37.3), with `spec` added."""
     service = 'inteldeviceplugins-webhook-service.inteldeviceplugins-system.svc'
     return {
         'apiVersion': 'cert-manager.io/v1',

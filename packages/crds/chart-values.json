@@ -2479,7 +2479,7 @@
       "sharedDevNum",
       "tolerations"
     ],
-    "version": "0.36.0"
+    "version": "0.37.3"
   },
   "versions:chart-intel-device-plugins-operator": {
     "free-form": [
@@ -2488,6 +2488,7 @@
     "paths": [
       "manager",
       "manager.devices",
+      "manager.extraEnv",
       "manager.image",
       "manager.image.hub",
       "manager.image.pullPolicy",
@@ -2507,7 +2508,7 @@
       "resources.requests.memory",
       "tolerations"
     ],
-    "version": "0.36.0"
+    "version": "0.37.3"
   },
   "versions:chart-metrics-server": {
     "free-form": [
@@ -2862,6 +2863,33 @@
       "gc.resources.requests.cpu",
       "gc.resources.requests.memory",
       "gc.revisionHistoryLimit",
+      "gc.securityContext",
+      "gc.securityContext.allowPrivilegeEscalation",
+      "gc.securityContext.appArmorProfile",
+      "gc.securityContext.appArmorProfile.localhostProfile",
+      "gc.securityContext.appArmorProfile.type",
+      "gc.securityContext.capabilities",
+      "gc.securityContext.capabilities.add",
+      "gc.securityContext.capabilities.drop",
+      "gc.securityContext.privileged",
+      "gc.securityContext.procMount",
+      "gc.securityContext.readOnlyRootFilesystem",
+      "gc.securityContext.runAsGroup",
+      "gc.securityContext.runAsNonRoot",
+      "gc.securityContext.runAsUser",
+      "gc.securityContext.seLinuxOptions",
+      "gc.securityContext.seLinuxOptions.level",
+      "gc.securityContext.seLinuxOptions.role",
+      "gc.securityContext.seLinuxOptions.type",
+      "gc.securityContext.seLinuxOptions.user",
+      "gc.securityContext.seccompProfile",
+      "gc.securityContext.seccompProfile.localhostProfile",
+      "gc.securityContext.seccompProfile.type",
+      "gc.securityContext.windowsOptions",
+      "gc.securityContext.windowsOptions.gmsaCredentialSpec",
+      "gc.securityContext.windowsOptions.gmsaCredentialSpecName",
+      "gc.securityContext.windowsOptions.hostProcess",
+      "gc.securityContext.windowsOptions.runAsUserName",
       "gc.serviceAccount",
       "gc.serviceAccount.annotations",
       "gc.serviceAccount.create",
@@ -3124,6 +3152,11 @@
       "topologyUpdater.serviceAccount.name",
       "topologyUpdater.tolerations",
       "topologyUpdater.updateInterval",
+      "topologyUpdater.updateStrategy",
+      "topologyUpdater.updateStrategy.rollingUpdate",
+      "topologyUpdater.updateStrategy.rollingUpdate.maxSurge",
+      "topologyUpdater.updateStrategy.rollingUpdate.maxUnavailable",
+      "topologyUpdater.updateStrategy.type",
       "topologyUpdater.watchNamespace",
       "worker",
       "worker.affinity",
@@ -3242,7 +3275,7 @@
       "worker.updateStrategy.rollingUpdate.maxUnavailable",
       "worker.updateStrategy.type"
     ],
-    "version": "0.19.0"
+    "version": "0.20.1"
   },
   "versions:chart-plugin-barman-cloud": {
     "free-form": [

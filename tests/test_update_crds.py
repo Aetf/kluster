@@ -102,11 +102,11 @@ DROPPED = """
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
-  name: acceleratorfunctions.fpga.intel.com
+  name: xbackends.gateway.networking.x-k8s.io
 spec:
-  group: fpga.intel.com
+  group: gateway.networking.x-k8s.io
   names:
-    kind: AcceleratorFunction
+    kind: XBackend
 """
 
 DEPLOYMENT = """
@@ -123,8 +123,8 @@ def test_select_crds_keeps_only_custom_resource_definitions() -> None:
     assert [crd.name for crd in selected] == ['widgets.example.com']
 
 
-def test_select_crds_drops_retired_groups() -> None:
-    """`fpga.intel.com` rides along in the Intel operator chart and is retired."""
+def test_select_crds_drops_the_groups_the_bundle_leaves_out() -> None:
+    """The Gateway API's experimental channel carries its extended group, whose module would collide with the standard one's."""
     selected = sources.select_crds([DROPPED, CRD])
 
     assert [crd.group for crd in selected] == ['example.com']

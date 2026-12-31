@@ -24,22 +24,19 @@ as changes in this module alone.
 cap (`gpu_values`), a removable layer of one value described where it is
 written.
 
-The operator itself is not inert at its pinned chart, 0.36.0. That chart
-registers two mutating webhooks on every pod creation in the cluster, the
-FPGA's and SGX's, and an operator running the GPU's controller alone serves
-neither: each call is answered 404 and fails open (`failurePolicy: Ignore`),
-after up to the 10 s default timeout when the worker is unreachable. Chart
-0.37.0 removes the FPGA's and registers SGX's only for an operator that runs
-SGX's controller, and Aetf/kluster#428, renovate's in-cluster bump, moves both
-Intel pins to it.
+The operator runs the GPU's controller alone (`operator_values`), which also
+keeps it out of every pod's creation: its chart registers a webhook on pods
+only for an operator that runs SGX's (`templates/operator.yaml` at 0.37.3).
 
 Its chart's serving certificate names no subject, and takes none as a value,
 so a transform names one as the chart is installed (`named_certificate`).
-The `GpuDevicePlugin` is replaced when its image changes (`made_anew`).
+The operator and the plugin's chart are given one image, at the operator's
+release (`operator_values`, `gpu_values`), and the `GpuDevicePlugin` is
+replaced when it changes (`made_anew`).
 
 Both namespaces are `privileged` (cluster-infra.md §0), each with its reason
 at its declaration: NFD's worker reads the host through host paths, and the
-plugin mounts the GPU's device nodes. The plugin's DaemonSet runs in the
+plugin mounts the host's `/dev`. The plugin's DaemonSet runs in the
 operator's namespace, which is where the operator creates it.
 
 **Both per-node agents run at `conventions.NODE_AGENT_PRIORITY_CLASS`**, so no
@@ -175,7 +172,7 @@ _NFD_MASTER_RESOURCES = Resources(
         "a reading on this cluster holds the requests and not the limits, since it was taken under the chart's 4Gi and "
         f'under no CPU limit. Over {_READ_OVER}, on a control plane, its own memory had a median of 12.5 MiB and a '
         'peak of 18.1 MiB, its working set peaked at 38.5 MiB, and its CPU rate had a 99th percentile of 0.0005 cores '
-        'and a peak of 0.0007. The memory limit holds its 50.9 MiB binary beside that peak, with over a third to '
+        'and a peak of 0.0007. The memory limit holds its 58.9 MiB binary beside that peak, with over a third to '
         "spare; its start's heap is unread. Its CPU is bounded and not read: its start on cp3 at 2026-12-20 23:52Z was "
         'ready in 9 s, which on two cores is 18 CPU-seconds at most, or 180 s at the 100m limit, and its startup '
         'probe allows 300'
@@ -197,7 +194,7 @@ _OPERATOR_RESOURCES = Resources(
         window=_READ_OVER,
         source="this cluster's metrics store, `vmsingle-monitoring-victoria-metrics-k8s-stack`",
         start=Start.bounded(
-            binary=55.2,
+            binary=56.2,
             heap=19.0,
             cpu_limit=100,
             seconds=10,
@@ -239,15 +236,37 @@ def nfd_values() -> dict[str, object]:
     }
 
 
-def operator_values() -> dict[str, object]:
-    """The operator's values: of the device kinds it can run, the GPU's controller alone; and its manager's resources."""
-    return {'manager': {'devices': {'gpu': True}}, 'resources': _OPERATOR_RESOURCES.rendered()}
+#: Where the plugin's images are published, as its chart's `image.hub` takes it.
+_PLUGIN_HUB = 'intel'
 
 
-def gpu_values() -> dict[str, object]:
-    """The plugin's values: its nodes selected by the label its own `NodeFeatureRule` sets, and its share cap."""
+def operator_values(release: str) -> dict[str, object]:
+    """The operator's values: of the device kinds it can run, the GPU's controller alone; the plugin's image at `release`, its own; and its manager's resources.
+
+    An operator raises a `GpuDevicePlugin` whose image is older than the oldest
+    it supports, so that a plugin whose object nobody moves is not left behind,
+    and writes the image into the object. The variable names the image it takes
+    instead (`INTEL_GPU_PLUGIN_SHA`, "Upgrade" in its
+    `cmd/operator/README.md`), ahead of any the object states, so it is the one
+    the plugin's chart is given (`gpu_values`). Without it, v0.37.3 raises to
+    0.37.1, which finds no GPU under the mounts v0.37.3 gives it
+    (intel/intel-device-plugins-for-kubernetes#2430), and the chart's own write
+    is refused as a conflict.
+    """
+    return {
+        'manager': {
+            'devices': {'gpu': True},
+            'extraEnv': [{'name': 'INTEL_GPU_PLUGIN_SHA', 'value': f'{_PLUGIN_HUB}/intel-gpu-plugin:{release}'}],
+        },
+        'resources': _OPERATOR_RESOURCES.rendered(),
+    }
+
+
+def gpu_values(release: str) -> dict[str, object]:
+    """The plugin's values: its image at `release`, the operator's; its nodes selected by the label its own `NodeFeatureRule` sets; and its share cap."""
     return {
         'name': GPU_PLUGIN,
+        'image': {'hub': _PLUGIN_HUB, 'tag': release},
         'nodeFeatureRule': True,
         'nodeSelector': {GPU_NODE.key: GPU_NODE.value},
         'sharedDevNum': _SHARE_CAP,
@@ -298,7 +317,7 @@ _SHARE_CAP = 8
 
 #: The name of the DaemonSet in the manifest the operator embeds and builds
 #: each plugin's from (`deployments/gpu_plugin/base/intel-gpu-plugin.yaml` at
-#: v0.36.0).
+#: v0.37.3).
 _PLUGIN_DAEMONSET_BASE = 'intel-gpu-plugin'
 
 #: The label the API server sets on every namespace, holding its name.
@@ -312,7 +331,7 @@ def plugin_daemonset(plugin: str) -> str:
     """The name of the DaemonSet the operator creates for the `GpuDevicePlugin` named `plugin`.
 
     `NewDaemonSet` in the operator's `pkg/controllers/gpu/controller.go` at
-    v0.36.0 names it `SuffixedName(<the embedded manifest's name>, <the
+    v0.37.3 names it `SuffixedName(<the embedded manifest's name>, <the
     plugin's name>)`, and `SuffixedName` (`pkg/controllers/reconciler.go`)
     joins the two with a `-`.
     """
@@ -338,10 +357,10 @@ def plugin_priority(resource_name: str, *, plugin: str, opts: pulumi.ResourceOpt
     **A layer over an upstream gap, removed whole.** The operator builds the
     plugin's DaemonSet from a manifest it embeds, which names no class, and
     `GpuDevicePlugin` has no field to give it one (`NewDaemonSet` in its
-    `pkg/controllers/gpu/controller.go`, from v0.36.0 through upstream `main`
-    past v0.37.1). It is removed once `GpuDevicePlugin` gains a priority
-    class field, which `gpu_values` then sets; the list above the layer is
-    what the removal deletes. The operator's definition is bundled with the
+    `pkg/controllers/gpu/controller.go`, from v0.36.0 through v0.37.3). It is
+    removed once `GpuDevicePlugin` gains a priority class field, which
+    `gpu_values` then sets; the list above the layer is what the removal
+    deletes. The operator's definition is bundled with the
     program, and a test reads it and goes red once it takes such a field.
     The detour leans on two things of the operator's that no test of ours
     can observe, the DaemonSet's name and its namespace, so an operator bump
@@ -355,8 +374,9 @@ def plugin_priority(resource_name: str, *, plugin: str, opts: pulumi.ResourceOpt
     its binding, which orders the writes to the API, while the API server
     takes the policy in through its informers, after its write. And the
     operator writes the DaemonSet only when it creates it and when one of
-    the fields its `UpdateDaemonSet` compares differs: the image, the init
-    container, the node selector, the arguments or the tolerations. So a
+    the fields it compares differs: the image, the volumes and their mounts,
+    the init container, the node selector, the arguments, the tolerations
+    (`UpdateDaemonSet`) or the service account (`Reconcile`). So a
     DaemonSet written before the policy took effect, or before this layer
     existed, keeps no class until its next write, and
     `kubectl rollout restart` is such a write: a patch, which the policy
@@ -585,8 +605,8 @@ class IntelGpuPlugin(Component, pulumi_type='kluster:gpu:IntelGpuPlugin'):
             name=conventions.INTEL_DEVICE_PLUGINS_NAMESPACE,
             looser=LooserLevel(
                 level=PodSecurity.PRIVILEGED,
-                reason="the plugin's DaemonSet, which the operator creates in this namespace, mounts the GPU's "
-                'device nodes from the host, which `baseline` refuses',
+                reason="the plugin's DaemonSet, which the operator creates in this namespace, mounts the host's `/dev`, "
+                'which `baseline` refuses',
             ),
             opts=behind,
         )
@@ -594,7 +614,7 @@ class IntelGpuPlugin(Component, pulumi_type='kluster:gpu:IntelGpuPlugin'):
             f'{name}-operator',
             pin=operator_chart,
             namespace=self.namespace.metadata.name,
-            values=operator_values(),
+            values=operator_values(operator_chart.version),
             opts=pulumi.ResourceOptions.merge(behind, pulumi.ResourceOptions(transforms=[named_certificate])),
         )
         self.priority = plugin_priority(f'{name}-priority', plugin=GPU_PLUGIN, opts=behind)
@@ -602,7 +622,7 @@ class IntelGpuPlugin(Component, pulumi_type='kluster:gpu:IntelGpuPlugin'):
             f'{name}-gpu',
             pin=gpu_chart,
             namespace=self.namespace.metadata.name,
-            values=gpu_values(),
+            values=gpu_values(operator_chart.version),
             opts=self.child_opts(depends_on=[*after, self.operator, *self.priority.resources], transforms=[made_anew]),
         )
 
