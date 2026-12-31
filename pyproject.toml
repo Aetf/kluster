@@ -433,6 +433,8 @@ reportUnnecessaryTypeIgnoreComment = "error"
 # `uv run lint-imports`, in CI beside ruff and basedpyright.
 [tool.importlinter]
 root_packages = ["kluster", "putils"]
+# So that a contract may name a package of the environment.
+include_external_packages = true
 
 # Each entry below is one layer, so the areas *inside* a layer may import each
 # other freely — `homelab` names `talos`'s cluster type in its signature, and a
@@ -493,6 +495,17 @@ name = "The framework knows no installation"
 type = "forbidden"
 source_modules = ["putils"]
 forbidden_modules = ["kluster"]
+
+# A record is plain data, and the overlay's roster, which the records name
+# members out of, is a convention. Read out of the module that admits members
+# by it, it would put the gateway's provider SDKs, and the SSH client it is
+# configured over, into the import graph of a program that only declares DNS
+# records.
+[[tool.importlinter.contracts]]
+name = "DNS records load no package of the gateway's"
+type = "forbidden"
+source_modules = ["kluster.components.dns"]
+forbidden_modules = ["asyncssh", "pulumi_unifi", "pulumi_zerotier"]
 
 # A stack program is wiring, and `kluster.main` is the only thing that
 # dispatches it. Something another module imports for its contents is a

@@ -66,6 +66,11 @@ Only `kluster.stacks.apps` imports application packages under
 `kluster.components.apps`, and scripts run by `deploy.yml` import no
 inert workstation scripts, keeping the leaf-node path allowlist of
 `deploy-affected` sound.
+`kluster.components.dns` loads neither the provider SDKs the gateway is
+declared with nor the SSH client it is configured over: a record is
+plain data, and the overlay's roster it names members out of is a
+convention, so a program that only declares records depends on none of
+them.
 The contract in `pyproject.toml` is the canon for the layers and the
 forbidden edges, and `import-linter` enforces it; where this section and
 the contract disagree, the contract is right.

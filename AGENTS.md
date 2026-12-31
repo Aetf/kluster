@@ -115,7 +115,8 @@ ships with it rather than after it.
   provider knows no `conventions`; `putils` knows no installation; only
   `kluster.main` imports a stack program, and no stack program imports
   another; only `kluster.stacks.apps` imports application packages;
-  deploy scripts import no inert scripts).
+  deploy scripts import no inert scripts; `kluster.components.dns` loads
+  no package of the gateway's).
   `import-linter` enforces it. The contract in `pyproject.toml` is the
   canon for the layers and the forbidden edges; what each layer is for,
   and why each edge is forbidden, is

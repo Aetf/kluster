@@ -10,13 +10,11 @@ per-zone view derived from them.
 
 import ipaddress
 import re
-import sys
 from collections import Counter
 from collections.abc import Iterable
 from typing import Any
 
 import invented_hosts
-import process_sessions
 import pytest
 from mock_monitor import Recorder, declaring, run_under_backstop
 
@@ -182,35 +180,6 @@ def test_a_members_record_carries_the_address_its_roster_entry_holds() -> None:
     record = next(record for record in overlay_records() if record.label == label)
 
     assert record.content == str(conventions.overlay.member(member).address)
-
-
-#: What comes with the module that declares the ZeroTier resources: the two
-#: bridged provider SDKs the gateway is built from, and the SSH client it is
-#: configured over. Named here so the cost of reading the roster from that
-#: module instead of from `conventions` is stated rather than implied.
-GATEWAY_IMPORTS = ('asyncssh', 'pulumi_unifi', 'pulumi_zerotier')
-
-
-def test_the_records_import_without_the_gateway_behind_them() -> None:
-    """The overlay roster is a convention, so declaring records loads no provider.
-
-    `dns.base` reads the roster out of `conventions`, which is plain data.
-    Reading it out of the module that admits members by it would put every
-    package above into the import graph of a program that only declares DNS
-    records — a package dependency on the gateway, bought for a table of names
-    and roles.
-
-    A subprocess is the only honest place to ask: by the time this runs, the
-    rest of the suite has imported all three anyway.
-    """
-    probe = (
-        'import sys, kluster.components.dns.base; '
-        f'print(" ".join(sorted(name for name in {GATEWAY_IMPORTS!r} if name in sys.modules)))'
-    )
-
-    loaded = process_sessions.run([sys.executable, '-c', probe], check=True, text=True, timeout=20)
-
-    assert loaded.stdout.split() == []
 
 
 def test_overlay_labels_are_dns_labels() -> None:
