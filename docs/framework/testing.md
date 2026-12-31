@@ -1852,6 +1852,9 @@ console script the package installs. The operator driver reads the same
 reading, through its second preview, and its own real-engine cases in
 `tests/test_operator_stack.py` plan, show and apply one such change from
 each surface of that preview, a state field and a component's output.
+The diff `stack-plan` prints from the event log is held to the native
+`--diff` of the pinned CLI, and a log that lost an event, or holds a value
+the CLI drops as it reads it, is refused.
 The module also holds the layer's tripwire, a workaround's in the sense
 of the bullet above, for the command and the driver both: the bare
 preview under `--expect-no-changes` still exits 0 on each of those

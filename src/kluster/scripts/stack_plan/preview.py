@@ -31,7 +31,7 @@ recorded and the deadline; an exception a handler raised into the wait could
 land inside `Popen`'s own locking and leave the run unreapable, which is the
 hazard the `signal` documentation's note on handlers and exceptions names.
 
-**A run still going at `TIMEOUT` is stopped** the same way, asked with
+**A run still going at its bound, `TIMEOUT` unless it is given another, is stopped** the same way, asked with
 SIGTERM, and refused (`kluster.lib.Refused`). A run the wait is left by
 anything else, an exception in the command, is stopped the same way before
 the exception goes on. Every bound is a stop-loss, not a measure of a run.
@@ -56,8 +56,10 @@ from kluster.lib import Refused
 log = logging.getLogger(__name__)
 
 #: How long one preview may run before it is stopped. A preview of the
-#: largest stack here takes under two minutes, refreshed; both runs at this bound, each with
-#: its two `GRACE`s, stay inside the 30 minutes a CI step gives the command.
+#: largest stack here takes under two minutes, refreshed. A command that
+#: falls back runs a preview, what `replay.show` runs, and another preview.
+#: Each at its bound and with its `GRACE`s, they stay inside the 30 minutes a
+#: CI step gives the command.
 TIMEOUT = 600
 
 #: How long a run asked to stop has to answer before it is asked again, and
@@ -95,13 +97,18 @@ class Deadline:
 
 
 def run(
-    args: Sequence[str], *, env: Mapping[str, str] | None = None, cwd: Path | None = None, captured: bool = False
+    args: Sequence[str],
+    *,
+    env: Mapping[str, str] | None = None,
+    cwd: Path | None = None,
+    captured: bool = False,
+    timeout: float = TIMEOUT,
 ) -> tuple[int, str]:
     """`pulumi args`: its exit status, and its standard output where `captured`, which is otherwise the terminal's.
 
     `env` replaces the command's own environment, and `cwd` its directory,
     where it is given. Refuses a
-    run stopped at its bound, with no answer back, and raises `Signalled` for
+    run stopped at its bound, `timeout`, with no answer back, and raises `Signalled` for
     one the command was told to stop, in either case once the run has ended.
     """
     sys.stdout.flush()
@@ -118,7 +125,7 @@ def run(
         ) as child,
     ):
         try:
-            status, printed = _wait(child, received, ' '.join(args[:3]))
+            status, printed = _wait(child, received, ' '.join(args[:3]), timeout)
         except BaseException:
             _stop(child, signal.SIGTERM, asked=0)
             raise
@@ -160,7 +167,7 @@ def _received() -> Generator[Received]:
             _ = signal.signal(signum, handler)
 
 
-def _wait(child: sp.Popen[str], received: Received, named: str) -> tuple[int, str]:
+def _wait(child: sp.Popen[str], received: Received, named: str, timeout: float) -> tuple[int, str]:
     """Wait on the run: pass each signal on, ask again at `GRACE` and at the bound, and kill `GRACE` after that.
 
     `asked` counts the askings the kill waits on: the first, a signal's or
@@ -170,7 +177,7 @@ def _wait(child: sp.Popen[str], received: Received, named: str) -> tuple[int, st
     """
     asked = 0
     sent = signal.SIGTERM
-    deadline = Deadline(TIMEOUT)
+    deadline = Deadline(timeout)
     at_bound = False
     while True:
         for signum in received.new():
@@ -186,7 +193,7 @@ def _wait(child: sp.Popen[str], received: Received, named: str) -> tuple[int, st
                 continue
             if asked < 2:
                 if asked == 0:
-                    log.error('stopping `pulumi %s`, still running at its bound of %ss', named, TIMEOUT)
+                    log.error('stopping `pulumi %s`, still running at its bound of %ss', named, timeout)
                     at_bound = True
                 _signal(child, sent)
                 asked += 1
@@ -195,7 +202,7 @@ def _wait(child: sp.Popen[str], received: Received, named: str) -> tuple[int, st
             _signal(child, signal.SIGKILL)
             printed, _ = child.communicate()
         if at_bound:
-            raise Refused(f'`pulumi {named}` did not finish within {TIMEOUT}s and was stopped')
+            raise Refused(f'`pulumi {named}` did not finish within {timeout}s and was stopped')
         return child.returncode, printed or ''
 
 

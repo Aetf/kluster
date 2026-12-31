@@ -16,12 +16,12 @@ is the judgment of a preview that is to hold no change, refreshed or not.
 
 A preview's own exit counts only steps, and an `up` that creates, updates,
 replaces and deletes nothing still writes the state the program registers.
-So the common path takes **one** run of the pinned CLI (`preview`): the
-JSON preview with an event log of `kluster.lib.state_only`, which settles
-nothing-to-write and state-only plans (and saves the guarded plan when asked)
-in a single pass. Only when that preview plans a resource step -- counted or
-uncounted, or a saved plan `guard` refuses -- does a second run print the
-native `--diff --show-replacement-steps` for a human reviewer.
+So **one** preview of the pinned CLI (`preview`) gives the answer and what a
+reviewer reads: the JSON preview with an event log of `kluster.lib.state_only`,
+which saves the guarded plan too when asked. Where it plans a resource step --
+counted or uncounted, or a saved plan `guard` refuses -- the diff is printed
+from that event log (`replay`), and by a second preview only where the log
+does not give it whole.
 
 **On GitHub Actions a plan with a resource step also writes its digest**
 (`digest`), one annotation of the job, for the push that asks the reviewer

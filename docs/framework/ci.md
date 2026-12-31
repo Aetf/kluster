@@ -902,7 +902,7 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     `--expect-no-changes --save-plan <file>`: on nothing-to-write it
     removes `<file>` and exits 0; on a resource step (whether refused by
     the exit, an uncounted step, or an operation in `<file>` that changes
-    a resource) it removes `<file>`, prints the native `--diff` for the
+    a resource) it removes `<file>`, prints the plan's diff for the
     reviewer, and exits 7; on a state-only rewrite it checks `<file>`
     against the guard and leaves `<file>` on disk in `$RUNNER_TEMP`. A
     state-only plan holds more than `same`: a default provider's
@@ -936,18 +936,30 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     there and the `alert` job fires; the next run of the chain reads the
     step in `plan-physical` and routes it to `up-physical`. **What the
     approver reads** is the plan step's log: on a resource step, `Plan`
-    runs a second `--diff` preview under `--show-replacement-steps`,
-    without which the CLI does not print the delete of an old copy; each
-    `Up` of the chain runs under it too, and so names what it deletes. A
-    plan that changes no resource skips that second preview and prints
-    the command's own section from the single JSON + event-log pass, one
+    prints the diff from the event log of the preview that gave the
+    verdict, by the CLI's own `replay-events`. The text is that of a
+    native `--diff` preview, with long values whole, and it dials
+    nothing. It runs under `--show-replacement-steps`, without which the
+    CLI does not print the delete of an old copy; each `Up` of the chain
+    runs under it too, and so names what it deletes. **A property missing
+    from that text is worse than a slower plan**, so the diff is printed
+    only once the log lost no event, names the steps the preview's
+    document names, and reads back through the CLI as it was written: the
+    CLI drops an event it cannot log and a property it cannot read, both
+    without a word. Where one of these fails, or the replay does,
+    a second preview prints its `--diff`, and one that fails is no
+    answer. Every secret is masked in what is replayed
+    (`kluster.scripts.stack_plan.replay`), and
+    `tests/test_stack_plan_engine.py` holds the text to the native one
+    on the pinned CLI, over a scratch stack. A plan that changes no
+    resource prints the command's own section from the same preview, one
     line per field of the state the `up` would rewrite, with the resource
     it belongs to and the field's old and new value, a secret printed as
     the CLI's placeholder, and the run's page carries a notice saying the
     plan changes no resource and rewrites state; with no approval to ask
-    for, the log and the notice are that rewrite's record. The common
-    case (nothing to write or state-only) runs **one** preview in
-    `plan-physical`, and a state-only change applies in that same job
+    for, the log and the notice are that rewrite's record. So **one**
+    preview in `plan-physical` gives any of the verdicts and what is
+    printed for it, and a state-only change applies in that same job
     without spinning up a second runner or re-joining ZeroTier.
     `tests/test_workflow_shape.py` runs the plan step against a
     stand-in for the command for each outcome, then the Kubernetes

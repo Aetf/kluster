@@ -3,8 +3,10 @@
 The stand-in is an executable first on `PATH` that answers as the pinned CLI
 does, from a scenario the case writes: the JSON preview prints the scenario's
 document, writes its event log (and optional saved plan), and exits with its
-status; the plain `--diff` preview (run on a resource step or under
-`--save-plan`) exits with the plain status. Each refuses `--event-log` as an
+status; the plain `--diff` preview (run on a resource step whose diff the
+event log does not give, or under `--save-plan`) exits with the plain status.
+It replays no event log: the diff printed from one is
+`tests/test_stack_plan_engine.py`'s to hold. Each refuses `--event-log` as an
 unknown flag unless `PULUMI_DEBUG_COMMANDS` is `true`, as the pinned CLI does.
 The document and the events are the shapes `pulumi preview --json --show-sames`
 and its event log have at the pinned release; `tests/test_stack_plan_engine.py`
@@ -107,7 +109,7 @@ if '--save-plan' in args and asked.get('plan') is not None:
         saved.write(asked['plan'])
 if '--event-log' in args and asked['events'] is not None:
     with open(args[args.index('--event-log') + 1], 'w') as log:
-        log.writelines(json.dumps(event) + '\\n' for event in asked['events'])
+        log.writelines(json.dumps(event | {{'sequence': n}}) + '\\n' for n, event in enumerate(asked['events']))
 sys.stdout.write(asked['document'])
 sys.exit(asked['status'])
 """
@@ -324,11 +326,17 @@ def test_a_state_only_plan_runs_a_single_json_preview(plan: Callable[[Scenario],
     assert _calls(stand_in) == ['json']
 
 
-def test_a_step_the_json_preview_plans_runs_the_diff_preview_and_returns_step(
+def test_a_step_the_event_log_names_otherwise_is_shown_by_a_second_preview(
     plan: Callable[[Scenario], Plan], stand_in: Path
 ) -> None:
-    """A resource step runs the plain `--diff` preview second so a reviewer reads the native diff."""
-    planned = plan(Scenario(status=cli.REFUSED, plain=cli.REFUSED, document='', events=None))
+    """What the document does not name is left out of the diff, so a diff printed from that log would lack the step."""
+    document = json.dumps({'steps': [{'op': 'update', 'urn': URN, 'oldState': STATE, 'newState': STATE}]})
+
+    logged: list[dict[str, object]] = [
+        {kind: {'metadata': {'op': 'changed', 'urn': URN}}} for kind in ('resourcePreEvent', 'resOutputsEvent')
+    ]
+
+    planned = plan(Scenario(status=cli.REFUSED, plain=cli.REFUSED, document=document, events=[*logged, SUMMARY]))
 
     assert planned.status == cli.STEP, planned.out + planned.err
     assert _calls(stand_in) == ['json', 'plain']
@@ -856,7 +864,7 @@ def test_a_digest_of_a_replacement_warns_that_data_may_be_lost(
     assert any('数据' in line for line in digest)
 
 
-def test_a_step_only_the_second_preview_plans_is_said_from_its_log(
+def test_a_step_the_previews_exit_does_not_count_is_said_from_its_log(
     digest_of: Callable[[Scenario], list[str] | None],
 ) -> None:
     digest = digest_of(

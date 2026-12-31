@@ -63,8 +63,8 @@ whatever it holds beside the signature.
 **This module is a layer that stands in for a flag the CLI does not have**
 (style/README.md, "A workaround for an upstream defect is a layer of its
 own"). It has two callers: `stack-plan`, the command the deploy chain reads
-(`kluster.scripts.stack_plan`), which runs this preview first (and alone on
-nothing-to-write and state-only plans), and the operator driver
+(`kluster.scripts.stack_plan`), which runs this preview first and prints the
+diff of a plan with a step from its event log, and the operator driver
 (`kluster.scripts.operator_stack.driver`), which runs it as its second
 preview after a refreshed preview. **The layer is the reading of this JSON
 preview, not the preview**: whatever reads its document or its event log,

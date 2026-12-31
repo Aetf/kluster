@@ -13,7 +13,7 @@ runs in the process that gives the answer.
 It runs in the current directory, under the environment it is started
 with, as `pulumi preview` itself would: the checkout holding `Pulumi.yaml`,
 with the stack's backend and passphrase already set. The answer takes one
-run on the common path and a second only on a resource step:
+preview, and a second only where the first cannot be shown to a reviewer:
 
 1.  The JSON + event-log preview of `kluster.lib.state_only`, its output
     kept off the terminal (passing `--save-plan <file>` too when
@@ -22,12 +22,13 @@ run on the common path and a second only on a resource step:
     saved plan file); with state fields changed the answer is `STATE_ONLY`,
     printed under the section it writes, after verifying any saved plan
     file against `guard` (removing it if refused or unreadable).
-2.  Only when the first run plans a resource step -- whether counted
-    (`REFUSED`), uncounted (such as a replaced resource's left-over old
-    copy), or allowed by a saved plan `guard` refuses -- a second run of
-    `pulumi preview --diff --show-replacement-steps --expect-no-changes`
-    prints the native diff to the terminal for a human reviewer, and the
-    answer is `STEP` (any saved plan file removed).
+2.  When it plans a resource step -- whether counted (`REFUSED`), uncounted
+    (such as a replaced resource's left-over old copy), or allowed by a
+    saved plan `guard` refuses -- the answer is `STEP` (any saved plan file
+    removed), and its diff is printed for the reviewer from its own event
+    log (`replay`). Where that would leave something out, or fails, `pulumi
+    preview --diff --show-replacement-steps --expect-no-changes` runs and
+    prints it, and a failure of that preview is `NO_ANSWER`.
 
 With `--save-plan` the command answers whether an `up` held to the plan it
 saves could change a resource, and says nothing of state: one terminal run
@@ -67,7 +68,7 @@ if not __package__:
 
 from kluster.lib import Refused, state_only
 from kluster.lib.state_only import REFUSED
-from kluster.scripts.stack_plan import digest, guard, preview
+from kluster.scripts.stack_plan import digest, guard, preview, replay
 
 log = logging.getLogger(__name__)
 
@@ -184,6 +185,22 @@ def _shown(stack: str, *options: str, env: Mapping[str, str] | None = None, cwd:
     return 0
 
 
+def _reviewed(stack: str, printed: str, events: Path, *, env: Mapping[str, str], cwd: Path | None) -> int:
+    """Print the diff of a plan that makes a step: `STEP`, or `NO_ANSWER` where that took a second preview, which failed.
+
+    `printed` and `events` are what the preview of the plan recorded under `env`.
+    """
+    try:
+        replay.show(stack, printed, events, env=env, cwd=cwd)
+    except Exception as exc:  # noqa: BLE001 -- whatever stops the replay, a second preview prints the diff
+        log.warning('previewing %s again for its diff, which its event log does not give: %r', stack, exc)
+        if _shown(stack, env=env, cwd=cwd) == NO_ANSWER:
+            return NO_ANSWER
+    if _on_actions():
+        _annotate(stack, events)
+    return STEP
+
+
 def save_plan(stack: str, saved: Path, *refreshing: str) -> int:
     """Save `stack`'s update plan to `saved`, and return whether it could change a resource: `HELD`, `STEP` or `NO_ANSWER`."""
     if (status := _shown(stack, '--save-plan', str(saved), *refreshing)) != 0:
@@ -210,10 +227,10 @@ def plan(
 ) -> int:
     """Print `stack`'s plan and return what an `up` would write: `NOTHING`, `STEP`, `STATE_ONLY` or `NO_ANSWER`.
 
-    Runs the JSON + event-log preview first; only when it plans a resource
-    step does a second `--diff` preview run for human review. When
+    Runs the JSON + event-log preview, and prints the diff of a resource step
+    from what it recorded (`_reviewed`). When
     `save_state_only_plan` is given, the update plan is saved and guarded on
-    `STATE_ONLY`, and removed on every other outcome. The previews run in
+    `STATE_ONLY`, and removed on every other outcome. The runs are in
     `cwd`, under `env`; None is this process's own.
     """
     recording = {**(os.environ if env is None else env), **state_only.ENVIRONMENT}
@@ -248,11 +265,7 @@ def plan(
                         step.urn,
                         step.old.get('id'),
                     )
-                if _shown(stack, env=env, cwd=cwd) == NO_ANSWER:
-                    return NO_ANSWER
-                if _on_actions():
-                    _annotate(stack, events)
-                return STEP
+                return _reviewed(stack, printed, events, env=recording, cwd=cwd)
             case state_only.Fields(changes=()):
                 _discard(save_state_only_plan)
                 print(f'An `up` of {stack} would write nothing.', flush=True)
@@ -269,11 +282,7 @@ def plan(
                         _discard(save_state_only_plan)
                         for operation in refused:
                             log.error('the saved plan of %s allows an `up` to %s', stack, operation)
-                        if _shown(stack, env=env, cwd=cwd) == NO_ANSWER:
-                            return NO_ANSWER
-                        if _on_actions():
-                            _annotate(stack, events)
-                        return STEP
+                        return _reviewed(stack, printed, events, env=recording, cwd=cwd)
                 print(state_only.section(stack, found), flush=True)
                 if _on_actions():
                     print(

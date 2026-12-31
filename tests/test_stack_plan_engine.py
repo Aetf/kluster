@@ -42,6 +42,14 @@ the engine's summary does not count: a replaced resource's old copy, whose
 delete the command reads as a step and its guard refuses, and the operations
 of a state-only plan other than `same`, which the guard lets through.
 
+Two functions hold the diff a reviewer reads, which the command prints from
+the event log of its one preview (`kluster.scripts.stack_plan.replay`).
+`CHANGING` creates, updates, replaces and deletes over properties of each
+shape, under a provider that says which of them differ and one that does not,
+and what the command prints is held to what `pulumi preview --diff` prints,
+so a release that changes either is red. The other damages a real log, by an event lost and by a value
+the CLI drops as it reads it.
+
 The command runs as its console script, the one `pyproject.toml` installs,
 and every command leads a POSIX session of its own that ends with it
 (`process_sessions`).
@@ -56,7 +64,9 @@ import shutil
 import signal
 import subprocess as sp
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, replace
+from itertools import pairwise
 from pathlib import Path
 
 import process_sessions
@@ -64,7 +74,8 @@ import pytest
 import waiting
 from scratch_projects import scratch_project
 
-from kluster.scripts.stack_plan import cli
+from kluster.lib import Refused, pulumi_engine, state_only
+from kluster.scripts.stack_plan import cli, replay
 
 #: How long one case may take: its project's set-up and every command it runs
 #: against the engine. On 24 cores at a load average between 5 and 12, with the
@@ -524,6 +535,217 @@ def test_a_state_only_plan_of_every_kind_is_let_through_and_lands(tmp_path: Path
 
     assert applied.returncode == 0, _ran(applied)
     assert again.returncode == cli.NOTHING, _ran(again)
+
+
+#: A provider plugin that says which properties of a resource differ, each by
+#: its path, down to the key of a map that is no secret. It replaces a resource
+#: whose `generation` moves.
+SAYING = """\
+from pulumi.provider.experimental.property_value import PropertyValueType
+from pulumi.provider.experimental.provider import (
+    CheckResponse,
+    ConfigureResponse,
+    CreateResponse,
+    DiffResponse,
+    PropertyDiff,
+    PropertyDiffKind,
+    Provider,
+)
+from pulumi.provider.experimental.server import main
+
+
+def differing(old, new, at=''):
+    found = {}
+    for key in {*old, *new}:
+        path = f'{at}["{key}"]'
+        before, after = old.get(key), new.get(key)
+        if before is None:
+            found[path] = PropertyDiffKind.ADD
+        elif after is None:
+            found[path] = PropertyDiffKind.DELETE
+        elif not before.is_secret and before.type == after.type == PropertyValueType.MAP:
+            found |= differing(before.value, after.value, path)
+        elif before != after:
+            found[path] = PropertyDiffKind.UPDATE
+    return found
+
+
+class Saying(Provider):
+    async def configure(self, request):
+        return ConfigureResponse(
+            accept_secrets=True, supports_preview=False, accept_outputs=False, accept_resources=True
+        )
+
+    async def check_config(self, request):
+        return CheckResponse(inputs=request.new_inputs)
+
+    async def diff_config(self, request):
+        return DiffResponse(changes=False)
+
+    async def check(self, request):
+        return CheckResponse(inputs=request.new_inputs)
+
+    async def diff(self, request):
+        found = differing(request.old_state, request.new_inputs)
+        return DiffResponse(
+            changes=bool(found),
+            replaces=['generation'] if '["generation"]' in found else [],
+            detailed_diff={path: PropertyDiff(kind, False) for path, kind in found.items()},
+        )
+
+    async def create(self, request):
+        return CreateResponse(resource_id='stand-in', properties=request.properties)
+
+
+main('saying', '1.0.0', Saying())
+"""
+
+#: What every secret of `CHANGING` holds, ahead of its own place in the program.
+UNREADABLE = 'nobody-may-read'
+
+#: A program that creates, updates, replaces and deletes once `PROBE_CHANGE` is
+#: set, under a dynamic provider, which does not say what differs, and under `SAYING`.
+#: Its secrets are at the top of the inputs, inside a map and a list, around a
+#: map, unknown, and in the stack's outputs.
+CHANGING = f"""\
+import os
+
+import pulumi
+from pulumi.dynamic import CreateResult, DiffResult, Resource, ResourceProvider
+
+CHANGED = bool(os.environ.get('PROBE_CHANGE'))
+MOVED = 'changed' if CHANGED else 'as it was'
+
+
+def secret(place):
+    return pulumi.Output.secret(f'{UNREADABLE}-{{place}}-{{MOVED}}')
+
+
+class Silent(ResourceProvider):
+    def create(self, props):
+        return CreateResult(id_='stand-in', outs=dict(props))
+
+    def diff(self, _id, olds, news):
+        moved = [key for key in {{*olds, *news}} if not key.startswith('__') and olds.get(key) != news.get(key)]
+        return DiffResult(changes=bool(moved), replaces=[key for key in moved if key == 'generation'])
+
+
+class Dynamic(Resource):
+    def __init__(self, name, props, opts=None):
+        super().__init__(Silent(), name, props, opts)
+
+
+class Packaged(pulumi.CustomResource):
+    def __init__(self, name, props, opts=None):
+        super().__init__('saying:index:Packaged', name, props, opts)
+
+
+def shapes():
+    return {{
+        'plain': MOVED,
+        'kept': 'as it was',
+        'text': '\\n'.join(['one', 'two', 'three', 'four', MOVED]),
+        'number': 2 if CHANGED else 1.5,
+        'token': secret('top'),
+        'map': {{'token': secret('map'), 'beside': MOVED, 'a.dotted/key': {{'token': secret('deep'), 'on': CHANGED}}}},
+        'list': [secret('list'), MOVED, {{'on': CHANGED}}],
+        'whole': pulumi.Output.secret({{'token': f'{UNREADABLE}-whole-{{MOVED}}', 'on': CHANGED}}),
+        'added' if CHANGED else 'dropped': {{'token': secret('one side'), 'beside': 'x'}},
+    }}
+
+
+for kind in (Dynamic, Packaged):
+    name = kind.__name__.lower()
+    kind(f'{{name}}-updated', shapes())
+    kind(f'{{name}}-replaced', shapes() | {{'generation': MOVED}})
+    kind(f'{{name}}-secret-alone', {{'token': secret('alone')}})
+    # A package that moves to another version brings a default provider of its own, which a preview does not show.
+    version = '1.1.0' if CHANGED and kind is Packaged else None
+    kind(f'{{name}}-protected', {{'kept': 'as it was'}}, pulumi.ResourceOptions(protect=CHANGED, version=version))
+    later = kind(f'{{name}}-created', shapes()).id if CHANGED else 'known'
+    if not CHANGED:
+        kind(f'{{name}}-deleted', shapes())
+    kind(f'{{name}}-unknown', {{'of': later, 'map': {{'of': later}}, 'token': pulumi.Output.secret(later)}})
+
+pulumi.log.warn('what the program says')
+pulumi.export('plain', MOVED)
+pulumi.export('token', secret('output'))
+pulumi.export('map', {{'token': secret('output map'), 'list': [secret('output list'), CHANGED], 'beside': MOVED}})
+pulumi.export('later', later)
+"""
+
+#: Where a part of a printed diff starts: a step, the stack's outputs, or the
+#: counts. A step's line names its operation.
+PART = re.compile(r'^(?: .*: \(([a-z-]+)\)(?: \S+)?| *--outputs:--|Resources:)$', re.MULTILINE)
+
+
+def _parts(printed: str) -> list[str]:
+    """The parts of a printed diff, without the line that opens it, sorted: the engine plans the steps in no fixed order."""
+    starts = [found.start() for found in PART.finditer(printed)]
+    return sorted(printed[start:end].rstrip() for start, end in pairwise([*starts, None]))
+
+
+def test_the_diff_printed_from_the_event_log_is_the_native_one_and_holds_no_secret(tmp_path: Path) -> None:
+    scratch = scratch_project(tmp_path, CHANGING, providers={'saying': SAYING})
+    engine = Engine(project=scratch.directory, env=scratch.env)
+    initialized = engine.pulumi('stack', 'init', STACK)
+    assert initialized.returncode == 0, initialized.stderr
+    engine.up()
+
+    planned = engine.stack_plan('changed')
+    native = engine.pulumi(
+        *('preview', '--stack', STACK, '--diff', '--show-replacement-steps', '--show-full-output'), change='changed'
+    )
+
+    assert planned.returncode == cli.STEP, _ran(planned)
+    assert native.returncode == 0, _ran(native)
+    # The line that opens what a preview prints: this diff is of no second one.
+    assert 'Previewing' not in planned.stdout, _ran(planned)
+    # The program makes each of these steps, or the comparison below holds less than it says.
+    operations = {found[1] for found in PART.finditer(native.stdout) if found[1] is not None}
+    assert operations == {'same', 'create', 'update', 'delete', 'replace', 'create-replacement', 'delete-replaced'}
+    assert _parts(planned.stdout) == _parts(native.stdout)
+    assert 'what the program says' in planned.stderr
+    assert UNREADABLE not in _ran(planned)
+
+
+def _without_the_stacks_outputs(lines: list[str]) -> list[str]:
+    """The log without the event of the stack's outputs. It has another such event, from the stack's registration."""
+    ends = [
+        line
+        for line in lines
+        if (ended := json.loads(line).get(pulumi_engine.STEP_OUTPUTS)) is not None
+        and ended['metadata']['type'] == pulumi_engine.STACK_TYPE
+    ]
+    assert len(ends) == 2, ends
+    return [line for line in lines if line != ends[1]]
+
+
+def _with_a_value_of_a_later_release(lines: list[str]) -> list[str]:
+    """The log with a property of a kind the CLI does not know: it drops every property beside it, and exits 0."""
+    unknown = json.dumps({pulumi_engine.SIGNATURE_KEY: 'a kind of a later release'})
+    damaged = [line.replace('"as it was"', unknown) for line in lines]
+    assert damaged != lines
+    return damaged
+
+
+@pytest.mark.parametrize('damaged', [_without_the_stacks_outputs, _with_a_value_of_a_later_release])
+def test_an_event_log_a_property_would_be_missing_from_is_refused(
+    launched: Engine, tmp_path: Path, damaged: Callable[[list[str]], list[str]]
+) -> None:
+    engine = replace(launched, env=launched.env | state_only.ENVIRONMENT)
+    events = tmp_path / 'events.jsonl'
+    previewed = engine.pulumi(*state_only.arguments(events), '--stack', STACK, change='input')
+    assert previewed.returncode == state_only.REFUSED, _ran(previewed)
+    replay.show(STACK, previewed.stdout, events, env=engine.env, cwd=engine.project)
+
+    lines = damaged(events.read_text().splitlines(keepends=True))
+    log = tmp_path / 'damaged' / 'events.jsonl'
+    log.parent.mkdir()
+    _ = log.write_text(''.join(lines))
+
+    with pytest.raises(Refused):
+        replay.show(STACK, previewed.stdout, log, env=engine.env, cwd=engine.project)
 
 
 #: A program whose one resource's provider, asked to diff it while
