@@ -80,7 +80,9 @@ command line: a run of `pytest` by its workers, so one with `-n 0` is a
 quarter of a whole suite, and anything else, the type check and a script
 among them, as the 11 GiB of a type check. The room is the memory and the cores
 that are left once the commands that run have taken all that they may, and
-nothing starts while the machine stalls. This is no promise that memory never
+nothing starts while the machine stalls, which is while much of the time some
+process waits for a core or for memory. One that waits for a disk holds nobody
+up. This is no promise that memory never
 runs out: it does not cover many commands at once that each take more than
 their need, nor what grows outside the queue after they have started. A command
 that there is no room for is passed by smaller ones that came later, until it

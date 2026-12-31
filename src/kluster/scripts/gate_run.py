@@ -64,10 +64,20 @@ WORKER_GIB = 1.75
 SPARE_GIB = 4
 
 #: The share of the last ten seconds, in percent, in which something waited for
-#: cores, memory or the disks, past which the machine stalls whatever it has
-#: left. It is the kernel's `/proc/pressure` and not the load average, which
-#: follows a minute behind and is high of what waits a moment for a disk.
-STALL = 20
+#: cores or for memory, past which the machine stalls whatever it has left: the
+#: kernel's `some` in `/proc/pressure`, a mean over the cores in use.
+#:
+#: -   A process waits for a core only where another has it. Many short ones do
+#:     so for a quarter of the time while half the cores idle, and past a third
+#:     hardly a core idles.
+#: -   A process waits for memory only while the kernel takes some back first,
+#:     for the machine or at a limit of the process's own, which is next to
+#:     never on a machine that has enough.
+#:
+#: The disks are not asked, nor is the load average, which counts them: a process
+#: that reads a slow disk waits for it all the time, and takes nothing that a
+#: command here needs.
+STALL = {'cores': 40, 'memory': 20}
 
 #: The seconds after which no newer command starts ahead of one that waits, about what a whole suite takes.
 PATIENCE = 600
@@ -173,7 +183,7 @@ class ThisMachine:
             cores=os.cpu_count() or 1,
             stalled={
                 what: float(some)
-                for what, file in (('cores', 'cpu'), ('memory', 'memory'), ('the disks', 'io'))
+                for what, file in (('cores', 'cpu'), ('memory', 'memory'))
                 for some in re.findall(r'^some avg10=([\d.]+)', self._text(f'pressure/{file}'), re.M)
             },
             held=self._held(pids),
@@ -231,7 +241,7 @@ def lacks(need: Need, host: Host, running: Sequence[Command]) -> str:
     if host.available is None:
         return 'the end of what runs, since this system does not say how much memory is available'
     for what, share in host.stalled.items():
-        if share > STALL:
+        if share > STALL[what]:
             return f'{what}, for which something waited in {share:.0f}% of the last ten seconds'
     untaken = sum(max(0, command.gib - host.held.get(command.pid, 0)) for command in running)
     if host.available - untaken - SPARE_GIB < need.gib:

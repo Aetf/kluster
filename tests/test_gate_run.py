@@ -36,9 +36,10 @@ BOUND = 30.0
 class _Machine:
     """A machine whose state a case sets; each pause does the next thing it scripted, and one past the last fails it."""
 
-    def __init__(self, *, available: float | None = 1000, cores: int = 24, stalled: float = 0) -> None:
+    def __init__(self, *, available: float | None = 1000, cores: int = 24, stalled: str = '') -> None:
         self.available = available
         self.cores = cores
+        #: What something waits for all the time, if anything.
         self.stalled = stalled
         #: What each running command holds.
         self.held = 0.0
@@ -46,7 +47,9 @@ class _Machine:
         self.events: list[Callable[[], object]] = []
 
     def read(self, pids: Collection[int]) -> Host:
-        return Host(self.available, self.cores, {'cores': self.stalled}, dict.fromkeys(pids, self.held))
+        return Host(
+            self.available, self.cores, {self.stalled: 100} if self.stalled else {}, dict.fromkeys(pids, self.held)
+        )
 
     def now(self) -> float:
         return self.clock
@@ -206,7 +209,8 @@ def test_a_stopped_command_holds_nobody_up(tmp_path: Path) -> None:
 SHORT: dict[str, Callable[[], _Machine]] = {
     'a machine too small for two': lambda: _Machine(available=LIGHT.gib + SPARE_GIB),
     'a machine with a single core': lambda: _Machine(cores=1),
-    'a machine that stalls': lambda: _Machine(stalled=40),
+    'a machine that waits for cores': lambda: _Machine(stalled='cores'),
+    'a machine that waits for memory': lambda: _Machine(stalled='memory'),
     'no word of its memory': lambda: _Machine(available=None),
 }
 
@@ -255,12 +259,12 @@ def test_an_elder_finds_no_idle_machine_while_a_command_runs(tmp_path: Path) -> 
     machine = _Machine()
     first = _started(tmp_path, machine, LIGHT)
     # One that waits, or that came and looked, keeps no place.
-    machine.stalled = 40
+    machine.stalled = 'cores'
     waits = _came(tmp_path, machine, LIGHT)
     assert waits.start()
     assert _free_places(tmp_path) == 1
 
-    machine.stalled = 0
+    machine.stalled = ''
     assert waits.start() == ''
     _end(first)
     assert _free_places(tmp_path) == 1
@@ -326,12 +330,14 @@ def test_memory_is_what_the_kernel_calls_available_and_what_the_arc_gives_back(t
     assert machine.read(()).available == 7
 
 
-def test_a_stall_is_the_time_in_which_something_waited(tmp_path: Path) -> None:
+def test_a_stall_is_the_time_in_which_something_waited_for_cores_or_memory(tmp_path: Path) -> None:
     (tmp_path / 'pressure').mkdir()
-    _ = (tmp_path / 'pressure/io').write_text(
-        'some avg10=12.50 avg60=3.01 avg300=2.58 total=10689545604\nfull avg10=1.00 avg60=0.00 avg300=0.00 total=0\n'
-    )
-    assert list(gate_run.ThisMachine(tmp_path).read(()).stalled.values()) == [12.5]
+    for file, some in (('cpu', 12.5), ('memory', 2.5), ('io', 60)):
+        _ = (tmp_path / 'pressure' / file).write_text(
+            f'some avg10={some:.2f} avg60=3.01 avg300=2.58 total=1068\nfull avg10=1.00 avg60=0.00 avg300=0.00 total=0\n'
+        )
+    # One reader of a slow disk is most of the third, and holds nobody up.
+    assert sorted(gate_run.ThisMachine(tmp_path).read(()).stalled.values()) == [2.5, 12.5]
 
 
 def test_a_command_holds_what_the_processes_under_it_hold(tmp_path: Path) -> None:
