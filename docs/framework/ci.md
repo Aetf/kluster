@@ -984,6 +984,29 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     chain, while any other result — failed, a timed-out apply or a
     refused state-only `up` included, or cancelled for whatever reason —
     stands for an upstream job that did not finish and stops it.
+-   **A plan and an apply can say that they change nothing a later plan
+    reads**, each in one positive word, an output of its step. No job reads
+    one: every `up` downstream runs, whatever they say.
+
+    | The word | Who says it | What it says |
+    |---|---|---|
+    | `outputs=kept` | `stack-plan` | an `up` leaves every output of the stack as the state holds it |
+    | `reads-cluster=false` | `stack-plan` | the plan asked the cluster nothing that `k8s-base` can move |
+    | `handed-down=nothing` | `handed-down`, after an apply of `physical` | no output changed, and nothing the cluster runs on was touched |
+
+    **Whatever is not shown gives no word**: an output that is unknown, one
+    of a stack's that is secret, an event log or a record that is cut
+    short, a resource of a kind nobody has judged. The log then says why,
+    and the command's exit is what it would have been. A chart counts as
+    asking the cluster, since the provider renders it against the cluster,
+    unless its templates were read at the digest its pin holds; a bump of
+    it takes the word away until the new chart is read. So does a bump of the
+    Kubernetes provider, whose code says what an object asks (`CHARTS` and
+    `KUBERNETES_READ` in `kluster.scripts.stack_plan.words`). `handed-down` compares the outputs
+    with those kept ahead of all that the job writes, since the refresh of
+    the next bullet writes them too. It reads which steps the `up` made from
+    the record `stack-up --record-steps` leaves, which holds the operation
+    and the URN of each and no value (`kluster.scripts.handed_down`).
 -   **Every `up` of the chain that can make a resource step on
     `physical` is preceded, in its own job, by `refresh-before-update`
     of that stack.** Some providers build an update from a value they

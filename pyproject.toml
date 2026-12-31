@@ -106,6 +106,7 @@ ci-stack = 'kluster.scripts.ci_stack:main'
 stack-plan = 'kluster.scripts.stack_plan.cli:main'
 local-stack-plan = 'kluster.scripts.stack_plan.local:main'
 stack-up = 'kluster.scripts.stack_up:main'
+handed-down = 'kluster.scripts.handed_down:main'
 refresh-before-update = 'kluster.scripts.refresh_before_update:main'
 typecheck = 'kluster.scripts.typecheck:main'
 gate-run = 'kluster.scripts.gate_run:main'
@@ -561,6 +562,7 @@ type = "forbidden"
 source_modules = [
     "kluster.scripts.stack_plan",
     "kluster.scripts.stack_up",
+    "kluster.scripts.handed_down",
     "kluster.scripts.refresh_before_update",
     "kluster.scripts.ci_bundle",
     "kluster.scripts.kubernetes_upgrade",

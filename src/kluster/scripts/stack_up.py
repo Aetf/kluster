@@ -2,7 +2,8 @@
 
     stack-up --stack physical --yes --diff
 
-Every `up` job of `deploy.yml` runs it as its `Up` step. Its arguments are
+Every `up` job of `deploy.yml` runs it as its `Up` step. Its arguments but
+`--record-steps` (below) are
 `pulumi up`'s, `--stack` among them, and `pulumi up` runs with them in the
 current directory, under the environment the command was started with and
 the variable that has the CLI know `--event-log`, which the command adds.
@@ -38,6 +39,16 @@ the actor is code the installation runs and did not write (threat-model.md
 §2.5), and the finding fails the second clause of threat-model.md §4, since
 that code already runs with the stack's passphrase and the backend's
 credentials in its environment, which open the whole state.
+
+**With `--record-steps <file>` a run leaves which steps it made** (`record`),
+for `handed-down` to judge (`kluster.scripts.handed_down`): the operation and
+the URN of each step but `same`, components included, and nothing else of an
+event. The file is there only where `pulumi` exited 0 and its log is whole and
+is of an update that succeeded, and it ends by saying so. A run that failed,
+was killed or lost an event leaves none. One that was there is removed before
+`pulumi` starts, and where it cannot be, the command fails there with nothing
+applied, since it would be read as this run's. A record that cannot be written
+is one warning, and changes neither the run nor the exit status.
 
 **What a node answers a configuration it refuses is kept out of the log**
 (`Withholding`). The log is public, and such an answer can quote the node's
@@ -114,6 +125,7 @@ from typing import IO, Any, BinaryIO, cast
 from kluster.lib import Refused, pulumi_engine
 from kluster.lib.state_backend import state, table
 from kluster.scripts.credentials import workstation
+from kluster.scripts.stack_plan import event_log as whole_log
 from kluster.scripts.state_backend import locks
 
 log = logging.getLogger(__name__)
@@ -162,6 +174,9 @@ WITHHELD = (
 #: The most one read of a stream takes, in bytes.
 CHUNK = 65536
 
+#: The field with which a record of an update's steps says that it holds them all.
+COMPLETE = 'complete'
+
 #: How many steps, and how many stretches, the job's summary names.
 SUMMARIZED = 20
 
@@ -172,18 +187,24 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             'Run `pulumi up` with the arguments given, leave its per-resource timing in the log and the job summary, '
             'then delete the lock that run of `pulumi` left on the stack, and no other: the `Up` step of a deploy job. '
-            'Every argument but `--stack` is passed on as it is given.'
+            'Every argument but `--stack` and `--record-steps` is passed on as it is given.'
         ),
         epilog=(
             'exit status: the status `pulumi up` exited with, or 128 plus the signal that ended it; 1 for a success '
             'whose lock may be left, because the release did not finish: the backend did not answer within '
             f'{locks.duration(locks.WAIT)}, this checkout holds no client bundle, or the release failed otherwise.'
         ),
-        # Every option but `--stack` is `pulumi up`'s, so none may be read as
-        # an abbreviation of it.
+        # Every option but these two is `pulumi up`'s, so none may be read as
+        # an abbreviation of one.
         allow_abbrev=False,
     )
     _ = parser.add_argument('-s', '--stack', required=True, help='the stack to apply, as `pulumi --stack` takes it')
+    _ = parser.add_argument(
+        '--record-steps',
+        type=Path,
+        metavar='FILE',
+        help='where the run succeeds, write the operation and the URN of each step it made to FILE',
+    )
     return parser
 
 
@@ -577,6 +598,38 @@ def leave_timing(stack: str, events: IO[bytes]) -> None:
         log.warning('the timing of %s could not be left: %s', stack, type(exc).__name__)
 
 
+def record(file: Path, events: IO[bytes]) -> None:
+    """Write to `file` the steps of the successful update whose event log `events` is, or warn that it could not be."""
+    try:
+        _ = events.seek(0)
+        logged = whole_log.read(events.read().decode())
+        ended = [
+            cast('dict[str, object]', event[pulumi_engine.SUMMARY])
+            for event in logged
+            if pulumi_engine.SUMMARY in event
+        ]
+        if [(summary.get('isPreview'), summary.get('result')) for summary in ended] != [(False, 'succeeded')]:
+            raise Refused('the event log is not of one update that succeeded')
+        made = [
+            [step.op, step.urn]
+            for step in whole_log.steps(logged, pulumi_engine.STEP_STARTED, *pulumi_engine.STEP_ENDED)
+            if step.op != pulumi_engine.SAME
+        ]
+        _ = file.write_text(json.dumps({'steps': made, COMPLETE: True}))
+    except Refused as refusal:
+        log.warning('the steps of this run are not recorded: %s', refusal)
+    except Exception as exc:  # noqa: BLE001 -- the record decides nothing here, and the exception's text can quote an event
+        log.warning('the steps of this run are not recorded: %s', type(exc).__name__)
+
+
+def recorded(file: Path) -> list[tuple[str, str]]:
+    """The operation and the URN of each step in the record at `file`, which `record` wrote. Refuses one that is not complete."""
+    document = cast('dict[str, object]', json.loads(file.read_text()))
+    if document.get(COMPLETE) is not True:
+        raise Refused('the record of the steps does not say that it is complete')
+    return [(op, urn) for op, urn in cast('list[tuple[str, str]]', document['steps'])]
+
+
 def release(stack: str, start: locks.Start, bundle: Path) -> bool:
     """Delete the lock on `stack` that the process `start` names took on this machine; whether the backend answered, refused where the slot holds no connection."""
     target = state.connection(bundle)
@@ -595,10 +648,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
     args, options = build_parser().parse_known_args(argv)
     stack: str = args.stack
+    steps: Path | None = args.record_steps
+    if steps is not None:
+        steps.unlink(missing_ok=True)
     with event_log(stack) as events:
         start, returncode = up(stack, options, events)
         if events is not None:
             leave_timing(stack, events)
+            if steps is not None and returncode == 0:
+                record(steps, events)
     if returncode < 0:
         log.error(
             '`pulumi up` on %s was ended by %s, so the lock it holds is left for framework/ci.md §3.3',

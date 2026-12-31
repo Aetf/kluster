@@ -1881,6 +1881,8 @@ console script the package installs. The operator driver reads the same
 reading, through its second preview, and its own real-engine cases in
 `tests/test_operator_stack.py` plan, show and apply one such change from
 each surface of that preview, a state field and a component's output.
+One case holds which stack outputs that log shows as known beside a step,
+on which `stack-plan` says that a plan keeps them.
 The diff `stack-plan` prints from the event log is held to the native
 `--diff` of the pinned CLI, and a log that lost an event, or holds a value
 the CLI drops as it reads it, is refused.
@@ -1911,6 +1913,11 @@ package and serving the entry's type, so the command selects by its
 own census. It runs the command as its module's `main`, with the
 release of the lock answered with success, since a case's backend is a
 directory, where `pulumi` deletes its own lock.
+
+One case of `tests/test_handed_down.py` runs `handed-down`
+([ci.md](ci.md) §3) over a stack of stand-ins: an `up` that changes a file
+under the gateway's component hands nothing down, and an output that a
+refresh by the program wrote is one that changed.
 
 `tests/test_hubble_peer_layer.py` is the tripwire of the layer that
 replaces the `hubble-peer` Service when its ports change
@@ -1963,6 +1970,9 @@ are:
     `test_the_pinned_pulumi_writes_the_events_the_timing_reads`, which
     runs `stack-up` against a scratch stack, at its `COMMAND_TIMEOUT` and
     `CASE_TIMEOUT`;
+-   `tests/test_handed_down.py`'s
+    `test_on_the_pinned_cli_a_gateways_step_hands_nothing_down_and_a_refreshed_output_does`,
+    at its `COMMAND_TIMEOUT` and `CASE_TIMEOUT`;
 -   `tests/test_state_roles.py`, whose stacks are made and listed with the
     CLI: each command it starts, and each `pulumi` and client-tool run of
     the code under test, at its `COMMAND_TIMEOUT`, and each case at its
