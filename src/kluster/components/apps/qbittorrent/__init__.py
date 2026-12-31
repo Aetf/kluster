@@ -28,25 +28,42 @@ node the pod runs on, directly. Behind the portal's gate it does not, since a
 gated route takes the header off (`kluster.components.apps.exposure`). A row whose
 `internet` side asks the portal for no gate is refused (cluster-infra.md §2).
 A failed sign-in counts against the peer's address, and through a Gateway the
-peer is Envoy: whoever reaches the interface there and fails often enough
-bars every client of that Gateway from signing in, for as long and after as
-many failures as the profile's own settings say, which the component leaves
-to the profile. A request with the key is never barred. The shell reaches the whole export read-write, every other application's data
-on it with the payloads, since the export squashes every client to one user;
-the layout cannot narrow it, because the hard link into `Media` takes one
-mount of the nearest parent of `Downloads` and `Media`, which is the export's
-root (below).
+peer is Envoy: whoever reaches the interface there and fails `_BAN_AFTER` times
+bars every client of that Gateway from signing in, for `_BAN_SECONDS`. A
+request with the key is never barred. The shell reaches the whole export
+read-write, every other application's data on it with the payloads, since the
+export squashes every client to one user; the layout cannot narrow it, because
+the hard link into `Media` takes one mount of the nearest parent of
+`Downloads` and `Media`, which is the export's root (below).
 
 **What it keeps, and where** (rfc-008 §4.2):
 
--   its profile, the settings, the resume data of every torrent and the logs,
-    under `PROFILE`, a claim backed up under `STANDARD`, which the land fills
+-   its profile, the settings and the resume data of every torrent, under
+    `PROFILE`, a claim backed up under `STANDARD`, which the land fills
     with the host's profile, whole (cluster/migration.md §2, Wave D);
 -   the payloads, on the whole export, mounted at `conventions.NAS_EXPORT`:
     the profile names every path absolutely, as the host saw the export, and
     a finished download is hardlinked into `Media`, which takes one mount of
     the export rather than a `Downloads` mount and a `Media` mount, across
     whose boundary a hard link fails.
+
+**Its log goes to the container's output**, and so to the log store, as every
+container's does (declarative/cluster-infra.md §1 item 6). The server appends
+its log to one file, `qbittorrent.log` in the directory its settings name. The
+init container leaves a link of that name to `/dev/stdout` in an empty
+directory, which the server's container mounts read-only, so the server's own
+rotation can put no file in the link's place. The link outlives a restart of
+the container, and then leads to the new one's output. The server opens a line
+with its level, `(N)`, `(I)`, `(W)` or `(C)`.
+
+**Whoever reads the log store reads what the lines hold**: the names of the
+torrents, the user names tried at the sign-in, and each address given to the
+server to fetch a torrent or a feed from, or as a tracker's, which can have a
+tracker's passkey in it. A user name tried at the sign-in, from a barred
+address too, and the name in a magnet link are written as they came, line
+breaks and all. So whoever reaches the sign-in opens as many lines of their own
+as they like, each like one of the server's, and a line alone does not show
+that what it says was done.
 
 The container runs the server's binary under the image's `tini`, which reaps
 the programs the server runs on completion, with the profile, the interface's
@@ -73,6 +90,9 @@ and why:
     the subnet exemption, the reverse-proxy support and the loopback
     exemption each off, with no proxy trusted, whatever a profile or a call
     to the interface's preferences left them at;
+-   how many failed sign-ins bar an address, and for how long (`_BAN_AFTER`,
+    `_BAN_SECONDS`);
+-   the log written, and to the directory that holds the link;
 -   port forwarding off, for the peer port and for the interface: the site's
     forward and pinhole are `physical`'s, and nothing in a pod reaches the
     gateway's UPnP.
@@ -157,7 +177,7 @@ USER = 1000
 HTTP_PORT = 8080
 
 #: The server's profile directory, where its claim is mounted: the path the
-#: host service ran with, which the profile's own logging path names.
+#: host service ran with, which the resume data's relative paths start from.
 PROFILE = '/var/lib/qBittorrent'
 
 #: The server's configuration, which the init container merges the owned
@@ -179,6 +199,20 @@ EXPORT = conventions.NAS_EXPORT
 
 #: What the server sends out, which holds it at home.
 BULK_EGRESS = BulkEgress('seeding, the upload of every torrent it holds to the swarm')
+
+#: Where the server writes its log, and the link there that hands it to the
+#: container's output, under the one name the server gives its log
+#: (`LOG_FILENAME`, `src/app/filelogger.cpp`).
+_LOG = '/log'
+_LOG_LINK = f'{_LOG}/qbittorrent.log'
+
+#: How many sign-ins may fail from one address before it is barred from
+#: signing in, and for how long, in seconds: the server's own defaults. They are
+#: set here because the bar is what slows whoever guesses at the password, and a
+#: call to the interface's preferences can lift it, which then lasts no longer
+#: than to the next start.
+_BAN_AFTER = 5
+_BAN_SECONDS = 3600
 
 #: Where the merge and the owned settings are mounted, read by the init
 #: container alone.
@@ -301,8 +335,12 @@ def owned_settings(route: Route) -> tuple[OwnedSetting, ...]:
         _interface('WebUI/ReverseProxySupportEnabled', 'false'),
         _interface('WebUI/TrustedReverseProxiesList', ''),
         _interface('WebUI/LocalHostAuth', 'true'),
+        _interface('WebUI/MaxAuthenticationFailCount', str(_BAN_AFTER)),
+        _interface('WebUI/BanDuration', str(_BAN_SECONDS)),
         _interface('WebUI/UseUPnP', 'false'),
         OwnedSetting(key='Network/PortForwardingEnabled', value='false'),
+        OwnedSetting(key='Application/FileLogger/Enabled', value='true'),
+        OwnedSetting(key='Application/FileLogger/Path', value=_LOG),
     )
 
 
@@ -485,7 +523,17 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
                 k8s.core.v1.ContainerArgs(
                     name='settings',
                     image=str(image),
-                    command=['python3', f'{_RENDERED}/{_MERGE}', CONFIGURATION, f'{_RENDERED}/{_OWNED}'],
+                    # Forced, since the directory still holds the link where
+                    # the pod starts again after its node did.
+                    command=[
+                        'sh',
+                        '-c',
+                        f'ln -sf /dev/stdout {_LOG_LINK} && exec python3 "$@"',
+                        'sh',
+                        f'{_RENDERED}/{_MERGE}',
+                        CONFIGURATION,
+                        f'{_RENDERED}/{_OWNED}',
+                    ],
                     env=[
                         k8s.core.v1.EnvVarArgs(
                             name=seedwatch_app.API_KEY_VARIABLE,
@@ -496,6 +544,7 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
                     security_context=restricted_container(),
                     volume_mounts=[
                         profile,
+                        k8s.core.v1.VolumeMountArgs(name='log', mount_path=_LOG),
                         k8s.core.v1.VolumeMountArgs(name='rendered', mount_path=_RENDERED, read_only=True),
                     ],
                 ),
@@ -535,9 +584,15 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
                     security_context=restricted_container(),
                     volume_mounts=[
                         profile,
+                        k8s.core.v1.VolumeMountArgs(name='log', mount_path=_LOG, read_only=True),
                         k8s.core.v1.VolumeMountArgs(name='export', mount_path=EXPORT),
                     ],
                 )
             ],
-            volumes={'profile': self.profile, 'export': self.export, 'rendered': self.settings},
+            volumes={
+                'profile': self.profile,
+                'log': k8s.core.v1.EmptyDirVolumeSourceArgs(size_limit='1Mi'),
+                'export': self.export,
+                'rendered': self.settings,
+            },
         )

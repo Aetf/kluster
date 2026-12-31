@@ -24,14 +24,16 @@ keys of qBittorrent's configuration at the pinned release, and those an older
 release wrote (`MigrationVersion` 8, the interface's settings under
 `Preferences`), the API path it answers its version at, the statuses it
 answers a request with no sign-in, the `Authorization: Bearer` header it
-reads an API key from and the form of a key it takes, and the
-`X-Forwarded-For` header a reverse proxy writes, the shape of seedwatch's report, Kubernetes' Pod Security label, and
-the Gateway API's spellings.
+reads an API key from and the form of a key it takes, the shape of a line of
+its log, the `X-Forwarded-For` header a reverse proxy writes, the shape of
+seedwatch's report, Kubernetes' Pod Security label, and the Gateway API's
+spellings.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import tomllib
 import uuid
@@ -58,7 +60,7 @@ from exposure_fronts import FRONTS
 from k8s_base_installation import VERSIONS_CONFIG
 from mock_monitor import Autonaming, Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
-from pod_containers import create, joining, podman
+from pod_containers import attached, create, joining, podman
 from rendered_pods import (
     DEPLOYMENT,
     Mount,
@@ -219,6 +221,12 @@ def init(monitor: Recorder) -> dict[str, Any]:
     """The server's one init container, which merges the settings into the profile."""
     (found,) = deployed(monitor, qbittorrent_app.NAME)['spec']['initContainers']
     return found
+
+
+def configuration_path(monitor: Recorder) -> str:
+    """The path of the server's configuration, which the init container's command names."""
+    *_, path, _ = init(monitor)['command']
+    return path
 
 
 def sealed_keys(monitor: Recorder) -> set[SecretKey]:
@@ -488,7 +496,7 @@ def test_the_profile_is_the_backed_up_claim_the_server_runs_on(declared: Recorde
     path, _ = claims_of(declared, qbittorrent_app.NAME)[source['spec']['sourcePVC']]
 
     assert path == option(declared, 'profile')
-    assert init(declared)['command'][2].startswith(f'{path}/')
+    assert configuration_path(declared).startswith(f'{path}/')
     assert source['spec']['restic']['moverSecurityContext']['runAsUser'] == pod['spec']['securityContext']['runAsUser']
 
 
@@ -665,8 +673,11 @@ def start_prober(prober: str, profile: str, addresses: Sequence[str]) -> None:
     )  # fmt: skip
 
 
-def start_server(monitor: Recorder, name: str, prober: str, configuration: str) -> None:
-    """The server's pod in the prober's network, over a profile that holds `configuration`: its init container run to its end, then the server."""
+def create_server(monitor: Recorder, name: str, prober: str, scratch: Path, configuration: str) -> None:
+    """The server's pod in the prober's network, over a profile that holds `configuration`: its init container run to its end, and the server's created.
+
+    The pod's empty directory is one under `scratch`, which both containers mount.
+    """
     reference = pulled(pinned('qbittorrent'))
     pod, merging, serving = (
         deployed(monitor, qbittorrent_app.NAME),
@@ -674,10 +685,15 @@ def start_server(monitor: Recorder, name: str, prober: str, configuration: str) 
         container(monitor, qbittorrent_app.NAME),
     )
     context = pod['spec']['securityContext']
+    (at,) = [path for path, mount in mounts(pod, serving).items() if 'emptyDir' in mount.volume]
+    empty = scratch / 'empty'
+    empty.mkdir()
+    # The pod's user is none of the case's, and writes the directory as anyone.
+    empty.chmod(0o777)
     _ = process_sessions.run(
         [
             'podman', 'exec', '--interactive', f'--user={int(context["runAsUser"])}:{int(context["runAsGroup"])}', prober,
-            'sh', '-c', 'mkdir -p "${1%/*}" && cat >"$1"', 'sh', merging['command'][2],
+            'sh', '-c', 'mkdir -p "${1%/*}" && cat >"$1"', 'sh', configuration_path(monitor),
         ],
         input=configuration.encode(),
         timeout=COMMAND_TIMEOUT,
@@ -692,12 +708,21 @@ def start_server(monitor: Recorder, name: str, prober: str, configuration: str) 
             name=merge_name,
             label=LABEL,
             files=config_files(monitor, pod, merging, namespace=qbittorrent_app.NAME),
+            volumes={at: empty},
             volumes_from=prober,
             secrets=dict.fromkeys(sealed_keys(monitor), API_KEY),
         )
         _ = podman('start', '--attach', merge_name)
-    create(reference, pod, serving, name=name, label=LABEL, network=joining(prober), volumes_from=prober)
-    _ = podman('start', name)
+    create(
+        reference,
+        pod,
+        serving,
+        name=name,
+        label=LABEL,
+        network=joining(prober),
+        volumes={at: empty},
+        volumes_from=prober,
+    )
 
 
 @dataclass(frozen=True)
@@ -752,14 +777,15 @@ class Served:
 
 
 @pytest.fixture(scope='module')
-def served(declared: Recorder) -> Iterator[Served]:
+def served(declared: Recorder, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Served]:
     require_podman(WHY)
     pod, cilium_host, envoy, watcher, other_pod = (str(conventions.POD_CIDR_V4[n]) for n in (10, 1, 20, 30, 40))
     run = uuid.uuid4().hex[:12]
     name, prober = f'kluster-test-qbittorrent-{run}', f'kluster-test-qbittorrent-prober-{run}'
     with process_sessions.removing(name, prober, timeout=COMMAND_TIMEOUT):
         start_prober(prober, option(declared, 'profile'), [pod, cilium_host, envoy, watcher])
-        start_server(declared, name, prober, OPENED)
+        create_server(declared, name, prober, tmp_path_factory.mktemp('served'), OPENED)
+        _ = podman('start', name)
         yield Served(prober, pod, cilium_host, envoy, watcher, other_pod)
 
 
@@ -808,6 +834,31 @@ def test_the_server_answers_a_request_with_the_api_key_and_asks_every_other_to_s
         'forged-loopback': '403',
         'on-loopback': '403',
     }
+
+
+@pytest.mark.timeout(SERVER_CASE_TIMEOUT)
+def test_the_servers_log_is_its_containers_output(declared: Recorder, tmp_path: Path) -> None:
+    """Run as the pod runs it over a profile that keeps its log in a file, the server logs to its container's output.
+
+    It writes its lines out when it ends, which it is asked to once it answers.
+    """
+    require_podman(WHY)
+    pod_address = str(conventions.POD_CIDR_V4[10])
+    run = uuid.uuid4().hex[:12]
+    name, prober = f'kluster-test-qbittorrent-{run}', f'kluster-test-qbittorrent-prober-{run}'
+
+    with process_sessions.removing(name, prober, timeout=COMMAND_TIMEOUT):
+        start_prober(prober, option(declared, 'profile'), [pod_address])
+        create_server(declared, name, prober, tmp_path, KEPT)
+        with attached(name, tmp_path) as server:
+            _ = asked(
+                prober, {'answering': Caller(pod_address, f'http://{pod_address}:{option(declared, "webui-port")}')}
+            )
+            _ = podman('kill', '--signal=TERM', name)
+            _ = server.command.wait(timeout=COMMAND_TIMEOUT)
+            said = server.output.read_text()
+
+    assert re.search(r'^\(N\) [-:T0-9]+ - qBittorrent \S+ started\.', said, re.MULTILINE), said
 
 
 @pytest.mark.timeout(WATCH_CASE_TIMEOUT)

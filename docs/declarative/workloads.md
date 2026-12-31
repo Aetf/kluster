@@ -514,7 +514,11 @@ per-app number:
     2026-08-23): split-horizon exposure — Cloudflare-proxied public
     hostname behind Authelia forward-auth on `internet-gw`, plus the
     LAN rewrite to `lan-gw` — continuing the legacy `bt.` entry rather
-    than going rewrite-only.
+    than going rewrite-only. **The server's log is in the log store**
+    ([cluster-infra.md](cluster-infra.md) §1 item 6): the server writes
+    it to its container's output, and keeps no file of it. A torrent
+    added by its address is logged with that address, which can have the
+    tracker's passkey in it, so whoever reads the store reads that too.
 -   **Block-volume app (hath's cache)**: a `node_volume_claim`, a static
     volume over the dataset of the node volume the `physical` stack
     attached (a row of `conventions.NODE_VOLUMES`). The client selects

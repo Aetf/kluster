@@ -57,12 +57,12 @@ for any path outside `READING_PATHS`, while the scraper's, the agents' and the
 nodes' requests go to the store as they are: Cilium redirects by peer
 (`makeMapStateEntry`, `pkg/policy/l4.go` L672-701 at v1.20.4). So while that
 Envoy is away, or cannot read Cilium's maps, the readers get no answer, and
-the others notice nothing (operations.md §12.5). Nothing under
-those paths writes or deletes (`selectHandler`, `app/vlselect/main.go`
-L189-277 at VictoriaLogs v1.56.0), and a query cannot either, since the
-language it is written in only reads. Deleting is an endpoint of its own,
-`/delete/`, which the store refuses to everybody unless it is started with
-`-delete.enable`, which this one is not.
+the others notice nothing (operations.md §12.5). Nothing under those paths
+writes or deletes (`selectHandler`, `app/vlselect/main.go` L189-277 at
+VictoriaLogs v1.56.0), and a query cannot either, since the language it is
+written in only reads. Deleting is an endpoint of its own, `/delete/`, which
+the store refuses to everybody unless it is started with `-delete.enable`,
+which this one is not.
 
 **What a query costs is bounded at the store**, at VictoriaLogs' own defaults
 and by the container's limits, whoever asks. The store sees one CPU
@@ -78,9 +78,10 @@ container's half a core, on whichever node the store stands. Lines followed as
 they arrive (`/select/logsql/tail`) count as no query and share that CPU. The
 store ends them with their reader alone, and Envoy after five minutes with no
 line and after an hour in any case (`http-stream-idle-timeout` and
-`http-request-timeout`, `pkg/envoy/config/config.go` L115-120 there). A query that reads much from the disk reads it uncapped, since
-the pod's blockio class caps writes alone. While queries take the CPU, the
-store takes the agents' lines more slowly, which they buffer.
+`http-request-timeout`, `pkg/envoy/config/config.go` L115-120 there). A query
+that reads much from the disk reads it uncapped, since the pod's blockio class
+caps writes alone. While queries take the CPU, the store takes the agents'
+lines more slowly, which they buffer.
 
 **An API server arrives as its node**, `REMOTE_NODE_ENTITY`, and not as the
 `kube-apiserver` identity. Under the cluster's tunnel routing

@@ -12,10 +12,8 @@ show every line. The dashboard reaches as far back as the store does
 alone (`FileLogger::addLogMessage`, `src/app/filelogger.cpp` at release 5.3.2).
 
 **What stands in it is what the container writes to its output**, since that
-is what the store holds. The server keeps its log in a file of its profile,
-and writes to its output a few lines alone, the address of its page at each
-start and that it ends at each stop. So the panel of every line holds those,
-and that of the warnings none.
+is what the store holds: the server's log, which the component links there, and
+a few lines with no mark, such as the address of its page at each start.
 """
 
 from __future__ import annotations
@@ -117,7 +115,7 @@ def model(*, namespace: str, container: str) -> dict[str, Any]:
             _panel(
                 1,
                 'Warnings and errors',
-                'The lines the server marks (W), a warning, or (C), critical. None while its log is in its own files.',
+                'The lines the server marks (W), a warning, or (C), critical.',
                 y=0,
                 height=warnings,
                 expr=_query(namespace, container, _WARNINGS),
@@ -125,8 +123,7 @@ def model(*, namespace: str, container: str) -> dict[str, Any]:
             _panel(
                 2,
                 'Every line',
-                f'The newest {_LINES}: each torrent added, finished and removed among them, once the server writes its '
-                'log to its output. Until then, a few lines at each start and stop.',
+                f'The newest {_LINES}: each torrent added, finished and removed among them.',
                 y=warnings,
                 height=every,
                 expr=_query(namespace, container),

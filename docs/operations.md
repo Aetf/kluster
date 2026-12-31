@@ -12992,16 +12992,16 @@ nothing.
         step 1 reads it, with `<node>` the node that runs the store's pod.
         A query that is too slow for the store ends in that time-out as
         well, since Envoy asks it again, and the store's log names it.
-        **Once it answers again, ask
-        it for the time it was away**, with step 3's query and `_time:3h` in
-        it made `_time:[<from>, <to>]`, in UTC and ending `Z`: a run finds only
-        what the agents read in the last three hours, and the alert resolves
-        whatever they read before. `<from>` is an hour before the store went
-        away, since a line can have reached it after the last run that read
-        it. For a node the query prints, the run's own query over the same
-        time prints the lines, and they go to step 2. A node the uplink cut
-        off from the store for more than two hours is asked for in the same
-        way, since no run may have failed.
+        **Once the check gets its answer again, ask the store for the time
+        it got none**, with step 3's query and `_time:3h` in it made
+        `_time:[<from>, <to>]`, in UTC and ending `Z`: a run finds only what
+        the agents read in the last three hours, and the alert resolves
+        whatever they read before. `<from>` is an hour before that time
+        began, since a line can have reached the store after the last run
+        that read it. For a node the query prints, the run's own query over
+        the same time prints the lines, and they go to step 2. A node the
+        uplink cut off from the store for more than two hours is asked for
+        in the same way, since no run may have failed.
 2.  **Name what was hit.** The setup above, with `NODE` the node.
 
     -   `dm-<n>` is a volume. The first line prints each volume's name with

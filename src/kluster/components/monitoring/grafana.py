@@ -67,10 +67,10 @@ every Secret of the cluster through its `ClusterRole`.
 container and of the nodes' kernels: Grafana's open-source release gives a
 data source to every member of the organization alike. That is the members of
 the groups of `ROLES` whom the portal lets in, with a second factor, by the
-groups its own policy for Grafana names (`conventions.sso.CLIENTS`). A line is whatever a program printed, so it can
-hold a secret that its program did not keep out of its log. What Grafana can do
-at the store beyond reading is held by the store's policy, and not by a role
-(`logs.policy_spec`).
+groups its own policy for Grafana names (`conventions.sso.CLIENTS`). A line is
+whatever a program printed, so it can hold a secret that its program did not
+keep out of its log. What Grafana can do at the store beyond reading is held by
+the store's policy, and not by a role (`logs.policy_spec`).
 """
 
 from __future__ import annotations
