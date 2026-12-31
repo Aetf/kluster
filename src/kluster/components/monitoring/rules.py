@@ -471,6 +471,16 @@ CERTIFICATE_READY = 'kube_customresource_certmanager_certificate_ready'
 #: ready, read off the condition rather than off how long a rule has held.
 CERTIFICATE_READY_TRANSITION_TIME = 'kube_customresource_certmanager_certificate_ready_transition_time_seconds'
 
+#: When each runner of a scale set was made, one series per `EphemeralRunner`,
+#: under its `namespace`, its `name` and its phase in `RUNNER_PHASE_LABEL`:
+#: which runners stand, and what each has come to. A runner whose controller has
+#: given it no phase yet has its series without that label.
+#: kube-state-metrics publishes it off the runner (`custom_resources`).
+RUNNER_CREATED = 'kube_customresource_actions_ephemeral_runner_created'
+
+#: The label carrying a runner's phase on `RUNNER_CREATED`.
+RUNNER_PHASE_LABEL = 'phase'
+
 
 #: An action of a template that reads a value rather than a label: the
 #: alert's own, `$value` or `.Value`, or one a `query` returns. A subject

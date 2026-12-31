@@ -864,7 +864,9 @@ per-app number:
         controller's namespace, the listener, waits at GitHub for jobs, so
         where none runs, no job is served: each waits in GitHub's queue,
         and nothing fails to say so. The alert `RunnersListenerAway`
-        does (operations.md §13.10).
+        does. Where the listener runs and runners are made, but none gets to
+        run its job, `RunnersNotStarting` says so, whatever the cause
+        (operations.md §13.10).
     -   **A runner's pod is root in a user namespace of its own**, since a
         job builds and runs containers with `podman` in it. The
         namespace's level is `privileged` for the capabilities that takes,

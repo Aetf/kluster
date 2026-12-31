@@ -66,6 +66,7 @@ from moto.s3.models import s3_backends
 from renovate_config import effective, presented, renovate_config
 
 from kluster import conventions
+from kluster.components.apps import runners
 from kluster.components.apps.database import Drill, Empty, database, drill_job
 from kluster.components.cilium import worker_gua_sync
 from kluster.components.monitoring import (
@@ -4175,7 +4176,7 @@ WIRED_NAMESPACE = 'a-namespace'
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def wired() -> Recorder:
-    """The `apps` program as its stack file holds it, and beside it a database, which declares a CronJob and its rules itself, and the runners, which declare a rule."""
+    """The `apps` program as its stack file holds it, and beside it a database, which declares a CronJob and its rules itself, and the runners, which declare theirs."""
     return await apps_program.declared(lambda: _WiredDatabase('wired'), apps_runners.declared)
 
 
@@ -4425,7 +4426,8 @@ def _custom_resource_series(
     the entry's key under `labelFromKey` and valued at `valueFrom` inside it,
     an entry lacking it yielding none; the resource's `labelsFromPath` are
     read from the object's root, a path reaching nothing adding no label;
-    and every series carries the resource's group, version and kind.
+    a version of `*` is each one the kind is defined at; and every series
+    carries the resource's group, version and kind.
     """
     if not state.get('enabled'):
         return []
@@ -4433,7 +4435,8 @@ def _custom_resource_series(
     kind = str(obj['kind'])
     found: list[tuple[str, dict[str, str], float]] = []
     for resource in state['config']['spec']['resources']:
-        if resource['groupVersionKind'] != {'group': group, 'version': version, 'kind': kind}:
+        read = resource['groupVersionKind']
+        if (read['group'], read['kind']) != (group, kind) or read['version'] not in ('*', version):
             continue
         base = {
             label: str(value)
@@ -4621,6 +4624,43 @@ def test_a_certificate_the_program_declares_yields_the_series_its_rule_reads_und
         for name, (labels, _) in issued.items():
             assert (labels['namespace'], labels['name']) == (metadata['namespace'], metadata['name']), name
             assert _selects(overdue, name, labels) == (name in read), name
+
+
+@pytest.mark.parametrize('phase', [None, 'Pending', 'Running', 'Failed'])
+def test_each_runner_the_controller_makes_yields_the_series_the_runners_alert_reads(
+    applied: Run, wired: Recorder, phase: str | None
+) -> None:
+    """A runner in any phase, or in none, is one that stands, and the one phase `Running` is a runner at a job.
+
+    The runner is as its controller makes it, in the set's namespace, with the
+    status it writes (`EphemeralRunnerStatus` in
+    `apis/actions.github.com/v1alpha1/ephemeralrunner_types.go` at
+    actions-runner-controller 0.15.1).
+    """
+    (rule,) = [
+        rule
+        for declared in wired.of_type(VM_RULE)
+        for group in declared.inputs['spec']['groups']
+        for rule in group['rules']
+        if rule.get('alert') == runners.NOT_STARTING.alert
+    ]
+    runner = {
+        'apiVersion': 'actions.github.com/v1alpha1',
+        'kind': 'EphemeralRunner',
+        'metadata': {
+            'namespace': conventions.RUNNERS_NAMESPACE,
+            'name': 'a-set-x7k2p-runner-9sd4h',
+            'creationTimestamp': '2026-12-30T10:00:00Z',
+        },
+        **({'status': {'phase': phase, 'runnerId': 7}} if phase is not None else {}),
+    }
+    labels, _ = _scraped_series(applied, runner)[rules.RUNNER_CREATED]
+    # A label the series does not carry is one a selector reads as empty.
+    held = {*labels.items(), (readings.CLUSTER_LABEL, '')}
+    selected = [_equalities(it) <= held for it in _vector_selectors(rule['expr']) if it.name == rules.RUNNER_CREATED]
+
+    # The runners that stand, unless one of them runs.
+    assert selected == [True, phase == 'Running']
 
 
 def _row(

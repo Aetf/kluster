@@ -8157,7 +8157,7 @@ stands outside this document, `BackupStale`'s, in cluster/storage.md §5.
 | §13.6 here | `RouteErrors` |
 | §13.7 here | `RouteSlow` |
 | §13.9 here | `FrontErrors` |
-| §13.10 here | `RunnersListenerAway` |
+| §13.10 here, an entry each | `RunnersListenerAway`; `RunnersNotStarting` |
 | §14.1 here | `CertificateRenewalOverdue` |
 | §15.1 here | `LogsDropped` |
 | §16.1 here | `WorkerGuaSyncLbNotReady` |
@@ -13013,8 +13013,10 @@ new job is served: each waits in GitHub's queue, where it fails after a
 day. A job that has its runner goes on. The alert resolves some minutes
 after a listener runs again.
 
-**What it does not see**: a listener that runs while no runner's pod
-starts. A job that waits with the alert silent is read by step 4.
+**What it does not see**: a listener that runs while no runner gets to
+run a job. `RunnersNotStarting`, below, does where runners are made. Where
+a job waits, the listener runs and no runner is made for it, neither alert
+is raised, and the controller's log, the first command of step 3, says why.
 
 **Gist**:
 
@@ -13065,23 +13067,81 @@ starts. A job that waits with the alert silent is read by step 4.
        as after a bump of the chart: it is mended in the component.
    -   **A `5xx`, or a time-out**, is GitHub's or the uplink's, and passes
        with it.
-4. **Where a job waits and the listener runs**, read the runners:
+4. **Confirm**: the listener's pod is `Running`, the alert resolves, and a
+   job that waited runs.
 
-       mise x -- kubectl -n runners get ephemeralrunners,pods
+**Trigger: `RunnersNotStarting`**, `routine`. For 15 minutes at least one
+runner has stood and none has had a job running. The controller makes a
+runner for a job that waits and takes it away with the job, so jobs wait,
+and what keeps each runner from its job is read below. A runner that was
+refused is the exception: it stands until it is deleted or the runners'
+template changes, whatever became of its job, so for one the alert also
+stays up, or comes back between jobs, with no job waiting. The alert
+resolves as soon as a runner has its job, and some minutes after the last
+runner is gone.
 
-   A runner that is `Failed`, with no pod, was refused as it was made:
-   `describe` gives the reason, and one that names the policy `runner-pods`
-   is a pod of another shape than
+**What it does not see**: a runner that cannot start beside others that
+run jobs. The alert comes some 20 minutes after the others have ended. Four
+long jobs with another waiting behind them raise nothing.
+
+**Gist**:
+
+1. **Read the runners and their pods**, each under the runner's name:
+
+       mise x -- kubectl -n runners get ephemeralrunners -o custom-columns=NAME:.metadata.name,PHASE:.status.phase,FAILURES:.status.failures
+       mise x -- kubectl -n runners get pods
+
+   -   **A runner that is `Failed`, with no pod**, was refused as its pod
+       was made, and is not tried again. It is step 2.
+   -   **A runner with a time under `FAILURES`** runs a container that ends
+       before it has its job, one time for each try. Between two tries it
+       is `Pending` with no pod. The controller tries it six times over
+       some three minutes, then deletes it and makes another, without end,
+       and no phase says so. It is step 3. A runner made a moment ago has
+       no time yet, so the reading is taken again after a minute.
+   -   **A pod that does not get to `Running`** waits for room on the
+       worker, for its volume or for its image. The events at the end of
+       `mise x -- kubectl -n runners describe pod <pod>` say which. A
+       volume is §12.2's, and room and image are step 2 of §13.3, under
+       `Pending` and `ImagePullBackOff`. A worker that `get nodes` shows as
+       `SchedulingDisabled` with no window of §3.2 open was left cordoned,
+       and `mise x -- kubectl uncordon <node>` lifts it.
+   -   **A runner with no phase, no time and no pod** is one that GitHub
+       gives no registration, or whose controller does not work on it. The
+       errors of the controller, the first command of
+       `RunnersListenerAway`'s step 3, say which.
+   -   **A pod that runs on, its runner `Pending`**, is a runner that has
+       no job from GitHub. Its log, read as in step 3 below, says
+       whether it reaches GitHub. One that does, and whose job was
+       canceled, is taken away within minutes. One that cannot reach it
+       waits for GitHub or for the uplink, and takes its job once they are
+       back. It is the listener that writes a runner's job down, so where
+       `RunnersListenerAway` is raised as well the runner may be at work,
+       and that alert comes first.
+2. **A runner that was refused**: `describe` gives the reason, and one that
+   names the policy `runner-pods` is a pod of another shape than
    `kluster.components.actions_runners.admission` admits. A mend of the
    runners' template brings new ones by itself. A mend of the policy does
-   not: a `Failed` runner counts among the four, so once the policy is
-   deployed, each of them is deleted:
+   not. Each `Failed` runner is counted as the runner of a waiting job, and
+   so keeps one from getting a runner, however many places are free. So
+   once the policy is deployed, each of them is deleted:
 
+       mise x -- kubectl -n runners describe ephemeralrunners
        mise x -- kubectl -n runners get ephemeralrunners -o json | mise x -- jq -r '.items[] | select(.status.phase == "Failed") | .metadata.name' | xargs -r mise x -- kubectl -n runners delete ephemeralrunners
 
-   A pod that is `Pending` waits for room on the worker, or for its volume (§12.2).
-5. **Confirm**: the listener's pod is `Running`, the alert resolves, and a
-   job that waited runs.
+3. **A container that ends**: its log says why, and goes with its pod, so
+   it is followed while the pod stands. Where none does, the log store
+   keeps it, and the third query of §8.7 reads it for the namespace
+   `runners`:
+
+       mise x -- kubectl -n runners logs -f <pod>
+
+   After a move of the pin `versions:image-actions-runner` the image is
+   the first to doubt, and the pin goes back to the one before. A fault of
+   the start command or the mounts is mended in the component. Either
+   changes the template, which brings new runners by itself.
+4. **Confirm**: `get ephemeralrunners` shows a runner `Running`, and the
+   alert resolves.
 
 ## 14. The certificates' playbooks
 

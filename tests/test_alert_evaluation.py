@@ -117,6 +117,8 @@ from kluster.components.monitoring.rules import (
     RULE_EVALUATION_FAILING,
     RULE_FAILING_MINUTES,
     RULE_FAILING_SPAN,
+    RUNNER_CREATED,
+    RUNNER_PHASE_LABEL,
     SCRAPER_DOWN,
     SERVER_LABEL,
     WORKER_GUA_SYNC_GROUP,
@@ -5594,6 +5596,146 @@ LISTENER = {
 
 
 def runners_family(group: Group) -> Iterator[Case]:
+    """The runners' listener, and the runners it has made."""
+    yield from _listener(group)
+    yield from _runners(group)
+
+
+def _runner(
+    name: str,
+    phases: Mapping[dt.timedelta, str | None],
+    until: dt.timedelta,
+    *,
+    gone: dt.timedelta | None = None,
+    publisher: Labels = KSM,
+) -> list[Series]:
+    """kube-state-metrics' series for the runner `name`: one for each phase it comes to, from its time until the next's, and none past `gone`.
+
+    `None` is a runner its controller has given no phase, whose series has no
+    label for one.
+    """
+    labels = {
+        'customresource_group': 'actions.github.com',
+        'customresource_version': 'v1alpha1',
+        KIND_LABEL: 'EphemeralRunner',
+        'namespace': conventions.RUNNERS_NAMESPACE,
+        'name': name,
+    }
+    ends = [*list(phases)[1:], gone]
+    return [
+        series(
+            RUNNER_CREATED,
+            {**publisher, **labels, **({RUNNER_PHASE_LABEL: phase} if phase is not None else {})},
+            {start: timestamp(next(iter(phases))), **({end: STALE} if end is not None else {})},
+            until,
+        )
+        for (start, phase), end in zip(phases.items(), ends, strict=True)
+    ]
+
+
+def _runners(group: Group) -> Iterator[Case]:
+    """Runners that are refused, that fail again and again, that wait, and that work."""
+    rule = group.rule(runners.NOT_STARTING.alert)
+    alert, hold = rule['alert'], _pending(rule)
+    start = _minutes(10)
+    fires = start + hold + 2 * MARGIN
+    firing = [Alert(rule)]
+
+    deleted = fires + _minutes(20)
+    until = deleted + _minutes(30)
+    moves = start + hold / 2
+    yield Case(
+        'each runner is refused, and stands until it is deleted, while kube-state-metrics moves to another pod',
+        [
+            it
+            for k in range(runners.MAX_RUNNERS)
+            for it in (
+                *_runner(f'refused-{k}', {start: 'Failed'}, until, gone=moves),
+                *_runner(f'refused-{k}', {moves + RESTART: 'Failed'}, until, gone=deleted, publisher=MOVED),
+            )
+        ],
+        [
+            Check(start + hold - MARGIN, alert),
+            Check(fires, alert, firing),
+            Check(deleted - MARGIN, alert, firing),
+            Check(deleted + SERIES_BRIDGE + 2 * MARGIN, alert),
+        ],
+    )
+
+    # A runner's container ends as it starts, and the controller makes the
+    # runner again every four minutes, until one gets its job.
+    life, tries = _minutes(4), 12
+    mended = start + life * tries
+    until = mended + _minutes(40)
+    yield Case(
+        'a runner fails again and again under a new name, never `Failed`, until one runs',
+        [
+            it
+            for k in range(tries)
+            for born in (start + life * k,)
+            for it in _runner(f'failing-{k}', {born: None, born + SCRAPE_INTERVAL: 'Pending'}, until, gone=born + life)
+        ]
+        + _runner('mended', {mended: 'Pending', mended + _minutes(1): 'Running'}, until),
+        [
+            Check(start + hold - MARGIN, alert),
+            Check(fires, alert, firing),
+            Check(mended - MARGIN, alert, firing),
+            *(Check(mended + _minutes(minute), alert) for minute in range(3, 40)),
+        ],
+    )
+
+    until = start + _minutes(60)
+    yield Case(
+        "a runner's pod waits for room, and has no phase",
+        _runner('waiting', {start: None}, until),
+        [Check(start + hold - MARGIN, alert), Check(fires, alert, firing)],
+    )
+
+    until = start + _minutes(120)
+    yield Case(
+        'every place is taken by a long job, and another job waits behind them',
+        [
+            it
+            for k in range(runners.MAX_RUNNERS)
+            for it in _runner(f'long-{k}', {start: 'Pending', start + _minutes(1): 'Running'}, until)
+        ],
+        [Check(start + _minutes(minute), alert) for minute in range(110)],
+    )
+
+    # A refused runner stands from the start; the others end after an hour.
+    ended = start + _minutes(60)
+    yield Case(
+        'one runner is refused beside others at work, which end',
+        [
+            *_runner('refused', {start: 'Failed'}, until),
+            *(
+                it
+                for k in range(runners.MAX_RUNNERS - 1)
+                for it in _runner(f'at-work-{k}', {start: 'Running'}, until, gone=ended)
+            ),
+        ],
+        [
+            *(Check(start + _minutes(minute), alert) for minute in range(60)),
+            Check(ended + SERIES_BRIDGE + hold + 2 * MARGIN, alert, firing),
+        ],
+    )
+
+    jobs, apart = 30, _minutes(3)
+    yield Case(
+        'jobs of a minute come one after another, each on a runner that takes a minute to start',
+        [
+            it
+            for k in range(jobs)
+            for born in (start + apart * k,)
+            for it in _runner(
+                f'short-{k}', {born: 'Pending', born + _minutes(1): 'Running'}, until, gone=born + _minutes(2)
+            )
+        ],
+        [Check(start + _minutes(minute), alert) for minute in range(110)],
+    )
+
+
+def _listener(group: Group) -> Iterator[Case]:
     """The runners' listener: away with no series, starting and ending again and again, away for less than the alert waits, and kube-state-metrics away."""
     rule = group.rule(runners.LISTENER_AWAY.alert)
     alert = rule['alert']

@@ -54,6 +54,12 @@ in the cluster is read, whatever program or chart declares it
 `rules.CERTIFICATE_READY_TRANSITION_TIME`). A certificate never issued has
 no renewal time and no expiry, and its condition alone stands for it.
 
+**What has become of a CI runner is read off its `EphemeralRunner`**
+(`EPHEMERAL_RUNNER`), the object the controller of the runner scale sets
+makes for each: its creation, labelled with its namespace, its name and its
+phase (`rules.RUNNER_CREATED`). A runner the controller has given no phase
+yet has the series without that label.
+
 The semantics the rows rely on are kube-state-metrics' at v2.19.1, the
 release the chart runs (`pkg/customresourcestate/registry_factory.go` and
 `config.go`, and `docs/metrics/extend/customresourcestate-metrics.md`): a
@@ -63,7 +69,9 @@ the entry, an entry without that field yielding none; a `path` that reaches
 a field yields one series of its value, and one that reaches nothing yields
 none; a segment `[key=value]` of a path reaches the first entry of a list whose
 `key` holds `value`, so `[type=Ready]` reaches a condition by its type, and a
-list holding none reaches nothing (`compilePath`); an RFC 3339 string is read
+list holding none reaches nothing (`compilePath`); a `version` of `*` is
+every version the kind's definition holds (`ResolveGVKToGVKPs` in
+`internal/discovery/discovery.go`); an RFC 3339 string is read
 as its Unix time, and a condition's status `True` as 1 and `False` or
 `Unknown` as 0 (`toFloat64`); the resource's `labelsFromPath` are read from the
 object's root onto every series of it, and a path that reaches nothing adds
@@ -86,12 +94,15 @@ from kluster.components.monitoring.rules import (
     CERTIFICATE_READY_TRANSITION_TIME,
     CERTIFICATE_RENEWAL_TIME,
     CLASS_LABEL,
+    RUNNER_CREATED,
+    RUNNER_PHASE_LABEL,
     SERVER_LABEL,
 )
 
 __all__ = (
     'CERTIFICATE',
     'CERTIFICATE_NOT_AFTER',
+    'EPHEMERAL_RUNNER',
     'OBJECT_STORE',
     'REPLICATION_SOURCE',
     'RESOURCES',
@@ -228,8 +239,31 @@ CERTIFICATE = Resource(
     ),
 )
 
+#: A runner of a scale set, which the controller makes and no program
+#: declares. So it is read at whatever version the controller's chart defines
+#: it at: at one written here, a bump of the chart that moved it would end the
+#: series, which reads as no runner standing.
+EPHEMERAL_RUNNER = Resource(
+    group='actions.github.com',
+    version='*',
+    kind='EphemeralRunner',
+    plural='ephemeralrunners',
+    labels={
+        'namespace': ['metadata', 'namespace'],
+        'name': ['metadata', 'name'],
+        RUNNER_PHASE_LABEL: ['status', 'phase'],
+    },
+    metrics=(
+        {
+            'name': RUNNER_CREATED,
+            'help': 'The time the runner was created, as a Unix time',
+            'each': {'type': 'Gauge', 'gauge': {'path': ['metadata', 'creationTimestamp']}},
+        },
+    ),
+)
+
 #: Every custom resource kube-state-metrics publishes series off.
-RESOURCES: Sequence[Resource] = (OBJECT_STORE, REPLICATION_SOURCE, CERTIFICATE)
+RESOURCES: Sequence[Resource] = (OBJECT_STORE, REPLICATION_SOURCE, CERTIFICATE, EPHEMERAL_RUNNER)
 
 
 def values() -> dict[str, object]:

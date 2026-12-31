@@ -55,7 +55,14 @@ import pulumi_kubernetes as k8s
 from kluster import conventions
 from kluster.components.actions_runners.admission import RUNNER_CAPABILITIES
 from kluster.components.monitoring.operator_objects import operator_object
-from kluster.components.monitoring.rules import AlertRule, RuleGroup, rule_group_spec
+from kluster.components.monitoring.rules import (
+    RUNNER_CREATED,
+    RUNNER_PHASE_LABEL,
+    AlertRule,
+    RuleGroup,
+    chinese,
+    rule_group_spec,
+)
 from kluster.conventions.alert import Citation, Tier
 from kluster.conventions.sealed import RUNNER_REGISTRATION
 from kluster.lib.install_order import DEPENDS_ON
@@ -75,12 +82,21 @@ from kluster.lib.k8s import (
     helm_chart,
     sealed_value,
 )
-from kluster.lib.monitoring.jobs import KUBE_STATE_METRICS_JOB
+from kluster.lib.monitoring.jobs import KUBE_STATE_METRICS_JOB, bridged
 from kluster.lib.monitoring.readings import series
 from kluster.lib.versions import ChartPin, ImagePin
 from putils import Component
 
-__all__ = ('LISTENER_AWAY', 'MAX_RUNNERS', 'NAME', 'REPOSITORY', 'SCALE_SET', 'Runners', 'chart_values')
+__all__ = (
+    'LISTENER_AWAY',
+    'MAX_RUNNERS',
+    'NAME',
+    'NOT_STARTING',
+    'REPOSITORY',
+    'SCALE_SET',
+    'Runners',
+    'chart_values',
+)
 
 #: The application's name, and its rule group's.
 NAME = 'runners'
@@ -245,6 +261,7 @@ def chart_values(image: ImagePin) -> dict[str, object]:
         'githubConfigUrl': REPOSITORY,
         'githubConfigSecret': RUNNER_REGISTRATION.name,
         'runnerScaleSetName': SCALE_SET,
+        # A runner kept ready for no job would raise `NOT_STARTING`.
         'minRunners': 0,
         'maxRunners': MAX_RUNNERS,
         # Unnamed, the chart looks for the controller in the cluster as it
@@ -361,8 +378,54 @@ LISTENER_AWAY = AlertRule(
 )
 
 
+def _none_runs() -> str:
+    """Holds while a runner stands and none has a job running.
+
+    A runner is made for a job that waits and leaves with it, but for a
+    refused one, which stands until it is deleted or the template changes. The
+    phase `Running` is a runner that has its job (`EphemeralRunnerStatus` in
+    `apis/actions.github.com/v1alpha1/ephemeralrunner_types.go`, 0.15.1). Every
+    runner has a series, one with no phase among them, so there is none only
+    where no runner stands, or where kube-state-metrics answers nothing or may
+    not list them. A gap in its answers is read across (`bridged`), and past
+    one `ScrapeTargetDown` reports that it answers nothing.
+    """
+    in_the_namespace = f'namespace="{conventions.RUNNERS_NAMESPACE}"'
+    stands = series(RUNNER_CREATED, in_the_namespace, job=KUBE_STATE_METRICS_JOB)
+    runs = series(RUNNER_CREATED, in_the_namespace, f'{RUNNER_PHASE_LABEL}="Running"', job=KUBE_STATE_METRICS_JOB)
+    return f'count({bridged(stands)}) unless count({bridged(runs)})'
+
+
+#: How long runners have stood with no job running before the alert fires. It
+#: has to outlast a healthy start, whose longest is the first after a move of
+#: the image, which waits for the worker to pull it.
+_START_PENDING = dt.timedelta(minutes=15)
+
+#: That jobs wait and no runner gets to run one, whatever keeps it from that.
+#: The controller does not say so of either way a runner fails
+#: (`controllers/actions.github.com/ephemeralrunner_controller.go`, 0.15.1). One
+#: whose pod the API server refuses is `Failed` at once, is tried no more, and
+#: stands as the runner of a waiting job, whatever became of the job, until the
+#: template changes or somebody deletes it. One whose container ends with an error is tried six times over some
+#: three minutes, deleted and made anew, without end, and is never `Failed`.
+#: So the phase that is read is the one a runner has with a job. With every
+#: place taken by a job at work, one that waits behind them raises nothing.
+NOT_STARTING = AlertRule(
+    alert='RunnersNotStarting',
+    expr=_none_runs(),
+    tier=Tier.ROUTINE,
+    subject=None,
+    title='CI runner 起不来',
+    meaning=f'邻居项目的 CI 任务等不到 runner：{chinese(_START_PENDING)}里没有一个跑起任务来。',
+    first_step='看 runner 和它们的 pod 停在哪一步。',
+    reading=None,
+    playbook=Citation('docs/operations.md', '13.10'),
+    pending=_START_PENDING,
+)
+
+
 class Runners(Component, pulumi_type='kluster:apps:Runners'):
-    """The runners' namespace, their registration, their scale set and the alert on it.
+    """The runners' namespace, their registration, their scale set and the alerts on it.
 
     `chart` is the pin of the set's chart, of the minor the controller's is
     (`versions/k8s-base.yaml`), `image` the one the runners run, and
@@ -414,7 +477,7 @@ class Runners(Component, pulumi_type='kluster:apps:Runners'):
             f'{name}-rules',
             kind='VMRule',
             metadata=k8s.meta.v1.ObjectMetaArgs(name=NAME, namespace=self.namespace.namespace.metadata.name),
-            spec={'groups': [rule_group_spec(RuleGroup(NAME, (LISTENER_AWAY,)))]},
+            spec={'groups': [rule_group_spec(RuleGroup(NAME, (LISTENER_AWAY, NOT_STARTING)))]},
             opts=self.child_opts(),
         )
 
