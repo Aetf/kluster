@@ -158,6 +158,12 @@ boot volume.
     and sets no CPU quota on it, so the reservation is enforced by
     weight alone. Weights give an idle group's share to the busy ones,
     so 1.34 cores is a floor under contention, not a cap on the pods.
+-   From Talos v1.14 on, the processes that hold the containers, one shim
+    a pod, run in a group of their own, `/podruntime/shim`, at weight 20
+    beside etcd's 79 and the kubelet's and containerd's 39 each. It divides
+    `/podruntime`'s share and not the node's: with all four busy against
+    saturating pods, etcd's floor is 0.60 core, where it was 0.67 beside
+    two. That is some ten times what etcd's own CPU peaked at (below).
 -   The controller manager and the scheduler keep Talos' requests,
     50m and 10m. The API server's request is its share inside
     `/kubepods`, where a pod's weight follows its CPU request: 500m
@@ -612,12 +618,13 @@ rate rule 5 sets. Kubernetes schedules no disk I/O, so the cap is the runtime's:
     transactions a second, and 1 GiB written at 0.8 MB/s takes about 22
     minutes. Talos writes the class file at boot alone, so a change to a
     rate reboots every control plane, one at a time, and a change to the
-    class's name or to its part of containerd's configuration reboots
-    every node. And `io.max` bounds the container's own I/O alone: XFS's
-    log, the container logs containerd writes, and the `emptyDir` and
-    writable layer of a pod outside the class are not capped. A writer
-    among them that stalls etcd's WAL fsync past a second fires
-    `EtcdDiskStall` (`components.monitoring.rules`).
+    class's name reboots every node. The apply is accepted before that, and
+    says nothing of it (operations.md §2.7). And `io.max` bounds the
+    container's own I/O alone: XFS's log, the container logs containerd
+    writes, and the `emptyDir` and writable layer of a pod outside the
+    class are not capped. A writer among them that stalls etcd's WAL
+    fsync past a second fires `EtcdDiskStall`
+    (`components.monitoring.rules`).
 
 **Unguarded:**
 

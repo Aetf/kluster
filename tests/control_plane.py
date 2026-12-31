@@ -112,7 +112,7 @@ def _kubernetes_pins() -> dict[str, ImagePin]:
 CONTROL_PLANE_PINS = {
     **_kubernetes_pins(),
     'etcd': ImagePin(
-        'registry.k8s.io/etcd', 'v3.6.14', 'sha256:a491baeaa0cb0c9cd89c0062ac44ece53886e3e5bddad18d2daf36678ce665b6'
+        'registry.k8s.io/etcd', 'v3.7.5', 'sha256:330f243d2836a7d6af3d0468c64d308b7db17cc932e0836fabb0f2e28518c58b'
     ),
 }
 #: The images every server runs; the controller manager runs only where a

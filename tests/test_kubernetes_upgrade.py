@@ -1,8 +1,8 @@
 """`kubernetes-upgrade` over recorded `kubectl` and `talosctl` output: its table, its refusals, its summary and its filter.
 
 No recording here was taken against a cluster. Each is built to the output
-its command prints at the pinned release, from that release's source or its
-own run:
+its command prints at the release named here, from that release's source or
+its own run:
 
 - `kubectl get nodes -o json` and `kubectl get pods -n kube-system -o json`:
   a `List` of `Node` and of `Pod` objects as the API serves them at
@@ -11,7 +11,7 @@ own run:
   `upgrade-k8s` detects the cluster's version from
   (`pkg/cluster/kubernetes/detect.go` in Talos v1.13.14), and a node's
   `osImage` is the `Talos (<release>)` Talos reports.
-- `talosctl images default`: printed by the pinned `talosctl` 1.13.14,
+- `talosctl images default`: printed by `talosctl` 1.13.14,
   which reads its release's constants and no cluster.
 - `talosctl get machineconfig -o json` and `talosctl get manifests -o json`:
   one indented JSON object per resource, its `node` beside the resource's
@@ -41,13 +41,13 @@ from kluster import conventions
 from kluster.scripts import kubernetes_upgrade
 from kluster.scripts.kubernetes_upgrade import Done, Finding, Release
 
-#: The pinned Talos release, and the Kubernetes release it defaults to.
+#: A Talos release, and the Kubernetes release it defaults to.
 TALOS = 'v1.13.14'
 PIN = 'v1.36.3'
 EARLIER = 'v1.36.0'
 LATER = 'v1.36.4'
 
-#: `talosctl images default`, printed by the pinned `talosctl` 1.13.14.
+#: `talosctl images default`, printed by `talosctl` 1.13.14.
 IMAGES_DEFAULT = """\
 ghcr.io/siderolabs/flannel:0.28.8
 registry.k8s.io/coredns/coredns:v1.14.7
