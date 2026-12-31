@@ -611,6 +611,15 @@ once, at the component's declaration:
     (§3.2). The runners' namespace is the one whose pod security admits
     that, and the worker's machine configuration admits a pod in a user
     namespace.
+
+    > **Updated:** 2026-12-31. The pod names a seccomp profile of this
+    > repository's as well, which the worker holds. The runtime's default
+    > closes `pivot_root` to every container as an operation of the node's
+    > root, which it is not for a job, whose root is of its own user
+    > namespace and moves its own mounts alone, and a sandbox inside a job
+    > has no other way to its root.
+    > [physical.md](../declarative/physical.md) §2 has the profile.
+
 2.  **The class of the controller's definitions.** They are
     cluster-scoped, so the controller and its definitions are
     `k8s-base`'s, and the scale set is a component of `apps`

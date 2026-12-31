@@ -20,7 +20,7 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 
-__all__ = ('POLICY', 'RUNNER_CAPABILITIES', 'runner_pods')
+__all__ = ('POLICY', 'RUNNER_CAPABILITIES', 'RUNNER_SECCOMP', 'runner_pods')
 
 #: The name of the policy and of its one binding, which a refusal carries.
 POLICY = 'runner-pods'
@@ -34,6 +34,11 @@ POLICY = 'runner-pods'
 #: process is another user's (`docker/actions-runner.Containerfile`).
 RUNNER_CAPABILITIES = ('SYS_ADMIN', 'NET_ADMIN', 'NET_RAW', 'MKNOD', 'SYS_CHROOT', 'SYS_PTRACE')
 
+#: The seccomp profile the runner's container names, by its path under the
+#: kubelet's `seccomp` directory. Talos puts the ones it writes in `profiles`
+#: there. `components.talos.RUNNER_SECCOMP` is what it holds.
+RUNNER_SECCOMP = f'profiles/{conventions.RUNNER_SECCOMP_PROFILE}'
+
 #: What a pod's containers are read from: each list of them, the ephemeral ones
 #: `kubectl debug` adds included.
 _CONTAINERS = ' + '.join(
@@ -45,8 +50,12 @@ def _each(condition: str) -> str:
     return f'variables.containers.all(c, {condition})'
 
 
-def _default_seccomp(holder: str) -> str:
-    return f"{holder}.?securityContext.?seccompProfile.?type.orValue('RuntimeDefault') == 'RuntimeDefault'"
+def _known_seccomp(holder: str) -> str:
+    profile = f'{holder}.?securityContext.?seccompProfile'
+    return (
+        f"({profile}.?type.orValue('RuntimeDefault') == 'RuntimeDefault' || "
+        f"{profile}.?localhostProfile.orValue('') == '{RUNNER_SECCOMP}')"
+    )
 
 
 def _no_profile_of_its_own(holder: str) -> str:
@@ -71,8 +80,8 @@ _VALIDATIONS: tuple[tuple[str, str], ...] = (
         f'a container adds none but the capabilities {", ".join(RUNNER_CAPABILITIES)}',
     ),
     (
-        f'{_default_seccomp("object.spec")} && {_each(_default_seccomp("c"))}',
-        "every container runs under the runtime's default seccomp profile",
+        f'{_known_seccomp("object.spec")} && {_each(_known_seccomp("c"))}',
+        "every container runs under the runtime's default seccomp profile or the runners' own",
     ),
     (_each('c.?ports.orValue([]).all(it, it.?hostPort.orValue(0) == 0)'), 'no container takes a port of the host'),
     # The kubelet makes a probe's and a hook's request from the node's own

@@ -13569,10 +13569,15 @@ long jobs with another waiting behind them raise nothing.
        and no phase says so. It is step 3. A runner made a moment ago has
        no time yet, so the reading is taken again after a minute.
    -   **A pod that does not get to `Running`** waits for room on the
-       worker, for its volume or for its image. The events at the end of
+       worker, for its volume, for its image or for its seccomp profile.
+       The events at the end of
        `mise x -- kubectl -n runners describe pod <pod>` say which. A
        volume is §12.2's, and room and image are step 2 of §13.3, under
-       `Pending` and `ImagePullBackOff`. A worker that `get nodes` shows as
+       `Pending` and `ImagePullBackOff`. The profile is a file that
+       `physical` writes to the worker
+       ([declarative/physical.md](declarative/physical.md) §2, which has the
+       command that reads it), so where the worker lacks it, the last run of
+       `physical` did not write it or took it away. A worker that `get nodes` shows as
        `SchedulingDisabled` with no window of §3.2 open was left cordoned,
        and `mise x -- kubectl uncordon <node>` lifts it.
    -   **A runner with no phase, no time and no pod** is one that GitHub

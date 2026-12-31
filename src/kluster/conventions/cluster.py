@@ -383,6 +383,10 @@ RUNNER_CONTROLLER = 'actions-runner-controller'
 #: (`components.apps.runners`). `k8s-base` names it too: the policy on what a
 #: pod there may be is cluster-scoped (`components.actions_runners.admission`).
 RUNNERS_NAMESPACE = 'runners'
+#: The seccomp profile a runner's container runs under, by the name of its file
+#: on the worker. `physical` writes the file (`components.talos`), the policy
+#: that `k8s-base` declares admits it, and the runner's pod in `apps` names it.
+RUNNER_SECCOMP_PROFILE = 'ci-runner.json'
 
 #: The metrics recent store, by its name in the bucket and in its backup's
 #: row. Its vmsingle object is the stack chart's own, which the chart names

@@ -18,6 +18,10 @@
 #   "Ptrace access mode checking");
 # - an unmasked `/proc`: the kernel refuses the `/proc` of a container inside
 #   the pod while parts of the pod's own are covered;
+# - a seccomp profile that admits `pivot_root` and `keyctl`, which the runtime's
+#   default refuses whatever capabilities the pod has. crun makes a container's
+#   root with the one and gives it a session keyring with the other, and starts
+#   no container where either is refused;
 # - a volume at `/var/lib/containers`: podman's overlay store does not stack on
 #   the overlay the pod's own root filesystem is;
 # - mode 1777 on whatever it mounts over `/tmp` and `/var/tmp`. The image's own
@@ -41,40 +45,16 @@ RUN set -eu; \
     apt-get install -y --no-install-recommends build-essential podman; \
     rm -rf /var/lib/apt/lists/*
 
-# What podman has to leave out inside the pod. The base's Ubuntu 24.04 carries
-# podman 4.9.3, which builds with buildah 1.33.5, and crun 1.14.1, and the
-# reasons are read off their source.
-#
-# - `cgroups`: the pod's `/sys/fs/cgroup` is read-only, so podman cannot make a
-#   container a cgroup of its own. Without one it stays in the pod's, whose
-#   limits then hold everything a job starts. Goes when the pod is given a
-#   cgroup it can write.
-# - `keyring`: crun joins a new session keyring for each container unless podman
-#   passes `--no-new-keyring`, and fails the container on any refusal but
-#   `ENOSYS`. The runtime's default seccomp profile refuses `keyctl` with
-#   `EPERM`. A build in such a pod passes the flag by itself. Goes when that
-#   profile admits `keyctl`.
-# - `no_pivot_root`: that profile refuses `pivot_root` too, whatever
-#   capabilities the pod has. With `--no-pivot`, crun moves the container's root
-#   over `/` and changes root into it. That is the weaker jail, and the pod,
-#   not a container inside it, is what confines a job. Goes when the profile
-#   admits `pivot_root`.
-# - `env`: `podman build` in this release hands buildah nothing of
-#   `no_pivot_root`, and buildah reads the environment's `BUILDAH_NOPIVOT` in
-#   its place. podman sets the variables listed here for itself, so it holds
-#   for a job's step that drops its environment, as `sudo` does. Goes with
-#   `no_pivot_root`, or once the base carries podman 5.4 or later, whose builds
-#   read that setting.
+# What podman has to leave out inside the pod: `cgroups`. The pod's
+# `/sys/fs/cgroup` is read-only, so podman cannot make a container a cgroup of
+# its own. Without one it stays in the pod's, whose limits then hold everything
+# a job starts. Goes when the pod is given a cgroup it can write.
 #
 # No package ships this file: the distribution's own is
 # `/usr/share/containers/containers.conf`, which podman reads first.
 RUN printf '%s\n' \
     '[containers]' \
     'cgroups = "disabled"' \
-    'keyring = false' \
-    '[engine]' \
-    'no_pivot_root = true' \
-    'env = ["BUILDAH_NOPIVOT=1"]' \
     > /etc/containers/containers.conf
 
 # The build starts the runner, through the script a pod runs, and podman on

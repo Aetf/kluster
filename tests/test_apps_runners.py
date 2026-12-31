@@ -4,19 +4,24 @@ The chart renders the scale set, and the controller makes each pod from it, so
 no pod is a resource of the program. What is judged here is the pod each is made
 from, the template the component hands the chart, as the controller completes it.
 The API server is the one the control plane runs (`tests/control_plane.py`),
-with the policy `k8s-base` declares on the runners' namespace.
+with the policy `k8s-base` declares on the runners' namespace. The seccomp
+profile the pod names is the one `physical` writes to the worker, and calls are
+made under it here, in a container.
 """
 
 from __future__ import annotations
 
 import copy
 import json
+import uuid
 from collections.abc import Callable, Iterator, Mapping
+from pathlib import Path
 from typing import Any, cast
 
 import apps_runners
 import control_plane
 import pinned_image
+import process_sessions
 import pytest
 import pytest_asyncio
 import waiting
@@ -25,6 +30,7 @@ from control_plane import ADMIN, CASE_TIMEOUT, READY_TIMEOUT, ApiServer, typed
 from mock_monitor import Recorder, declaring, run_with
 
 from kluster import conventions
+from kluster.components import talos
 from kluster.components.actions_runners.admission import POLICY, runner_pods
 from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL
 from kluster.scripts.update_crds.values import ValuePaths
@@ -166,6 +172,9 @@ WAYS_OUT: Mapping[str, Callable[[Pod, Pod], None]] = {
     'an unconfined pod': lambda spec, container: spec.update(
         securityContext={'seccompProfile': {'type': 'Unconfined'}}
     ),
+    'another profile of the node': lambda spec, container: container['securityContext'].update(
+        seccompProfile={'type': 'Localhost', 'localhostProfile': 'profiles/another.json'}
+    ),
     'a port of the host': lambda spec, container: container.update(ports=[{'containerPort': 8080, 'hostPort': 8080}]),
     'a probe of a host': lambda spec, container: container.update(livenessProbe={'httpGet': TO_THE_NODE}),
     'a hook that calls a host': lambda spec, container: container.update(
@@ -267,3 +276,45 @@ def test_a_container_added_to_a_running_pod_is_judged(declared: Recorder, apiser
 
     assert refused(done := add(privileged=True)), done.stderr
     assert (done := add()).returncode == 0, done.stderr
+
+
+# -- The calls a job may make ----------------------------------------------------
+
+#: Makes each call with arguments the kernel itself answers with another error
+#: or with none, and prints those the filter answered. The numbers are
+#: x86-64's, the worker's architecture.
+CALLS = r"""
+import ctypes, errno
+kernel = ctypes.CDLL(None, use_errno=True).syscall
+some = ctypes.create_string_buffer(256)
+calls = {
+    'io_uring_setup': (425, 8, some), 'io_uring_enter': (426, -1, 0, 0, 0, None, 0),
+    'io_uring_register': (427, -1, 0, None, 0), 'userfaultfd': (323, 1), 'open_by_handle_at': (304, -1, some, 0),
+    'AF_ALG': (41, 38, 5, 0), 'AF_VSOCK': (41, 40, 1, 0), 'AF_UNIX': (41, 1, 1, 0),
+    'pivot_root': (155, b'/nowhere', b'/nowhere'), 'add_key': (248, b'user', b'a', b'b', ctypes.c_size_t(1), -2),
+}
+for name, (number, *arguments) in calls.items():
+    if kernel(number, *arguments) < 0 and ctypes.get_errno() == errno.EPERM:
+        print(name)
+"""
+
+
+@pytest.mark.timeout(CASE_TIMEOUT)
+def test_a_job_reaches_the_calls_podman_needs_and_none_that_the_profile_names(tmp_path: Path) -> None:
+    """A profile fails open: the runtime passes over a field or a call that it does not know."""
+    pinned_image.require_podman("the runners' seccomp profile is applied by a runtime")
+    image = pinned_image.pulled(pinned_image.pinned('oci-sdk'))
+    profile = tmp_path / conventions.RUNNER_SECCOMP_PROFILE
+    _ = profile.write_text(json.dumps(talos.RUNNER_SECCOMP))
+    name = f'kluster-test-runner-seccomp-{uuid.uuid4().hex[:12]}'
+    with process_sessions.removing(name, timeout=pinned_image.COMMAND_TIMEOUT):
+        refused_calls = control_plane.podman(
+            'run', '--rm', f'--timeout={pinned_image.CONTAINER_TIMEOUT}', f'--label={LABEL}', f'--name={name}',
+            process_sessions.LOG_TO_FILE, '--network=none', '--cap-add=SYS_ADMIN',
+            f'--security-opt=seccomp={profile}',
+            '--entrypoint=python', image, '-I', '-c', CALLS,
+        )  # fmt: skip
+
+    assert set(refused_calls.split()) == {
+        'io_uring_setup', 'io_uring_enter', 'io_uring_register', 'userfaultfd', 'open_by_handle_at', 'AF_ALG', 'AF_VSOCK'
+    }  # fmt: skip

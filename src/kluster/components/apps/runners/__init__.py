@@ -10,12 +10,15 @@ that finds `MAX_RUNNERS` at work waits in GitHub's queue.
 **A runner's pod is root in a user namespace of its own**, since a job builds
 and runs containers with `podman` inside it. That takes the capabilities of
 `RUNNER_CAPABILITIES`, inside that namespace, and an unmasked `/proc`, which
-the API server admits to such a pod alone. The runtime's default seccomp
-profile stays, and the image carries what `podman` leaves out under it
-(`docker/actions-runner.Containerfile`). The namespace is `privileged` for
-those capabilities, and a policy refuses there the rest of what `baseline`
-refuses (`kluster.components.actions_runners.admission`). A job is
-trusted as threat-model.md §2.11 says.
+the API server admits to such a pod alone. Its seccomp profile is this
+repository's (`components.talos.RUNNER_SECCOMP`). The runtime's default closes
+`pivot_root`, as an operation of the node's root, and the key service, since
+keys have no namespace of their own. `podman` and a sandbox inside a job need
+both, and in a pod with users of its own the one moves the root of the job's
+own mounts, and the keys are of users that no other pod has. The namespace is
+`privileged` for those capabilities, and a policy refuses there the rest of
+what `baseline` refuses (`kluster.components.actions_runners.admission`). A
+job is trusted as threat-model.md §2.11 says.
 
 **It runs on the worker, at no priority.** The worker alone admits a pod in a
 user namespace. A pod so held takes the held priority elsewhere, and a runner
@@ -54,7 +57,7 @@ import pulumi
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.actions_runners.admission import RUNNER_CAPABILITIES
+from kluster.components.actions_runners.admission import RUNNER_CAPABILITIES, RUNNER_SECCOMP
 from kluster.components.monitoring.operator_objects import operator_object
 from kluster.components.monitoring.rules import (
     RUNNER_CREATED,
@@ -201,6 +204,7 @@ def _runner(image: ImagePin) -> dict[str, object]:
         'securityContext': {
             'runAsUser': 0,
             'procMount': 'Unmasked',
+            'seccompProfile': {'type': 'Localhost', 'localhostProfile': RUNNER_SECCOMP},
             'capabilities': {'add': list(RUNNER_CAPABILITIES)},
         },
         'volumeMounts': [

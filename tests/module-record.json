@@ -12,7 +12,7 @@
     "tests/test_apps_matrix.py": {"seconds": 2, "images": ["docker.io/nginxinc/nginx-unprivileged", "ghcr.io/continuwuity/continuwuity"]},
     "tests/test_apps_placement.py": {"seconds": 5, "images": []},
     "tests/test_apps_qbittorrent.py": {"seconds": 7, "images": ["docker.io/curlimages/curl", "docker.io/qbittorrentofficial/qbittorrent-nox", "ghcr.io/aetf/seedwatch"]},
-    "tests/test_apps_runners.py": {"seconds": 7, "images": ["registry.k8s.io/etcd", "registry.k8s.io/kube-apiserver"]},
+    "tests/test_apps_runners.py": {"seconds": 7, "images": ["ghcr.io/aetf/oci-sdk", "registry.k8s.io/etcd", "registry.k8s.io/kube-apiserver"]},
     "tests/test_apps_shoko.py": {"seconds": 5, "images": ["docker.io/shokoanime/server"]},
     "tests/test_apps_splitpro.py": {"seconds": 17, "images": ["ghcr.io/aetf/pgcron-cnpg", "ghcr.io/oss-apps/splitpro"]},
     "tests/test_apps_spoolman.py": {"seconds": 1, "images": ["ghcr.io/donkie/spoolman"]},

@@ -114,6 +114,62 @@ WORKER_RESERVED_CPU = '200m'
 #: worker admits a pod in a user namespace of its own".
 WORKER_USER_NAMESPACES = 11255
 
+#: The seccomp profile of the CI runners (`conventions.RUNNER_SECCOMP_PROFILE`),
+#: in the runtime specification's form, which containerd reads it in: every call
+#: is admitted but the ones named, which answer `EPERM` as they do under the
+#: runtime's default.
+#:
+#: **What is on it is each call that the default closes to a runner, that no job
+#: makes, and that could lead out of the pod**: by a part of the kernel whose
+#: faults have given the node away, or by what the call reaches. The default was
+#: read at containerd v2.2.10 (`contrib/seccomp/seccomp_default.go`). What it
+#: closes beside these acts on the job's own mounts, keys and processes, or asks
+#: a capability on the node, which the kernel refuses a job (threat-model.md
+#: §2.11).
+#:
+#: A call is added when upstream's list closes one for such a reason, which a
+#: Talos release that moves containerd is read for, since a list of refusals
+#: learns of nothing by itself. One comes off when a job needs it: the job fails
+#: at the call with `Operation not permitted`, and the reason beside the call
+#: here is weighed against what the job does with it.
+RUNNER_SECCOMP: Mapping[str, Any] = {
+    'defaultAction': 'SCMP_ACT_ALLOW',
+    # The worker's own, and the two older forms of a call it also takes.
+    'architectures': ['SCMP_ARCH_X86_64', 'SCMP_ARCH_X86', 'SCMP_ARCH_X32'],
+    'syscalls': [
+        {
+            'names': [
+                # Upstream closed it for the faults containers were broken out
+                # of through.
+                'io_uring_setup',
+                'io_uring_enter',
+                'io_uring_register',
+                # It holds the kernel still in the middle of a fault, which is
+                # how a race in it is won.
+                'userfaultfd',
+                # It opens a file by its number, past the mounts that hide it.
+                'open_by_handle_at',
+            ],
+            'action': 'SCMP_ACT_ERRNO',
+        },
+        *(
+            {
+                'names': ['socket'],
+                'action': 'SCMP_ACT_ERRNO',
+                'args': [{'index': 0, 'value': family, 'op': 'SCMP_CMP_EQ'}],
+            }
+            for family in (
+                # `AF_ALG`, the kernel's cryptography by socket: closed upstream
+                # for the same reason as `io_uring`.
+                38,
+                # `AF_VSOCK`, a virtual machine's line to its host. The worker's
+                # domain has no such device.
+                40,
+            )
+        ),
+    ],
+}
+
 
 @dataclass(frozen=True, kw_only=True)
 class ControlPlaneReservation:
@@ -531,18 +587,24 @@ def control_plane_patch(*, cert_sans: Sequence[str], secretbox_secret: str | Non
 
 
 def worker_patch() -> dict[str, Any]:
-    """What only a worker has: the kubelet's `systemReserved` at a worker's CPU, and user namespaces (`WORKER_USER_NAMESPACES`).
+    """What only a worker has: the kubelet's `systemReserved` at a worker's CPU, user namespaces (`WORKER_USER_NAMESPACES`), and the CI runners' seccomp profile (`RUNNER_SECCOMP`).
 
     A control plane writes its own reservation, whole, in
     `control_plane_patch`. Each role writes the map in one piece rather than
     overriding a shared one, so no node's configuration holds a reservation
-    it does not apply. Both fields apply to a running node without a reboot
-    (`CanApplyImmediate`), and a changed sysctl restarts nothing.
+    it does not apply. Each field applies to a running node without a reboot
+    (`CanApplyImmediate`), and a changed sysctl or profile restarts nothing.
+    Talos writes a profile into the kubelet's `seccomp/profiles` when the
+    configuration that holds it is applied and at each boot, and deletes one
+    that the configuration no longer holds
+    (`internal/app/machined/pkg/controllers/cri/seccomp_profile_file.go`,
+    v1.13.14).
     """
     return {
         'machine': {
             'kubelet': {'extraConfig': {'systemReserved': {**SYSTEM_RESERVED, 'cpu': WORKER_RESERVED_CPU}}},
             'sysctls': {'user.max_user_namespaces': str(WORKER_USER_NAMESPACES)},
+            'seccompProfiles': [{'name': conventions.RUNNER_SECCOMP_PROFILE, 'value': RUNNER_SECCOMP}],
         }
     }
 

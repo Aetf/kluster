@@ -775,6 +775,15 @@ machine_secrets
         theirs inside the one their pod is given
         ([workloads.md](workloads.md) §4). What any other container in such a namespace
         may add is cluster-infra.md §0.
+    -   **A container that names the CI runners' profile** (the next item)
+        makes one too, with no capability. Pod Security admission refuses a
+        `Localhost` profile at no level, so whoever creates a pod on the
+        worker can name it. Nothing but the runner does. **Accepted**: what
+        runs in a container cannot change its own profile, so the actor is
+        code that creates pods, a controller's or an operator's
+        ([threat-model.md](../threat-model.md) §2.5), and it fails the third
+        clause of §4 there, since closing it takes a policy on every other
+        namespace.
     -   **Any pod may ask for `hostUsers: false`**, at every level, and is
         given a namespace. Its containers then make no other but by the
         same rule.
@@ -787,6 +796,25 @@ machine_secrets
     reboot and no restart, and a pod that failed for it starts at the
     kubelet's next try. A limit lowered again ends no namespace that
     exists.
+-   **The worker holds the seccomp profile that the CI runners name**
+    (`RUNNER_SECCOMP` in `components.talos`), by `machine.seccompProfiles`.
+    It admits every call but a few, each with its reason there: `io_uring`,
+    `userfaultfd`, `open_by_handle_at`, and the sockets `AF_ALG` and
+    `AF_VSOCK`. It is no copy of the runtime's default with a call added,
+    since a copy misses what upstream closes in its own list later, and
+    what it closes needlessly stops a job. What a refusal list misses is a
+    call that is new, so a Talos release that moves containerd is read for
+    what containerd closed.
+    [threat-model.md](../threat-model.md) §2.11 says what a job reaches
+    under it.
+
+    Talos writes the file, `/var/lib/kubelet/seccomp/profiles/ci-runner.json`,
+    when the configuration is applied, with no reboot, and at each boot, once
+    EPHEMERAL is mounted. A runner whose pod is started before it is there
+    fails to create its container, and the kubelet tries again. This prints
+    what the node holds:
+
+        mise x -- talosctl -n <worker> read /var/lib/kubelet/seccomp/profiles/ci-runner.json
 -   **The Talos ingress firewall is the only filter on ports.** It is a
     `NetworkDefaultActionConfig` of `block` plus a `NetworkRuleConfig`
     per opening, and the subnet in front of it narrows no port (§1;
@@ -1033,10 +1061,12 @@ machine_secrets
     container's memory as
     `machine.kubelet.extraConfig`, and the API server's requests as
     `cluster.apiServer.resources` among it, the worker's limit on user
-    namespaces as `machine.sysctls`, and the `blockio` class's
+    namespaces as `machine.sysctls`, the CI runners' seccomp profile as
+    `machine.seccompProfiles`, and the `blockio` class's
     files as `machine.files`.
     A change to `machine.kubelet`, `machine.kernel`, `machine.sysctls`,
-    `machine.nodeLabels` or `cluster` applies to a running node without a
+    `machine.seccompProfiles`, `machine.nodeLabels` or `cluster` applies to a
+    running node without a
     reboot, since Talos applies those fields immediately
     (`CanApplyImmediate`), and so does any change to a document of its own
     kind, which that check does not read; a change to `machine.files`

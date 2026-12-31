@@ -1036,7 +1036,8 @@ classes its objects fall into (§1.2):
     ([workloads.md](workloads.md) §4), a level that refuses nothing. The
     policy admits there a pod in a user namespace of its own, with those
     capabilities and no other, under the runtime's default seccomp
-    profile, and with no volume but ephemeral ones of the class `local`.
+    profile or the runners' own (physical.md §2), and with no volume but
+    ephemeral ones of the class `local`.
     It refuses the rest of what `baseline` refuses: a privileged container,
     the host's namespaces, paths and ports, a probe or a hook that names a
     host, `sysctls`, `seLinuxOptions` and an `appArmorProfile`. It judges a pod's creation, its update and an ephemeral

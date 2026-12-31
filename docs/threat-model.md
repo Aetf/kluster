@@ -748,6 +748,19 @@ application of the operator's own is, and not as a tenant held apart.**
     worker read-write. A job is root in a user namespace of its own, with
     the capabilities that `podman` needs there, so what it would break
     through is the kernel's.
+-   **What it reaches of the kernel** is what those capabilities open, the
+    larger part, with mounts, namespaces and the packet filter in it, and
+    then each call that the runtime's default seccomp profile closes and the
+    runners' own admits (declarative/physical.md §2). Today those are
+    `pivot_root`, the key service, the placement of memory, `personality`,
+    calls too new for the default's list, and what asks a capability on the
+    node, such as loading a module, which the kernel refuses a job by
+    itself. None of the first four leads out of the pod: they act on the
+    job's own mounts, on the keys of users that no other pod has, and on the
+    memory and the form of its own processes. **What stays closed is what
+    could lead out**, `io_uring` and the kernel's cryptography by socket
+    first, since containers were broken out of through their faults, and no
+    job uses them.
 -   **What stands between a job and the rest** is what holds any
     application: its pod is in a user namespace, reaches no private address
     outside the cluster and no node's listeners (declarative/workloads.md

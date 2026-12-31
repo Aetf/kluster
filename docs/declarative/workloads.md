@@ -903,6 +903,12 @@ per-app number:
         and a policy refuses there the rest of what `baseline` refuses. What
         a job is trusted with is
         [threat-model.md](../threat-model.md) §2.11.
+    -   **It runs under a seccomp profile of this repository's**, which
+        `physical` writes to the worker (physical.md §2) and the pod names.
+        The runtime's default refuses `pivot_root` and the key service to
+        every container. `podman` uses both, and a sandbox that a job starts
+        inside a container, as `bubblewrap` is, makes its root by the first
+        alone. The pod starts on no node that lacks the file.
     -   **It runs on the worker and takes no priority**, so that a job
         evicts no application from it. A runner that finds no room waits.
         Its CPU request is a fraction of what a job uses, so that on a full
