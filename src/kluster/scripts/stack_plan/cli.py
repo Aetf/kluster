@@ -49,6 +49,10 @@ On GitHub Actions, a plan that makes a resource step or rewrites state is
 also an annotation on the run's page (`GITHUB_ACTIONS_ENV`): the step's is
 the plan's digest (`digest`), read from the first run's event log, and one
 that cannot be written changes no answer.
+
+Beside an answer other than `NO_ANSWER`, and without `--save-plan`, the same
+event log gives the words that a later `up` stands down on (`words`), written
+to the file `GITHUB_OUTPUT` names.
 """
 
 from __future__ import annotations
@@ -68,7 +72,7 @@ if not __package__:
 
 from kluster.lib import Refused, state_only
 from kluster.lib.state_only import REFUSED
-from kluster.scripts.stack_plan import digest, guard, preview, replay
+from kluster.scripts.stack_plan import digest, event_log, guard, preview, replay, words
 
 log = logging.getLogger(__name__)
 
@@ -253,43 +257,65 @@ def plan(
         except BaseException:
             _discard(save_state_only_plan)
             raise
-        match written:
-            case state_only.Stepped(uncounted=found):
-                _discard(save_state_only_plan)
-                for step in found:
-                    # An old copy shares its URN with the live resource, and its id tells it apart.
-                    log.warning(
-                        'the preview of %s plans a step its exit does not count: %s %s, id %s',
-                        stack,
-                        step.op,
-                        step.urn,
-                        step.old.get('id'),
-                    )
-                return _reviewed(stack, printed, events, env=recording, cwd=cwd)
-            case state_only.Fields(changes=()):
-                _discard(save_state_only_plan)
-                print(f'An `up` of {stack} would write nothing.', flush=True)
-                return NOTHING
-            case state_only.Fields(changes=found):
-                if save_state_only_plan is not None:
-                    try:
-                        refused = guard.refused(save_state_only_plan.read_text())
-                    except (Refused, OSError) as exc:
-                        _discard(save_state_only_plan)
-                        log.error('no answer for %s: %s', stack, exc)
-                        return NO_ANSWER
-                    if refused:
-                        _discard(save_state_only_plan)
-                        for operation in refused:
-                            log.error('the saved plan of %s allows an `up` to %s', stack, operation)
-                        return _reviewed(stack, printed, events, env=recording, cwd=cwd)
-                print(state_only.section(stack, found), flush=True)
-                if _on_actions():
-                    print(
-                        f"::notice::the plan of {stack} changes no resource and rewrites the stack's state",
-                        flush=True,
-                    )
-                return STATE_ONLY
+        given = _judged(stack, written, printed, events, save_state_only_plan, env=recording, cwd=cwd)
+        if given != NO_ANSWER:
+            words.say(f'the plan of {stack}', 'outputs', lambda: words.outputs(event_log.read(events.read_text())))
+            words.say(
+                f'the plan of {stack}',
+                'reads-cluster',
+                lambda: words.reads_cluster(stack, event_log.read(events.read_text())),
+            )
+        return given
+
+
+def _judged(
+    stack: str,
+    written: state_only.Fields | state_only.Stepped,
+    printed: str,
+    events: Path,
+    save_state_only_plan: Path | None,
+    *,
+    env: Mapping[str, str],
+    cwd: Path | None,
+) -> int:
+    """Print what the preview of `stack` says an `up` would write, `written`, and return it as `plan` does."""
+    match written:
+        case state_only.Stepped(uncounted=found):
+            _discard(save_state_only_plan)
+            for step in found:
+                # An old copy shares its URN with the live resource, and its id tells it apart.
+                log.warning(
+                    'the preview of %s plans a step its exit does not count: %s %s, id %s',
+                    stack,
+                    step.op,
+                    step.urn,
+                    step.old.get('id'),
+                )
+            return _reviewed(stack, printed, events, env=env, cwd=cwd)
+        case state_only.Fields(changes=()):
+            _discard(save_state_only_plan)
+            print(f'An `up` of {stack} would write nothing.', flush=True)
+            return NOTHING
+        case state_only.Fields(changes=found):
+            if save_state_only_plan is not None:
+                try:
+                    refused = guard.refused(save_state_only_plan.read_text())
+                except (Refused, OSError) as exc:
+                    _discard(save_state_only_plan)
+                    log.error('no answer for %s: %s', stack, exc)
+                    return NO_ANSWER
+                if refused:
+                    _discard(save_state_only_plan)
+                    for operation in refused:
+                        log.error('the saved plan of %s allows an `up` to %s', stack, operation)
+                    return _reviewed(stack, printed, events, env=env, cwd=cwd)
+            print(state_only.section(stack, found), flush=True)
+            if _on_actions():
+                print(
+                    f"::notice::the plan of {stack} changes no resource and rewrites the stack's state",
+                    flush=True,
+                )
+            return STATE_ONLY
 
 
 def _on_actions() -> bool:

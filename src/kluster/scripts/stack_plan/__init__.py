@@ -27,6 +27,11 @@ does not give it whole.
 (`digest`), one annotation of the job, for the push that asks the reviewer
 (operations.md §4).
 
+**A plan with an answer also gives the words by which a later `up` may stand
+down** (`words`): `outputs=kept` and `reads-cluster=false`, each an output of
+the step where the plan shows it, and otherwise a line of the log that says
+why not. They change no answer.
+
 **The 0 has one known gap**, the layer's and so the operator driver's too:
 the secret whose value alone changed that `kluster.lib.state_only` names.
 
@@ -36,7 +41,8 @@ primary checkout, so it runs from any workspace.
 
 **This package stands in for a flag the CLI does not have.** Its interface
 is the one that flag would have: print the plan, exit by what an `up` would
-write. But for the guard, the digest and `local`, it is part of the layer
+write. But for the guard, the digest, the words, their reader of an event
+log and `local`, it is part of the layer
 `kluster.lib.state_only` states, whose docstring holds the layer's boundary,
 its removal condition and its tripwire, for this command and the operator
 driver both.

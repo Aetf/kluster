@@ -20,9 +20,7 @@ for it. The copy is a file of this user's alone, beside the log.
 **The diff is printed only once three things hold**, each against a fault of
 its own:
 
--   **the log lost no event.** The CLI numbers each event, then drops one it
-    fails to log and goes on, so a lost one is a gap in the numbers, and a
-    log cut short has no summary (`_events`);
+-   **the log lost no event**, and was not cut short (`event_log.read`);
 -   **the log and the preview's document name the same steps.** The log has
     steps that the engine keeps from every display and does not mark, such as
     a default provider's. The document has only what is displayed, so a step
@@ -44,7 +42,8 @@ from pathlib import Path
 from typing import cast
 
 from kluster.lib import Refused, pulumi_engine, state_only
-from kluster.scripts.stack_plan import preview
+from kluster.scripts.stack_plan import event_log, preview
+from kluster.scripts.stack_plan.event_log import Event
 
 #: How long one reading of the log may take before it is stopped. It reads a
 #: file and dials nothing, so this is a stop-loss, and small beside a preview's
@@ -53,8 +52,6 @@ TIMEOUT = 60
 
 #: The events of a step that planning it writes.
 STEP = (pulumi_engine.STEP_STARTED, pulumi_engine.STEP_OUTPUTS)
-
-type Event = dict[str, object]
 
 
 def show(stack: str, printed: str, events: Path, *, env: Mapping[str, str], cwd: Path | None) -> None:
@@ -90,12 +87,7 @@ def show(stack: str, printed: str, events: Path, *, env: Mapping[str, str], cwd:
 
 def _events(log: str) -> list[Event]:
     """The events of `log`, masked. Refuses a log that lost one, or that was cut short."""
-    events = [cast('Event', _masked(json.loads(line))) for line in log.split('\n') if line]
-    if [event['sequence'] for event in events] != list(range(len(events))):
-        raise Refused('the event log lost an event')
-    if not any(pulumi_engine.SUMMARY in event for event in events):
-        raise Refused('the event log ends before the preview summary, so it was cut short')
-    return events
+    return [cast('Event', _masked(event)) for event in event_log.read(log)]
 
 
 def _named(event: Event, kind: str) -> set[tuple[object, object]]:

@@ -72,11 +72,15 @@ or exists only so that they can be read, in either caller. Today that is:
 
 -   this module, but for `REFUSED`, which every route below still reads,
     `CHANGES_NO_RESOURCE`, `default_provider`, and `ENVIRONMENT`, which the
-    digest's event log needs, each of which moves to the reader that survives;
+    event log of the digest and of the words needs, each of which moves to the
+    reader that survives;
 -   `src/kluster/scripts/stack_plan/`, but for `--save-plan`, whose answer is
-    read from the plan it saves (`kluster.scripts.stack_plan.guard`), and the
-    digest of a plan with a step, which is read off the preview's event
-    log (`kluster.scripts.stack_plan.digest`); and every step that runs
+    read from the plan it saves (`kluster.scripts.stack_plan.guard`), and
+    what is read off the preview's event log by itself: the digest of a plan
+    with a step (`kluster.scripts.stack_plan.digest`) and the words a later
+    `up` stands down on (`kluster.scripts.stack_plan.words`), with the reader
+    of a log that the words and `stack-up` use
+    (`kluster.scripts.stack_plan.event_log`); and every step that runs
     `stack-plan` without `--save-plan`;
 -   in `src/kluster/scripts/operator_stack/driver.py`, how `Run._unrefreshed`
     reads the preview: the document and the event log, the temporary
@@ -154,8 +158,9 @@ stands in this docstring alone, where a pin bump's reviewer reads it.
 
 **Deleting the layer**, on the bump that meets the condition:
 
--   **deletes** this module, `stack-plan`'s package but for its guard and its
-    digest, its two test modules but for the cases of those two, the driver's
+-   **deletes** this module, `stack-plan`'s package but for its guard, its
+    digest, its words and their reader of an event log, its two test modules
+    but for the cases of those, the driver's
     fake-`pulumi` cases of the second preview's fields and of the refusals
     only its reading makes, with `Unrefreshed` and `SUMMARY`, the case that
     holds the preview is given no `doing`, the
@@ -163,8 +168,8 @@ stands in this docstring alone, where a pin bump's reviewer reads it.
     `progress.py`'s paragraph on the preview's narration, and the
     testing.md §8 paragraph and census entry;
 -   **rewrites** the command in every step that runs `stack-plan` without
-    `--save-plan`, which leaves the digest a command of its own, over the
-    event log of the preview that step then runs;
+    `--save-plan`, which leaves the digest and the words a command of their
+    own, over the event log of the preview that step then runs;
     `Run._unrefreshed`, to run `pulumi preview --expect-no-changes` with no
     refresh and read 0, 7 or anything else, keeping `REFUSED`, now its own,
     and its refusal of a failed exit; the refusal case of a failed exit; the

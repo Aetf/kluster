@@ -361,10 +361,11 @@ different things:
 -   **A stack output, read through a `StackReference`:**
 
     ```python
-    import pulumi
+    from kluster import conventions
+    from kluster.lib import stacks
 
-    physical = pulumi.StackReference('organization/kluster-py/physical')
-    endpoint = physical.get_output('cluster_endpoint')
+    physical = stacks.reference(conventions.STACK_NAMES.physical)
+    endpoint = physical.get_output(conventions.PHYSICAL_OUTPUTS.cluster_endpoint)
     ```
 
     This is the route for a value no program can know before an apply —
@@ -410,7 +411,22 @@ different things:
     is disabled and the name becomes shared code, or the generated name
     travels as a stack output.
 
-Neither route is a dependency Pulumi can schedule. A resource in one
+**Which stack reads which is a census**, `conventions.STACK_READS`, one
+row for each reader. `kluster.lib.stacks.reference` is how a program
+reaches another stack, and it refuses one that the row of the running
+stack does not name. A preview reads what a producer published last, so
+an `up` that skips on its preview's answer is right only where no apply
+of a producer came between. The census is what says whose applies those
+are, and a read that it lacks would be missed.
+
+**A stack program asks the cluster nothing except through its
+resources**: no function of the Kubernetes package that looks something
+up, and no client of its own. What a resource asks is in the preview's
+event log, where `stack-plan` reads whether an apply of `k8s-base`, which
+publishes no output, could change a later plan
+(`kluster.scripts.stack_plan.words`). What a function asks is in no event.
+
+None of these routes is a dependency Pulumi can schedule. A resource in one
 stack cannot depend on a resource in another, so any ordering the
 resources really need — CRDs before the custom resources that are
 instances of them, an API server before anything that speaks to it —
