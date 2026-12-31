@@ -9,10 +9,10 @@ from __future__ import annotations
 
 import pytest
 
+from kluster.scripts.dispatch.gates import gate
 from kluster.scripts.dispatch.gates.change import asks_about_briefs, brief_path
-from kluster.scripts.dispatch.gates.gate import named
 
-GATE = named('conclusion')
+GATE = gate.named('conclusion')
 
 
 @pytest.mark.parametrize(

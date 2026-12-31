@@ -56,9 +56,12 @@ import pytest
 from fake_systemd import NETWORKCTL, SYSTEMD_ANALYZE, FakeSystemd
 from gateway_services import caddy, pin
 
+import kluster.components.gateway.container as container
+import kluster.components.gateway.ddns as ddns
+import kluster.components.gateway.nspawn as nspawn
+import kluster.components.gateway.persistence as persistence
 from kluster import conventions
 from kluster.components import gateway
-from kluster.components.gateway import container, ddns, nspawn, persistence
 from kluster.components.gateway.prefix import WAN_INTERFACE
 from kluster.providers import pd_lease
 

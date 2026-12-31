@@ -67,7 +67,6 @@ from kluster.lib.command_line import read_named_file
 from kluster.lib.secret import Secret
 
 from . import kdbx, workstation
-from .kdbx import KdbxError
 
 log = logging.getLogger(__name__)
 
@@ -136,14 +135,14 @@ class Field:
             case 'file':
                 raw = prompt(f'{title} — path to {self.describes}: ').strip()
                 if not raw:
-                    raise KdbxError(f'{title}: {self.describes} is required')
+                    raise kdbx.KdbxError(f'{title}: {self.describes} is required')
                 return read_named_file(raw, named_by=f'{title}: the prompt for {self.describes}')
             case 'secret':
                 value = getpass.getpass(f'{title} — {self.describes}: ').strip()
             case 'identifier':
                 value = prompt(f'{title} — {self.describes}: ').strip()
         if not value and not self.optional:
-            raise KdbxError(f'{title}: {self.describes} is required')
+            raise kdbx.KdbxError(f'{title}: {self.describes} is required')
         return value
 
 
@@ -166,7 +165,7 @@ class Root:
         for candidate in self.fields:
             if candidate.name == name:
                 return candidate
-        raise KdbxError(f'{self.title} has no field {name!r}')
+        raise kdbx.KdbxError(f'{self.title} has no field {name!r}')
 
 
 @dataclass(frozen=True)
@@ -185,7 +184,7 @@ class Credential:
     def __getitem__(self, name: str) -> str:
         value = self.values.get(name)
         if not value:
-            raise KdbxError(f'{self.root.title}: no {name}')
+            raise kdbx.KdbxError(f'{self.root.title}: no {name}')
         return value
 
     def optional(self, name: str) -> str | None:
@@ -461,4 +460,4 @@ def forget(root: Root) -> None:
     the caller's shell and not this command's to unset.
     """
     if not sum(_drop(root, field) for field in root.fields):
-        raise KdbxError(f'{root.title} is not in the secret store, and has no token file')
+        raise kdbx.KdbxError(f'{root.title} is not in the secret store, and has no token file')

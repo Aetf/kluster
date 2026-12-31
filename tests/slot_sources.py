@@ -11,8 +11,7 @@ from dataclasses import dataclass
 from typing import ClassVar
 
 from kluster import conventions
-from kluster.scripts.credentials import slots
-from kluster.scripts.credentials.github_secrets import Slot
+from kluster.scripts.credentials import github_secrets, slots
 
 
 @dataclass(frozen=True)
@@ -35,5 +34,5 @@ class AtHand(slots.SingleValue):
 INTO_THE_FORGE = slots.Row(
     register='a value pushed into a repository secret',
     source=AtHand('a-pushed-copy'),
-    targets=(Slot(repository=conventions.forge.DEPLOYMENT.full_name, name='A_PUSHED_COPY'),),
+    targets=(github_secrets.Slot(repository=conventions.forge.DEPLOYMENT.full_name, name='A_PUSHED_COPY'),),
 )

@@ -54,15 +54,14 @@ from typing import Annotated, Any, Protocol, Self, cast
 
 from pulumi.runtime import rpc
 
+import kluster.conventions.schedule as schedule
 from kluster import conventions
-from kluster.conventions import schedule
 from kluster.lib import Refused, stack_addresses, versions, workstation
 from kluster.lib.secret import Secret
 from kluster.scripts import manual_run
 from kluster.scripts.backup_bucket import hide
-from kluster.scripts.credentials import derived, escrow, oci_recovery, pulumi_config, sealing
+from kluster.scripts.credentials import derived, escrow, kdbx, oci_recovery, pulumi_config, sealing
 from kluster.scripts.credentials import workstation as slots
-from kluster.scripts.credentials.kdbx import KdbxError, KdbxStore
 from kluster.scripts.drill import budget, capacity, chain, jobs, readings, record, scope, stores
 from kluster.scripts.drill.kept import Generations, Holder, Identity, NotKept
 from kluster.scripts.drill.readings import Baseline, NoReading, NotTaken, Reading
@@ -140,7 +139,7 @@ class Sitting:
     #: The peak recorder, once a step has started it.
     recorder: Background | None = None
 
-    kit: Callable[[], KdbxStore] = KdbxStore.from_env
+    kit: Callable[[], kdbx.KdbxStore] = kdbx.KdbxStore.from_env
     restore: Callable[[Generations], sealing.Restore] = _restore_sealing_key
     #: What keeps `keys` for the run's later processes.
     holder: Holder = field(default_factory=Holder)
@@ -1299,7 +1298,7 @@ def _open_kit(ctx: Context) -> None:
         try:
             kit.unlock()
             break
-        except KdbxError as exc:
+        except kdbx.KdbxError as exc:
             ctx.note(str(exc))
     vault = escrow.Vault.open(kit, _registry(ctx))
     ctx.sitting.keys = keys = Generations(derived.sealing_keys(vault))

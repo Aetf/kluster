@@ -101,7 +101,6 @@ from kluster.components.apps.golinks import Golinks
 from kluster.components.apps.hath import Hath
 from kluster.components.apps.immich import Immich
 from kluster.components.apps.jellyfin import Jellyfin
-from kluster.components.apps.library import Library
 from kluster.components.apps.matrix import Matrix
 from kluster.components.apps.memhub import Memhub
 from kluster.components.apps.qbittorrent import Qbittorrent
@@ -428,7 +427,7 @@ async def main() -> None:
             fronts=fronts,
             opts=opts,
         ),
-        Library(LIBRARY, exposure=exposures[LIBRARY], image=versions.image['webdav'], fronts=fronts, opts=opts),
+        library.Library(LIBRARY, exposure=exposures[LIBRARY], image=versions.image['webdav'], fronts=fronts, opts=opts),
         Runners(
             RUNNERS,
             chart=versions.chart['gha-runner-scale-set'],

@@ -39,9 +39,7 @@ from urllib.parse import parse_qs
 from kluster.lib import workstation as lib_workstation
 
 from ... import conventions
-from . import sealing
-from .devices import Field
-from .pulumi_config import SlotRefused
+from . import devices, pulumi_config, sealing
 
 log = logging.getLogger(__name__)
 
@@ -62,7 +60,9 @@ DIGEST_BYTES = 64
 
 #: How `record-redirect` takes the address: typed and not echoed, or read from
 #: the file its option names.
-REDIRECT = Field('redirect', 'redirect', 'the redirect address, or the whole address of the request that carries it')
+REDIRECT = devices.Field(
+    'redirect', 'redirect', 'the redirect address, or the whole address of the request that carries it'
+)
 
 #: Where a surface's sign-in starts at the portal: Authelia's authorization
 #: endpoint.
@@ -115,7 +115,7 @@ def _undrawn(held: Collection[str]) -> list[conventions.sso.Connector]:
     """The connectors `held` has no digest of; refused where there is none, since a second secret is asked for by name."""
     drawn = [it.name for it in conventions.sso.CONNECTORS if conventions.sealed.connector_digest_key(it) in held]
     if len(drawn) == len(conventions.sso.CONNECTORS):
-        raise SlotRefused(
+        raise pulumi_config.SlotRefused(
             f'a secret is drawn for every connector ({", ".join(drawn)}), so nothing was drawn: `credentials derived '
             f'{ROW} generate --only {drawn[0]}` draws one of them again, which cuts that surface off until the new '
             'secret is pasted there'
@@ -142,7 +142,7 @@ def generate(
     pastes is one the portal is to be given.
     """
     if not terminal.isatty():
-        raise SlotRefused(
+        raise pulumi_config.SlotRefused(
             'this shows each secret once, for a person to paste, and standard output is no terminal: run it at one, '
             'with nothing piped or redirected. Nothing was drawn'
         )
@@ -150,7 +150,7 @@ def generate(
     drawing = _undrawn(held) if only is None else [it for it in conventions.sso.CONNECTORS if it.name == only]
     if not drawing:
         names = ', '.join(it.name for it in conventions.sso.CONNECTORS)
-        raise SlotRefused(f'{only} is no connector of the census, which holds {names}')
+        raise pulumi_config.SlotRefused(f'{only} is no connector of the census, which holds {names}')
     value = conventions.sealed.CONNECTOR_SECRETS
     _ = sealer.stack(value)
     for connector in drawing:
@@ -204,24 +204,28 @@ def _redirect_in(name: str, given: str) -> str:
     A refusal says what is wrong with the request and never quotes it.
     """
     if given.endswith(("'", '"')):
-        raise SlotRefused('this ends in a quotation mark, which is no part of an address: nothing was sealed')
+        raise pulumi_config.SlotRefused(
+            'this ends in a quotation mark, which is no part of an address: nothing was sealed'
+        )
     endpoint = f'{_portal()}{AUTHORIZATION}'
     address, _, rest = given.partition('?')
     asked = parse_qs(rest.partition('#')[0], keep_blank_values=True)
     if address != endpoint:
         if given.startswith(f'{_portal()}/') or asked.keys() & {'redirect_uri', 'client_id'}:
-            raise SlotRefused(f'this is the address of a request, and not of one to {endpoint}: nothing was sealed')
+            raise pulumi_config.SlotRefused(
+                f'this is the address of a request, and not of one to {endpoint}: nothing was sealed'
+            )
         return given
     match asked.get('redirect_uri', []):
         case [redirect]:
             pass
         case several:
-            raise SlotRefused(
+            raise pulumi_config.SlotRefused(
                 f'this request carries {len(several) or "no"} `redirect_uri`, where one that starts a sign-in carries '
                 'one: nothing was sealed'
             )
     if asked.get('client_id') != [name]:
-        raise SlotRefused(
+        raise pulumi_config.SlotRefused(
             f'the `client_id` of this request is not {name}: either the identifier entered at the vendor is not '
             f"{name}, or this is another connector's sign-in. Nothing was sealed"
         )
@@ -263,18 +267,20 @@ def record_redirect(name: str, *, sealer: sealing.Sealer, given: str | None = No
     """
     taking = {connector.name: connector for connector in sealed_redirects()}
     if name not in taking:
-        raise SlotRefused(f'{name} has no sealed redirect address; the connectors that have one: {", ".join(taking)}')
+        raise pulumi_config.SlotRefused(
+            f'{name} has no sealed redirect address; the connectors that have one: {", ".join(taking)}'
+        )
     _ = sealer.stack(conventions.sealed.CONNECTOR_SECRETS)
     log.warning('%s', _where_the_redirect_is(name))
     typed = REDIRECT.resolve(given, prompt=input, title=name)
     if given is None and len(typed) >= TERMINAL_LINE:
-        raise SlotRefused(
+        raise pulumi_config.SlotRefused(
             f'this is as long as a line a terminal takes, which may have cut it: nothing was sealed. Put it in a file '
             f'and name that with {REDIRECT.flag}'
         )
     address = _redirect_in(name, typed)
     if fault := conventions.sso.vendor_redirect_fault(address):
-        raise SlotRefused(f"this is no redirect address of {name}'s, and nothing was sealed: {fault}")
+        raise pulumi_config.SlotRefused(f"this is no redirect address of {name}'s, and nothing was sealed: {fault}")
     _seal(sealer, conventions.sealed.connector_redirect_key(taking[name]), address)
 
 

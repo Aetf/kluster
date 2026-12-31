@@ -22,9 +22,8 @@ from memory_forge import MemoryForge, repositories
 from memory_forge import run as run_cmd
 
 from kluster.lib import workstation
-from kluster.scripts.dispatch import brief, channel, claim, cli, forge, holds, ledger, ready, signs
+from kluster.scripts.dispatch import brief, channel, claim, cli, forge, holds, ledger, products, ready, signs
 from kluster.scripts.dispatch.forge import CODE, LEDGER, MAIN, QUEUE, Bucket, Deploy, Gh, PullRequest, Update
-from kluster.scripts.dispatch.products import Products
 from kluster.scripts.dispatch.status import UNTENDED, Status, contains, status
 
 MINE, THEIRS = 'session-a', 'session-b'
@@ -32,7 +31,7 @@ LABELS = ('area/ops', 'kind/task')
 ISSUE, OTHER, PULL, OTHER_PULL = 900, 901, 4900, 4901
 BRANCH, OTHER_BRANCH = 'b-900-work', 'b-901-work'
 #: A machine that keeps no dispatch's directory.
-NOWHERE = Products(Path('/nonexistent'))
+NOWHERE = products.Products(Path('/nonexistent'))
 HEAD, FIXED = 'a' * 40, 'b' * 40
 
 
@@ -94,7 +93,7 @@ def _status(
     on: MemoryForge,
     session: str | None = MINE,
     workspaces: Sequence[str] = (),
-    built: Products = NOWHERE,
+    built: products.Products = NOWHERE,
     contains_: Callable[[str], bool] | None = None,
     *,
     jj: bool = True,
@@ -542,7 +541,7 @@ def test_a_claim_that_nothing_says_the_holder_of_is_told(on: MemoryForge) -> Non
 
 
 def test_what_no_live_dispatch_has_here_is_told_unless_what_is_live_is_unknown(on: MemoryForge, tmp_path: Path) -> None:
-    built = Products(tmp_path)
+    built = products.Products(tmp_path)
     for name in ('b-900', 'b-gone'):
         built.of(name).mkdir()
     here = ['default', 'b-900', 'r-gone']

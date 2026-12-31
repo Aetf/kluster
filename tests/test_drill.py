@@ -47,17 +47,16 @@ from mock_monitor import declaring
 from physical_installation import install
 from pulumi.runtime import rpc
 
+import kluster.conventions.schedule as schedule
 from kluster import conventions
 from kluster.components import certificates
 from kluster.components.monitoring import stores as monitoring_stores
-from kluster.conventions import schedule
 from kluster.lib import Refused, workstation
 from kluster.lib.monitoring.vmsingle import STACK_CHART, STACK_RELEASE
 from kluster.scripts import manual_run
 from kluster.scripts.backup_bucket import hide
 from kluster.scripts.backup_bucket.repository import Snapshot
-from kluster.scripts.credentials import age, escrow, oci_recovery, sealing
-from kluster.scripts.credentials.kdbx import KdbxStore
+from kluster.scripts.credentials import age, escrow, kdbx, oci_recovery, sealing
 from kluster.scripts.drill import (
     budget,
     capacity,
@@ -905,7 +904,7 @@ class Drill:
     stores: Stores
     state: State
     cloud: Cloud
-    kit: KdbxStore
+    kit: kdbx.KdbxStore
     said: list[str] = field(default_factory=list[str])
     #: What is typed at each prompt for the kit's password in turn, `PASSWORD`
     #: once these run out and `None` for Ctrl-D, and how many commands had run
@@ -985,7 +984,7 @@ class Drill:
             sitting=steps.Sitting(
                 legacy=given.legacy_context,
                 # A kit nobody has opened, as each process finds it.
-                kit=lambda: KdbxStore(path=self.kit.path),
+                kit=lambda: kdbx.KdbxStore(path=self.kit.path),
                 restore=self._restore,
                 holder=self.holders,
                 background=self._background,
@@ -1036,7 +1035,7 @@ def drill(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Drill:
     state, cloud = State(checkout), Cloud()
     state.install(stand)
     cloud.install(stand)
-    kit = KdbxStore.create(tmp_path / 'kit.kdbx', PASSWORD)
+    kit = kdbx.KdbxStore.create(tmp_path / 'kit.kdbx', PASSWORD)
     kit.put(escrow.RECOVERY_ENTRY, '', RECOVERY)
     drill = Drill(checkout=checkout, stand=stand, person=operator(), stores=held, state=state, cloud=cloud, kit=kit)
     monkeypatch.setattr('getpass.getpass', drill.password)

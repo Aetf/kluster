@@ -24,10 +24,8 @@ import pytest
 from memory_forge import SESSION, TAKES, World, run
 
 from kluster.scripts.dispatch import brief, claim, filing, holds, ledger, merge
-from kluster.scripts.dispatch.claim import Precondition, Refused
 from kluster.scripts.dispatch.deploy import OPERATOR, Chain, Stopped
 from kluster.scripts.dispatch.forge import CODE, Bucket, Deploy, ForgeError, Issue, Merge
-from kluster.scripts.dispatch.merge import Asked, Jj, NoWord
 
 ELSEWHERE = 'session-of-another-machine'
 #: An issue of the ledger that is no member's.
@@ -364,20 +362,20 @@ def test_a_hold_is_refused_while_another_issue_holds_main(world: World) -> None:
     world.forge.add(READING + 1, *LABELS)
     _ = _main_held(world)
 
-    with pytest.raises(Refused, match=f'#{READING}') as refused:
+    with pytest.raises(claim.Refused, match=f'#{READING}') as refused:
         holds.hold(world.forge, READING + 1, 'Another reading.', SESSION)
 
-    assert [refusal.precondition for refusal in refused.value.refusals] == [Precondition.MAIN_HELD]
+    assert [refusal.precondition for refusal in refused.value.refusals] == [claim.Precondition.MAIN_HELD]
     assert [issue.number for issue in holds.blocking(world.forge)] == [READING]
 
 
 def test_a_hold_on_a_closed_issue_is_refused(world: World) -> None:
     world.forge.close(READING, 'Done.')
 
-    with pytest.raises(Refused) as refused:
+    with pytest.raises(claim.Refused) as refused:
         holds.hold(world.forge, READING, 'A reading is under way.', SESSION)
 
-    assert [refusal.precondition for refusal in refused.value.refusals] == [Precondition.ISSUE_CLOSED]
+    assert [refusal.precondition for refusal in refused.value.refusals] == [claim.Precondition.ISSUE_CLOSED]
 
 
 def test_a_filed_issue_blocks_the_one_it_is_filed_for(world: World) -> None:
@@ -429,9 +427,9 @@ def test_the_alert_issue_of_the_chain_is_claimed_as_it_is_and_no_other_alert(wor
 
     claims(alert)
     assert ledger.claimed(world.forge.issue(alert))
-    with pytest.raises(Refused) as refused:
+    with pytest.raises(claim.Refused) as refused:
         claims(other)
-    assert Precondition.UNLABELED in {refusal.precondition for refusal in refused.value.refusals}
+    assert claim.Precondition.UNLABELED in {refusal.precondition for refusal in refused.value.refusals}
 
 
 # -- the deploy ----------------------------------------------------------------
@@ -534,7 +532,7 @@ def test_a_repair_that_would_close_the_alert_of_a_failed_deploy_is_not_queued(wo
     number = world.members[A].number
     world.becomes(A, body=f'{world.forge.requests[number].body}\nCloses Aetf/kluster-ops#{alert}\n')
 
-    with pytest.raises(Refused, match=f'closes #{alert}, the alert issue'):
+    with pytest.raises(claim.Refused, match=f'closes #{alert}, the alert issue'):
         world.queue(A)
 
     assert not world.queued()
@@ -637,12 +635,12 @@ def test_a_step_of_physical_is_queued_on_a_word_and_with_its_issue_left_open(wor
     world.add(A)
     _green(world, A)
 
-    with pytest.raises(NoWord):
-        _ = Asked.of(world.members[A].number, world.members[A].reviewed, step=SHOWN)
-    with pytest.raises(Refused) as refused:
+    with pytest.raises(merge.NoWord):
+        _ = merge.Asked.of(world.members[A].number, world.members[A].reviewed, step=SHOWN)
+    with pytest.raises(claim.Refused) as refused:
         world.queue(A, step=SHOWN, word=WORD)
 
-    assert Precondition.APPROVAL in {refusal.precondition for refusal in refused.value.refusals}
+    assert claim.Precondition.APPROVAL in {refusal.precondition for refusal in refused.value.refusals}
     assert not world.queued()
 
 
@@ -778,7 +776,7 @@ def test_a_deploy_carrying_no_listed_pull_requests_logs_cleanly_and_idle_follow_
         return real_merges()
 
     monkeypatch.setattr(world.forge, 'merges', counting_merges)
-    chain = Chain(world.forge, Jj(world.checkout), world.forge.clock.wait())
+    chain = Chain(world.forge, merge.Jj(world.checkout), world.forge.clock.wait())
 
     with caplog.at_level(logging.INFO, logger='kluster.scripts.dispatch.deploy'):
         assert chain.follow(None) is False
@@ -798,7 +796,7 @@ def test_two_chains_sharing_a_checkout_file_one_approval_issue_despite_listing_l
     world.forge.stepping = {'a.txt'}
     world.forge.late = 10
     world.forge.fast_forward(world.head(A))
-    checkout = Jj(world.checkout)
+    checkout = merge.Jj(world.checkout)
     first = Chain(world.forge, checkout, world.forge.clock.wait())
     second = Chain(world.forge, checkout, world.forge.clock.wait())
 
@@ -828,7 +826,7 @@ def test_transient_forge_error_on_recorded_approval_issue_retries_without_filing
     # Keep listing lag longer than `Wait.poll` so retry still depends on the local record.
     world.forge.late = 600
     world.forge.fast_forward(world.head(A))
-    checkout = Jj(world.checkout)
+    checkout = merge.Jj(world.checkout)
     first = Chain(world.forge, checkout, world.forge.clock.wait())
     first_msg = first.asks()
     [filed] = [issue for issue in world.forge.issues() if OPERATOR in issue.labels]
@@ -867,7 +865,7 @@ def test_gone_recorded_approval_issue_is_dropped_and_a_fresh_issue_is_filed(worl
     [run_at_approval] = world.forge.chain_runs()
     opening = f'**The deploy waits for the approval of `physical`**: {run_at_approval.url}'
     root = Path(run(world.checkout, 'jj', 'git', 'root').strip())
-    checkout = Jj(world.checkout)
+    checkout = merge.Jj(world.checkout)
     with checkout.asking() as asked:
         asked[opening] = 99999
 
@@ -885,7 +883,7 @@ def test_asking_lock_is_independent_of_merge_lock_and_serializes_concurrent_hold
     root = Path(run(world.checkout, 'jj', 'git', 'root').strip())
     ask_lock = root / merge.LOCK_ASK
     asked_path = root / merge.ASKED
-    checkout = Jj(world.checkout)
+    checkout = merge.Jj(world.checkout)
 
     # `asking()` succeeds while `alone()` holds the merge lock, and tolerates a corrupt record file.
     _ = asked_path.write_text('{not valid json\n', encoding='utf-8')

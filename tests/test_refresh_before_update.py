@@ -84,7 +84,7 @@ def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Setup:
     monkeypatch.setenv('STAND_IN_LOG', str(log))
     monkeypatch.setenv('EXPORT_FILE', str(export))
     releases = Releases()
-    monkeypatch.setattr(refresh_before_update, 'release', releases)
+    monkeypatch.setattr(refresh_before_update.stack_up, 'release', releases)
     return Setup(log=log, export=export, releases=releases, monkeypatch=monkeypatch)
 
 

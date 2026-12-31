@@ -28,8 +28,7 @@ from memory_kit import MemoryKit
 
 from kluster import conventions
 from kluster.lib import Refused, acquisition, stack_environment
-from kluster.scripts.credentials import age, cli, derived, entries, escrow, pki, pulumi_config, sealing
-from kluster.scripts.credentials.kdbx import KdbxStore
+from kluster.scripts.credentials import age, cli, derived, entries, escrow, kdbx, pki, pulumi_config, sealing
 
 
 @pytest.fixture
@@ -49,12 +48,12 @@ def registry(tmp_path: Path) -> escrow.Registry:
 
 
 @pytest.fixture
-def kit() -> KdbxStore:
+def kit() -> kdbx.KdbxStore:
     return MemoryKit()
 
 
 @pytest.fixture
-def vault(kit: KdbxStore, registry: escrow.Registry) -> escrow.Vault:
+def vault(kit: kdbx.KdbxStore, registry: escrow.Registry) -> escrow.Vault:
     _ = escrow.init(kit, registry)
     return escrow.Vault.open(kit, registry)
 
@@ -92,7 +91,7 @@ def _filled(vault: escrow.Vault) -> dict[str, str]:
 
 
 def test_init_puts_the_private_half_in_the_kit_and_the_public_half_in_the_repo(
-    kit: KdbxStore, registry: escrow.Registry
+    kit: kdbx.KdbxStore, registry: escrow.Registry
 ) -> None:
     identity = escrow.init(kit, registry)
 
@@ -103,7 +102,7 @@ def test_init_puts_the_private_half_in_the_kit_and_the_public_half_in_the_repo(
     assert registry.recipients() == [identity.public]
 
 
-def test_init_refuses_to_replace_a_recovery_key(kit: KdbxStore, registry: escrow.Registry) -> None:
+def test_init_refuses_to_replace_a_recovery_key(kit: kdbx.KdbxStore, registry: escrow.Registry) -> None:
     # Overwriting it is losing every ciphertext at once, so the only path that
     # replaces one is the rotation that re-wraps first. The checkout holds no
     # recipients file beside a kit that holds the key -- a clone that predates
@@ -120,7 +119,7 @@ def test_init_refuses_to_replace_a_recovery_key(kit: KdbxStore, registry: escrow
     assert not registry.recipients_file.exists()
 
 
-def test_init_refuses_a_recipients_file_already_in_the_repo(kit: KdbxStore, registry: escrow.Registry) -> None:
+def test_init_refuses_a_recipients_file_already_in_the_repo(kit: kdbx.KdbxStore, registry: escrow.Registry) -> None:
     # A kit with no recovery row beside a committed recipients file: the file
     # belongs to a key some other kit holds, and replacing it would re-point
     # every future ciphertext away from the key that opens the existing ones.
@@ -472,19 +471,19 @@ def test_recording_a_row_that_is_drawn_here_is_refused(vault: escrow.Vault) -> N
     assert vault.registry.generations(escrow.PASSPHRASE) == []
 
 
-def _record_from_file(kit: KdbxStore, vault: escrow.Vault, label: str, path: Path) -> int:
+def _record_from_file(kit: kdbx.KdbxStore, vault: escrow.Vault, label: str, path: Path) -> int:
     """`derived <row> record --from-file <path>` against this kit and escrow; the exit status."""
 
-    def opened(_cls: type[KdbxStore], _path: Path | None = None) -> KdbxStore:
+    def opened(_cls: type[kdbx.KdbxStore], _path: Path | None = None) -> kdbx.KdbxStore:
         return kit
 
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(KdbxStore, 'from_env', classmethod(opened))
+        patch.setattr(kdbx.KdbxStore, 'from_env', classmethod(opened))
         argv = ['--kdbx', str(kit.path), '--escrow', str(vault.registry.root), 'derived', escrow.row_name(label)]
         return cli.main([*argv, 'record', '--from-file', str(path)])
 
 
-def test_recording_from_a_file_files_the_key_it_holds(kit: KdbxStore, vault: escrow.Vault, tmp_path: Path) -> None:
+def test_recording_from_a_file_files_the_key_it_holds(kit: kdbx.KdbxStore, vault: escrow.Vault, tmp_path: Path) -> None:
     # An App's page hands its key over as a downloaded file, which the
     # command reads by its path rather than through a pipe.
     downloaded = tmp_path / 'kluster-dispatch.private-key.pem'
@@ -495,7 +494,7 @@ def test_recording_from_a_file_files_the_key_it_holds(kit: KdbxStore, vault: esc
     assert vault.recover(escrow.DISPATCH_KEY) == console_key().strip()
 
 
-def test_recording_from_an_empty_file_is_refused(kit: KdbxStore, vault: escrow.Vault, tmp_path: Path) -> None:
+def test_recording_from_an_empty_file_is_refused(kit: kdbx.KdbxStore, vault: escrow.Vault, tmp_path: Path) -> None:
     # A download that was cut off, or the wrong file, is refused where its
     # path is still known, rather than as a value of the wrong shape.
     empty = tmp_path / 'empty.pem'
@@ -603,7 +602,7 @@ def test_sealing_the_alerts_key_with_nothing_escrowed_names_record(vault: escrow
 
 
 @pytest.mark.parametrize('label', kit_rows())
-def test_a_key_still_in_a_kit_is_read_out_of_it(vault: escrow.Vault, kit: KdbxStore, label: str) -> None:
+def test_a_key_still_in_a_kit_is_read_out_of_it(vault: escrow.Vault, kit: kdbx.KdbxStore, label: str) -> None:
     # The one path that reaches a kit for a §3 row, and it exists because a kit
     # written while these rows were seeds holds the only copy of each: the
     # alternative is a console visit that rotates a credential for no reason.
@@ -621,12 +620,12 @@ def test_a_key_still_in_a_kit_is_read_out_of_it(vault: escrow.Vault, kit: KdbxSt
     assert vault.recover(label) == console_key().strip()
 
 
-def test_a_row_that_was_never_in_a_kit_is_refused(kit: KdbxStore) -> None:
+def test_a_row_that_was_never_in_a_kit_is_refused(kit: kdbx.KdbxStore) -> None:
     with pytest.raises(escrow.EscrowError):
         _ = escrow.from_kit(kit, escrow.PASSPHRASE)
 
 
-def test_a_kit_carrying_no_such_row_sends_the_operator_to_the_console(kit: KdbxStore) -> None:
+def test_a_kit_carrying_no_such_row_sends_the_operator_to_the_console(kit: kdbx.KdbxStore) -> None:
     # A kit is filled from the seed table, so one written since these rows left
     # it holds no entry to read -- which is an ordinary kit and not a broken
     # one. "No entry seeds/GitHub App (dispatch)" would read like damage and
@@ -722,7 +721,7 @@ def test_rewrap_refuses_to_lock_the_operator_out(vault: escrow.Vault) -> None:
         _ = escrow.rewrap(vault.registry, identities=[vault.identity], recipients=[age.generate().public])
 
 
-def test_rotating_the_recovery_key_changes_no_plaintext(kit: KdbxStore, registry: escrow.Registry) -> None:
+def test_rotating_the_recovery_key_changes_no_plaintext(kit: kdbx.KdbxStore, registry: escrow.Registry) -> None:
     # Kit rotation is pure re-encryption: nothing in production is touched and
     # no consumer is re-run.
     _ = escrow.init(kit, registry)
@@ -737,7 +736,7 @@ def test_rotating_the_recovery_key_changes_no_plaintext(kit: KdbxStore, registry
 
 
 def test_rotating_the_recovery_key_again_reuses_the_successor_already_stored(
-    kit: KdbxStore, registry: escrow.Registry
+    kit: kdbx.KdbxStore, registry: escrow.Registry
 ) -> None:
     # A rotation that died part way through its re-wrap: the successor kit
     # holds a key, some ciphertexts are under it, the rest are still under the
@@ -761,7 +760,7 @@ def test_rotating_the_recovery_key_again_reuses_the_successor_already_stored(
 
 
 def test_rotating_the_recovery_key_refuses_a_successor_holding_the_retired_key(
-    kit: KdbxStore, registry: escrow.Registry
+    kit: kdbx.KdbxStore, registry: escrow.Registry
 ) -> None:
     # A copy of the kit in hand, or the kit itself, is not a successor: the
     # re-wrap would re-encrypt to the key already named and nothing rotates.
@@ -780,7 +779,7 @@ def test_rotating_the_recovery_key_refuses_a_successor_holding_the_retired_key(
     assert registry.recipients() == [kit.get(escrow.RECOVERY_ENTRY, attribute='UserName')]
 
 
-def test_a_recovery_row_without_a_key_is_written_over(kit: KdbxStore, registry: escrow.Registry) -> None:
+def test_a_recovery_row_without_a_key_is_written_over(kit: kdbx.KdbxStore, registry: escrow.Registry) -> None:
     # Present is not complete: a row the vault cannot open with is no key to
     # reuse, and reusing an empty one would re-wrap to nothing.
     _ = escrow.init(kit, registry)
@@ -846,7 +845,7 @@ def test_an_interrupted_rotation_is_refused_by_the_successor(vault: escrow.Vault
 
 
 def test_the_retired_kit_writes_into_an_interrupted_rotation_that_the_resumed_one_finishes(
-    kit: KdbxStore, vault: escrow.Vault, successor: age.Identity
+    kit: kdbx.KdbxStore, vault: escrow.Vault, successor: age.Identity
 ) -> None:
     # The file still names the retired key and the retired kit is in hand, so
     # the write is one that kit opens -- and the resumed rotation opens every
@@ -865,7 +864,9 @@ def test_the_retired_kit_writes_into_an_interrupted_rotation_that_the_resumed_on
     assert opened.recover(escrow.CA) == written
 
 
-def test_the_retired_kit_is_refused_by_a_registry_rotated_away_from_it(kit: KdbxStore, vault: escrow.Vault) -> None:
+def test_the_retired_kit_is_refused_by_a_registry_rotated_away_from_it(
+    kit: kdbx.KdbxStore, vault: escrow.Vault
+) -> None:
     # The rotation is merged and the old envelope is the one that came out of
     # the drawer: whatever it wrote would open only with the key the registry
     # has just stopped naming.
@@ -1129,7 +1130,7 @@ def test_a_rotated_pin_names_the_generation_before_it(monkeypatch: pytest.Monkey
 
 
 def _recover_the_operator_passphrase(
-    kit: KdbxStore, vault: escrow.Vault, directory: Path, monkeypatch: pytest.MonkeyPatch
+    kit: kdbx.KdbxStore, vault: escrow.Vault, directory: Path, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[str, Path]:
     """`derived operator-passphrase recover` against this kit and escrow; the value filed, and its slot.
 
@@ -1138,10 +1139,10 @@ def _recover_the_operator_passphrase(
     """
     filed = escrow.generate(vault, escrow.OPERATOR_PASSPHRASE)
 
-    def opened(_cls: type[KdbxStore], _path: Path | None = None) -> KdbxStore:
+    def opened(_cls: type[kdbx.KdbxStore], _path: Path | None = None) -> kdbx.KdbxStore:
         return kit
 
-    monkeypatch.setattr(KdbxStore, 'from_env', classmethod(opened))
+    monkeypatch.setattr(kdbx.KdbxStore, 'from_env', classmethod(opened))
     argv = [
         '--kdbx',
         str(kit.path),
@@ -1158,7 +1159,7 @@ def _recover_the_operator_passphrase(
 
 
 def test_the_operator_passphrase_is_recovered_into_the_secret_store(
-    kit: KdbxStore, vault: escrow.Vault, credential_files: Path, monkeypatch: pytest.MonkeyPatch
+    kit: kdbx.KdbxStore, vault: escrow.Vault, credential_files: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The store is the chain's first layer, so a machine that has one keeps the passphrase there and nowhere else."""
     with installed(MemoryKeyring()) as store:
@@ -1170,7 +1171,7 @@ def test_the_operator_passphrase_is_recovered_into_the_secret_store(
 
 
 def test_the_operator_passphrase_goes_to_its_slot_on_a_machine_with_no_store(
-    kit: KdbxStore, vault: escrow.Vault, credential_files: Path, monkeypatch: pytest.MonkeyPatch
+    kit: kdbx.KdbxStore, vault: escrow.Vault, credential_files: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The slot is the chain's file layer: where the value lives when the store is not there to take it."""
     with installed(fail_keyring.Keyring()):

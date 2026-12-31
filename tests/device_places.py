@@ -22,7 +22,7 @@ from collections.abc import Mapping
 
 from pulumi import dynamic
 
-from kluster.providers.device_files.provider import DeviceArtifact, DeviceDirectory, DeviceFile
+from kluster.providers.device_files import provider
 
 
 def stated_type(cls: type[dynamic.Resource]) -> str:
@@ -31,9 +31,9 @@ def stated_type(cls: type[dynamic.Resource]) -> str:
     return f'pulumi-python:{cls._resource_type_name}'  # pyright: ignore[reportPrivateUsage]
 
 
-DEVICE_FILE = stated_type(DeviceFile)
-DEVICE_DIRECTORY = stated_type(DeviceDirectory)
-DEVICE_ARTIFACT = stated_type(DeviceArtifact)
+DEVICE_FILE = stated_type(provider.DeviceFile)
+DEVICE_DIRECTORY = stated_type(provider.DeviceDirectory)
+DEVICE_ARTIFACT = stated_type(provider.DeviceArtifact)
 
 #: The prefix every type token of the device_files provider carries.
 DEVICE_TYPE_PREFIX = DEVICE_FILE.rpartition(':')[0] + ':'

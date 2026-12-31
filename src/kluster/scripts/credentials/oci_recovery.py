@@ -54,8 +54,7 @@ from kluster.lib import Refused, stack_environment
 from kluster.lib.secret import Secret
 
 from ... import conventions
-from . import derived, lifecycle, oci_iam, pulumi_config, workstation
-from .masters import CredentialRejected
+from . import derived, lifecycle, masters, oci_iam, pulumi_config, workstation
 
 log = logging.getLogger(__name__)
 
@@ -205,7 +204,7 @@ def open_session(stack: pulumi_config.Stack) -> Session:
     """The clients for `physical`'s key, read out of `stack`."""
     try:
         return Session.open(physical_key(stack))
-    except CredentialRejected as exc:
+    except masters.CredentialRejected as exc:
         raise OciRefused(str(exc)) from exc
 
 

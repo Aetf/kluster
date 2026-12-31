@@ -12,6 +12,6 @@ is generated from: the volume snapshot definitions `k8s-base` installs
 (`kluster.lib.snapshot_definitions`).
 """
 
-from kluster.scripts.update_crds.cli import main
+from kluster.scripts.update_crds.cli import main  # noqa: ICN003 -- the package's interface: the console script's `main`
 
 __all__ = ('main',)

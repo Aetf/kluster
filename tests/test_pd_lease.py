@@ -26,7 +26,7 @@ import pytest
 from pulumi.runtime import rpc
 
 from kluster import conventions
-from kluster.components.gateway import NETWORK_BRIDGES
+from kluster.components import gateway
 from kluster.components.gateway.prefix import WAN_INTERFACE
 from kluster.providers import pd_lease
 from kluster.providers.configured import PROVIDER_VERSION, SESSION
@@ -156,7 +156,7 @@ def test_the_worker_address_on_the_recorded_bridge_line_is_the_one_the_worker_fo
     lease, so the derivation the program uses reproduces that reading.
     """
     lease = pd_lease.parse(RECORDED, WAN_INTERFACE)
-    subnet = lease.subnets[NETWORK_BRIDGES[conventions.CLUSTER_VLAN]]
+    subnet = lease.subnets[gateway.NETWORK_BRIDGES[conventions.CLUSTER_VLAN]]
 
     assert str(conventions.eui64_address(subnet, conventions.HOMELAB_NODE_MAC)) == '2001:db8:83:1713:5054:ff:fe07:a'
 

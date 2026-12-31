@@ -14,7 +14,7 @@ so its pod carries the issuer's alias
 (`kluster.components.apps.issuer_aliases`).
 
 **It runs at the home site**: the library and the server's previews are on the
-NAS, which the home site alone reaches (`NasClaim.constraints`). The GPU it
+NAS, which the home site alone reaches (`storage.NasClaim.constraints`). The GPU it
 transcodes on keeps it to the node offering it
 (`kluster.components.apps.GPU_HOLD`), and its data claim binds there. Its
 rollout is `Recreate`: the server's database is SQLite, one process's.
@@ -146,17 +146,10 @@ import pulumi
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Backend, declared_constraints, expose, issuer_aliases
+from kluster.components.apps import Backend, declared_constraints, expose, issuer_aliases, storage
 from kluster.components.apps.jellyfin import iptv as iptv_app
 from kluster.components.apps.jellyfin.iptv import Iptv
 from kluster.components.apps.pod import pod
-from kluster.components.apps.storage import (
-    Claim,
-    NasClaim,
-    backed,
-    claim,
-    nas_claim,
-)
 from kluster.components.cilium import InternetPoolMembers
 from kluster.components.gpu import GpuRequest, gpu_request
 from kluster.conventions.routes import Exposure, Port
@@ -399,9 +392,9 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
     """
 
     namespace: ApplicationNamespace
-    data: Claim
-    derived: NasClaim
-    media: NasClaim
+    data: storage.Claim
+    derived: storage.NasClaim
+    media: storage.NasClaim
     network: k8s.core.v1.ConfigMap
     gpu: GpuRequest
     deployment: k8s.apps.v1.Deployment
@@ -439,15 +432,17 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
         in_namespace = self.child_opts(depends_on=[self.namespace.namespace])
         self.gpu = gpu_request(f'{name}-gpu', namespace=namespace, opts=self.child_opts())
 
-        self.derived = nas_claim(
+        self.derived = storage.nas_claim(
             f'{name}-derived', 'derived', NAS_DERIVED, namespace=NAME, read_only=False, opts=in_namespace
         )
-        self.media = nas_claim(f'{name}-media', 'media', LIBRARY, namespace=NAME, read_only=False, opts=in_namespace)
-        self.data = claim(
+        self.media = storage.nas_claim(
+            f'{name}-media', 'media', LIBRARY, namespace=NAME, read_only=False, opts=in_namespace
+        )
+        self.data = storage.claim(
             f'{name}-data',
             'data',
             _DATA_SIZE,
-            backed(conventions.STANDARD, writer_key),
+            storage.backed(conventions.STANDARD, writer_key),
             namespace=NAME,
             uid=USER,
             opts=in_namespace,

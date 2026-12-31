@@ -60,7 +60,7 @@ holds empty and switched off.
 """
 
 from kluster.providers.adguard.clients import Client
-from kluster.providers.adguard.configuration import (
+from kluster.providers.adguard.configuration import (  # noqa: ICN003 -- the package's interface, whose names no case replaces
     PASSWORD_CONFIG,
     USERNAME_CONFIG,
     Address,

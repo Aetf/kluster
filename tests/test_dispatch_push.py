@@ -21,8 +21,7 @@ import pytest
 from memory_forge import Remote, alone, cloned, made_once, plain, run
 
 from kluster.lib import workstation
-from kluster.scripts.dispatch import cli
-from kluster.scripts.dispatch.merge import Jj
+from kluster.scripts.dispatch import cli, merge
 from kluster.scripts.dispatch.push import Bookmark, Checkout
 
 BRANCH = 'b-1494/push.1'
@@ -437,7 +436,7 @@ def test_a_stacked_branch_has_what_landed_from_under_it(desk: Desk) -> None:
     desk.commit('upper')
     desk.pushed()
     main = desk.remote.commit('main', 'base.txt', 'base.txt once main moved\n')
-    lander = Jj(desk.checkout)
+    lander = merge.Jj(desk.checkout)
     lander.fetch()
     landed = lander.rebuild([desk.remote.ref('b-lower')], main)
     assert landed is not None

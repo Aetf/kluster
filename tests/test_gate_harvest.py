@@ -31,11 +31,9 @@ from gate_stub import (
     stub_gate,
 )
 
-from kluster.scripts.dispatch.gates import run
-from kluster.scripts.dispatch.gates.calibration import MARGIN
+from kluster.scripts.dispatch.gates import calibration, gate, run
 from kluster.scripts.dispatch.gates.cases import Case
 from kluster.scripts.dispatch.gates.change import message_path
-from kluster.scripts.dispatch.gates.gate import CASES, Gate
 from kluster.scripts.dispatch.gates.harvest import HarvestGit, Kind, Note, harvest
 from kluster.scripts.dispatch.gates.model import KeyMissing, Model
 from kluster.scripts.dispatch.gates.verdict import Verdict
@@ -199,19 +197,19 @@ def test_a_tag_outside_the_margin_of_every_line_the_change_writes_makes_no_case_
     )
     forge = GateMemoryForge()
     pull_request(forge, base, head)
-    far = 6 + MARGIN + 1
+    far = 6 + calibration.MARGIN + 1
     _ = forge.say(
         PULL,
         f'## Review (combined)\n\nRead at {head[:12]}.\n\n'
         f'- `{OTHER}:6` states a placement. [gate:stub]\n'
-        f'- `{OTHER}:{6 + MARGIN}` holds an item. [gate:stub clean]\n'
+        f'- `{OTHER}:{6 + calibration.MARGIN}` holds an item. [gate:stub clean]\n'
         f'- `{OTHER}:{far}` holds an item. [gate:stub clean]\n',
     )
     stub = stub_gate(tmp_path)
 
     harvested = harvest(forge, HarvestGit(repository), [PULL], [stub])
 
-    assert [(c.line, c.verdict) for c in stub.cases()] == [(6, Verdict.FINDING), (6 + MARGIN, Verdict.PASS)]
+    assert [(c.line, c.verdict) for c in stub.cases()] == [(6, Verdict.FINDING), (6 + calibration.MARGIN, Verdict.PASS)]
     assert (Kind.UNWRITTEN, f'{OTHER}:{far}') in _kinds(harvested.notes)
 
 
@@ -255,7 +253,7 @@ def test_a_tag_on_a_place_in_a_commits_message_binds_to_the_commit_it_names(tmp_
     )
     stub = stub_gate(tmp_path)
     # A trigger of every path takes the commits' messages too.
-    every: Gate = replace(stub, spec=replace(stub.spec, trigger=('**',)))
+    every: gate.Gate = replace(stub, spec=replace(stub.spec, trigger=('**',)))
 
     _ = harvest(forge, HarvestGit(repository), [PULL], [every])
 
@@ -283,7 +281,7 @@ def test_a_ruling_on_another_pull_request_records_the_place_at_the_pull_request_
     assert _kinds(harvested.notes) == [(Kind.NO_HEAD, OTHER)]
 
 
-def _verdicts(stub: Gate) -> list[tuple[int, Verdict, bool]]:
+def _verdicts(stub: gate.Gate) -> list[tuple[int, Verdict, bool]]:
     return [(c.line, c.verdict, c.operator) for c in stub.cases()]
 
 
@@ -331,12 +329,12 @@ def test_the_ruling_written_later_stands_whatever_order_harvest_reads_them_in_an
     *first, last = orders
     for numbers in first:
         _ = harvest(forge, HarvestGit(repository), numbers, [stub])
-    held = (stub.directory / CASES).read_text()
+    held = (stub.directory / gate.CASES).read_text()
 
     again = harvest(forge, HarvestGit(repository), last, [stub])
 
     assert _verdicts(stub) == [(5, Verdict.PASS, False)]
-    assert (stub.directory / CASES).read_text() == held
+    assert (stub.directory / gate.CASES).read_text() == held
     assert {Kind.REPLACED, Kind.KEPT}.isdisjoint(note.kind for note in again.notes)
 
 
@@ -433,7 +431,7 @@ def test_a_head_the_gates_history_holds_a_case_of_its_pull_request_at_is_one_of_
     earlier = commit(repository, {NOTE: TEXT.replace('GPU', 'disk')})
     stub = stub_gate(tmp_path)
     held = Case(PULL, earlier, NOTE, 1, 1, Verdict.FINDING, 'https://example.invalid/review')
-    _ = (stub.directory / CASES).write_text(f'{held.to_json()}\n')
+    _ = (stub.directory / gate.CASES).write_text(f'{held.to_json()}\n')
     _ruled(forge, PULL + 1, f'## Ruling\n\n- #{PULL} {NOTE}:9 at {earlier} [gate:stub clean]\n')
 
     _ = harvest(forge, HarvestGit(repository), [PULL + 1], [stub])
@@ -473,11 +471,11 @@ def test_a_comment_headed_otherwise_than_a_review_or_a_ruling_is_not_read(tmp_pa
     assert _kinds(harvested.notes) == [(Kind.UNREAD, '')]
 
 
-def _other_gate(tmp_path: Path) -> Gate:
+def _other_gate(tmp_path: Path) -> gate.Gate:
     """The stub gate under another name, `other`, its history its own."""
     copy = tmp_path / 'other'
     _ = shutil.copytree(stub_gate(tmp_path / 'source').directory, copy)
-    return Gate.load(copy, SPEC)
+    return gate.Gate.load(copy, SPEC)
 
 
 @pytest.mark.parametrize(

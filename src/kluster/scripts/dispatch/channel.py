@@ -29,11 +29,10 @@ from typing import Protocol, Self
 from kluster import conventions
 from kluster.lib import Refused
 
-from . import ledger, prcheck, ready, record
+from . import ledger, merge, prcheck, ready, record
 from .forge import CODE, LEDGER, Comment, ForgeError, Gone, Issue, Posted, Relabeled, Wait
-from .gates.comment import head_of
+from .gates import comment as gates_comment
 from .ledger import DESIGN_HEADING
-from .merge import REVIEW_HEADING
 from .signs import FIRST, SignsForge, address
 
 log = logging.getLogger(__name__)
@@ -301,7 +300,7 @@ def _its_agents(comment: Posted) -> bool:
     """
     first = comment.body.lstrip()
     if comment.repository == CODE:
-        return REVIEW_HEADING.match(first) is not None or head_of(comment.body) is not None
+        return merge.REVIEW_HEADING.match(first) is not None or gates_comment.head_of(comment.body) is not None
     return DESIGN_HEADING.match(first) is not None
 
 

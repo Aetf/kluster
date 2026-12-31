@@ -38,7 +38,6 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from requests.adapters import BaseAdapter
 
 from kluster.components.monitoring import oci_pull
-from kluster.components.monitoring.oci_pull import Target
 
 RESPONSES = json.loads((Path(__file__).parent / 'data' / 'oci-summarize-metrics-data.json').read_text())
 
@@ -58,18 +57,18 @@ VNIC2 = 'ocid1.vnic.oc1.phx.examplecp2'
 RETIRED_VNIC = 'ocid1.vnic.oc1.phx.exampleretired'
 
 TARGETS = {
-    BOOT1: Target(BLOCKSTORE, node='cp1', volume='boot'),
-    BOOT2: Target(BLOCKSTORE, node='cp2', volume='boot'),
-    CACHE: Target(BLOCKSTORE, node='cp1', volume='hath-cache'),
-    VNIC1: Target(VCN, node='cp1'),
-    VNIC2: Target(VCN, node='cp2'),
+    BOOT1: oci_pull.Target(BLOCKSTORE, node='cp1', volume='boot'),
+    BOOT2: oci_pull.Target(BLOCKSTORE, node='cp2', volume='boot'),
+    CACHE: oci_pull.Target(BLOCKSTORE, node='cp1', volume='hath-cache'),
+    VNIC1: oci_pull.Target(VCN, node='cp1'),
+    VNIC2: oci_pull.Target(VCN, node='cp2'),
 }
 
 #: Every series a run pulls: each metric of each namespace, by namespace and metric.
 SERIES = [(namespace, metric) for namespace, metrics in oci_pull.METRICS.items() for metric in metrics]
 
 
-def _of(namespace: str) -> dict[str, Target]:
+def _of(namespace: str) -> dict[str, oci_pull.Target]:
     """The targets of `namespace`, by OCID."""
     return {ocid: target for ocid, target in TARGETS.items() if target.namespace == namespace}
 
@@ -202,14 +201,14 @@ class History:
             return [{'metric': labels, 'values': [sample]} for labels, sample in rows]
         return [{'metric': labels, 'value': sample} for labels, sample in rows]
 
-    def written(self, namespace: str, metric: str) -> dict[Target, dict[int, float]]:
+    def written(self, namespace: str, metric: str) -> dict[oci_pull.Target, dict[int, float]]:
         """The samples imported of the series `<namespace>_<metric>`, per target, by time in milliseconds."""
-        found: dict[Target, dict[int, float]] = {}
+        found: dict[oci_pull.Target, dict[int, float]] = {}
         for line in self.imported:
             labels = line['metric']
             if labels['__name__'] == f'{namespace}_{metric}':
                 assert set(labels) <= {'__name__', 'node', 'volume'}, labels
-                target = Target(namespace, node=labels['node'], volume=labels.get('volume'))
+                target = oci_pull.Target(namespace, node=labels['node'], volume=labels.get('volume'))
                 samples = found.setdefault(target, {})
                 samples.update(zip(line['timestamps'], line['values'], strict=True))
         return found
@@ -259,7 +258,7 @@ def history() -> Generator[tuple[History, str]]:
 # -- A run ---------------------------------------------------------------------------
 
 
-def _settings(address: str, targets: Mapping[str, Target]) -> dict[str, Any]:
+def _settings(address: str, targets: Mapping[str, oci_pull.Target]) -> dict[str, Any]:
     by_namespace: dict[str, dict[str, dict[str, str]]] = {}
     for ocid, it in targets.items():
         by_namespace.setdefault(it.namespace, {})[ocid] = it.labels()
@@ -288,7 +287,7 @@ def _run(
     address: str,
     monkeypatch: pytest.MonkeyPatch,
     *,
-    targets: Mapping[str, Target] = TARGETS,
+    targets: Mapping[str, oci_pull.Target] = TARGETS,
     telemetry: Telemetry | None = None,
 ) -> Run:
     """`main` over a settings file and a credential directory as the pod mounts them, OCI answered by `Telemetry`."""
@@ -369,7 +368,7 @@ def test_a_series_of_a_resource_the_census_does_not_declare_is_skipped(
 
 @pytest.mark.parametrize(
     'unseen',
-    [Target(BLOCKSTORE, node='cp3', volume='boot'), Target(VCN, node='cp3')],
+    [oci_pull.Target(BLOCKSTORE, node='cp3', volume='boot'), oci_pull.Target(VCN, node='cp3')],
     ids=['a volume', 'a VNIC'],
 )
 def test_a_declared_target_with_no_series_fails_the_run_after_the_rest_is_written(
@@ -378,7 +377,7 @@ def test_a_declared_target_with_no_series_fails_the_run_after_the_rest_is_writte
     history: tuple[History, str],
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    unseen: Target,
+    unseen: oci_pull.Target,
 ) -> None:
     """The CronJob's last success stops moving, which is what the freshness rule reads, and nothing else is lost.
 
@@ -792,7 +791,7 @@ def test_a_gap_is_laid_on_oci_only_where_oci_answered_without_the_target(
 
 
 #: A volume the census declares and OCI holds no series of, as one replaced since the settings were rendered is.
-UNSEEN = Target(BLOCKSTORE, node='cp3', volume='boot')
+UNSEEN = oci_pull.Target(BLOCKSTORE, node='cp3', volume='boot')
 
 
 def _errors(caplog: pytest.LogCaptureFixture) -> list[str]:

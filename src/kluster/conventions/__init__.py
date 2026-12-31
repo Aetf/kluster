@@ -26,8 +26,9 @@ the module by path nor reads the name through the module. A ruff `banned-api`
 entry per such module refuses the path and through-module spellings:
 `pyproject.toml` holds them, and `tests/ruff.toml` repeats them, since its table
 replaces the root's. The member form, `from kluster.conventions import X`, is an
-import of this package itself, which `banned-api` cannot single out, and review
-keeps it out. Inside the package the modules import each other by path.
+import of this package itself, which `banned-api` cannot single out, and ruff's
+`banned-from` refuses it (`docs/style/python.md`, "Repository rules"). Inside the
+package the modules import each other by path.
 
 **A module whose names need its own name beside them is read qualified
 instead** — `conventions.<module>.X`, never re-exported. Today that is
@@ -283,7 +284,7 @@ CI
 
 from __future__ import annotations
 
-from kluster.conventions import alert, forge, gateway, hosts, overlay, routes, sealed, sso
+from kluster.conventions import alert, forge, gateway, hosts, overlay, routes, sealed, sso  # noqa: ICN003 -- the package's interface: the modules that it reads qualified
 from kluster.conventions.backup import (
     BACKED_NAMESPACES,
     BACKUP_VERSION_RETENTION_DAYS,

@@ -24,10 +24,8 @@ from cloudflare_api import ACCOUNT_ID, MINTING_POLICY, ZONE_POLICY, FakeApi, con
 from memory_kit import MemoryKit
 
 from kluster import conventions
-from kluster.scripts.credentials import cloudflare, entries, lifecycle
+from kluster.scripts.credentials import cloudflare, entries, kdbx, lifecycle, masters
 from kluster.scripts.credentials.delivery import Delivery
-from kluster.scripts.credentials.kdbx import KdbxStore
-from kluster.scripts.credentials.masters import CredentialRejected
 
 PASSWORD = 'kit-password'
 SEED_ENTRY = entries.SEEDS['cloudflare'].entry
@@ -79,8 +77,8 @@ def _delivered[T](pending: Delivery[T]) -> T:
 
 
 @pytest.fixture
-def kit(tmp_path: Path) -> KdbxStore:
-    return KdbxStore.create(tmp_path / 'kit.kdbx', PASSWORD)
+def kit(tmp_path: Path) -> kdbx.KdbxStore:
+    return kdbx.KdbxStore.create(tmp_path / 'kit.kdbx', PASSWORD)
 
 
 def _seed(api: FakeApi) -> str:
@@ -95,7 +93,7 @@ def _seed(api: FakeApi) -> str:
     return console_seed(api)
 
 
-def test_the_row_holds_the_token_id_and_the_token(api: FakeApi, kit: KdbxStore) -> None:
+def test_the_row_holds_the_token_id_and_the_token(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     value = _seed(api)
 
     token_id = cloudflare.adopt_seed(token=value, seeds=kit, seed_entry=SEED_ENTRY)
@@ -107,17 +105,17 @@ def test_the_row_holds_the_token_id_and_the_token(api: FakeApi, kit: KdbxStore) 
     assert kit.get(SEED_ENTRY) == value
 
 
-def test_a_seed_from_the_wrong_template_says_which_permission_it_needs(api: FakeApi, kit: KdbxStore) -> None:
+def test_a_seed_from_the_wrong_template_says_which_permission_it_needs(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     read_only = api.add('kluster-seed', [{**MINTING_POLICY, 'permission_groups': [{'id': 'g'}]}])
 
     # The likely mistake with a console credential is the wrong template, and
     # `POST /user/tokens` would answer it without naming the permission.
-    with pytest.raises(CredentialRejected, match=cloudflare.MINTING_PERMISSION):
+    with pytest.raises(masters.CredentialRejected, match=cloudflare.MINTING_PERMISSION):
         _ = cloudflare.adopt_seed(token=read_only, seeds=kit, seed_entry=SEED_ENTRY)
     assert not kit.has(SEED_ENTRY)
 
 
-def test_a_seed_that_cannot_see_zones_is_refused_at_adoption(api: FakeApi, kit: KdbxStore) -> None:
+def test_a_seed_that_cannot_see_zones_is_refused_at_adoption(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     value = _seed(api)
     api.seed_sees_zones = False
 
@@ -127,7 +125,7 @@ def test_a_seed_that_cannot_see_zones_is_refused_at_adoption(api: FakeApi, kit: 
     # permission and says the fix is adding it to this token in the dashboard
     # and pasting the same value again: editing a token's policies extends the
     # value in hand (Aetf/kluster-ops#359).
-    with pytest.raises(CredentialRejected, match=cloudflare.ZONE_VISIBILITY_PERMISSION) as caught:
+    with pytest.raises(masters.CredentialRejected, match=cloudflare.ZONE_VISIBILITY_PERMISSION) as caught:
         _ = cloudflare.adopt_seed(token=value, seeds=kit, seed_entry=SEED_ENTRY)
     assert not kit.has(SEED_ENTRY)
     # It states what the seed must carry -- both permissions, spelled as the
@@ -142,7 +140,7 @@ def test_a_seed_that_cannot_see_zones_is_refused_at_adoption(api: FakeApi, kit: 
 
 
 def test_a_seed_that_sees_only_another_account_is_refused_before_the_kit_records_it(
-    api: FakeApi, kit: KdbxStore
+    api: FakeApi, kit: kdbx.KdbxStore
 ) -> None:
     _ = api.add_zone('someone-elses.example', account_id='some-other-account')
     value = console_seed(api)
@@ -150,7 +148,7 @@ def test_a_seed_that_sees_only_another_account_is_refused_before_the_kit_records
     # Both accounts are named, because which of the two is stale -- a token
     # made in the wrong account, or an identifier written down wrong -- is the
     # operator's question and neither one alone answers it.
-    with pytest.raises(CredentialRejected) as refused:
+    with pytest.raises(masters.CredentialRejected) as refused:
         _ = cloudflare.adopt_seed(token=value, seeds=kit, seed_entry=SEED_ENTRY)
     assert 'some-other-account' in str(refused.value)
     assert ACCOUNT_ID in str(refused.value)
@@ -161,7 +159,7 @@ def test_a_seed_that_sees_only_another_account_is_refused_before_the_kit_records
     assert not kit.has(SEED_ENTRY)
 
 
-def test_a_seed_that_sees_this_account_among_others_is_adopted(api: FakeApi, kit: KdbxStore) -> None:
+def test_a_seed_that_sees_this_account_among_others_is_adopted(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     value = _seed(api)
     _ = api.add_zone('someone-elses.example', account_id='some-other-account')
 
@@ -174,7 +172,7 @@ def test_a_seed_that_sees_this_account_among_others_is_adopted(api: FakeApi, kit
     assert kit.get(SEED_ENTRY, attribute='UserName') == token_id
 
 
-def test_an_unknown_token_is_reported_as_rejected(kit: KdbxStore, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_unknown_token_is_reported_as_rejected(kit: kdbx.KdbxStore, monkeypatch: pytest.MonkeyPatch) -> None:
     def refuse(url: str, headers: dict[str, str], timeout: int) -> requests.Response:
         response = requests.Response()
         response.status_code = 401
@@ -184,7 +182,7 @@ def test_an_unknown_token_is_reported_as_rejected(kit: KdbxStore, monkeypatch: p
 
     # The distinguishing case: the call arrived and the API said no, which is
     # nearly always the wrong field rather than the wrong network.
-    with pytest.raises(CredentialRejected):
+    with pytest.raises(masters.CredentialRejected):
         _ = cloudflare.adopt_seed(token='nonsense', seeds=kit, seed_entry=SEED_ENTRY)
 
 
@@ -193,7 +191,7 @@ def _refuse(_message: str) -> str:
 
 
 def test_bootstrap_takes_the_seed_from_the_console(
-    api: FakeApi, kit: KdbxStore, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    api: FakeApi, kit: kdbx.KdbxStore, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     value = _seed(api)
     monkeypatch.setattr('getpass.getpass', lambda _prompt='': value)
@@ -208,12 +206,12 @@ def test_bootstrap_takes_the_seed_from_the_console(
     assert kit.get(SEED_ENTRY, attribute='UserName') == api.values[value]
 
 
-def _refuse_open(_path: Path) -> KdbxStore:
+def _refuse_open(_path: Path) -> kdbx.KdbxStore:
     raise AssertionError('the run opened a successor it should have created')
 
 
 def test_rotation_is_the_same_console_visit_into_the_new_kit(
-    api: FakeApi, kit: KdbxStore, memory_kit: KdbxStore, monkeypatch: pytest.MonkeyPatch
+    api: FakeApi, kit: kdbx.KdbxStore, memory_kit: kdbx.KdbxStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     previous = _seed(api)
     _ = cloudflare.adopt_seed(token=previous, seeds=kit, seed_entry=SEED_ENTRY)
@@ -232,13 +230,13 @@ def test_rotation_is_the_same_console_visit_into_the_new_kit(
     assert api.values[previous] in api.tokens
 
 
-def test_the_seed_may_not_mint_a_successor_to_itself(api: FakeApi, memory_kit: KdbxStore) -> None:
+def test_the_seed_may_not_mint_a_successor_to_itself(api: FakeApi, memory_kit: kdbx.KdbxStore) -> None:
     session = cloudflare.Session.authorize(_seed(api))
 
     # The finding this module is shaped around: whatever else a token can do,
     # it cannot hand its own class of permission to a token it mints, so
     # there is no API path to a successor seed and no account root either.
-    with pytest.raises(CredentialRejected, match='not allowed to have permissions to manage other tokens'):
+    with pytest.raises(masters.CredentialRejected, match='not allowed to have permissions to manage other tokens'):
         _ = cloudflare.mint_token(session, 'kluster-seed', [MINTING_POLICY])
 
 
@@ -312,7 +310,7 @@ def test_a_minted_token_may_not_manage_tokens_at_all(api: FakeApi) -> None:
     # The platform rule this module is shaped around, seen from the other side:
     # the class of token the seed is allowed to mint cannot even enumerate
     # tokens, so nothing in a §3 credential's own procedure may try to.
-    with pytest.raises(CredentialRejected, match='Unauthorized to access requested resource'):
+    with pytest.raises(masters.CredentialRejected, match='Unauthorized to access requested resource'):
         _ = cloudflare.Session.authorize(value).tokens()
 
 
@@ -348,7 +346,7 @@ def test_a_seed_in_another_account_mints_nothing_at_all(api: FakeApi, monkeypatc
     # Both accounts are named, because which of the two is stale -- a kit
     # re-seeded elsewhere, or an identifier written down wrong -- is the
     # operator's question and neither one alone answers it.
-    with pytest.raises(CredentialRejected) as refused:
+    with pytest.raises(masters.CredentialRejected) as refused:
         _ = cloudflare.mint_zone_token(session, role=STACK_ROLE, zones=conventions.ALL_ZONES)
     assert 'some-other-account' in str(refused.value)
     assert ACCOUNT_ID in str(refused.value)
@@ -370,7 +368,7 @@ def test_a_zone_that_names_no_account_is_refused(api: FakeApi) -> None:
     # Read as an empty string it would satisfy "the zones are all in one
     # account" and be handed to the caller as the account the token was minted
     # in. The listing refuses it instead, before a token is minted against it.
-    with pytest.raises(CredentialRejected):
+    with pytest.raises(masters.CredentialRejected):
         _ = cloudflare.mint_zone_token(session, role=STACK_ROLE, zones=list(zones))
     assert not _named(api, STACK_TOKEN)
 
@@ -382,7 +380,7 @@ def test_a_zone_the_seed_cannot_see_is_refused_before_anything_is_minted(api: Fa
 
     # A token scoped to five of six zones would manage records everywhere but
     # one and say nothing about it, so resolution is where the run stops.
-    with pytest.raises(CredentialRejected, match=conventions.ZONE_EXTERNALLY_ISSUED):
+    with pytest.raises(masters.CredentialRejected, match=conventions.ZONE_EXTERNALLY_ISSUED):
         _ = cloudflare.mint_zone_token(session, role=STACK_ROLE, zones=list(zones))
     assert not _named(api, STACK_TOKEN)
 
@@ -392,7 +390,7 @@ def test_a_seed_without_zone_read_says_so_rather_than_minting_an_empty_scope(api
     api.seed_sees_zones = False
     session = cloudflare.Session.authorize(_seed(api))
 
-    with pytest.raises(CredentialRejected):
+    with pytest.raises(masters.CredentialRejected):
         _ = cloudflare.mint_zone_token(session, role=STACK_ROLE, zones=conventions.ALL_ZONES)
     assert not _named(api, STACK_TOKEN)
 
@@ -405,7 +403,7 @@ def test_a_wrong_scope_mint_leaves_the_working_predecessor_standing(api: FakeApi
 
     # The mint call reports what it created; the check asks the credential
     # itself what it can reach, which is the thing the consumer depends on.
-    with pytest.raises(CredentialRejected, match=conventions.ZONE_PRIMARY):
+    with pytest.raises(masters.CredentialRejected, match=conventions.ZONE_PRIMARY):
         _ = cloudflare.mint_zone_token(session, role=STACK_ROLE, zones=conventions.ALL_ZONES)
 
     # Scope is confirmed before anything is retired, so a run that mints a
@@ -428,7 +426,7 @@ def test_a_renamed_permission_group_is_named_rather_than_guessed(api: FakeApi) -
     # The ids are account data and the names are the register's, so a rename
     # on the platform's side has to surface as a refusal rather than as a
     # policy missing a permission.
-    with pytest.raises(CredentialRejected, match='DNS Write'):
+    with pytest.raises(masters.CredentialRejected, match='DNS Write'):
         _ = cloudflare.mint_zone_token(session, role=STACK_ROLE, zones=conventions.ALL_ZONES)
 
 
@@ -455,13 +453,13 @@ def test_a_zone_without_an_account_is_refused_naming_the_entry() -> None:
     # Which call, which row, which field: the account id is what the mint is
     # held to, so the entry that lacks one is named by its path into the
     # answer.
-    with pytest.raises(CredentialRejected) as refused:
+    with pytest.raises(masters.CredentialRejected) as refused:
         _ = cloudflare._listed_zones(answer)  # pyright: ignore[reportPrivateUsage]
     assert '[1].account' in str(refused.value)
 
 
 def test_a_token_listing_that_is_not_a_list_is_refused_rather_than_iterated() -> None:
-    with pytest.raises(CredentialRejected):
+    with pytest.raises(masters.CredentialRejected):
         _ = cloudflare._listed_tokens({'id': 'token-1', 'name': STACK_TOKEN})  # pyright: ignore[reportPrivateUsage]
 
 
@@ -502,14 +500,14 @@ def test_a_catalog_entry_whose_scopes_are_not_a_list_is_refused() -> None:
 
     # Optional is not "anything": a field that is there says what it says, and
     # a scope catalog read as the characters of one string grants nothing.
-    with pytest.raises(CredentialRejected):
+    with pytest.raises(masters.CredentialRejected):
         _ = cloudflare._permission_groups(catalog)  # pyright: ignore[reportPrivateUsage]
 
 
 def test_a_verification_without_a_status_is_refused_rather_than_read_as_inactive() -> None:
     # "Not active" and "the platform stopped saying" are different answers,
     # and only the first one is about the token in hand.
-    with pytest.raises(CredentialRejected):
+    with pytest.raises(masters.CredentialRejected):
         _ = cloudflare._verified({'id': 'token-1'})  # pyright: ignore[reportPrivateUsage]
 
 
@@ -558,7 +556,7 @@ def _named(api: FakeApi, name: str) -> list[str]:
     return [str(token['id']) for token in api.tokens.values() if token['name'] == name]
 
 
-def _kit_never_lies(kit: KdbxStore, api: FakeApi) -> None:
+def _kit_never_lies(kit: kdbx.KdbxStore, api: FakeApi) -> None:
     """Whatever the kit holds must be a token the API would still accept."""
     if not kit.has(SEED_ENTRY):
         return
@@ -567,7 +565,7 @@ def _kit_never_lies(kit: KdbxStore, api: FakeApi) -> None:
     assert token_id in api.tokens, 'the kit holds a token the account no longer has'
 
 
-def _calls_made(operation: Callable[[FakeApi, KdbxStore], None]) -> int:
+def _calls_made(operation: Callable[[FakeApi, kdbx.KdbxStore], None]) -> int:
     """How many API calls one uninterrupted run makes, by measurement.
 
     The sweep then covers exactly the calls the operation makes today, and
@@ -587,11 +585,11 @@ def _calls_made(operation: Callable[[FakeApi, KdbxStore], None]) -> int:
         cloudflare.requests.request = original[1]
 
 
-def _adopt(api: FakeApi, kit: KdbxStore) -> None:
+def _adopt(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     _ = cloudflare.adopt_seed(token=_seed(api), seeds=kit, seed_entry=SEED_ENTRY)
 
 
-def _mint(api: FakeApi, _kit: KdbxStore) -> None:
+def _mint(api: FakeApi, _kit: kdbx.KdbxStore) -> None:
     """The whole of a §3 row's mint: create, verify, push, retire.
 
     The delivery is what makes the retirement part of the operation being
@@ -631,7 +629,7 @@ def faulty(api: FakeApi, monkeypatch: pytest.MonkeyPatch) -> Callable[[int | Non
 @pytest.mark.parametrize('when', CRASH_POINTS)
 @pytest.mark.parametrize('failing_call', range(1, ADOPT_CALLS + 1))
 def test_adopting_the_seed_heals_from_a_failure_at_any_call(
-    failing_call: int, when: str, api: FakeApi, memory_kit: KdbxStore, faulty: Callable[[int | None, str], Faulty]
+    failing_call: int, when: str, api: FakeApi, memory_kit: kdbx.KdbxStore, faulty: Callable[[int | None, str], Faulty]
 ) -> None:
     value = _seed(api)
     _ = faulty(failing_call, when)

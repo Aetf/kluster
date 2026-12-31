@@ -7,10 +7,10 @@ speaking plain HTTP to the pod. **Its own sign-in is all that guards its
 interface**, so a row whose `internet` side asks the portal for no gate is
 refused: from outside, only a signed-in user reaches it.
 
-**The library is read-only.** `Media` is mounted through `nas_claim`, read-only,
+**The library is read-only.** `Media` is mounted through `storage.nas_claim`, read-only,
 at the path the legacy pod mounted it at, `/media`, because the import folders
 in the server's database name their files by that path. The pod runs at the
-home site, which alone reaches the export (`NasClaim.constraints`), and the
+home site, which alone reaches the export (`storage.NasClaim.constraints`), and the
 configuration's claim binds where the pod is placed.
 
 **The configuration is a claim, backed up under `STANDARD`**: the server's
@@ -45,15 +45,8 @@ import pulumi
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Backend, declared_constraints, expose
+from kluster.components.apps import Backend, declared_constraints, expose, storage
 from kluster.components.apps.pod import pod
-from kluster.components.apps.storage import (
-    Claim,
-    NasClaim,
-    backed,
-    claim,
-    nas_claim,
-)
 from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions.routes import Exposure, Route
 from kluster.lib.k8s import (
@@ -191,8 +184,8 @@ class Shoko(Component, pulumi_type='kluster:apps:Shoko'):
     """
 
     namespace: ApplicationNamespace
-    configuration: Claim
-    library: NasClaim
+    configuration: storage.Claim
+    library: storage.NasClaim
     deployment: k8s.apps.v1.Deployment
     service: k8s.core.v1.Service
 
@@ -217,14 +210,14 @@ class Shoko(Component, pulumi_type='kluster:apps:Shoko'):
         namespace = self.namespace.namespace.metadata.name
         in_namespace = self.child_opts(depends_on=[self.namespace.namespace])
 
-        self.library = nas_claim(
+        self.library = storage.nas_claim(
             f'{name}-library', 'library', LIBRARY, namespace=NAME, read_only=True, opts=in_namespace
         )
-        self.configuration = claim(
+        self.configuration = storage.claim(
             f'{name}-configuration',
             'configuration',
             _CONFIGURATION_SIZE,
-            backed(conventions.STANDARD, writer_key),
+            storage.backed(conventions.STANDARD, writer_key),
             namespace=NAME,
             uid=USER,
             opts=in_namespace,

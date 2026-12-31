@@ -24,7 +24,7 @@ nowhere else:
   minor, so the pin moves in a pull request of its own once every node runs
   the new release (operations.md §2.1).
 - Further back is red unless every minor between the two is deferred by name
-  (`DEFERRED` in `kluster.scripts.kubernetes_upgrade`): any other was to be
+  (`kubernetes_upgrade.DEFERRED` in `kluster.scripts.kubernetes_upgrade`): any other was to be
   taken before the next Talos minor, since `upgrade-k8s` goes one minor at a
   time.
 
@@ -43,7 +43,7 @@ from pathlib import Path
 from talos_images import default_images
 
 from kluster.lib.versions import Versions, read_versions
-from kluster.scripts.kubernetes_upgrade import DEFERRED, Release
+from kluster.scripts import kubernetes_upgrade
 
 ROOT = Path(__file__).parent.parent
 
@@ -55,8 +55,8 @@ SUPPORTED_MINORS = 6
 
 def test_the_pin_is_a_release_the_pinned_talos_release_takes() -> None:
     pins = Versions(read_versions(ROOT / 'versions'))
-    pin = Release.parse(pins.kubernetes)
-    default = Release.parse(default_images()['kube-apiserver'].tag)
+    pin = kubernetes_upgrade.Release.parse(pins.kubernetes)
+    default = kubernetes_upgrade.Release.parse(default_images()['kube-apiserver'].tag)
     back = default.minor - pin.minor
     assert pin.major == default.major
     assert pin >= default if back == 0 else 0 < back < SUPPORTED_MINORS, (
@@ -65,7 +65,7 @@ def test_the_pin_is_a_release_the_pinned_talos_release_takes() -> None:
         f'{SUPPORTED_MINORS - 1} minors before it'
     )
     between = [f'v{pin.major}.{minor}' for minor in range(pin.minor + 1, default.minor)]
-    assert set(between) <= set(DEFERRED), (
+    assert set(between) <= set(kubernetes_upgrade.DEFERRED), (
         f'versions:kubernetes is {pin}, and Talos {pins.talos} defaults to {default}: each minor between them is '
         'taken before that Talos release, or deferred by name in kluster.scripts.kubernetes_upgrade'
     )
@@ -73,6 +73,8 @@ def test_the_pin_is_a_release_the_pinned_talos_release_takes() -> None:
 
 def test_the_pin_is_short_of_every_deferred_minor() -> None:
     """A pin on a deferred minor moved ahead of what the minor waits for, or left the entry behind."""
-    pin = Release.parse(Versions(read_versions(ROOT / 'versions')).kubernetes)
-    reached = [minor for minor in DEFERRED if Release.parse(f'{minor}.0')[:2] <= pin[:2]]
+    pin = kubernetes_upgrade.Release.parse(Versions(read_versions(ROOT / 'versions')).kubernetes)
+    reached = [
+        minor for minor in kubernetes_upgrade.DEFERRED if kubernetes_upgrade.Release.parse(f'{minor}.0')[:2] <= pin[:2]
+    ]
     assert reached == [], f'versions:kubernetes is {pin}, and DEFERRED still names {", ".join(reached)}'

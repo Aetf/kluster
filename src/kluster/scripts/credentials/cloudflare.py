@@ -39,10 +39,8 @@ import requests
 from kluster.lib.secret import Secret
 
 from ... import conventions
-from . import payload
+from . import kdbx, masters, payload
 from .delivery import Delivery
-from .kdbx import KdbxStore
-from .masters import CredentialRejected
 
 log = logging.getLogger(__name__)
 
@@ -116,7 +114,7 @@ def _result(resp: requests.Response) -> object:
         raise
     body = payload.Payload.of(decoded, 'the Cloudflare envelope')
     if not body.truth('success'):
-        raise CredentialRejected(f'Cloudflare refused the call: {_why(body) or resp.status_code}')
+        raise masters.CredentialRejected(f'Cloudflare refused the call: {_why(body) or resp.status_code}')
     return body.value('result')
 
 
@@ -312,17 +310,17 @@ class Session:
             timeout=30,
         )
         if resp.status_code in (400, 401, 403):
-            raise CredentialRejected(
+            raise masters.CredentialRejected(
                 'Cloudflare rejected the token — the value is the one shown once at creation, '
                 'not the token id and not the Global API Key'
             )
         verified = _verified(_result(resp))
         if verified.status != 'active':
-            raise CredentialRejected(f'the Cloudflare token is {verified.status}')
+            raise masters.CredentialRejected(f'the Cloudflare token is {verified.status}')
         return cls(token=token, token_id=verified.token_id)
 
     @classmethod
-    def from_entry(cls, store: KdbxStore, entry: str) -> Session:
+    def from_entry(cls, store: kdbx.KdbxStore, entry: str) -> Session:
         """Authorize with the seed held in the offline store."""
         log.info('opening the Cloudflare seed from the kit')
         return cls.authorize(store.get(entry))
@@ -351,7 +349,7 @@ class Session:
         """Refuse a token that cannot mint, naming the permission it lacks."""
         granted = self.granted()
         if MINTING_PERMISSION not in granted:
-            raise CredentialRejected(
+            raise masters.CredentialRejected(
                 f'this Cloudflare token does not carry {MINTING_PERMISSION!r} '
                 f'(it carries: {", ".join(sorted(granted)) or "nothing"}); '
                 'only that permission can mint a token through the API'
@@ -380,7 +378,7 @@ class Session:
         """
         visible = self.zones()
         if not visible:
-            raise CredentialRejected(
+            raise masters.CredentialRejected(
                 'this Cloudflare token can mint tokens but can see no zone, so it cannot '
                 'turn a zone name into the id a minted policy names: it is missing '
                 f'{ZONE_VISIBILITY_PERMISSION}, with Zone Resources at all zones. Editing '
@@ -424,7 +422,7 @@ class Session:
         by_name = {group.name: group.group_id for group in catalog if ZONE_RESOURCE in group.scopes}
         missing = [name for name in names if name not in by_name]
         if missing:
-            raise CredentialRejected(
+            raise masters.CredentialRejected(
                 f'Cloudflare lists no zone permission group named {", ".join(missing)} — '
                 "the names this repository asks for are no longer the platform's"
             )
@@ -534,14 +532,14 @@ def _resolve_zones(session: Session, names: Sequence[str]) -> tuple[str, dict[st
     for name in names:
         matches = [zone for zone in session.zones(name=name) if zone.name == name]
         if not matches:
-            raise CredentialRejected(
+            raise masters.CredentialRejected(
                 f'the Cloudflare seed cannot see the zone {name!r}: it is not in this account, '
                 'or the seed token carries no zone read permission'
             )
         ids[name] = matches[0].zone_id
         accounts.add(matches[0].account_id)
     if len(accounts) != 1:
-        raise CredentialRejected(
+        raise masters.CredentialRejected(
             f'the zones are spread over {len(accounts)} Cloudflare accounts; one token cannot be scoped to them'
         )
     return accounts.pop(), ids
@@ -563,7 +561,7 @@ def verify_account(account_id: str) -> None:
     """
     intended = conventions.CLOUDFLARE_ACCOUNT.account_id
     if account_id != intended:
-        raise CredentialRejected(
+        raise masters.CredentialRejected(
             f'the Cloudflare seed sees these zones in the account {account_id}, but '
             f'`conventions.CLOUDFLARE_ACCOUNT` records {intended} as the account this installation declares '
             'into: one of the two is stale, and minting here would leave a live token in an account this '
@@ -592,7 +590,7 @@ def verify_seed_account(visible: Sequence[Zone]) -> None:
     intended = conventions.CLOUDFLARE_ACCOUNT.account_id
     accounts = sorted({zone.account_id for zone in visible})
     if intended not in accounts:
-        raise CredentialRejected(
+        raise masters.CredentialRejected(
             f'this Cloudflare token sees zones in {", ".join(accounts)}, and none of those is the '
             f'{intended} that `conventions.CLOUDFLARE_ACCOUNT` records as the account this installation '
             'declares into: one of the two is stale, and a seed adopted here would mint every later '
@@ -614,7 +612,9 @@ def _confirm_scope(value: str, expected: Sequence[str]) -> None:
     visible = {zone.name for zone in Session.authorize(value).zones()}
     missing = [name for name in expected if name not in visible]
     if missing:
-        raise CredentialRejected(f'the minted token cannot see {", ".join(missing)}; it was not scoped as asked')
+        raise masters.CredentialRejected(
+            f'the minted token cannot see {", ".join(missing)}; it was not scoped as asked'
+        )
     extra = sorted(visible - set(expected))
     if extra:
         log.warning('the minted token also sees %s, which nothing here asked for', ', '.join(extra))
@@ -655,7 +655,7 @@ def mint_zone_token(session: Session, *, role: Role, zones: Sequence[str]) -> De
     )
 
 
-def adopt_seed(*, token: str, seeds: KdbxStore, seed_entry: str) -> str:
+def adopt_seed(*, token: str, seeds: kdbx.KdbxStore, seed_entry: str) -> str:
     """Store a console-made seed token in the kit. Returns its id.
 
     Bring-up and rotation are the same act here, because the platform allows

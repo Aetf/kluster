@@ -273,6 +273,7 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 import pulumi_random as random
 
+import kluster.conventions.schedule as schedule
 from kluster import conventions
 from kluster.components.apps.exposure import expose
 from kluster.components.cilium import InternetPoolMembers, worker_gua_sync
@@ -294,7 +295,6 @@ from kluster.components.monitoring import (
 from kluster.components.monitoring.operator_objects import operator_object
 from kluster.components.monitoring.operator_updates import marked_spec, marked_values
 from kluster.components.monitoring.stores import Store
-from kluster.conventions import schedule
 from kluster.conventions.alert import Tier
 from kluster.conventions.routes import ROUTE_LABEL, Exposure
 from kluster.lib.k8s import (

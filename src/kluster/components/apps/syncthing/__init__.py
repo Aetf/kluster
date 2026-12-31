@@ -2,8 +2,8 @@
 
 One syncthing instance, the NAS's, with its folders on the host's export and
 its device identity in its configuration. It runs at the home site, which
-alone reaches the export (`nas_claim`): its pod states the NAS claim's
-constraints, and its claim's movers run beside the claim (`claim`). It is
+alone reaches the export (`storage.nas_claim`): its pod states the NAS claim's
+constraints, and its claim's movers run beside the claim (`storage.claim`). It is
 reached two ways: its interface by name, through the Gateways, and its peer
 port raw, at the balancer for a roaming device and at the LAN VIP for one at
 home. Both are rows of the exposure the component receives, and `expose`
@@ -135,7 +135,7 @@ space outside the cluster, so a device at home reaches the instance and the
 instance does not reach the device's home address, and one connection either
 way is all a pair of devices needs.
 
-**A pod writes to the NAS as the export's anonymous user** (`nas_claim`), so a
+**A pod writes to the NAS as the export's anonymous user** (`storage.nas_claim`), so a
 path the instance syncs is that user's. The instance and its init container run
 as `USER` below, which owns what they write in the claim and which the claim's
 movers run as. The pod states it as its `fsGroup` too, the group the claim's
@@ -171,16 +171,9 @@ import pulumi
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Backend, declared_constraints, expose
+from kluster.components.apps import Backend, declared_constraints, expose, storage
 from kluster.components.apps.exposure import dialed_names
 from kluster.components.apps.pod import pod
-from kluster.components.apps.storage import (
-    Claim,
-    NasClaim,
-    backed,
-    claim,
-    nas_claim,
-)
 from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions.routes import Exposure, Port
 from kluster.lib import templates
@@ -457,8 +450,8 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
     """
 
     namespace: ApplicationNamespace
-    state: Claim
-    sync: NasClaim
+    state: storage.Claim
+    sync: storage.NasClaim
     config: k8s.core.v1.ConfigMap
     deployment: k8s.apps.v1.Deployment
     service: k8s.core.v1.Service
@@ -496,12 +489,12 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
         namespace = self.namespace.namespace.metadata.name
         in_namespace = self.child_opts(depends_on=[self.namespace.namespace])
 
-        self.sync = nas_claim(f'{name}-sync', 'sync', SYNC, namespace=NAME, read_only=False, opts=in_namespace)
-        self.state = claim(
+        self.sync = storage.nas_claim(f'{name}-sync', 'sync', SYNC, namespace=NAME, read_only=False, opts=in_namespace)
+        self.state = storage.claim(
             f'{name}-state',
             'state',
             _STATE_SIZE,
-            backed(conventions.STANDARD, writer_key),
+            storage.backed(conventions.STANDARD, writer_key),
             namespace=NAME,
             uid=USER,
             generation=1,

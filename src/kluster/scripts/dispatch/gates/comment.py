@@ -33,7 +33,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, cast
 
-from .calibration import Status, near
+from . import calibration
 from .verdict import Answer, Sample, Verdict, reason, stands, undecided
 
 #: The record's version, which a reader newer than a record reads and an older one refuses. From version 2
@@ -103,7 +103,7 @@ class Ran:
 
     gate: str
     model: str
-    status: Status
+    status: calibration.Status
     #: Why the gate runs with that status.
     why: str
     #: The link to its canonical section at the head; empty where the section did not read.
@@ -158,7 +158,13 @@ class Evidence:
     @property
     def unanswered(self) -> list[tuple[Ran, Entry]]:
         """Each entry of a blocking gate, a finding or one left undecided, that no appeal answers."""
-        return [(ran, e) for ran in self.gates if ran.status is Status.BLOCKING for e in ran.open if e.appeal is None]
+        return [
+            (ran, e)
+            for ran in self.gates
+            if ran.status is calibration.Status.BLOCKING
+            for e in ran.open
+            if e.appeal is None
+        ]
 
     def appealed(self, held: Evidence | None) -> Evidence:
         """This run with the appeals `held`, a run at the same head, records.
@@ -188,7 +194,7 @@ class Evidence:
                 if e.path != appealed.path:
                     return False
                 if appealed.finding:
-                    return e.finding and near(appealed.line, appealed.end_line, e.line, e.end_line)
+                    return e.finding and calibration.near(appealed.line, appealed.end_line, e.line, e.end_line)
                 return not e.finding and e.undecided and (e.line, e.end_line) == (appealed.line, appealed.end_line)
 
             open_ = [
@@ -285,7 +291,7 @@ def _gate_line(ran: Ran) -> str:
 def _body(evidence: Evidence, keep: str, listed: bool) -> str:
     listing = [(ran, e) for ran in evidence.gates for e in ran.open]
     findings = sum(1 for _, e in listing if e.finding)
-    blocking = sum(1 for ran, _ in listing if ran.status is Status.BLOCKING)
+    blocking = sum(1 for ran, _ in listing if ran.status is calibration.Status.BLOCKING)
     lines = [
         HEADING.format(head=evidence.head),
         '',
@@ -387,7 +393,7 @@ def parse(body: str) -> Evidence | None:
                 Ran(
                     gate=str(ran['gate']),
                     model=str(ran['model']),
-                    status=Status(ran['status']),
+                    status=calibration.Status(ran['status']),
                     why=str(ran['why']),
                     rule=str(ran['rule']),
                     entries=tuple(

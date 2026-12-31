@@ -24,11 +24,9 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from . import comment
+from . import comment, run
 from .change import COMMITS, is_message
-from .comment import Evidence, Place
 from .forge import GateForge
-from .run import findings_comment
 
 log = logging.getLogger(__name__)
 
@@ -67,10 +65,10 @@ def appeals(report: str) -> list[Appeal]:
     return [Appeal(m['gate'], m['path'], int(m['line']), m['reason']) for m in APPEAL.finditer(report)]
 
 
-def apply(evidence: Evidence, made: Sequence[Appeal]) -> Evidence:
+def apply(evidence: comment.Evidence, made: Sequence[Appeal]) -> comment.Evidence:
     """`evidence` with each of `made` on the finding it names. Raises `AppealRefused`."""
     refusals: list[str] = []
-    reasons: dict[Place, str] = {}
+    reasons: dict[comment.Place, str] = {}
     for appeal in made:
         if is_message(appeal.path) and len(appeal.path.removeprefix(f'{COMMITS}/')) != SHA_LENGTH:
             refusals.append(f'{appeal}: name the commit by its full SHA, as the findings comment gives its place')
@@ -92,13 +90,13 @@ def apply(evidence: Evidence, made: Sequence[Appeal]) -> Evidence:
     return evidence.with_appeals(reasons)
 
 
-def record(forge: GateForge, number: int, report: str) -> Evidence:
+def record(forge: GateForge, number: int, report: str) -> comment.Evidence:
     """Write every appeal of `report` into the findings comment of pull request `number`'s head. Raises `AppealRefused`."""
     made = appeals(report)
     if not made:
         raise AppealRefused(['the report holds no `Gate appeal: <gate> <path>:<line>: <reason>` line'])
     pull = forge.pull_request(number)
-    held = findings_comment(forge.pull_comments(number), pull.head)
+    held = run.findings_comment(forge.pull_comments(number), pull.head)
     evidence = comment.parse(held.body) if held is not None else None
     if held is None or evidence is None:
         raise AppealRefused([f'#{number} has no findings comment of its head {pull.head[:12]}: no gate ran there'])

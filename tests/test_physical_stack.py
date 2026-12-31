@@ -68,7 +68,13 @@ from physical_installation import (
 )
 from unifi_controller import zone_id
 
+import kluster.components.gateway.ddns as ddns
+import kluster.components.gateway.nspawn as nspawn
+import kluster.components.gateway.persistence as persistence
+import kluster.components.talos.image as talos_image
 from kluster import conventions
+from kluster.components import gateway as gateway_component
+from kluster.components import talos
 from kluster.components.backup import (
     BackupBucket,
     etcd_reader_scope,
@@ -76,16 +82,12 @@ from kluster.components.backup import (
     family_scope,
 )
 from kluster.components.cloud.guardrails import Guardrails
-from kluster.components.gateway import Gateway, ddns, nspawn, persistence
 from kluster.components.gateway.container import CaddyService, Container
 from kluster.components.gateway.ddns import DynamicDns
 from kluster.components.gateway.routing import SiteRouting
 from kluster.components.gateway.unifi import SiteFirewall
-from kluster.components.overlay import Overlay, flow_rules
-from kluster.components.talos import TalosCluster
-from kluster.components.talos import image as talos_image
-from kluster.components.talos.image import TalosArtifact
-from kluster.providers.talos_factory import FactoryImage
+from kluster.components.overlay import Overlay
+from kluster.providers import talos_factory
 from kluster.stacks import physical
 
 #: A LAN address for the gateway, as the first-bring-up knob carries one. It is
@@ -259,9 +261,9 @@ async def setup(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Installation
 CENSUS_PARAMETERS = (
     (SiteFirewall, 'static_hosts'),
     (DynamicDns, 'targets'),
-    (Gateway, 'static_hosts'),
-    (Gateway, 'resolvers'),
-    (Gateway, 'keys'),
+    (gateway_component.Gateway, 'static_hosts'),
+    (gateway_component.Gateway, 'resolvers'),
+    (gateway_component.Gateway, 'keys'),
     (CaddyService, 'vhosts'),
     (CaddyService, 'legacy'),
     (BackupBucket, 'scopes'),
@@ -269,12 +271,12 @@ CENSUS_PARAMETERS = (
     (Overlay, 'roster'),
     (Overlay, 'managed_routes'),
     (Overlay, 'dns'),
-    (TalosCluster, 'nodes'),
-    (TalosCluster, 'volumes'),
+    (talos.TalosCluster, 'nodes'),
+    (talos.TalosCluster, 'volumes'),
     # Handed down by the two artifact subclasses rather than by this program:
     # each states the schematic it is, and the base that renders it takes the
     # roll with no default to fall back on.
-    (TalosArtifact, 'extensions'),
+    (talos_image.TalosArtifact, 'extensions'),
 )
 
 
@@ -473,9 +475,12 @@ def test_the_overlay_carries_rules_composed_from_the_roster_and_the_resolvers(ra
     minted = {member: f'{conventions.CLUSTER_NAME}-identity-{member}-node' for member in conventions.overlay.CI_MEMBERS}
     ci_physical = minted[conventions.overlay.MEMBER_CI_PHYSICAL]
     ci_dns = minted[conventions.overlay.MEMBER_CI_DNS]
-    assert f'accept ztsrc {ci_physical} and ipdest {homelab_address}/32 and dport {flow_rules.SSH_PORT} ' in rendered
     assert (
-        f'accept ztsrc {ci_physical} and ipdest {conventions.overlay.UDM}/32 and dport {flow_rules.SSH_PORT} '
+        f'accept ztsrc {ci_physical} and ipdest {homelab_address}/32 and dport {conventions.gateway.SSH_PORT} '
+        in rendered
+    )
+    assert (
+        f'accept ztsrc {ci_physical} and ipdest {conventions.overlay.UDM}/32 and dport {conventions.gateway.SSH_PORT} '
         in rendered
     )
     for resolver in conventions.gateway.RESOLVERS:
@@ -552,7 +557,7 @@ def test_the_windows_targets_take_the_gateway_and_nothing_else(ran: Run[Installa
     inside it have to name the same list, or the preview proves the wrong
     command.
 
-    So the selection is exactly the `Gateway` component's subtree and what
+    So the selection is exactly the `gateway_component.Gateway` component's subtree and what
     the engine targets implicitly, the stack and the providers, and nothing
     selected depends on a resource outside it, which the engine would refuse
     (framework/pulumi.md §1.4). A target that takes more takes the cloud
@@ -584,7 +589,7 @@ def test_the_windows_targets_take_the_gateway_and_nothing_else(ran: Run[Installa
         if registrations[urn].type == ROOT or registrations[urn].type.startswith('pulumi:providers:')
     }
     selected = {urn for urn in registrations if any(_selects(target, engine[urn]) for target in targets)}
-    (gateway,) = [urn for urn in registrations if registrations[urn].type == Gateway.__pulumi_type__]
+    (gateway,) = [urn for urn in registrations if registrations[urn].type == gateway_component.Gateway.__pulumi_type__]
 
     def below(urn: str) -> bool:
         parent = registrations[urn].parent
@@ -771,7 +776,7 @@ def test_the_network_file_waits_on_the_drop_in_that_turns_foreign_management_off
 
 
 def test_no_two_resources_declare_one_image_file(ran: Run[Installation]) -> None:
-    """One file on the machine running the program, one `FactoryImage` -- the half of the rule a stack holds itself.
+    """One file on the machine running the program, one `talos_factory.FactoryImage` -- the half of the rule a stack holds itself.
 
     An image's delete tells its own create's write apart from its
     replacement's and from no other resource's (`talos_factory.materialize`),
@@ -783,7 +788,7 @@ def test_no_two_resources_declare_one_image_file(ran: Run[Installation]) -> None
     so two images of one artifact reach the census at one path whatever
     their resource names.
     """
-    image_type = stated_type(FactoryImage)
+    image_type = stated_type(talos_factory.FactoryImage)
     assert image_type in ran.recorded.types, 'the census reads no image at all'
     assert ran.recorded.places_claimed_more_than_once({image_type: 'path'}) == {}
 
@@ -1369,7 +1374,7 @@ def test_each_component_the_runbook_excludes_is_excluded_whole_and_alone(ran: Ru
     patterns = sorted(
         set(re.findall(r"'(urn:pulumi:[^'$]*:([A-Za-z0-9]+:[A-Za-z0-9]+:[A-Za-z0-9]+)\*\*)'", RUNBOOK.read_text()))
     )
-    assert {component for _, component in patterns} >= {Gateway.__pulumi_type__}
+    assert {component for _, component in patterns} >= {gateway_component.Gateway.__pulumi_type__}
     for pattern, component in patterns:
         (top,) = [urn for urn in registrations if registrations[urn].type == component]
         subtree = {top} | {urn for urn in registrations if below(urn, top)}

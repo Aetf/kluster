@@ -205,11 +205,11 @@ component refuses an exposure without (`conventions.sso.portal_row`): the
 and an OpenID Connect client's pod dials the name at the same address
 (`conventions.sso.issuer`).
 Each pod carries CPU and memory limits. The server's claim binds where its pod
-is placed, so at home, and the claim's movers run beside it (`claim`); the
+is placed, so at home, and the claim's movers run beside it (`storage.claim`); the
 server runs in the claim's blockio class.
 The server's, Redis's and the curl image's users are stated as numbers
 (rfc-008 §10.2). None of the portal's own pods calls the Kubernetes API; the
-claim's release Job does (`claim`).
+claim's release Job does (`storage.claim`).
 """
 
 from __future__ import annotations
@@ -225,14 +225,13 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Backend, declared_constraints, expose
+from kluster.components.apps import Backend, declared_constraints, expose, storage
 from kluster.components.apps.exim import HOST as SMTP_HOST
 from kluster.components.apps.exim import PORT as SMTP_PORT
 from kluster.components.apps.exposure import PORTAL, Portal, check_allow, gate_filter
 from kluster.components.apps.metrics import Metrics, scraped
 from kluster.components.apps.pod import pod
 from kluster.components.apps.startup import Store, starts_after
-from kluster.components.apps.storage import Claim, backed, claim
 from kluster.components.cilium import InternetPoolMembers
 from kluster.components.monitoring.operator_objects import operator_object
 from kluster.components.monitoring.rules import (
@@ -977,7 +976,7 @@ def _server(
     secrets: pulumi.Input[str],
     config_secrets: pulumi.Input[str],
     connector_secrets: pulumi.Input[str],
-    storage: Claim,
+    storage: storage.Claim,
     redis: Store,
 ) -> k8s.core.v1.PodTemplateSpecArgs:
     """The server's pod, started after its sessions' Redis: Authelia, reading its configuration, its Secrets and its claim."""
@@ -1293,7 +1292,7 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
     connector_secrets: crds.bitnami.v1alpha1.SealedSecret
     storage_key: crds.bitnami.v1alpha1.SealedSecret
     config: k8s.core.v1.ConfigMap
-    data: Claim
+    data: storage.Claim
     deployment: k8s.apps.v1.Deployment
     service: k8s.core.v1.Service
     redis: k8s.apps.v1.Deployment
@@ -1387,11 +1386,11 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
             data={_CONFIG_FILE: async_output(lambda: _configuration(exposure, sessions))},
             opts=self.child_opts(),
         )
-        self.data = claim(
+        self.data = storage.claim(
             f'{name}-storage',
             _CLAIM,
             _CLAIM_GIB,
-            backed(conventions.PRECIOUS, writer_key),
+            storage.backed(conventions.PRECIOUS, writer_key),
             namespace=NAMESPACE,
             uid=AUTHELIA_USER,
             generation=1,

@@ -35,8 +35,7 @@ from pathlib import Path
 
 from kluster.lib import Refused
 
-from . import rclone
-from .hide import Prefix
+from . import hide, rclone
 
 #: The two trees of an archive, and the record of a base backup.
 WALS = 'wals/'
@@ -118,7 +117,7 @@ def base_backup(backup_id: str, record: str) -> BaseBackup:
     return BaseBackup(backup_id, None if timeline == 'None' else f'{int(timeline):08X}', status == DONE)
 
 
-def _records(prefix: Prefix, environment: Mapping[str, str], ids: frozenset[str]) -> dict[str, str]:
+def _records(prefix: hide.Prefix, environment: Mapping[str, str], ids: frozenset[str]) -> dict[str, str]:
     """The record of each base backup in `ids`, by its identifier, read in one run."""
     if not ids:
         return {}
@@ -139,7 +138,7 @@ def _records(prefix: Prefix, environment: Mapping[str, str], ids: frozenset[str]
 
 
 def _listed(
-    prefix: Prefix, environment: Mapping[str, str], tree: str, *arguments: str, what: str
+    prefix: hide.Prefix, environment: Mapping[str, str], tree: str, *arguments: str, what: str
 ) -> dict[str, datetime]:
     """Every name under `tree` of the archive, relative to it, by when the bucket took it."""
     # A name's time is the bucket's own: rclone's, and the type `lsjson` adds, each take a request for the name.
@@ -155,7 +154,7 @@ def _listed(
     return {str(it['Path']): datetime.fromisoformat(it['ModTime']) for it in json.loads(printed)}
 
 
-def read(prefix: Prefix, environment: Mapping[str, str]) -> Archive:
+def read(prefix: hide.Prefix, environment: Mapping[str, str]) -> Archive:
     """What the archive under `prefix` lists, its current names alone."""
     stored = _listed(prefix, environment, '', what=f'the listing of {prefix.address}')
     wal = tuple(wal_name(path.removeprefix(WALS), at) for path, at in stored.items() if path.startswith(WALS))
@@ -170,7 +169,9 @@ def read(prefix: Prefix, environment: Mapping[str, str]) -> Archive:
     return Archive(wal, tuple(base_backup(it, records[it]) for it in sorted(ids)))
 
 
-def names_at(prefix: Prefix, environment: Mapping[str, str], *, timeline: str, moment: datetime) -> tuple[WalName, ...]:
+def names_at(
+    prefix: hide.Prefix, environment: Mapping[str, str], *, timeline: str, moment: datetime
+) -> tuple[WalName, ...]:
     """The names under `wals/` of `timeline` that were current at `moment`, hidden since or not.
 
     The bucket answers for a moment no older than its version retention,

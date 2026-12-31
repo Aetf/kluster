@@ -74,7 +74,7 @@ import pathlib
 
 from pulumi.dynamic import CheckResult, CreateResult, DiffResult, Resource, ResourceProvider, UpdateResult
 
-from kluster.providers.device_files.provider import Connection
+from kluster.providers.device_files import provider
 from kluster.providers.pd_lease import DelegatedPrefixLease
 
 LOG = pathlib.Path(os.environ['PROBE_LOG'])
@@ -102,7 +102,7 @@ class Consuming(Resource, module='probe', name='Consuming'):
 
 lease = DelegatedPrefixLease(
     'lease',
-    connection=Connection(
+    connection=provider.Connection(
         host='127.0.0.1', port=int(os.environ['PROBE_PORT']), host_key=os.environ['PROBE_HOST_KEY']
     ),
     wan='eth8',

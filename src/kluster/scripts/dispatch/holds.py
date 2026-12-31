@@ -22,8 +22,7 @@ from dataclasses import dataclass
 
 from kluster import conventions
 
-from . import ledger, merge
-from .claim import Precondition, Refusal, Refused
+from . import claim, ledger, merge
 from .forge import LEDGER, MERGED, Forge, Issue, PullForge, PullRequest
 from .prcheck import Dispatched
 from .ready import Ready
@@ -175,15 +174,17 @@ def reason(forge: Forge, issue: Issue) -> str:
 
 
 def hold(forge: Forge, number: int, why: str, session: str) -> None:
-    """Hold `main` for issue `number`: the reason on the issue, then the label. Raises `Refused`."""
+    """Hold `main` for issue `number`: the reason on the issue, then the label. Raises `claim.Refused`."""
     if not why.strip():
-        raise Refused([Refusal(Precondition.REASON, 'say why: every other session reads it on the issue')])
+        raise claim.Refused(
+            [claim.Refusal(claim.Precondition.REASON, 'say why: every other session reads it on the issue')]
+        )
     if not forge.issue(number).open:
-        raise Refused([Refusal(Precondition.ISSUE_CLOSED, f'#{number} is closed, and holds nothing')])
+        raise claim.Refused([claim.Refusal(claim.Precondition.ISSUE_CLOSED, f'#{number} is closed, and holds nothing')])
     others = [issue for issue in blocking(forge) if issue.number != number]
     if others:
         names = ' and '.join(map(_named, others))
-        raise Refused([Refusal(Precondition.MAIN_HELD, f'`main` is held by {names} already')])
+        raise claim.Refused([claim.Refusal(claim.Precondition.MAIN_HELD, f'`main` is held by {names} already')])
     log.info('saying on #%d why it holds `main`', number)
     forge.comment(
         number,
@@ -197,7 +198,7 @@ def hold(forge: Forge, number: int, why: str, session: str) -> None:
 def lift(forge: Forge, number: int, why: str | None, session: str) -> None:
     """Hold `main` for issue `number` no longer: who lifts it on the issue, with `why`, then the label off."""
     if BLOCKS_MAIN not in forge.issue(number).labels:
-        raise Refused([Refusal(Precondition.NOT_HELD, f'#{number} does not hold `main`')])
+        raise claim.Refused([claim.Refusal(claim.Precondition.NOT_HELD, f'#{number} does not hold `main`')])
     log.info('lifting the hold of #%d on `main`', number)
     forge.comment(
         number, f'**This issue holds `main` no longer**, by dispatcher session `{session}`{f": {why}" if why else "."}'

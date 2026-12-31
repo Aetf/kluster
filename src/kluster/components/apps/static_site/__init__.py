@@ -21,7 +21,7 @@ constraints on its pods:
     scheduler places them (`kluster.lib.k8s.UNCONSTRAINED`): a node's drain
     or loss leaves the site served.
 -   **A NAS source** (`NasSource`) is a directory under the host's export,
-    mounted read-only through `nas_claim`, so the files are edited on the NAS
+    mounted read-only through `storage.nas_claim`, so the files are edited on the NAS
     share and the cluster deploys nothing for it. The export is reachable from
     the home site alone, so the instance runs one pod there
     (`kluster.components.apps.storage.NasClaim.constraints`).
@@ -56,10 +56,9 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Backend, declared_constraints, expose
+from kluster.components.apps import Backend, declared_constraints, expose, storage
 from kluster.components.apps.exposure import identity_stripped
 from kluster.components.apps.pod import Mounted, pod
-from kluster.components.apps.storage import NasClaim, nas_claim
 from kluster.components.cilium import InternetPoolMembers
 from kluster.components.cilium.gateways import apex_listener
 from kluster.conventions.routes import Apex, Exposure, Held, Passthrough, PortRedirect, Route
@@ -180,7 +179,7 @@ class NasSource:
     """A directory under the host's export, which the cluster reads and never writes."""
 
     path: str
-    """The path under the export, relative (`nas_claim`)."""
+    """The path under the export, relative (`storage.nas_claim`)."""
 
 
 type Source = GitSource | NasSource
@@ -546,7 +545,7 @@ def _git_pod(
 
 def _nas_pod(
     name: str,
-    claim: NasClaim,
+    claim: storage.NasClaim,
     *,
     image: ImagePin,
     config: k8s.core.v1.ConfigMap,
@@ -591,7 +590,7 @@ class StaticSite(Component, pulumi_type='kluster:apps:StaticSite'):
     namespace: ApplicationNamespace
     config: k8s.core.v1.ConfigMap
     documents: k8s.core.v1.ConfigMap | None
-    nas: NasClaim | None
+    nas: storage.NasClaim | None
     deployment: k8s.apps.v1.Deployment
     service: k8s.core.v1.Service
     documents_route: crds.gateway.v1.HTTPRoute | None
@@ -613,7 +612,7 @@ class StaticSite(Component, pulumi_type='kluster:apps:StaticSite'):
         _refuse_directories(name, exposure, directories)
         _refuse_documents(name, exposure, documents)
         if isinstance(source, NasSource):
-            # `nas_claim` refuses it too, once the namespace has registered.
+            # `storage.nas_claim` refuses it too, once the namespace has registered.
             _refuse_path(name, source.path, what='the NAS path', under='the export', absolute=False)
         configuration = server_configuration(exposure, source, directories=directories, documents=documents)
         super().__init__(name, opts=opts)
@@ -647,7 +646,7 @@ class StaticSite(Component, pulumi_type='kluster:apps:StaticSite'):
                     name, source, image=image, config=self.config, documents=mounted, constraints=self.constraints
                 )
             case NasSource():
-                self.nas = nas_claim(
+                self.nas = storage.nas_claim(
                     f'{name}-content',
                     'content',
                     source.path,

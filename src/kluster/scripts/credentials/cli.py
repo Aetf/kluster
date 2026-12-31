@@ -49,6 +49,7 @@ from . import (
     entries,
     escrow,
     github_secrets,
+    kdbx,
     lifecycle,
     masters,
     oci_iam,
@@ -58,8 +59,6 @@ from . import (
     slots,
     workstation,
 )
-from .escrow import EscrowError
-from .kdbx import PATH_ENV, KdbxError, KdbxStore, ask_password, kit_stands_at, locate
 
 log = logging.getLogger(__name__)
 
@@ -210,17 +209,17 @@ class _Context:
         The one place a command forms the kit's path, so a kit opened and a
         kit created in one run are always the same file.
         """
-        return locate(self.args.kdbx)
+        return kdbx.locate(self.args.kdbx)
 
     @functools.cached_property
-    def kit(self) -> KdbxStore:
+    def kit(self) -> kdbx.KdbxStore:
         """The seed kit at `kit_path`, found and not yet unlocked; it has to exist already.
 
         Only `kit bootstrap` starts from none. Anywhere else a kit made on the
         spot, because a path was mistyped, would look like an empty kit rather
         than a missing one.
         """
-        return KdbxStore.from_env(self.kit_path)
+        return kdbx.KdbxStore.from_env(self.kit_path)
 
     @functools.cached_property
     def vault(self) -> escrow.Vault:
@@ -306,7 +305,7 @@ def build_parser() -> argparse.ArgumentParser:
         '--kdbx',
         type=Path,
         default=None,
-        help=f'the offline kit to open (default: ${PATH_ENV}; a command that opens the kit refuses without either)',
+        help=f'the offline kit to open (default: ${kdbx.PATH_ENV}; a command that opens the kit refuses without either)',
     )
     _ = parser.add_argument(
         '--escrow',
@@ -547,11 +546,11 @@ def build_parser() -> argparse.ArgumentParser:
     # it needs it to exist already (`_Context.kit`).
     def bootstrap(args: argparse.Namespace, context: _Context) -> None:
         path = context.kit_path
-        if kit_stands_at(path):
+        if kdbx.kit_stands_at(path):
             kit = context.kit
         else:
             log.info('no kit at %s; creating it', path)
-            kit = KdbxStore.create(path, ask_password(path.name, what='new master password'))
+            kit = kdbx.KdbxStore.create(path, kdbx.ask_password(path.name, what='new master password'))
         created = lifecycle.bootstrap(kit, prompt=input, only=args.only, registry=context.registry)
         log.info('created %s', ', '.join(created) if created else 'nothing; the kit was already complete')
         # The recovery row is the one whose creation leaves something outside
@@ -597,15 +596,15 @@ def build_parser() -> argparse.ArgumentParser:
         # here as well, so that the command's refusal of a typo does not
         # depend on the walk's.
         lifecycle.require_member(args.only)
-        # `~` expanded as in the kit's own path: `open` expands it (`locate`),
+        # `~` expanded as in the kit's own path: `open` expands it (`kdbx.locate`),
         # and a successor made at the path as typed would not be found again.
         into: Path = args.into.expanduser()
         rotated = lifecycle.rotate(
             context.kit,
             lifecycle.Successor(
                 path=into,
-                open=KdbxStore.from_env,
-                create=lambda path: KdbxStore.create(path, ask_password(path.name)),
+                open=kdbx.KdbxStore.from_env,
+                create=lambda path: kdbx.KdbxStore.create(path, kdbx.ask_password(path.name)),
             ),
             prompt=input,
             only=args.only,
@@ -717,7 +716,7 @@ def build_parser() -> argparse.ArgumentParser:
     # Proven to open the database before it is stored: a remembered password
     # that does not work is worse than none.
     def remember_password(_args: argparse.Namespace, context: _Context) -> None:
-        password = ask_password(context.kit.path.name)
+        password = kdbx.ask_password(context.kit.path.name)
         context.kit.unlock_with(password)
         context.kit.remember(password)
 
@@ -2544,7 +2543,7 @@ def _layers(held: dict[str, str | None]) -> str:
 
 def _unwritten(seed: entries.Seed, verb: str, _args: argparse.Namespace, _context: _Context) -> None:
     """A verb the register offers for a seed whose implementation is not written: refused by name."""
-    raise KdbxError(f'`seed {seed.member} {verb}` is in the register (§2) but not yet implemented')
+    raise kdbx.KdbxError(f'`seed {seed.member} {verb}` is in the register (§2) but not yet implemented')
 
 
 def _config_stacks(row: str) -> tuple[str, ...]:
@@ -2631,7 +2630,7 @@ def _piped_in(label: str) -> str:
         log.info('reading the value for %s from standard input; end it with ctrl-d', label)
     value = sys.stdin.read().strip()
     if not value:
-        raise EscrowError(
+        raise escrow.EscrowError(
             f'standard input was empty, so there is nothing to escrow as {label}; '
             'a producer that failed writes no output, so run it on its own and check what it prints '
             'before piping it in again'
@@ -2649,11 +2648,11 @@ def _imported(args: argparse.Namespace) -> str:
         return _piped_in(args.label)
     slot = escrow.slot(args.label)
     if slot is None:
-        raise EscrowError(f'{args.label} has no workstation slot; pipe the value in instead')
+        raise escrow.EscrowError(f'{args.label} has no workstation slot; pipe the value in instead')
     path = slot.path()
     value = path.read_text().strip()
     if not value:
-        raise EscrowError(f'{path} is empty, so there is nothing to escrow as {args.label}')
+        raise escrow.EscrowError(f'{path} is empty, so there is nothing to escrow as {args.label}')
     return value
 
 
@@ -2679,7 +2678,7 @@ def _recorded(args: argparse.Namespace, context: _Context) -> str:
         return _piped_in(args.label)
     value = read_named_file(source, named_by=f'{args.label}: --from-file').strip()
     if not value:
-        raise EscrowError(f'{source} is empty, so there is nothing to escrow as {args.label}')
+        raise escrow.EscrowError(f'{source} is empty, so there is nothing to escrow as {args.label}')
     return value
 
 

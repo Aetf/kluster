@@ -97,15 +97,11 @@ from pathlib import Path
 import networkx as nx
 
 from ..prcheck import Git, PullUnreadable
-from . import view
-from .ask import Asked, Judged, judge, log_clean, log_dropped
-from .calibration import MARGIN, Calibration, Fit, digest, fit
+from . import ask, calibration, comment, examples, view
+from . import gate as model_gate
 from .cases import Case
 from .change import change
-from .comment import Entry
-from .examples import Library
 from .forge import GateForge
-from .gate import CASES, RECORD, Gate, GateUnreadable, hashes_of
 from .model import Model
 from .tree import Tree, TreeGit
 from .verdict import Verdict
@@ -118,18 +114,18 @@ class Score:
     """What one pull request's gate findings made of its cases."""
 
     #: Each review finding the gate recovered, with the gate finding that recovered it.
-    recovered: tuple[tuple[Case, Entry], ...] = ()
+    recovered: tuple[tuple[Case, comment.Entry], ...] = ()
     #: Each gate finding a case labelled `pass` confirms is false, with that case.
-    false: tuple[tuple[Entry, Case], ...] = ()
+    false: tuple[tuple[comment.Entry, Case], ...] = ()
     #: Each gate finding that recovered no review finding and that no case names the place of.
-    unconfirmed: tuple[Entry, ...] = ()
+    unconfirmed: tuple[comment.Entry, ...] = ()
 
 
-def _fit(case: Case, entry: Entry) -> Fit:
-    return fit(case.line, case.end_line, entry.line, entry.end_line)
+def _fit(case: Case, entry: comment.Entry) -> calibration.Fit:
+    return calibration.fit(case.line, case.end_line, entry.line, entry.end_line)
 
 
-def _pairing(found: Sequence[Entry], review: Sequence[Case]) -> dict[int, int]:
+def _pairing(found: Sequence[comment.Entry], review: Sequence[Case]) -> dict[int, int]:
     """The index of the gate finding that recovers each review finding, by the review finding's index.
 
     As many pairs as there can be, and of the pairings of that size, the one
@@ -137,8 +133,8 @@ def _pairing(found: Sequence[Entry], review: Sequence[Case]) -> dict[int, int]:
     among those of maximum cardinality, over a weight for each pair that
     sums the way fits compare. Each field of a fit is weighed in a unit
     greater than any difference the fields after it can make over a pairing
-    of at most `pairs` pairs: `MARGIN` plus a pair's nearness lies from one
-    to `MARGIN`, and a pair's overlap is at most the greatest of any pair.
+    of at most `pairs` pairs: `calibration.MARGIN` plus a pair's nearness lies from one
+    to `calibration.MARGIN`, and a pair's overlap is at most the greatest of any pair.
     """
     fits = {
         (f, r): _fit(case, entry)
@@ -149,11 +145,11 @@ def _pairing(found: Sequence[Entry], review: Sequence[Case]) -> dict[int, int]:
     if not fits:
         return {}
     pairs = min(len(found), len(review))
-    overlap = pairs * MARGIN + 1
+    overlap = pairs * calibration.MARGIN + 1
     exact = overlap * (pairs * max(pair.overlap for pair in fits.values()) + 1)
     graph: nx.Graph[tuple[str, int]] = nx.Graph()
     for (f, r), pair in fits.items():
-        weight = pair.exact * exact + pair.overlap * overlap + MARGIN + pair.nearness
+        weight = pair.exact * exact + pair.overlap * overlap + calibration.MARGIN + pair.nearness
         graph.add_edge(('found', f), ('case', r), weight=weight)
     held: dict[int, int] = {}
     for one, other in nx.max_weight_matching(graph, maxcardinality=True):
@@ -162,7 +158,7 @@ def _pairing(found: Sequence[Entry], review: Sequence[Case]) -> dict[int, int]:
     return held
 
 
-def score(cases: Sequence[Case], found: Sequence[Entry]) -> Score:
+def score(cases: Sequence[Case], found: Sequence[comment.Entry]) -> Score:
     """The score of one pull request at one head: its `cases`, and `found`, the gate's findings there.
 
     Gate findings are paired with review findings one to one, as many as
@@ -178,8 +174,8 @@ def score(cases: Sequence[Case], found: Sequence[Entry]) -> Score:
     clean = [c for c in cases if c.verdict is Verdict.PASS]
     held = _pairing(found, review)
     taken = set(held.values())
-    false: list[tuple[Entry, Case]] = []
-    unconfirmed: list[Entry] = []
+    false: list[tuple[comment.Entry, Case]] = []
+    unconfirmed: list[comment.Entry] = []
     for index, entry in enumerate(found):
         if index in taken:
             continue
@@ -202,7 +198,7 @@ class Reviewed:
     #: Whether the gate's trigger matches a path the change touches, so that it ran.
     ran: bool
     #: Every place a sample found, or the samples left undecided (`ask.matched`); none where it did not run.
-    entries: tuple[Entry, ...] = ()
+    entries: tuple[comment.Entry, ...] = ()
     #: The samples that answered nothing.
     unanswered: int = 0
 
@@ -254,7 +250,7 @@ class Tally:
     false_findings: int
 
     @classmethod
-    def of(cls, record: Calibration) -> Tally:
+    def of(cls, record: calibration.Calibration) -> Tally:
         """The score a record holds."""
         return cls(record.pull_requests, record.findings, record.recovered, record.false_findings)
 
@@ -310,7 +306,7 @@ class Judgement:
         return sum(r.unanswered for r in self.reviewed)
 
     @property
-    def unconfirmed(self) -> list[tuple[Reviewed, Entry]]:
+    def unconfirmed(self) -> list[tuple[Reviewed, comment.Entry]]:
         return [(r, e) for r in self.reviewed for e in r.score.unconfirmed]
 
     @property
@@ -380,7 +376,7 @@ def report(judgement: Judgement, standing: Judgement | None) -> str:
 class Calibrated:
     """A calibration that measured every pull request of the history: the record it wrote, and its run."""
 
-    record: Calibration
+    record: calibration.Calibration
     judgement: Judgement
     #: The run of the gate as its record held it, where the run measured it beside the candidate.
     standing: Judgement | None = None
@@ -389,7 +385,9 @@ class Calibrated:
         return report(self.judgement, self.standing)
 
 
-def calibrate(gate: Gate, checkout: Path, model: Callable[[], Model], forge: GateForge, git: Git) -> Calibrated:
+def calibrate(
+    gate: model_gate.Gate, checkout: Path, model: Callable[[], Model], forge: GateForge, git: Git
+) -> Calibrated:
     """Measure `gate` against its history, with its canon as `checkout` holds it, and write its record.
 
     Where the gate has a record that measured another prompt, canonical
@@ -405,7 +403,9 @@ def calibrate(gate: Gate, checkout: Path, model: Callable[[], Model], forge: Gat
     """
     cases = gate.cases()
     if not cases:
-        raise GateUnreadable(f'{gate.name} has no cases in {gate.directory / CASES} to measure it against')
+        raise model_gate.GateUnreadable(
+            f'{gate.name} has no cases in {gate.directory / model_gate.CASES} to measure it against'
+        )
 
     def text(path: str) -> str | None:
         file = checkout / path
@@ -417,7 +417,7 @@ def calibrate(gate: Gate, checkout: Path, model: Callable[[], Model], forge: Gat
     beside = held.measured if held is not None and held.measured != candidate else None
     # The parts of what the record measured that only the code of its time can ask: the harness, its example rows
     # among it, and the example selection.
-    moved = [] if held is None else held.hashes.changed(hashes_of(held.measured))
+    moved = [] if held is None else held.hashes.changed(model_gate.hashes_of(held.measured))
     moved = [_CODE.get(part, part) for part in moved]
     asking = [candidate] if beside is None else [candidate, beside]
     # The history's pull requests at their heads, in the order each one's first case comes in.
@@ -432,7 +432,7 @@ def calibrate(gate: Gate, checkout: Path, model: Callable[[], Model], forge: Gat
     if not history:
         raise Unmeasured(
             f'{gate.name}: the forge serves no head of its history, so the run measured nothing and '
-            f'{gate.directory / RECORD} is left as it was',
+            f'{gate.directory / model_gate.RECORD} is left as it was',
             Judgement([], dropped),
         )
     bases: dict[int, str] = {}
@@ -446,11 +446,11 @@ def calibrate(gate: Gate, checkout: Path, model: Callable[[], Model], forge: Gat
         raise PullUnreadable(
             f'the local store holds no commit of {", ".join(missing)}; fetch them, and run the calibration again'
         )
-    library = Library(git, forge)
+    library = examples.Library(git, forge)
     # The history as it holds the cases, which the examples are drawn from.
     recorded = {at: list(held_cases) for at, held_cases in history.items()}
     left_out: list[Case] = []
-    ran: dict[tuple[int, str], list[Asked]] = {}
+    ran: dict[tuple[int, str], list[ask.Asked]] = {}
     for pr, head in recorded:
         base = git.merge_base(bases[pr], head)
         changed = change(git, base, head)
@@ -473,7 +473,9 @@ def calibrate(gate: Gate, checkout: Path, model: Callable[[], Model], forge: Gat
         log.info('drawing the examples of #%d', pr)
         shown = library.prompt(gate.name, others, [p.path for p in parts])
         tree = Tree(TreeGit(git.root), head, base)
-        ran[(pr, head)] = [Asked(gate.system(m.canon, m.prompt), m.model, parts, tree, examples=shown) for m in asking]
+        ran[(pr, head)] = [
+            ask.Asked(gate.system(m.canon, m.prompt), m.model, parts, tree, examples=shown) for m in asking
+        ]
     log.info(
         'asking %s about %d pull requests of its history, on %s; %d more it does not run on',
         gate.name,
@@ -481,14 +483,14 @@ def calibrate(gate: Gate, checkout: Path, model: Callable[[], Model], forge: Gat
         ' and, beside it as its record holds it, '.join(m.model for m in asking),
         len(history) - len(ran),
     )
-    answers = iter(judge([a for at in ran.values() for a in at], model))
+    answers = iter(ask.judge([a for at in ran.values() for a in at], model))
     judged = {at: [next(answers) for _ in asked] for at, asked in ran.items()}
     for (pr, head), answered in judged.items():
         for which, found in zip((CANDIDATE, STANDING), answered, strict=False):
             named = f', {which}' if beside is not None else ''
             who = f'{gate.name} on #{pr} at {head[:12]}{named}'
-            log_clean(who, found.clean)
-            log_dropped(who, found.dropped)
+            ask.log_clean(who, found.clean)
+            ask.log_dropped(who, found.dropped)
     judgements = [
         Judgement(
             [
@@ -506,7 +508,7 @@ def calibrate(gate: Gate, checkout: Path, model: Callable[[], Model], forge: Gat
     if unanswered:
         raise Unanswered(
             f'{gate.name}: {unanswered} samples answered nothing. A sample that answered nothing '
-            f'measured nothing about what its call showed, so {gate.directory / RECORD} is left as it was. A sample '
+            f'measured nothing about what its call showed, so {gate.directory / model_gate.RECORD} is left as it was. A sample '
             'answers nothing where its call failed, the rate limit outlasting the wait a call gives it among the causes, where its reply stopped short (a refusal, the token bound) or '
             'did not read, and where it named a path its call did not show; the run logged a warning for each',
             judgement,
@@ -517,7 +519,7 @@ def calibrate(gate: Gate, checkout: Path, model: Callable[[], Model], forge: Gat
         places = ''.join(f'\n- {place}' for place in unconfirmed)
         raise Unconfirmed(
             f'{gate.name}: {len(unconfirmed)} findings no case confirms or refutes, so '
-            f'{gate.directory / RECORD} is left as it was. A comment headed `## Ruling` on any pull request of '
+            f'{gate.directory / model_gate.RECORD} is left as it was. A comment headed `## Ruling` on any pull request of '
             'this repository rules on each, a line for each place as it stands below, with the tag of the gate '
             "and the ruling's verdict beside it (model-gates.md §3.5); `dispatch gates harvest` of that pull request "
             f'records it.{places}',
@@ -527,13 +529,13 @@ def calibrate(gate: Gate, checkout: Path, model: Callable[[], Model], forge: Gat
     if standing is not None and not judgement.tally.no_worse_than(standing.tally):
         raise Regressed(
             f'{gate.name}: {CANDIDATE} did worse over the history than {STANDING}, so '
-            f'{gate.directory / RECORD} is left as it was. A candidate is recorded only where it recovers no '
+            f'{gate.directory / model_gate.RECORD} is left as it was. A candidate is recorded only where it recovers no '
             f'fewer review findings and makes no more false findings per pull request. {CANDIDATE}: '
             f'{judgement.tally}; {STANDING}: {standing.tally}',
             judgement,
             standing,
         )
-    history_hash = digest((gate.directory / CASES).read_text())
+    history_hash = calibration.digest((gate.directory / model_gate.CASES).read_text())
     if held is not None and moved:
         recorded = Tally.of(held)
         tally = judgement.tally
@@ -547,29 +549,29 @@ def calibrate(gate: Gate, checkout: Path, model: Callable[[], Model], forge: Gat
             raise Regressed(
                 f'{gate.name}: {CANDIDATE} did worse than the score its record holds, measured under '
                 f'{" and ".join(moved)} as they were then, which only the code of that time can ask again; '
-                f'compared {how}. So {gate.directory / RECORD} is left as it was. {CANDIDATE}: {tally}; '
+                f'compared {how}. So {gate.directory / model_gate.RECORD} is left as it was. {CANDIDATE}: {tally}; '
                 f'the record: {recorded}',
                 judgement,
                 standing,
             )
     record = _measured(judgement, cases=history_hash, gate=gate, canon=canon)
-    _ = (gate.directory / RECORD).write_text(record.to_json())
+    _ = (gate.directory / model_gate.RECORD).write_text(record.to_json())
     if standing is not None:
         log.info('%s: %s, beside %s: %s', CANDIDATE, judgement.tally, STANDING, standing.tally)
-    log.info('wrote %s: %s', gate.directory / RECORD, record.status)
+    log.info('wrote %s: %s', gate.directory / model_gate.RECORD, record.status)
     return Calibrated(record, judgement, standing)
 
 
-def _reviewed(pr: int, head: str, cases: Sequence[Case], judged: Judged | None) -> Reviewed:
+def _reviewed(pr: int, head: str, cases: Sequence[Case], judged: ask.Judged | None) -> Reviewed:
     if judged is None:
         return Reviewed(pr, head, tuple(cases), ran=False)
     return Reviewed(pr, head, tuple(cases), ran=True, entries=tuple(judged.entries), unanswered=judged.unanswered)
 
 
-def _measured(judgement: Judgement, *, cases: str, gate: Gate, canon: str) -> Calibration:
+def _measured(judgement: Judgement, *, cases: str, gate: model_gate.Gate, canon: str) -> calibration.Calibration:
     """The record of `judgement`: the gate it measured, and the score over the whole history."""
     tally = judgement.tally
-    return Calibration(
+    return calibration.Calibration(
         hashes=gate.hashes(canon),
         measured=gate.measured(canon),
         cases=cases,

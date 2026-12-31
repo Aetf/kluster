@@ -35,10 +35,8 @@ from memory_kit import MemoryKit
 
 from kluster import conventions
 from kluster.lib.state_backend import settings as appliance_settings
-from kluster.scripts.credentials import b2, derived, entries, masters, pulumi_config, sealing
+from kluster.scripts.credentials import b2, derived, entries, kdbx, masters, pulumi_config, sealing
 from kluster.scripts.credentials.delivery import Delivery
-from kluster.scripts.credentials.kdbx import KdbxError, KdbxStore
-from kluster.scripts.credentials.masters import CredentialRejected
 
 PASSWORD = 'kit-password'
 SEED_ENTRY = entries.SEEDS['b2'].entry
@@ -86,8 +84,8 @@ def recorded_account(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def kit(tmp_path: Path) -> KdbxStore:
-    return KdbxStore.create(tmp_path / 'kit.kdbx', PASSWORD)
+def kit(tmp_path: Path) -> kdbx.KdbxStore:
+    return kdbx.KdbxStore.create(tmp_path / 'kit.kdbx', PASSWORD)
 
 
 def _root(api: FakeApi) -> masters.Credential:
@@ -98,7 +96,7 @@ def _root(api: FakeApi) -> masters.Credential:
     )
 
 
-def _seeded(api: FakeApi, kit: KdbxStore) -> str:
+def _seeded(api: FakeApi, kit: kdbx.KdbxStore) -> str:
     key_id = b2.create_seed(root=_root(api), seeds=kit, seed_entry=SEED_ENTRY)
     return key_id
 
@@ -115,14 +113,14 @@ def _delivered[T](pending: Delivery[T]) -> T:
     return Delivery.deliver(open_slot=lambda: None, mint=lambda: pending, push=lambda credential: credential)[0]
 
 
-def _session(api: FakeApi, kit: KdbxStore) -> b2.Session:
+def _session(api: FakeApi, kit: kdbx.KdbxStore) -> b2.Session:
     return b2.Session.from_entry(kit, SEED_ENTRY)
 
 
 # -- the seed ---------------------------------------------------------------
 
 
-def test_the_row_holds_the_key_id_and_the_key(api: FakeApi, kit: KdbxStore) -> None:
+def test_the_row_holds_the_key_id_and_the_key(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     key_id = _seeded(api, kit)
 
     # UserName is the public half everywhere in the kit (§2); the secret is
@@ -132,7 +130,9 @@ def test_the_row_holds_the_key_id_and_the_key(api: FakeApi, kit: KdbxStore) -> N
     assert api.keys[key_id].name == b2.SEED.name
 
 
-def test_an_account_wide_role_confines_its_key_to_neither_a_bucket_nor_a_prefix(api: FakeApi, kit: KdbxStore) -> None:
+def test_an_account_wide_role_confines_its_key_to_neither_a_bucket_nor_a_prefix(
+    api: FakeApi, kit: kdbx.KdbxStore
+) -> None:
     key_id = _seeded(api, kit)
 
     # B2 reads a `bucketId` that is merely present as a confinement, so a role
@@ -144,7 +144,7 @@ def test_an_account_wide_role_confines_its_key_to_neither_a_bucket_nor_a_prefix(
     assert (api.keys[key_id].bucket_id, api.keys[key_id].name_prefix) == (None, None)
 
 
-def test_the_seed_carries_bucket_administration_and_no_file_capability(api: FakeApi, kit: KdbxStore) -> None:
+def test_the_seed_carries_bucket_administration_and_no_file_capability(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     _ = _seeded(api, kit)
 
     (_, body), *_ = [call for call in api.posted if call[0] == 'b2_create_key']
@@ -163,19 +163,19 @@ def test_the_seed_carries_bucket_administration_and_no_file_capability(api: Fake
 def test_a_rejected_credential_names_the_key_id_it_was_given(api: FakeApi) -> None:
     # The likely mistake is an account e-mail in the username field, and the
     # API's own 401 says nothing about which half was wrong.
-    with pytest.raises(CredentialRejected, match=re.escape('someone@example.com')):
+    with pytest.raises(masters.CredentialRejected, match=re.escape('someone@example.com')):
         _ = b2.Session.authorize('someone@example.com', 'master-key')
 
 
-def test_a_row_missing_a_half_is_refused_before_the_call(api: FakeApi, kit: KdbxStore) -> None:
+def test_a_row_missing_a_half_is_refused_before_the_call(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     kit.put(SEED_ENTRY, '', 'secret-without-an-id')
 
-    with pytest.raises(KdbxError):
+    with pytest.raises(kdbx.KdbxError):
         _ = b2.Session.from_entry(kit, SEED_ENTRY)
     assert api.calls == []
 
 
-def test_the_minted_seed_is_proven_to_work_before_the_kit_names_it(api: FakeApi, kit: KdbxStore) -> None:
+def test_the_minted_seed_is_proven_to_work_before_the_kit_names_it(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     _ = _seeded(api, kit)
 
     # Mint, authorize *as the new key*, and make it do something. A key that
@@ -183,7 +183,7 @@ def test_the_minted_seed_is_proven_to_work_before_the_kit_names_it(api: FakeApi,
     assert api.calls[:4] == ['b2_authorize_account', 'b2_create_key', 'b2_authorize_account', 'b2_list_buckets']
 
 
-def test_creating_the_seed_retires_a_seed_key_left_behind(api: FakeApi, kit: KdbxStore) -> None:
+def test_creating_the_seed_retires_a_seed_key_left_behind(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     orphan = api.add_key(b2.SEED.name)
 
     key_id = _seeded(api, kit)
@@ -194,7 +194,7 @@ def test_creating_the_seed_retires_a_seed_key_left_behind(api: FakeApi, kit: Kdb
     assert orphan.key_id not in api.keys
 
 
-def test_rotation_stores_the_successor_and_retires_the_predecessor(api: FakeApi, kit: KdbxStore) -> None:
+def test_rotation_stores_the_successor_and_retires_the_predecessor(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     previous = _seeded(api, kit)
 
     key_id = b2.rotate_seed(kit, seed_entry=SEED_ENTRY)
@@ -206,7 +206,7 @@ def test_rotation_stores_the_successor_and_retires_the_predecessor(api: FakeApi,
 
 
 def test_rotation_writes_a_new_kit_and_leaves_the_retired_one_untouched(
-    api: FakeApi, kit: KdbxStore, memory_kit: KdbxStore
+    api: FakeApi, kit: kdbx.KdbxStore, memory_kit: kdbx.KdbxStore
 ) -> None:
     previous = _seeded(api, kit)
 
@@ -218,7 +218,7 @@ def test_rotation_writes_a_new_kit_and_leaves_the_retired_one_untouched(
     assert kit.get(SEED_ENTRY, attribute='UserName') == previous
 
 
-def test_rotation_retires_every_superseded_seed_key(api: FakeApi, kit: KdbxStore) -> None:
+def test_rotation_retires_every_superseded_seed_key(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     _ = _seeded(api, kit)
     orphan = api.add_key(b2.SEED.name)
 
@@ -234,7 +234,7 @@ def test_rotation_retires_every_superseded_seed_key(api: FakeApi, kit: KdbxStore
 
 @pytest.mark.parametrize('predecessor_live', [True, False], ids=['predecessor-live', 'predecessor-retired'])
 def test_rotation_into_a_kit_already_holding_the_successor_mints_nothing(
-    api: FakeApi, kit: KdbxStore, memory_kit: KdbxStore, predecessor_live: bool
+    api: FakeApi, kit: kdbx.KdbxStore, memory_kit: kdbx.KdbxStore, predecessor_live: bool
 ) -> None:
     previous = _seeded(api, kit)
     # A rotation that stored its successor and died in its retirement: the
@@ -261,7 +261,7 @@ def test_rotation_into_a_kit_already_holding_the_successor_mints_nothing(
 
 @pytest.mark.parametrize(('key_id', 'key'), [('', 'a-key'), ('a-key-id', '')], ids=['key id', 'key'])
 def test_a_successor_row_missing_a_half_is_written_over(
-    api: FakeApi, kit: KdbxStore, memory_kit: KdbxStore, key_id: str, key: str
+    api: FakeApi, kit: kdbx.KdbxStore, memory_kit: kdbx.KdbxStore, key_id: str, key: str
 ) -> None:
     _ = _seeded(api, kit)
     # Present is not complete: a row the session cannot authorize from is no
@@ -277,7 +277,7 @@ def test_a_successor_row_missing_a_half_is_written_over(
     assert api.named(b2.SEED.name) == [minted]
 
 
-def test_a_key_stops_working_the_moment_it_is_deleted(api: FakeApi, kit: KdbxStore) -> None:
+def test_a_key_stops_working_the_moment_it_is_deleted(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     key_id = _seeded(api, kit)
     session = _session(api, kit)
     doomed = api.add_key(b2.SEED.name)
@@ -310,7 +310,7 @@ def _mints(api: FakeApi) -> int:
 
 
 def test_a_seed_in_another_account_mints_nothing_at_all(
-    api: FakeApi, kit: KdbxStore, monkeypatch: pytest.MonkeyPatch
+    api: FakeApi, kit: kdbx.KdbxStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _ = _seeded(api, kit)
     before = _mints(api)
@@ -319,7 +319,7 @@ def test_a_seed_in_another_account_mints_nothing_at_all(
     # Both accounts are named, because which of the two is stale -- a kit
     # re-seeded elsewhere, or an identifier written down wrong -- is the
     # operator's question and neither one alone answers it.
-    with pytest.raises(CredentialRejected, match=f'{ACCOUNT_ID}.*some-other-account'):
+    with pytest.raises(masters.CredentialRejected, match=f'{ACCOUNT_ID}.*some-other-account'):
         _ = b2.mint_management(kit, seed_entry=SEED_ENTRY)
 
     # The account is knowable from the authorization, which writes nothing, so
@@ -332,11 +332,11 @@ def test_a_seed_in_another_account_mints_nothing_at_all(
 
 
 def test_an_account_root_from_another_account_creates_no_seed(
-    api: FakeApi, kit: KdbxStore, monkeypatch: pytest.MonkeyPatch
+    api: FakeApi, kit: kdbx.KdbxStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _elsewhere(monkeypatch)
 
-    with pytest.raises(CredentialRejected, match=f'{ACCOUNT_ID}.*some-other-account'):
+    with pytest.raises(masters.CredentialRejected, match=f'{ACCOUNT_ID}.*some-other-account'):
         _ = b2.create_seed(root=_root(api), seeds=kit, seed_entry=SEED_ENTRY)
 
     # The first B2 credential of a bring-up is the one whose account is worth
@@ -346,13 +346,13 @@ def test_an_account_root_from_another_account_creates_no_seed(
 
 
 def test_a_rotation_in_another_account_deletes_nothing(
-    api: FakeApi, kit: KdbxStore, monkeypatch: pytest.MonkeyPatch
+    api: FakeApi, kit: kdbx.KdbxStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     key_id = _seeded(api, kit)
     stranger = api.add_key(b2.SEED.name)
     _elsewhere(monkeypatch)
 
-    with pytest.raises(CredentialRejected, match=f'{ACCOUNT_ID}.*some-other-account'):
+    with pytest.raises(masters.CredentialRejected, match=f'{ACCOUNT_ID}.*some-other-account'):
         _ = b2.rotate_seed(kit, seed_entry=SEED_ENTRY)
 
     # A rotation's second act is to delete every other key of the seed's name.
@@ -363,7 +363,7 @@ def test_a_rotation_in_another_account_deletes_nothing(
 
 
 def test_resuming_a_rotation_in_another_account_deletes_nothing(
-    api: FakeApi, kit: KdbxStore, memory_kit: KdbxStore, monkeypatch: pytest.MonkeyPatch
+    api: FakeApi, kit: kdbx.KdbxStore, memory_kit: kdbx.KdbxStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The other way into a rotation: a successor kit already holding its row
     # is resumed rather than minted into, and the resume's first act is the
@@ -374,7 +374,7 @@ def test_resuming_a_rotation_in_another_account_deletes_nothing(
     stranger = api.add_key(b2.SEED.name)
     _elsewhere(monkeypatch)
 
-    with pytest.raises(CredentialRejected, match=f'{ACCOUNT_ID}.*some-other-account'):
+    with pytest.raises(masters.CredentialRejected, match=f'{ACCOUNT_ID}.*some-other-account'):
         _ = b2.rotate_seed(kit, seed_entry=SEED_ENTRY, into=memory_kit)
 
     assert api.named(b2.SEED.name) == sorted([previous, stored.key_id, stranger.key_id])
@@ -385,11 +385,11 @@ def _conventions_named(message: str) -> list[str]:
     return re.findall(r'`conventions\.(\w+)`', message)
 
 
-def _mint_management_as_seed(kit: KdbxStore, api: FakeApi) -> object:
+def _mint_management_as_seed(kit: kdbx.KdbxStore, api: FakeApi) -> object:
     return b2.mint_management(kit, seed_entry=SEED_ENTRY)
 
 
-def _create_seed_as_root(kit: KdbxStore, api: FakeApi) -> object:
+def _create_seed_as_root(kit: kdbx.KdbxStore, api: FakeApi) -> object:
     return b2.create_seed(root=_root(api), seeds=kit, seed_entry=SEED_ENTRY)
 
 
@@ -402,9 +402,9 @@ def _create_seed_as_root(kit: KdbxStore, api: FakeApi) -> object:
 )
 def test_a_refusal_names_both_repairs_and_each_is_a_command_that_exists(
     api: FakeApi,
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     monkeypatch: pytest.MonkeyPatch,
-    refused_by: Callable[[KdbxStore, FakeApi], object],
+    refused_by: Callable[[kdbx.KdbxStore, FakeApi], object],
     refused_command: Leaf,
 ) -> None:
     """Which of the two accounts is stale decides the repair, so both are spelled out.
@@ -419,7 +419,7 @@ def test_a_refusal_names_both_repairs_and_each_is_a_command_that_exists(
     _ = _seeded(api, kit)
     _elsewhere(monkeypatch)
 
-    with pytest.raises(CredentialRejected) as refused:
+    with pytest.raises(masters.CredentialRejected) as refused:
         _ = refused_by(kit, api)
     message = str(refused.value)
 
@@ -436,7 +436,7 @@ def test_a_refusal_names_both_repairs_and_each_is_a_command_that_exists(
 
 
 def test_an_installation_that_records_no_account_is_refused_and_told_which_one_to_record(
-    api: FakeApi, kit: KdbxStore, monkeypatch: pytest.MonkeyPatch
+    api: FakeApi, kit: kdbx.KdbxStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _ = _seeded(api, kit)
     before = _mints(api)
@@ -446,7 +446,7 @@ def test_an_installation_that_records_no_account_is_refused_and_told_which_one_t
     # would be absent exactly where nothing has ever pinned the account down.
     # The message carries the identifier, because recording it is the one-line
     # commit that clears the refusal.
-    with pytest.raises(CredentialRejected, match=f'{ACCOUNT_ID}.*account_id'):
+    with pytest.raises(masters.CredentialRejected, match=f'{ACCOUNT_ID}.*account_id'):
         _ = b2.mint_management(kit, seed_entry=SEED_ENTRY)
 
     assert _mints(api) == before
@@ -455,7 +455,7 @@ def test_an_installation_that_records_no_account_is_refused_and_told_which_one_t
 # -- the management key -----------------------------------------------------
 
 
-def test_the_management_key_is_handed_back_rather_than_stored(api: FakeApi, kit: KdbxStore) -> None:
+def test_the_management_key_is_handed_back_rather_than_stored(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     _ = _seeded(api, kit)
 
     minted = _delivered(b2.mint_management(kit, seed_entry=SEED_ENTRY))
@@ -467,7 +467,7 @@ def test_the_management_key_is_handed_back_rather_than_stored(api: FakeApi, kit:
     assert kit.entries('seeds') == [SEED_ENTRY]
 
 
-def test_minting_the_management_key_retires_its_predecessors(api: FakeApi, kit: KdbxStore) -> None:
+def test_minting_the_management_key_retires_its_predecessors(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     _ = _seeded(api, kit)
     previous = _delivered(b2.mint_management(kit, seed_entry=SEED_ENTRY)).key_id
     orphan = api.add_key(b2.MANAGEMENT.name)
@@ -480,7 +480,7 @@ def test_minting_the_management_key_retires_its_predecessors(api: FakeApi, kit: 
     assert orphan.key_id not in api.keys
 
 
-def test_a_mint_retires_nothing_until_the_credential_has_been_delivered(api: FakeApi, kit: KdbxStore) -> None:
+def test_a_mint_retires_nothing_until_the_credential_has_been_delivered(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     _ = _seeded(api, kit)
     previous = _delivered(b2.mint_management(kit, seed_entry=SEED_ENTRY)).key_id
 
@@ -519,7 +519,7 @@ def _dump_bucket(api: FakeApi, name: str = BUCKET) -> str:
     return bucket_id
 
 
-def _bucket(api: FakeApi, kit: KdbxStore) -> tuple[b2.Session, str]:
+def _bucket(api: FakeApi, kit: kdbx.KdbxStore) -> tuple[b2.Session, str]:
     return _session(api, kit), _dump_bucket(api)
 
 
@@ -561,7 +561,7 @@ def test_the_drill_reader_may_do_nothing_the_uploader_may_and_nothing_administra
     assert not [capability for capability in reader.capabilities if capability.endswith('Keys')]
 
 
-def test_the_drill_key_is_minted_as_the_role_and_not_a_wider_one(api: FakeApi, kit: KdbxStore) -> None:
+def test_the_drill_key_is_minted_as_the_role_and_not_a_wider_one(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     _ = _seeded(api, kit)
     session, bucket_id = _bucket(api, kit)
 
@@ -576,7 +576,7 @@ def test_the_drill_key_is_minted_as_the_role_and_not_a_wider_one(api: FakeApi, k
     )
 
 
-def test_the_drill_key_is_verified_by_listing_the_prefix_as_itself(api: FakeApi, kit: KdbxStore) -> None:
+def test_the_drill_key_is_verified_by_listing_the_prefix_as_itself(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     _ = _seeded(api, kit)
     session, bucket_id = _bucket(api, kit)
     api.objects[bucket_id] = [f'{PREFIX}/20260101T000000Z.dump.age', 'etcd/snapshot']
@@ -593,7 +593,7 @@ def test_the_drill_key_is_verified_by_listing_the_prefix_as_itself(api: FakeApi,
     _ = _delivered(pending)
 
 
-def test_the_drill_key_can_list_and_read_its_prefix_and_nothing_else(api: FakeApi, kit: KdbxStore) -> None:
+def test_the_drill_key_can_list_and_read_its_prefix_and_nothing_else(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     _ = _seeded(api, kit)
     session, bucket_id = _bucket(api, kit)
     api.objects[bucket_id] = [f'{PREFIX}/a.dump.age', f'{PREFIX}/b.dump.age', 'etcd/snapshot']
@@ -612,7 +612,7 @@ def test_the_drill_key_can_list_and_read_its_prefix_and_nothing_else(api: FakeAp
         _ = reader.buckets()
 
 
-def test_a_prefix_larger_than_one_page_is_listed_whole(api: FakeApi, kit: KdbxStore) -> None:
+def test_a_prefix_larger_than_one_page_is_listed_whole(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     _ = _seeded(api, kit)
     session, bucket_id = _bucket(api, kit)
     api.objects[bucket_id] = [f'{PREFIX}/{day:02d}.dump.age' for day in range(1, 8)]
@@ -626,7 +626,7 @@ def test_a_prefix_larger_than_one_page_is_listed_whole(api: FakeApi, kit: KdbxSt
     assert listed == tuple(api.objects[bucket_id])
 
 
-def test_minting_the_drill_key_retires_its_predecessor(api: FakeApi, kit: KdbxStore) -> None:
+def test_minting_the_drill_key_retires_its_predecessor(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     _ = _seeded(api, kit)
     session, bucket_id = _bucket(api, kit)
     previous = _delivered(b2.mint_drill_read_key(session, bucket_id=bucket_id)).key_id
@@ -642,7 +642,9 @@ def test_minting_the_drill_key_retires_its_predecessor(api: FakeApi, kit: KdbxSt
     assert api.named(b2.FRESHNESS_DUMPS_NAME) == [freshness]
 
 
-def test_the_drill_key_retires_nothing_until_the_credential_has_been_delivered(api: FakeApi, kit: KdbxStore) -> None:
+def test_the_drill_key_retires_nothing_until_the_credential_has_been_delivered(
+    api: FakeApi, kit: kdbx.KdbxStore
+) -> None:
     _ = _seeded(api, kit)
     session, bucket_id = _bucket(api, kit)
     previous = _delivered(b2.mint_drill_read_key(session, bucket_id=bucket_id)).key_id
@@ -663,14 +665,14 @@ def test_the_drill_key_retires_nothing_until_the_credential_has_been_delivered(a
 
 
 def test_a_drill_key_is_not_minted_in_another_account(
-    api: FakeApi, kit: KdbxStore, monkeypatch: pytest.MonkeyPatch
+    api: FakeApi, kit: kdbx.KdbxStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _ = _seeded(api, kit)
     session, bucket_id = _bucket(api, kit)
     before = _mints(api)
     _elsewhere(monkeypatch)
 
-    with pytest.raises(CredentialRejected, match=f'{ACCOUNT_ID}.*some-other-account'):
+    with pytest.raises(masters.CredentialRejected, match=f'{ACCOUNT_ID}.*some-other-account'):
         _ = b2.mint_drill_read_key(session, bucket_id=bucket_id)
 
     assert _mints(api) == before
@@ -712,7 +714,7 @@ def test_the_freshness_key_may_list_and_nothing_more() -> None:
     assert not [capability for capability in lister.capabilities if capability.startswith(MUTATING)]
 
 
-def test_the_freshness_key_is_minted_as_the_role_and_not_a_wider_one(api: FakeApi, kit: KdbxStore) -> None:
+def test_the_freshness_key_is_minted_as_the_role_and_not_a_wider_one(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     _ = _seeded(api, kit)
     session, bucket_id = _bucket(api, kit)
 
@@ -725,7 +727,7 @@ def test_the_freshness_key_is_minted_as_the_role_and_not_a_wider_one(api: FakeAp
     )
 
 
-def test_the_freshness_key_is_verified_by_listing_the_prefix_as_itself(api: FakeApi, kit: KdbxStore) -> None:
+def test_the_freshness_key_is_verified_by_listing_the_prefix_as_itself(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     _ = _seeded(api, kit)
     session, bucket_id = _bucket(api, kit)
     api.objects[bucket_id] = [f'{PREFIX}/20260101T000000Z.dump.age', 'etcd/snapshot']
@@ -741,7 +743,7 @@ def test_the_freshness_key_is_verified_by_listing_the_prefix_as_itself(api: Fake
     _ = _delivered(pending)
 
 
-def test_minting_the_freshness_key_retires_its_predecessor(api: FakeApi, kit: KdbxStore) -> None:
+def test_minting_the_freshness_key_retires_its_predecessor(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     _ = _seeded(api, kit)
     session, bucket_id = _bucket(api, kit)
     previous = _delivered(b2.mint_freshness_dumps_key(session, bucket_id=bucket_id)).key_id
@@ -758,7 +760,7 @@ def test_minting_the_freshness_key_retires_its_predecessor(api: FakeApi, kit: Kd
 
 
 def test_the_freshness_key_retires_nothing_until_the_credential_has_been_delivered(
-    api: FakeApi, kit: KdbxStore
+    api: FakeApi, kit: kdbx.KdbxStore
 ) -> None:
     _ = _seeded(api, kit)
     session, bucket_id = _bucket(api, kit)
@@ -780,14 +782,14 @@ def test_the_freshness_key_retires_nothing_until_the_credential_has_been_deliver
 
 
 def test_a_freshness_key_is_not_minted_in_another_account(
-    api: FakeApi, kit: KdbxStore, monkeypatch: pytest.MonkeyPatch
+    api: FakeApi, kit: kdbx.KdbxStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _ = _seeded(api, kit)
     session, bucket_id = _bucket(api, kit)
     before = _mints(api)
     _elsewhere(monkeypatch)
 
-    with pytest.raises(CredentialRejected, match=f'{ACCOUNT_ID}.*some-other-account'):
+    with pytest.raises(masters.CredentialRejected, match=f'{ACCOUNT_ID}.*some-other-account'):
         _ = b2.mint_freshness_dumps_key(session, bucket_id=bucket_id)
 
     assert _mints(api) == before
@@ -834,13 +836,13 @@ def _sealer(run: sealing.Kubeseal = sealed_as_marked) -> RecordedSealer:
     return RecordedSealer(open_stack=open_stack, run=run)
 
 
-def _freshness_bucket(api: FakeApi, kit: KdbxStore) -> str:
+def _freshness_bucket(api: FakeApi, kit: kdbx.KdbxStore) -> str:
     """The dump bucket, under the name the `state-backend` stack declares it by."""
     del kit
     return _dump_bucket(api, appliance_settings.B2_BUCKET)
 
 
-def test_the_freshness_row_seals_both_halves_of_the_minted_key(api: FakeApi, kit: KdbxStore) -> None:
+def test_the_freshness_row_seals_both_halves_of_the_minted_key(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     _ = _seeded(api, kit)
     bucket_id = _freshness_bucket(api, kit)
     sealer = _sealer()
@@ -862,7 +864,7 @@ def test_the_freshness_row_seals_both_halves_of_the_minted_key(api: FakeApi, kit
 
 
 def test_the_freshness_row_retires_its_predecessor_only_after_the_ciphertext_is_written(
-    api: FakeApi, kit: KdbxStore
+    api: FakeApi, kit: kdbx.KdbxStore
 ) -> None:
     _ = _seeded(api, kit)
     _ = _freshness_bucket(api, kit)
@@ -889,7 +891,7 @@ def test_the_freshness_row_retires_its_predecessor_only_after_the_ciphertext_is_
 
 
 def test_the_freshness_row_refuses_before_minting_where_the_dump_bucket_does_not_exist(
-    api: FakeApi, kit: KdbxStore
+    api: FakeApi, kit: kdbx.KdbxStore
 ) -> None:
     _ = _seeded(api, kit)
     before = _mints(api)
@@ -901,14 +903,14 @@ def test_the_freshness_row_refuses_before_minting_where_the_dump_bucket_does_not
 
 
 def test_the_freshness_row_mints_nothing_in_another_account(
-    api: FakeApi, kit: KdbxStore, monkeypatch: pytest.MonkeyPatch
+    api: FakeApi, kit: kdbx.KdbxStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _ = _seeded(api, kit)
     _ = _freshness_bucket(api, kit)
     before = _mints(api)
     _elsewhere(monkeypatch)
 
-    with pytest.raises(CredentialRejected, match=f'{ACCOUNT_ID}.*some-other-account'):
+    with pytest.raises(masters.CredentialRejected, match=f'{ACCOUNT_ID}.*some-other-account'):
         _ = derived.b2_freshness_dumps(kit, sealer=_sealer())
 
     assert _mints(api) == before
@@ -920,7 +922,7 @@ def _refusing(args: Sequence[str], *, stdin: str | None) -> str:
 
 
 def test_a_freshness_seal_that_fails_writes_nothing_and_leaves_the_key_the_check_holds_live(
-    api: FakeApi, kit: KdbxStore
+    api: FakeApi, kit: kdbx.KdbxStore
 ) -> None:
     _ = _seeded(api, kit)
     _ = _freshness_bucket(api, kit)
@@ -934,7 +936,7 @@ def test_a_freshness_seal_that_fails_writes_nothing_and_leaves_the_key_the_check
     assert previous in api.named(b2.FRESHNESS_DUMPS_NAME)
 
 
-def test_an_account_larger_than_one_page_is_listed_whole(api: FakeApi, kit: KdbxStore) -> None:
+def test_an_account_larger_than_one_page_is_listed_whole(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     _ = _seeded(api, kit)
     session = _session(api, kit)
     api.page_limit = 2
@@ -962,13 +964,13 @@ def test_a_listed_key_missing_a_field_is_refused_naming_the_entry() -> None:
     # is what keeps a changed response from surfacing as a KeyError inside a
     # retirement that has already deleted something. The path into the
     # answer is this case's own.
-    with pytest.raises(CredentialRejected) as refused:
+    with pytest.raises(masters.CredentialRejected) as refused:
         _ = b2._key_page(answer)  # pyright: ignore[reportPrivateUsage]
     assert '.keys[1]' in str(refused.value)
 
 
 def test_an_answer_that_is_not_an_object_is_refused_rather_than_indexed() -> None:
-    with pytest.raises(CredentialRejected):
+    with pytest.raises(masters.CredentialRejected):
         _ = b2._created_key(['key-1', 'secret-of-key-1'])  # pyright: ignore[reportPrivateUsage]
 
 
@@ -998,7 +1000,7 @@ def test_a_refusal_never_quotes_the_answer(answer: object) -> None:
     content, however short: the cap that used to decide was one a key fits
     under.
     """
-    with pytest.raises(CredentialRejected) as refused:
+    with pytest.raises(masters.CredentialRejected) as refused:
         _ = b2._created_key(answer)  # pyright: ignore[reportPrivateUsage]
 
     message = str(refused.value)
@@ -1052,7 +1054,7 @@ class Faulty:
 MANAGED = (b2.SEED.name, b2.MANAGEMENT.name, b2.DRILL_READ_NAME, b2.FRESHNESS_DUMPS_NAME)
 
 
-def _kit_never_lies(kit: KdbxStore, api: FakeApi) -> None:
+def _kit_never_lies(kit: kdbx.KdbxStore, api: FakeApi) -> None:
     """Whatever the kit holds must be a key the account would still accept.
 
     The invariant an interrupted run is most likely to break: a row written
@@ -1074,22 +1076,22 @@ def _keys_are_bounded(api: FakeApi) -> None:
         assert len(api.named(name)) <= 2, f'{name} left {len(api.named(name))} keys behind'
 
 
-def _survived(kit: KdbxStore, api: FakeApi) -> None:
+def _survived(kit: kdbx.KdbxStore, api: FakeApi) -> None:
     """Checked after the crash and again after the re-run: a kit that lies is
     just as wrong while the operator is still deciding whether to re-run."""
     _kit_never_lies(kit, api)
     _keys_are_bounded(api)
 
 
-def _create(api: FakeApi, kit: KdbxStore) -> None:
+def _create(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     _ = b2.create_seed(root=_root(api), seeds=kit, seed_entry=SEED_ENTRY)
 
 
-def _rotate(api: FakeApi, kit: KdbxStore) -> None:
+def _rotate(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     _ = b2.rotate_seed(kit, seed_entry=SEED_ENTRY)
 
 
-def _manage(api: FakeApi, kit: KdbxStore) -> None:
+def _manage(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     """The whole of the management row: mint, push, retire.
 
     The delivery is what makes the retirement part of the operation being
@@ -1100,21 +1102,21 @@ def _manage(api: FakeApi, kit: KdbxStore) -> None:
     _ = _delivered(b2.mint_management(kit, seed_entry=SEED_ENTRY))
 
 
-def _drill(api: FakeApi, kit: KdbxStore) -> None:
+def _drill(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     """The drill row's B2 half: mint the reader over the bucket the stack declares, deliver it."""
     session = b2.Session.from_entry(kit, SEED_ENTRY)
     bucket_id = _dump_bucket(api)
     _ = _delivered(b2.mint_drill_read_key(session, bucket_id=bucket_id))
 
 
-def _freshness(api: FakeApi, kit: KdbxStore) -> None:
+def _freshness(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     """The freshness row: mint the list-only key over the bucket the stack declares, deliver it."""
     session = b2.Session.from_entry(kit, SEED_ENTRY)
     bucket_id = _dump_bucket(api)
     _ = _delivered(b2.mint_freshness_dumps_key(session, bucket_id=bucket_id))
 
 
-Stage = Callable[[FakeApi, KdbxStore], None]
+Stage = Callable[[FakeApi, kdbx.KdbxStore], None]
 
 
 def _calls_made(operation: Stage, *, prepared: bool, monkeypatch: pytest.MonkeyPatch) -> int:
@@ -1134,11 +1136,11 @@ def _calls_made(operation: Stage, *, prepared: bool, monkeypatch: pytest.MonkeyP
     return faulty.counted - before
 
 
-def _rotate_into(api: FakeApi, kit: KdbxStore, successor: KdbxStore) -> None:
+def _rotate_into(api: FakeApi, kit: kdbx.KdbxStore, successor: kdbx.KdbxStore) -> None:
     _ = b2.rotate_seed(kit, seed_entry=SEED_ENTRY, into=successor)
 
 
-def _rotate_into_a_fresh_kit(api: FakeApi, kit: KdbxStore) -> None:
+def _rotate_into_a_fresh_kit(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     _rotate_into(api, kit, MemoryKit())
 
 

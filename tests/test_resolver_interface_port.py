@@ -27,8 +27,8 @@ import re
 from gateway_services import caddy, served
 from overlay_flow_rules import RESOLVERS, rules
 
+import kluster.components.gateway.container as container
 from kluster import conventions
-from kluster.components.gateway import container
 
 
 def test_every_declaration_of_the_resolvers_interface_names_the_port_the_appliance_answers_on() -> None:

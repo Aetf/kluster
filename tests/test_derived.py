@@ -76,6 +76,7 @@ from kluster.scripts.credentials import (
     derived,
     entries,
     escrow,
+    kdbx,
     lifecycle,
     masters,
     oci_iam,
@@ -88,7 +89,6 @@ from kluster.scripts.credentials import (
 # Aliased: `slots` is the name a fixture below gives the workstation's
 # `.credentials/` directory, and the map is a different thing entirely.
 from kluster.scripts.credentials import slots as slot_map
-from kluster.scripts.credentials.kdbx import KdbxStore
 from kluster.scripts.operator_stack import cli as operator_stack_cli
 
 pytestmark = pytest.mark.images(pinned('authelia'))
@@ -152,7 +152,7 @@ def recorded_account(monkeypatch: pytest.MonkeyPatch) -> None:
     _with_cloudflare_account(monkeypatch, ACCOUNT_ID)
 
 
-def _cloudflare_kit(api: FakeApi, entry: str) -> KdbxStore:
+def _cloudflare_kit(api: FakeApi, entry: str) -> kdbx.KdbxStore:
     """A kit holding the Cloudflare seed at `entry`, adopted the way a bring-up adopts it."""
     store = MemoryKit()
     _ = cloudflare.adopt_seed(token=console_seed(api), seeds=store, seed_entry=entry)
@@ -160,7 +160,7 @@ def _cloudflare_kit(api: FakeApi, entry: str) -> KdbxStore:
 
 
 @pytest.fixture
-def kit(api: FakeApi) -> KdbxStore:
+def kit(api: FakeApi) -> kdbx.KdbxStore:
     return _cloudflare_kit(api, derived.CLOUDFLARE_SEED_ENTRY)
 
 
@@ -175,7 +175,7 @@ def _live(api: FakeApi) -> list[str]:
 
 
 def test_the_token_lands_in_the_stack_config_and_nothing_else_does(
-    api: FakeApi, kit: KdbxStore, stack: tuple[pulumi_config.Stack, RecordedPulumi]
+    api: FakeApi, kit: kdbx.KdbxStore, stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     slot, runner = stack
 
@@ -191,12 +191,15 @@ def test_the_token_lands_in_the_stack_config_and_nothing_else_does(
 
 
 def test_a_seed_from_another_account_is_refused_before_anything_is_minted(
-    api: FakeApi, kit: KdbxStore, stack: tuple[pulumi_config.Stack, RecordedPulumi], monkeypatch: pytest.MonkeyPatch
+    api: FakeApi,
+    kit: kdbx.KdbxStore,
+    stack: tuple[pulumi_config.Stack, RecordedPulumi],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     slot, runner = stack
     _with_cloudflare_account(monkeypatch, 'some-other-account')
 
-    with pytest.raises(cloudflare.CredentialRejected):
+    with pytest.raises(masters.CredentialRejected):
         derived.cloudflare_zones(kit, stacks=[slot])
 
     # A kit re-seeded from another Cloudflare account, or an identifier written
@@ -209,7 +212,7 @@ def test_a_seed_from_another_account_is_refused_before_anything_is_minted(
     assert _live(api) == []
 
 
-def test_a_stack_no_program_declares_is_refused_naming_the_census(api: FakeApi, kit: KdbxStore) -> None:
+def test_a_stack_no_program_declares_is_refused_naming_the_census(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     runner = RecordedPulumi()
     slot = pulumi_config.Stack(name='dsn', directory=pulumi_config.project_dir(), run=runner)
 
@@ -241,7 +244,7 @@ def _retirements(api: FakeApi) -> list[str]:
 
 def test_one_mint_leaves_one_live_token_in_every_stack_and_retires_its_predecessor_once(
     api: FakeApi,
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     stack: tuple[pulumi_config.Stack, RecordedPulumi],
     apps_stack: tuple[pulumi_config.Stack, RecordedPulumi],
 ) -> None:
@@ -265,7 +268,7 @@ def test_one_mint_leaves_one_live_token_in_every_stack_and_retires_its_predecess
 
 def test_a_write_that_fails_in_the_second_stack_retires_nothing(
     api: FakeApi,
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     stack: tuple[pulumi_config.Stack, RecordedPulumi],
     apps_stack: tuple[pulumi_config.Stack, RecordedPulumi],
 ) -> None:
@@ -288,7 +291,7 @@ def test_a_write_that_fails_in_the_second_stack_retires_nothing(
 
 
 def test_a_stack_that_does_not_exist_refuses_the_mint_before_anything_is_created(
-    api: FakeApi, kit: KdbxStore, stack: tuple[pulumi_config.Stack, RecordedPulumi]
+    api: FakeApi, kit: kdbx.KdbxStore, stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     dns_slot, dns_runner = stack
     runner = RecordedPulumi()
@@ -303,7 +306,7 @@ def test_a_stack_that_does_not_exist_refuses_the_mint_before_anything_is_created
     assert dns_runner.config == {}
 
 
-def test_a_mint_with_no_stack_to_deliver_into_is_refused(api: FakeApi, kit: KdbxStore) -> None:
+def test_a_mint_with_no_stack_to_deliver_into_is_refused(api: FakeApi, kit: kdbx.KdbxStore) -> None:
     with pytest.raises(pulumi_config.SlotRefused):
         derived.cloudflare_zones(kit, stacks=[])
 
@@ -311,7 +314,7 @@ def test_a_mint_with_no_stack_to_deliver_into_is_refused(api: FakeApi, kit: Kdbx
 
 
 def test_the_minted_token_never_touches_the_kit(
-    kit: KdbxStore, stack: tuple[pulumi_config.Stack, RecordedPulumi]
+    kit: kdbx.KdbxStore, stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     slot, runner = stack
 
@@ -324,7 +327,7 @@ def test_the_minted_token_never_touches_the_kit(
 
 
 def test_a_re_run_rotates_the_row_and_leaves_one_live_token(
-    api: FakeApi, kit: KdbxStore, stack: tuple[pulumi_config.Stack, RecordedPulumi]
+    api: FakeApi, kit: kdbx.KdbxStore, stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     slot, runner = stack
     derived.cloudflare_zones(kit, stacks=[slot])
@@ -386,7 +389,7 @@ REAL_CLI_CASE_TIMEOUT = 2 * pulumi_cli.TIMEOUT
 
 @pytest.mark.timeout(REAL_CLI_CASE_TIMEOUT)
 def test_the_token_lands_where_the_program_reads_it(
-    kit: KdbxStore, live_project: tuple[pulumi_config.Stack, str]
+    kit: kdbx.KdbxStore, live_project: tuple[pulumi_config.Stack, str]
 ) -> None:
     slot, project = live_project
 
@@ -403,7 +406,7 @@ def test_the_token_lands_where_the_program_reads_it(
 
 
 def test_a_push_that_fails_leaves_the_token_the_stack_already_holds_live(
-    api: FakeApi, kit: KdbxStore, stack: tuple[pulumi_config.Stack, RecordedPulumi]
+    api: FakeApi, kit: kdbx.KdbxStore, stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     slot, runner = stack
     derived.cloudflare_zones(kit, stacks=[slot])
@@ -431,7 +434,7 @@ def test_a_push_that_fails_leaves_the_token_the_stack_already_holds_live(
 
 
 def test_a_push_that_fails_is_healed_by_running_it_again(
-    api: FakeApi, kit: KdbxStore, stack: tuple[pulumi_config.Stack, RecordedPulumi]
+    api: FakeApi, kit: kdbx.KdbxStore, stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     slot, runner = stack
     runner.corrupts = True
@@ -481,7 +484,7 @@ def test_the_token_scope_is_the_zone_set_the_gateway_vhosts_need() -> None:
 
 
 def test_the_gateway_token_lands_in_the_stack_config_and_sees_only_its_own_zone(
-    api: FakeApi, kit: KdbxStore, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
+    api: FakeApi, kit: kdbx.KdbxStore, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     slot, runner = physical_stack
 
@@ -502,14 +505,14 @@ def test_the_gateway_token_lands_in_the_stack_config_and_sees_only_its_own_zone(
 
 def test_the_gateway_row_is_refused_in_another_account_before_anything_is_minted(
     api: FakeApi,
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     physical_stack: tuple[pulumi_config.Stack, RecordedPulumi],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     slot, runner = physical_stack
     _with_cloudflare_account(monkeypatch, 'some-other-account')
 
-    with pytest.raises(cloudflare.CredentialRejected):
+    with pytest.raises(masters.CredentialRejected):
         _ = derived.cloudflare_gateway_acme(kit, stack=slot)
 
     # This row delivers no account identifier and its consumer names none, but
@@ -522,7 +525,7 @@ def test_the_gateway_row_is_refused_in_another_account_before_anything_is_minted
 
 def test_the_two_cloudflare_rows_are_separate_credentials(
     api: FakeApi,
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     stack: tuple[pulumi_config.Stack, RecordedPulumi],
     physical_stack: tuple[pulumi_config.Stack, RecordedPulumi],
 ) -> None:
@@ -541,7 +544,7 @@ def test_the_two_cloudflare_rows_are_separate_credentials(
 
 
 def test_a_re_run_rotates_the_gateway_token_and_leaves_one_live(
-    api: FakeApi, kit: KdbxStore, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
+    api: FakeApi, kit: kdbx.KdbxStore, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     slot, runner = physical_stack
     first = derived.cloudflare_gateway_acme(kit, stack=slot)
@@ -556,7 +559,7 @@ def test_a_re_run_rotates_the_gateway_token_and_leaves_one_live(
 
 
 def test_the_minted_gateway_token_never_touches_the_kit(
-    kit: KdbxStore, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
+    kit: kdbx.KdbxStore, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     slot, runner = physical_stack
 
@@ -569,7 +572,7 @@ def test_the_minted_gateway_token_never_touches_the_kit(
 
 
 def test_a_gateway_push_that_fails_is_healed_by_running_it_again(
-    api: FakeApi, kit: KdbxStore, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
+    api: FakeApi, kit: kdbx.KdbxStore, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     slot, runner = physical_stack
     runner.corrupts = True
@@ -589,7 +592,7 @@ def test_a_gateway_push_that_fails_is_healed_by_running_it_again(
 
 
 def test_the_dyndns_token_edits_the_zone_of_the_ddns_hosts_and_no_other(
-    api: FakeApi, kit: KdbxStore, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
+    api: FakeApi, kit: kdbx.KdbxStore, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     slot, runner = physical_stack
 
@@ -615,7 +618,7 @@ def test_the_dyndns_token_edits_the_zone_of_the_ddns_hosts_and_no_other(
 
 
 def test_the_gateway_acme_token_outlives_the_dyndns_mint(
-    api: FakeApi, kit: KdbxStore, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
+    api: FakeApi, kit: kdbx.KdbxStore, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     slot, runner = physical_stack
     acme = derived.cloudflare_gateway_acme(kit, stack=slot)
@@ -665,7 +668,7 @@ def tenancy(monkeypatch: pytest.MonkeyPatch) -> Tenancy:
     return Tenancy()
 
 
-def _oci_kit(tenancy: Tenancy, entry: str) -> KdbxStore:
+def _oci_kit(tenancy: Tenancy, entry: str) -> kdbx.KdbxStore:
     """A kit holding the OCI seed at `entry`, created the way a bring-up creates it."""
     store = MemoryKit()
     private_pem = oci_iam.generate_key().private_pem
@@ -678,7 +681,7 @@ def _oci_kit(tenancy: Tenancy, entry: str) -> KdbxStore:
 
 
 @pytest.fixture
-def oci_kit(tenancy: Tenancy) -> KdbxStore:
+def oci_kit(tenancy: Tenancy) -> kdbx.KdbxStore:
     return _oci_kit(tenancy, derived.OCI_SEED_ENTRY)
 
 
@@ -703,7 +706,7 @@ def _compartment_grants(tenancy: Tenancy, name: str) -> list[list[str]]:
 
 
 def test_the_physical_stack_gets_the_signing_configuration_a_provider_needs(
-    oci_kit: KdbxStore, tenancy: Tenancy, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
+    oci_kit: kdbx.KdbxStore, tenancy: Tenancy, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     slot, runner = physical_stack
 
@@ -728,7 +731,7 @@ def test_the_physical_stack_gets_the_signing_configuration_a_provider_needs(
 
 
 def test_every_part_of_the_signing_configuration_is_a_secret(
-    oci_kit: KdbxStore, tenancy: Tenancy, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
+    oci_kit: kdbx.KdbxStore, tenancy: Tenancy, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     slot, runner = physical_stack
 
@@ -744,7 +747,7 @@ def test_every_part_of_the_signing_configuration_is_a_secret(
 
 
 def test_the_compartment_comes_from_conventions_when_no_flag_names_one(
-    oci_kit: KdbxStore,
+    oci_kit: kdbx.KdbxStore,
     tenancy: Tenancy,
     physical_stack: tuple[pulumi_config.Stack, RecordedPulumi],
     monkeypatch: pytest.MonkeyPatch,
@@ -793,7 +796,7 @@ def recorded_compartment(tenancy: Tenancy, monkeypatch: pytest.MonkeyPatch) -> c
 
 @pytest.mark.usefixtures('recorded_compartment')
 def test_the_mint_delivers_a_key_that_signs_for_the_account_conventions_records(
-    oci_kit: KdbxStore, tenancy: Tenancy, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
+    oci_kit: kdbx.KdbxStore, tenancy: Tenancy, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     slot, runner = physical_stack
 
@@ -806,7 +809,7 @@ def test_the_mint_delivers_a_key_that_signs_for_the_account_conventions_records(
 
 @pytest.mark.usefixtures('recorded_compartment')
 def test_a_key_that_signs_for_another_account_is_refused_before_anything_is_created(
-    oci_kit: KdbxStore,
+    oci_kit: kdbx.KdbxStore,
     tenancy: Tenancy,
     physical_stack: tuple[pulumi_config.Stack, RecordedPulumi],
     monkeypatch: pytest.MonkeyPatch,
@@ -818,7 +821,7 @@ def test_a_key_that_signs_for_another_account_is_refused_before_anything_is_crea
     # operator's question and neither one alone answers it.
     users, compartments = dict(tenancy.identity.users), dict(tenancy.identity.compartments)
 
-    with pytest.raises(oci_iam.CredentialRejected, match=f'{TENANCY}.*{ELSEWHERE}'):
+    with pytest.raises(masters.CredentialRejected, match=f'{TENANCY}.*{ELSEWHERE}'):
         _ = derived.oci_physical(oci_kit, stack=slot, connect=tenancy)
 
     assert runner.config == {}
@@ -830,7 +833,7 @@ def test_a_key_that_signs_for_another_account_is_refused_before_anything_is_crea
 
 
 def test_a_drill_tenancy_is_not_held_against_the_account_conventions_records(
-    oci_kit: KdbxStore,
+    oci_kit: kdbx.KdbxStore,
     tenancy: Tenancy,
     physical_stack: tuple[pulumi_config.Stack, RecordedPulumi],
     monkeypatch: pytest.MonkeyPatch,
@@ -847,7 +850,7 @@ def test_a_drill_tenancy_is_not_held_against_the_account_conventions_records(
 
 
 def test_the_config_keys_the_mint_writes_are_the_ones_the_map_promises(
-    oci_kit: KdbxStore, tenancy: Tenancy, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
+    oci_kit: kdbx.KdbxStore, tenancy: Tenancy, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     slot, runner = physical_stack
 
@@ -865,7 +868,7 @@ def test_the_config_keys_the_mint_writes_are_the_ones_the_map_promises(
 
 
 def test_the_recorded_compartment_is_adopted_not_recreated(
-    oci_kit: KdbxStore,
+    oci_kit: kdbx.KdbxStore,
     tenancy: Tenancy,
     physical_stack: tuple[pulumi_config.Stack, RecordedPulumi],
     recorded_compartment: conventions.Compartment,
@@ -884,7 +887,7 @@ def test_the_recorded_compartment_is_adopted_not_recreated(
 
 
 def test_the_per_stack_identity_administers_the_compartment_it_names(
-    oci_kit: KdbxStore, tenancy: Tenancy, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
+    oci_kit: kdbx.KdbxStore, tenancy: Tenancy, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     slot, _ = physical_stack
 
@@ -904,7 +907,7 @@ def test_the_per_stack_identity_administers_the_compartment_it_names(
 
 
 def test_the_seed_mints_for_a_user_that_is_not_its_own(
-    oci_kit: KdbxStore, tenancy: Tenancy, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
+    oci_kit: kdbx.KdbxStore, tenancy: Tenancy, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     slot, _ = physical_stack
 
@@ -923,7 +926,7 @@ def test_the_seed_mints_for_a_user_that_is_not_its_own(
 
 
 def test_the_minted_oci_key_never_touches_the_kit(
-    oci_kit: KdbxStore, tenancy: Tenancy, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
+    oci_kit: kdbx.KdbxStore, tenancy: Tenancy, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     slot, runner = physical_stack
 
@@ -937,7 +940,7 @@ def test_the_minted_oci_key_never_touches_the_kit(
 
 
 def test_a_re_run_rotates_the_key_and_reuses_the_identity(
-    oci_kit: KdbxStore, tenancy: Tenancy, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
+    oci_kit: kdbx.KdbxStore, tenancy: Tenancy, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     slot, runner = physical_stack
     user = derived.oci_physical(oci_kit, stack=slot, compartment_id=COMPARTMENT, connect=tenancy)
@@ -957,7 +960,7 @@ def test_a_re_run_rotates_the_key_and_reuses_the_identity(
 
 
 def test_an_oci_push_that_fails_leaves_the_key_the_stack_already_holds_live(
-    oci_kit: KdbxStore, tenancy: Tenancy, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
+    oci_kit: kdbx.KdbxStore, tenancy: Tenancy, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     slot, runner = physical_stack
     user = derived.oci_physical(oci_kit, stack=slot, compartment_id=COMPARTMENT, connect=tenancy)
@@ -982,7 +985,7 @@ def test_an_oci_push_that_fails_leaves_the_key_the_stack_already_holds_live(
 
 
 def test_pushes_that_keep_failing_are_refused_by_name_rather_than_filling_the_quota(
-    oci_kit: KdbxStore, tenancy: Tenancy, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
+    oci_kit: kdbx.KdbxStore, tenancy: Tenancy, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     slot, runner = physical_stack
     user = derived.oci_physical(oci_kit, stack=slot, compartment_id=COMPARTMENT, connect=tenancy)
@@ -991,7 +994,7 @@ def test_pushes_that_keep_failing_are_refused_by_name_rather_than_filling_the_qu
         with pytest.raises(pulumi_config.SlotRefused):
             _ = derived.oci_physical(oci_kit, stack=slot, compartment_id=COMPARTMENT, connect=tenancy)
 
-    with pytest.raises(oci_iam.CredentialRejected):
+    with pytest.raises(masters.CredentialRejected):
         _ = derived.oci_physical(oci_kit, stack=slot, compartment_id=COMPARTMENT, connect=tenancy)
 
     # What a deferred retirement costs on the unhappy path is credentials of
@@ -1008,7 +1011,7 @@ def test_pushes_that_keep_failing_are_refused_by_name_rather_than_filling_the_qu
 
 
 def test_the_appliance_key_lands_in_the_state_backend_stack(
-    oci_kit: KdbxStore, tenancy: Tenancy, state_backend_stack: tuple[pulumi_config.Stack, RecordedPulumi]
+    oci_kit: kdbx.KdbxStore, tenancy: Tenancy, state_backend_stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     slot, runner = state_backend_stack
 
@@ -1027,7 +1030,7 @@ def test_the_appliance_key_lands_in_the_state_backend_stack(
 
 
 def test_the_appliance_row_is_refused_in_another_account_before_anything_is_created(
-    oci_kit: KdbxStore,
+    oci_kit: kdbx.KdbxStore,
     tenancy: Tenancy,
     state_backend_stack: tuple[pulumi_config.Stack, RecordedPulumi],
     monkeypatch: pytest.MonkeyPatch,
@@ -1042,7 +1045,7 @@ def test_the_appliance_row_is_refused_in_another_account_before_anything_is_crea
 
     # No compartment is named, so this is the ordinary path rather than the
     # drill: the check fires before the compartment is even looked up.
-    with pytest.raises(oci_iam.CredentialRejected, match=f'{TENANCY}.*{ELSEWHERE}'):
+    with pytest.raises(masters.CredentialRejected, match=f'{TENANCY}.*{ELSEWHERE}'):
         _ = derived.oci_state_backend(oci_kit, stack=slot, connect=tenancy)
 
     # The row whose key builds the appliance the whole installation's state
@@ -1054,7 +1057,7 @@ def test_the_appliance_row_is_refused_in_another_account_before_anything_is_crea
 
 
 def test_the_appliance_row_is_its_own_principal(
-    oci_kit: KdbxStore, tenancy: Tenancy, state_backend_stack: tuple[pulumi_config.Stack, RecordedPulumi]
+    oci_kit: kdbx.KdbxStore, tenancy: Tenancy, state_backend_stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     slot, _ = state_backend_stack
     _ = derived.oci_state_backend(oci_kit, stack=slot, compartment_id=COMPARTMENT, connect=tenancy)
@@ -1088,7 +1091,7 @@ def b2_api_fake(monkeypatch: pytest.MonkeyPatch) -> b2_api.FakeApi:
     return fake
 
 
-def _b2_kit(api: b2_api.FakeApi, entry: str) -> KdbxStore:
+def _b2_kit(api: b2_api.FakeApi, entry: str) -> kdbx.KdbxStore:
     """A kit holding the B2 seed at `entry`, created from the account's master key the way a bring-up creates it."""
     store = MemoryKit()
     root = masters.Credential(
@@ -1100,12 +1103,12 @@ def _b2_kit(api: b2_api.FakeApi, entry: str) -> KdbxStore:
 
 
 @pytest.fixture
-def b2_kit(b2_api_fake: b2_api.FakeApi) -> KdbxStore:
+def b2_kit(b2_api_fake: b2_api.FakeApi) -> kdbx.KdbxStore:
     return _b2_kit(b2_api_fake, derived.B2_SEED_ENTRY)
 
 
 def test_the_management_key_lands_in_the_stack_config_with_its_id(
-    b2_api_fake: b2_api.FakeApi, b2_kit: KdbxStore, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
+    b2_api_fake: b2_api.FakeApi, b2_kit: kdbx.KdbxStore, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     slot, runner = physical_stack
 
@@ -1122,7 +1125,7 @@ def test_the_management_key_lands_in_the_stack_config_with_its_id(
 
 
 def test_the_management_key_never_touches_the_kit(
-    b2_kit: KdbxStore, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
+    b2_kit: kdbx.KdbxStore, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     slot, _ = physical_stack
 
@@ -1132,7 +1135,7 @@ def test_the_management_key_never_touches_the_kit(
 
 
 def test_a_management_push_that_fails_leaves_the_key_the_stack_already_holds_live(
-    b2_api_fake: b2_api.FakeApi, b2_kit: KdbxStore, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
+    b2_api_fake: b2_api.FakeApi, b2_kit: kdbx.KdbxStore, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     slot, runner = physical_stack
     delivered = derived.b2_management(b2_kit, stack=slot)
@@ -1157,7 +1160,7 @@ def test_a_management_push_that_fails_leaves_the_key_the_stack_already_holds_liv
 
 
 def test_a_re_run_rotates_the_management_key(
-    b2_api_fake: b2_api.FakeApi, b2_kit: KdbxStore, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
+    b2_api_fake: b2_api.FakeApi, b2_kit: kdbx.KdbxStore, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     slot, runner = physical_stack
     first = derived.b2_management(b2_kit, stack=slot)
@@ -1200,7 +1203,7 @@ def state_backend_stack(tmp_path: Path) -> tuple[pulumi_config.Stack, RecordedPu
 
 def test_the_appliance_management_key_lands_in_its_stack_under_a_role_of_its_own(
     b2_api_fake: b2_api.FakeApi,
-    b2_kit: KdbxStore,
+    b2_kit: kdbx.KdbxStore,
     physical_stack: tuple[pulumi_config.Stack, RecordedPulumi],
     state_backend_stack: tuple[pulumi_config.Stack, RecordedPulumi],
 ) -> None:
@@ -1223,7 +1226,7 @@ def test_the_appliance_management_key_lands_in_its_stack_under_a_role_of_its_own
 
 
 def test_a_re_run_rotates_the_appliance_management_key(
-    b2_api_fake: b2_api.FakeApi, b2_kit: KdbxStore, state_backend_stack: tuple[pulumi_config.Stack, RecordedPulumi]
+    b2_api_fake: b2_api.FakeApi, b2_kit: kdbx.KdbxStore, state_backend_stack: tuple[pulumi_config.Stack, RecordedPulumi]
 ) -> None:
     slot, runner = state_backend_stack
     first = derived.b2_state_backend_management(b2_kit, stack=slot)
@@ -1238,8 +1241,8 @@ def test_a_re_run_rotates_the_appliance_management_key(
 @needs_age
 def test_the_state_backend_rows_refuse_a_stack_with_no_checkpoint_before_anything_is_minted(
     b2_api_fake: b2_api.FakeApi,
-    b2_kit: KdbxStore,
-    oci_kit: KdbxStore,
+    b2_kit: kdbx.KdbxStore,
+    oci_kit: kdbx.KdbxStore,
     tenancy: Tenancy,
     vault_in_hand: escrow.Vault,
     tmp_path: Path,
@@ -1292,7 +1295,7 @@ def test_the_state_backend_rows_refuse_a_stack_with_no_checkpoint_before_anythin
 # mint.
 
 
-def _with_no_recovery_key(kit: KdbxStore, tmp_path: Path) -> pulumi_config.BackendEnvironment:
+def _with_no_recovery_key(kit: kdbx.KdbxStore, tmp_path: Path) -> pulumi_config.BackendEnvironment:
     """The environment a `credentials` run builds over `kit`, which holds its seeds and no recovery key."""
     assert not escrow.holds_recovery(kit)
     return lifecycle.environment(kit, tmp_path / 'no-bundle', escrow.Registry.open(tmp_path / 'escrow'))
@@ -1316,7 +1319,7 @@ def _refused_as_a_stack_under_the_stack_passphrase_is(
 
 
 def test_the_zones_row_on_a_kit_with_no_recovery_key_mints_nothing(
-    api: FakeApi, kit: KdbxStore, tmp_path: Path
+    api: FakeApi, kit: kdbx.KdbxStore, tmp_path: Path
 ) -> None:
     """Delivered into its own stack alone, which no existence check asks for before the mint."""
     environment = _with_no_recovery_key(kit, tmp_path)
@@ -1341,7 +1344,7 @@ def _physical_on(environment: pulumi_config.BackendEnvironment) -> tuple[pulumi_
 
 
 def test_the_gateway_row_on_a_kit_with_no_recovery_key_mints_nothing(
-    api: FakeApi, kit: KdbxStore, tmp_path: Path
+    api: FakeApi, kit: kdbx.KdbxStore, tmp_path: Path
 ) -> None:
     environment = _with_no_recovery_key(kit, tmp_path)
     slot, runner = _physical_on(environment)
@@ -1356,7 +1359,7 @@ def test_the_gateway_row_on_a_kit_with_no_recovery_key_mints_nothing(
 
 
 def test_the_physical_oci_row_on_a_kit_with_no_recovery_key_mints_nothing(
-    oci_kit: KdbxStore, tenancy: Tenancy, tmp_path: Path
+    oci_kit: kdbx.KdbxStore, tenancy: Tenancy, tmp_path: Path
 ) -> None:
     environment = _with_no_recovery_key(oci_kit, tmp_path)
     slot, runner = _physical_on(environment)
@@ -1374,7 +1377,7 @@ def test_the_physical_oci_row_on_a_kit_with_no_recovery_key_mints_nothing(
 
 
 def test_the_physical_b2_row_on_a_kit_with_no_recovery_key_mints_nothing(
-    b2_api_fake: b2_api.FakeApi, b2_kit: KdbxStore, tmp_path: Path
+    b2_api_fake: b2_api.FakeApi, b2_kit: kdbx.KdbxStore, tmp_path: Path
 ) -> None:
     environment = _with_no_recovery_key(b2_kit, tmp_path)
     slot, runner = _physical_on(environment)
@@ -1390,7 +1393,7 @@ def test_the_physical_b2_row_on_a_kit_with_no_recovery_key_mints_nothing(
 
 @needs_age
 def test_the_physical_b2_row_with_no_physical_passphrase_filed_mints_nothing(
-    b2_api_fake: b2_api.FakeApi, b2_kit: KdbxStore, tmp_path: Path
+    b2_api_fake: b2_api.FakeApi, b2_kit: kdbx.KdbxStore, tmp_path: Path
 ) -> None:
     """The escrow holds the stack passphrase and nothing under `physical`'s label, so only `physical`'s own refuses."""
     registry = escrow.Registry.open(tmp_path / 'escrow')
@@ -1407,7 +1410,7 @@ def test_the_physical_b2_row_with_no_physical_passphrase_filed_mints_nothing(
 
 
 def test_the_physical_b2_row_under_a_slot_its_stack_file_does_not_verify_mints_nothing(
-    b2_api_fake: b2_api.FakeApi, b2_kit: KdbxStore, tmp_path: Path, credential_files: Path
+    b2_api_fake: b2_api.FakeApi, b2_kit: kdbx.KdbxStore, tmp_path: Path, credential_files: Path
 ) -> None:
     """`physical`'s slot holds a generation from before a rotation filed elsewhere: refused before the seed is read.
 
@@ -1451,7 +1454,7 @@ def test_the_physical_b2_row_under_a_slot_its_stack_file_does_not_verify_mints_n
 
 
 def test_the_appliance_oci_row_with_no_operator_passphrase_mints_nothing(
-    oci_kit: KdbxStore, tenancy: Tenancy, tmp_path: Path
+    oci_kit: kdbx.KdbxStore, tenancy: Tenancy, tmp_path: Path
 ) -> None:
     """The `state-backend` stack's passphrase is the operator's, found by the acquisition chain rather than the kit."""
     slot, runner = _state_backend_stack(tmp_path, environment=pulumi_config.BackendEnvironment())
@@ -1468,7 +1471,7 @@ def test_the_appliance_oci_row_with_no_operator_passphrase_mints_nothing(
 
 
 def test_the_appliance_b2_row_with_no_operator_passphrase_mints_nothing(
-    b2_api_fake: b2_api.FakeApi, b2_kit: KdbxStore, tmp_path: Path
+    b2_api_fake: b2_api.FakeApi, b2_kit: kdbx.KdbxStore, tmp_path: Path
 ) -> None:
     slot, runner = _state_backend_stack(tmp_path, environment=pulumi_config.BackendEnvironment())
 
@@ -1491,7 +1494,7 @@ def test_the_appliance_b2_row_with_no_operator_passphrase_mints_nothing(
 # refusal is the one the stack gives when its backend is asked for.
 
 
-def _with_no_bundle(kit: KdbxStore, tmp_path: Path) -> pulumi_config.BackendEnvironment:
+def _with_no_bundle(kit: kdbx.KdbxStore, tmp_path: Path) -> pulumi_config.BackendEnvironment:
     """The environment a `credentials` run builds over `kit` on a machine with no client bundle.
 
     The escrow holds the stack passphrase and `physical`'s, so a refusal can
@@ -1515,7 +1518,9 @@ def _refused_for_its_backend(refused: BaseException, stack: pulumi_config.Stack,
 
 
 @needs_age
-def test_the_zones_row_on_a_machine_with_no_bundle_mints_nothing(api: FakeApi, kit: KdbxStore, tmp_path: Path) -> None:
+def test_the_zones_row_on_a_machine_with_no_bundle_mints_nothing(
+    api: FakeApi, kit: kdbx.KdbxStore, tmp_path: Path
+) -> None:
     runner = RecordedPulumi()
     slot = pulumi_config.Stack(
         name=STACK, directory=pulumi_config.project_dir(), environment=_with_no_bundle(kit, tmp_path), run=runner
@@ -1531,7 +1536,7 @@ def test_the_zones_row_on_a_machine_with_no_bundle_mints_nothing(api: FakeApi, k
 
 @needs_age
 def test_the_gateway_row_on_a_machine_with_no_bundle_mints_nothing(
-    api: FakeApi, kit: KdbxStore, tmp_path: Path
+    api: FakeApi, kit: kdbx.KdbxStore, tmp_path: Path
 ) -> None:
     slot, runner = _physical_on(_with_no_bundle(kit, tmp_path))
 
@@ -1545,7 +1550,7 @@ def test_the_gateway_row_on_a_machine_with_no_bundle_mints_nothing(
 
 @needs_age
 def test_the_physical_oci_row_on_a_machine_with_no_bundle_mints_nothing(
-    oci_kit: KdbxStore, tenancy: Tenancy, tmp_path: Path
+    oci_kit: kdbx.KdbxStore, tenancy: Tenancy, tmp_path: Path
 ) -> None:
     slot, runner = _physical_on(_with_no_bundle(oci_kit, tmp_path))
     users = dict(tenancy.identity.users)
@@ -1562,7 +1567,7 @@ def test_the_physical_oci_row_on_a_machine_with_no_bundle_mints_nothing(
 
 @needs_age
 def test_the_physical_b2_row_on_a_machine_with_no_bundle_mints_nothing(
-    b2_api_fake: b2_api.FakeApi, b2_kit: KdbxStore, tmp_path: Path
+    b2_api_fake: b2_api.FakeApi, b2_kit: kdbx.KdbxStore, tmp_path: Path
 ) -> None:
     slot, runner = _physical_on(_with_no_bundle(b2_kit, tmp_path))
 
@@ -1594,7 +1599,9 @@ def _stacks_on(
 
 
 @needs_age
-def test_the_dns01_row_on_a_machine_with_no_bundle_mints_nothing(api: FakeApi, kit: KdbxStore, tmp_path: Path) -> None:
+def test_the_dns01_row_on_a_machine_with_no_bundle_mints_nothing(
+    api: FakeApi, kit: kdbx.KdbxStore, tmp_path: Path
+) -> None:
     """The declaring stack is the first thing a sealed row asks for, ahead of the seed."""
     open_stack, runners = _stacks_on(_with_no_bundle(kit, tmp_path))
     sealer = sealing.Sealer(open_stack=open_stack, run=_never_sealed)
@@ -1610,7 +1617,7 @@ def test_the_dns01_row_on_a_machine_with_no_bundle_mints_nothing(api: FakeApi, k
 
 @needs_age
 def test_the_oci_metrics_row_on_a_machine_with_no_bundle_mints_nothing(
-    oci_kit: KdbxStore, tenancy: Tenancy, tmp_path: Path
+    oci_kit: kdbx.KdbxStore, tenancy: Tenancy, tmp_path: Path
 ) -> None:
     """The dns01 row's case for the OCI row that seals: the declaring stack is asked for before the seed is read."""
     open_stack, runners = _stacks_on(_with_no_bundle(oci_kit, tmp_path))
@@ -1630,7 +1637,7 @@ def test_the_oci_metrics_row_on_a_machine_with_no_bundle_mints_nothing(
 
 @needs_age
 def test_the_freshness_row_on_a_machine_with_no_bundle_mints_nothing(
-    b2_api_fake: b2_api.FakeApi, b2_kit: KdbxStore, tmp_path: Path
+    b2_api_fake: b2_api.FakeApi, b2_kit: kdbx.KdbxStore, tmp_path: Path
 ) -> None:
     """The dns01 row's case for the B2 row that seals: the declaring stack is asked for before the seed is read."""
     open_stack, runners = _stacks_on(_with_no_bundle(b2_kit, tmp_path))
@@ -1648,7 +1655,7 @@ def test_the_freshness_row_on_a_machine_with_no_bundle_mints_nothing(
 @needs_age
 def test_the_state_backend_rows_need_no_bundle(
     b2_api_fake: b2_api.FakeApi,
-    b2_kit: KdbxStore,
+    b2_kit: kdbx.KdbxStore,
     tmp_path: Path,
     credential_files: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -2004,7 +2011,7 @@ class EscrowCheckout:
     """A checkout, its escrow and a kit, for the escrowed rows' commands run through the command line."""
 
     registry: escrow.Registry
-    kit: KdbxStore
+    kit: kdbx.KdbxStore
     monkeypatch: pytest.MonkeyPatch
 
     def standing(self, label: str) -> None:
@@ -2016,11 +2023,11 @@ class EscrowCheckout:
     def run(self, label: str, *command: str, opens_kit: bool) -> int:
         """The command's exit status; a run that opens the kit where `opens_kit` does not say so fails the case."""
 
-        def from_env(_path: Path | None = None) -> KdbxStore:
+        def from_env(_path: Path | None = None) -> kdbx.KdbxStore:
             assert opens_kit, 'the run opened the kit'
             return self.kit
 
-        self.monkeypatch.setattr(KdbxStore, 'from_env', from_env)
+        self.monkeypatch.setattr(kdbx.KdbxStore, 'from_env', from_env)
         argv = ['--kdbx', str(self.kit.path), '--escrow', str(self.registry.root)]
         return cli.main([*argv, 'derived', escrow.row_name(label), *command])
 
@@ -2173,34 +2180,34 @@ def _sealer_writing_nothing() -> SealerWritingNothing:
 # platform through the other's fake.
 
 
-def _zones(request: pytest.FixtureRequest) -> KdbxStore:
+def _zones(request: pytest.FixtureRequest) -> kdbx.KdbxStore:
     kit = _cloudflare_kit(request.getfixturevalue('api'), ELSEWHERE_ENTRY)
     slot, _ = request.getfixturevalue('stack')
     derived.cloudflare_zones(kit, stacks=[slot], seed_entry=ELSEWHERE_ENTRY)
     return kit
 
 
-def _gateway_acme(request: pytest.FixtureRequest) -> KdbxStore:
+def _gateway_acme(request: pytest.FixtureRequest) -> kdbx.KdbxStore:
     kit = _cloudflare_kit(request.getfixturevalue('api'), ELSEWHERE_ENTRY)
     slot, _ = request.getfixturevalue('physical_stack')
     _ = derived.cloudflare_gateway_acme(kit, stack=slot, seed_entry=ELSEWHERE_ENTRY)
     return kit
 
 
-def _gateway_dyndns(request: pytest.FixtureRequest) -> KdbxStore:
+def _gateway_dyndns(request: pytest.FixtureRequest) -> kdbx.KdbxStore:
     kit = _cloudflare_kit(request.getfixturevalue('api'), ELSEWHERE_ENTRY)
     slot, _ = request.getfixturevalue('physical_stack')
     _ = derived.cloudflare_gateway_dyndns(kit, stack=slot, seed_entry=ELSEWHERE_ENTRY)
     return kit
 
 
-def _dns01(request: pytest.FixtureRequest) -> KdbxStore:
+def _dns01(request: pytest.FixtureRequest) -> kdbx.KdbxStore:
     kit = _cloudflare_kit(request.getfixturevalue('api'), ELSEWHERE_ENTRY)
     _ = derived.cloudflare_dns01(kit, sealer=_sealer_writing_nothing(), seed_entry=ELSEWHERE_ENTRY)
     return kit
 
 
-def _oci_physical(request: pytest.FixtureRequest) -> KdbxStore:
+def _oci_physical(request: pytest.FixtureRequest) -> kdbx.KdbxStore:
     tenancy: Tenancy = request.getfixturevalue('tenancy')
     kit = _oci_kit(tenancy, ELSEWHERE_ENTRY)
     slot, _ = request.getfixturevalue('physical_stack')
@@ -2208,7 +2215,7 @@ def _oci_physical(request: pytest.FixtureRequest) -> KdbxStore:
     return kit
 
 
-def _oci_state_backend(request: pytest.FixtureRequest) -> KdbxStore:
+def _oci_state_backend(request: pytest.FixtureRequest) -> kdbx.KdbxStore:
     tenancy: Tenancy = request.getfixturevalue('tenancy')
     kit = _oci_kit(tenancy, ELSEWHERE_ENTRY)
     slot, _ = request.getfixturevalue('state_backend_stack')
@@ -2218,7 +2225,7 @@ def _oci_state_backend(request: pytest.FixtureRequest) -> KdbxStore:
     return kit
 
 
-def _oci_metrics(request: pytest.FixtureRequest) -> KdbxStore:
+def _oci_metrics(request: pytest.FixtureRequest) -> kdbx.KdbxStore:
     tenancy: Tenancy = request.getfixturevalue('tenancy')
     kit = _oci_kit(tenancy, ELSEWHERE_ENTRY)
     # The reader reads `physical`'s compartment, which exists by the time
@@ -2228,7 +2235,7 @@ def _oci_metrics(request: pytest.FixtureRequest) -> KdbxStore:
     return kit
 
 
-def _oci_address_reader(request: pytest.FixtureRequest) -> KdbxStore:
+def _oci_address_reader(request: pytest.FixtureRequest) -> kdbx.KdbxStore:
     tenancy: Tenancy = request.getfixturevalue('tenancy')
     monkeypatch: pytest.MonkeyPatch = request.getfixturevalue('monkeypatch')
     kit = _oci_kit(tenancy, ELSEWHERE_ENTRY)
@@ -2239,21 +2246,21 @@ def _oci_address_reader(request: pytest.FixtureRequest) -> KdbxStore:
     return kit
 
 
-def _b2_management(request: pytest.FixtureRequest) -> KdbxStore:
+def _b2_management(request: pytest.FixtureRequest) -> kdbx.KdbxStore:
     kit = _b2_kit(request.getfixturevalue('b2_api_fake'), ELSEWHERE_ENTRY)
     slot, _ = request.getfixturevalue('physical_stack')
     _ = derived.b2_management(kit, stack=slot, seed_entry=ELSEWHERE_ENTRY)
     return kit
 
 
-def _b2_state_backend_management(request: pytest.FixtureRequest) -> KdbxStore:
+def _b2_state_backend_management(request: pytest.FixtureRequest) -> kdbx.KdbxStore:
     kit = _b2_kit(request.getfixturevalue('b2_api_fake'), ELSEWHERE_ENTRY)
     slot, _ = request.getfixturevalue('state_backend_stack')
     _ = derived.b2_state_backend_management(kit, stack=slot, seed_entry=ELSEWHERE_ENTRY)
     return kit
 
 
-def _b2_freshness_dumps(request: pytest.FixtureRequest) -> KdbxStore:
+def _b2_freshness_dumps(request: pytest.FixtureRequest) -> kdbx.KdbxStore:
     api: b2_api.FakeApi = request.getfixturevalue('b2_api_fake')
     kit = _b2_kit(api, ELSEWHERE_ENTRY)
     # The bucket the `state-backend` stack declares, which the row looks up
@@ -2268,14 +2275,14 @@ def _b2_freshness_dumps(request: pytest.FixtureRequest) -> KdbxStore:
     return kit
 
 
-def _aws_kit(standing: AwsAccount) -> KdbxStore:
+def _aws_kit(standing: AwsAccount) -> kdbx.KdbxStore:
     """A kit holding the AWS seed at `ELSEWHERE_ENTRY` alone."""
     store = MemoryKit()
     _ = aws.create_seed(root=standing.root(), seeds=store, seed_entry=ELSEWHERE_ENTRY)
     return store
 
 
-def _aws_archive_management(request: pytest.FixtureRequest) -> KdbxStore:
+def _aws_archive_management(request: pytest.FixtureRequest) -> kdbx.KdbxStore:
     kit = _aws_kit(request.getfixturevalue('fake_aws'))
     slot = pulumi_config.Stack(
         name=derived.ARCHIVE_STACK,
@@ -2287,7 +2294,7 @@ def _aws_archive_management(request: pytest.FixtureRequest) -> KdbxStore:
     return kit
 
 
-def _aws_archive_writer(request: pytest.FixtureRequest) -> KdbxStore:
+def _aws_archive_writer(request: pytest.FixtureRequest) -> kdbx.KdbxStore:
     kit = _aws_kit(request.getfixturevalue('fake_aws'))
     _ = derived.aws_archive_writer(kit, sealer=_sealer_writing_nothing(), seed_entry=ELSEWHERE_ENTRY)
     return kit
@@ -2297,7 +2304,7 @@ def _aws_archive_writer(request: pytest.FixtureRequest) -> KdbxStore:
 #: `ELSEWHERE_ENTRY` alone, into the fakes. Keyed by the function, which the
 #: census finds by its row; a row the census finds and this does not run
 #: fails by name, so the census rather than this table decides what is held.
-SEEDED_MINTS: dict[object, Callable[[pytest.FixtureRequest], KdbxStore]] = {
+SEEDED_MINTS: dict[object, Callable[[pytest.FixtureRequest], kdbx.KdbxStore]] = {
     derived.cloudflare_zones: _zones,
     derived.cloudflare_gateway_acme: _gateway_acme,
     derived.cloudflare_gateway_dyndns: _gateway_dyndns,

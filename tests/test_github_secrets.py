@@ -29,9 +29,7 @@ import pytest
 from credentials_command_tree import Leaf, named_leaves
 from fake_gh import RecordedGh
 
-from kluster.scripts.credentials import devices, github_secrets
-from kluster.scripts.credentials.github_secrets import Forge, Slot
-from kluster.scripts.credentials.pulumi_config import SlotRefused
+from kluster.scripts.credentials import devices, github_secrets, pulumi_config
 
 REPOSITORY = 'Aetf/kluster'
 SECRET = 'a-recovered-passphrase'
@@ -121,15 +119,20 @@ def test_an_environment_secret_names_its_environment_and_a_repository_one_does_n
     # `--repo` is always given rather than relying on the working directory:
     # the ops repository is a target too, and a command whose meaning depends
     # on where it was run from fills the wrong repository exactly once.
-    assert Slot(REPOSITORY, 'PULUMI_CONFIG_PASSPHRASE', 'dns').scope == ['--repo', REPOSITORY, '--env', 'dns']
-    assert Slot(REPOSITORY, 'HAOS_DEPLOY_WEBHOOK_URL').scope == ['--repo', REPOSITORY]
+    assert github_secrets.Slot(REPOSITORY, 'PULUMI_CONFIG_PASSPHRASE', 'dns').scope == [
+        '--repo',
+        REPOSITORY,
+        '--env',
+        'dns',
+    ]
+    assert github_secrets.Slot(REPOSITORY, 'HAOS_DEPLOY_WEBHOOK_URL').scope == ['--repo', REPOSITORY]
 
 
 def test_a_listing_reads_names_and_timestamps() -> None:
     recorded = RecordedGh(collections={(REPOSITORY, 'dns'): {'PULUMI_CONFIG_PASSPHRASE': '2026-08-01T00:00:00Z'}})
-    forge = Forge(token='a-token', run=recorded)
+    forge = github_secrets.Forge(token='a-token', run=recorded)
 
-    listing = forge.listing(Slot(REPOSITORY, 'PULUMI_CONFIG_PASSPHRASE', 'dns'))
+    listing = forge.listing(github_secrets.Slot(REPOSITORY, 'PULUMI_CONFIG_PASSPHRASE', 'dns'))
 
     # Names and timestamps are the whole of what the API discloses, which is
     # what makes them the whole of verification.
@@ -147,24 +150,24 @@ def _answering(output: str) -> github_secrets.Runner:
 
 
 def test_an_empty_collection_lists_nothing_rather_than_failing() -> None:
-    forge = Forge(token='a-token', run=_answering(''))
+    forge = github_secrets.Forge(token='a-token', run=_answering(''))
 
-    assert forge.listing(Slot(REPOSITORY, 'PULUMI_CONFIG_PASSPHRASE', 'dns')) == {}
+    assert forge.listing(github_secrets.Slot(REPOSITORY, 'PULUMI_CONFIG_PASSPHRASE', 'dns')) == {}
 
 
 def test_a_listing_that_is_not_json_is_a_refusal_naming_the_slot() -> None:
-    forge = Forge(token='a-token', run=_answering('not json at all'))
-    slot = Slot(REPOSITORY, 'PULUMI_CONFIG_PASSPHRASE', 'dns')
+    forge = github_secrets.Forge(token='a-token', run=_answering('not json at all'))
+    slot = github_secrets.Slot(REPOSITORY, 'PULUMI_CONFIG_PASSPHRASE', 'dns')
 
-    with pytest.raises(SlotRefused, match=re.escape(str(slot))):
+    with pytest.raises(pulumi_config.SlotRefused, match=re.escape(str(slot))):
         _ = forge.listing(slot)
 
 
 def test_the_value_travels_on_standard_input() -> None:
     recorded = RecordedGh()
-    slot = Slot(REPOSITORY, 'PULUMI_CONFIG_PASSPHRASE', 'dns')
+    slot = github_secrets.Slot(REPOSITORY, 'PULUMI_CONFIG_PASSPHRASE', 'dns')
 
-    Forge(token='a-token', run=recorded).put(slot, SECRET)
+    github_secrets.Forge(token='a-token', run=recorded).put(slot, SECRET)
 
     # `--body` would put the credential in the process table of a shared
     # machine; omitting it is exactly what makes `gh` read the pipe.
@@ -285,7 +288,7 @@ def test_a_refusal_says_where_an_operator_would_fix_it(
 ) -> None:
     _plant(tmp_path, _refusing(status), monkeypatch)
 
-    with pytest.raises(SlotRefused, match=remedy) as refused:
+    with pytest.raises(pulumi_config.SlotRefused, match=remedy) as refused:
         _ = github_secrets.run_gh(['secret', 'list', '--repo', REPOSITORY], token='the-admin-token', stdin=None)
     assert named_leaves(str(refused.value)) == commands
 
@@ -306,7 +309,7 @@ def test_a_gh_that_never_finishes_is_refused_at_its_own_bound_and_leaves_nothing
     here = psutil.Process()
     before = here.children()
 
-    with pytest.raises(SlotRefused) as refused:
+    with pytest.raises(pulumi_config.SlotRefused) as refused:
         _ = github_secrets.run_gh(['secret', 'list', '--repo', REPOSITORY], token='the-admin-token', stdin=None)
 
     left = [child for child in here.children() if child not in before]

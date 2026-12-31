@@ -40,8 +40,7 @@ from slot_sources import INTO_THE_FORGE, AtHand
 from kluster import conventions
 from kluster.lib import pulumi_cli, stack_environment, workstation
 from kluster.scripts import ci_stack, manual_run
-from kluster.scripts.credentials import cli, devices, escrow, pulumi_config, slots
-from kluster.scripts.credentials.github_secrets import Forge
+from kluster.scripts.credentials import cli, devices, escrow, github_secrets, pulumi_config, slots
 from kluster.scripts.operator_stack import cli as operator_stack_cli
 
 STACK = 'dns'
@@ -633,7 +632,7 @@ def test_a_whole_map_sync_against_a_backend_that_does_not_answer_starts_one_run(
     stopped = ('zerotier-identity-physical', 'zerotier-identity-dns', 'kubeconfig')
     walked = {name: slots.ROWS[name] for name in stopped} | {'into-the-forge': INTO_THE_FORGE}
     context = slots.Context(
-        open_forge=lambda: Forge(token='the-admin-token', run=gh),
+        open_forge=lambda: github_secrets.Forge(token='the-admin-token', run=gh),
         open_vault=_unopened,
         open_environment=lambda: UNANSWERING_ENVIRONMENT,
         runner=silent,
@@ -674,7 +673,7 @@ def test_a_copy_whose_connection_times_out_refuses_its_row_and_the_walk_goes_on(
         targets=(slots.PulumiConfig(STACK, 'aCopiedKey'),),
     )
     context = slots.Context(
-        open_forge=lambda: Forge(token='the-admin-token', run=gh),
+        open_forge=lambda: github_secrets.Forge(token='the-admin-token', run=gh),
         open_vault=_unopened,
         open_environment=lambda: UNANSWERING_ENVIRONMENT,
         runner=started,

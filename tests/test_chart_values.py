@@ -27,7 +27,7 @@ from k8s_base_installation import CHART, Run, applied
 
 from kluster.lib.versions import CHART as CHART_PIN
 from kluster.lib.versions import NAMESPACE
-from kluster.scripts.update_crds.values import SEPARATOR, ValuePaths
+from kluster.scripts.update_crds import values as chart_values
 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module', name='applied')
@@ -77,9 +77,9 @@ def test_every_value_a_component_sets_is_one_its_pinned_chart_has(applied: Run) 
         if entry is None:
             missing.append(f'{component} installs chart {name}, which the record does not hold; run update_crds')
             continue
-        chart = ValuePaths.from_entry(entry)
+        chart = chart_values.ValuePaths.from_entry(entry)
         missing.extend(
-            f'{component} sets {SEPARATOR.join(path)} on chart {name} {entry["version"]}, which has no such value'
+            f'{component} sets {chart_values.SEPARATOR.join(path)} on chart {name} {entry["version"]}, which has no such value'
             for path in set_paths(values)
             if not chart.accepts(path)
         )
@@ -88,7 +88,7 @@ def test_every_value_a_component_sets_is_one_its_pinned_chart_has(applied: Run) 
 
 def test_a_path_below_a_free_form_map_is_accepted_and_a_sibling_is_not() -> None:
     """Below a map the chart leaves open any key is accepted; beside it the keys are the chart's."""
-    chart = ValuePaths(
+    chart = chart_values.ValuePaths(
         paths=frozenset({'podAnnotations', 'image', 'image.tag'}), free_form=frozenset({'podAnnotations'})
     )
 

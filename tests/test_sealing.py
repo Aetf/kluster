@@ -71,6 +71,7 @@ from kluster.scripts.credentials import (
     derived,
     devices,
     escrow,
+    kdbx,
     masters,
     oci_iam,
     pki,
@@ -78,8 +79,6 @@ from kluster.scripts.credentials import (
     sealing,
     workstation,
 )
-from kluster.scripts.credentials.kdbx import KdbxError, KdbxStore
-from kluster.scripts.credentials.pulumi_config import SlotRefused
 from kluster.stacks import physical
 
 #: Bounds one `kubeseal` call: every call here is local.
@@ -225,7 +224,9 @@ class PathPulumi(RecordedPulumi):
                     return json.dumps({'value': value, 'secret': self.misreports == 'secret'})
                 if path in self.config:
                     return json.dumps({'value': self.config[path], 'secret': True})
-                raise SlotRefused(f'`pulumi config get --path {path}` failed: configuration key not found')
+                raise pulumi_config.SlotRefused(
+                    f'`pulumi config get --path {path}` failed: configuration key not found'
+                )
             case ['stack', 'output', '--json', '--show-secrets', '--stack', _]:
                 self.invocations.append(list(args))
                 return json.dumps(self.outputs)
@@ -265,7 +266,7 @@ def stacks() -> Stacks:
 @pytest.fixture(scope='module')
 def locked_kit(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """A kit file nothing has unlocked, so a command that reaches into it asks for its password."""
-    return KdbxStore.create(tmp_path_factory.mktemp('locked-kit') / 'kit.kdbx', 'kit-password').path
+    return kdbx.KdbxStore.create(tmp_path_factory.mktemp('locked-kit') / 'kit.kdbx', 'kit-password').path
 
 
 @pytest.fixture
@@ -332,7 +333,7 @@ def test_a_writer_key_opens_under_any_name_in_its_namespace_and_in_no_other_name
 def test_a_seal_refuses_data_whose_keys_are_not_the_rows(sealer: sealing.Sealer) -> None:
     value = conventions.sealed.DNS01_TOKEN
 
-    with pytest.raises(SlotRefused, match=value.name):
+    with pytest.raises(pulumi_config.SlotRefused, match=value.name):
         _ = sealer.seal(value, {f'not-{key}': 'a-value' for key in value.keys})
 
 
@@ -365,7 +366,7 @@ def test_a_write_that_does_not_read_back_as_written_and_as_plain_is_refused(
     stacks.runner(K8S_BASE).misreports = misreports
     sealer = sealing.Sealer(open_stack=stacks.open, run=sealed_as_marked)
 
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         sealer.deliver(conventions.sealed.BGP_PASSWORD, {'password': 'a-password'})
 
 
@@ -379,7 +380,7 @@ def test_a_seal_into_a_stack_that_does_not_exist_is_refused_before_anything_is_s
     stacks.runner(K8S_BASE).stacks.clear()
     sealer = sealing.Sealer(open_stack=stacks.open, run=recording)
 
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         _ = sealer.stack(conventions.sealed.DNS01_TOKEN)
     assert stacks.runner(K8S_BASE).stacks == []
     assert sealed == []
@@ -462,18 +463,18 @@ def test_the_write_is_held_to_what_the_real_cli_accepts(tmp_path: Path, monkeypa
 
 
 def test_a_physical_stack_that_exports_no_kubeconfig_has_no_cluster(stacks: Stacks) -> None:
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         _ = sealing.cluster_kubeconfig(stacks.open(PHYSICAL))
 
     stacks.runner(PHYSICAL).stacks.clear()
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         _ = sealing.cluster_kubeconfig(stacks.open(PHYSICAL))
 
 
 def test_a_kubeconfig_left_as_the_unknown_sentinel_is_refused(stacks: Stacks) -> None:
     stacks.runner(PHYSICAL).outputs[conventions.PHYSICAL_OUTPUTS.kubeconfig] = rpc.UNKNOWN
 
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         _ = sealing.cluster_kubeconfig(stacks.open(PHYSICAL))
 
 
@@ -492,7 +493,7 @@ def api(monkeypatch: pytest.MonkeyPatch) -> FakeApi:
 
 
 @pytest.fixture
-def kit(api: FakeApi) -> KdbxStore:
+def kit(api: FakeApi) -> kdbx.KdbxStore:
     store = MemoryKit()
     _ = cloudflare.adopt_seed(token=console_seed(api), seeds=store, seed_entry=derived.CLOUDFLARE_SEED_ENTRY)
     return store
@@ -511,7 +512,7 @@ def _public_route(zone: str) -> conventions.routes.Exposure:
 
 def test_the_dns01_token_is_scoped_to_the_served_zones_and_sealed_for_the_issuer(
     api: FakeApi,
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     sealer: sealing.Sealer,
     stacks: Stacks,
     kubeseal: str,
@@ -538,7 +539,7 @@ def test_the_dns01_token_is_scoped_to_the_served_zones_and_sealed_for_the_issuer
 
 def test_a_route_in_another_zone_widens_the_dns01_token_to_it(
     api: FakeApi,
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     sealer: sealing.Sealer,
     stacks: Stacks,
     kubeseal: str,
@@ -559,28 +560,28 @@ def test_a_route_in_another_zone_widens_the_dns01_token_to_it(
 
 
 def test_the_dns01_mint_refuses_a_scope_with_no_zone_before_anything_is_minted(
-    api: FakeApi, kit: KdbxStore, sealer: sealing.Sealer, stacks: Stacks, monkeypatch: pytest.MonkeyPatch
+    api: FakeApi, kit: kdbx.KdbxStore, sealer: sealing.Sealer, stacks: Stacks, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(conventions.routes, 'served_zones', lambda: ())
 
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         _ = derived.cloudflare_dns01(kit, sealer=sealer)
     assert _dns01_live(api) == []
     assert written(stacks, conventions.sealed.DNS01_TOKEN) == {}
 
 
 def test_the_dns01_mint_refuses_a_missing_declaring_stack_before_anything_is_minted(
-    api: FakeApi, kit: KdbxStore, sealer: sealing.Sealer, stacks: Stacks
+    api: FakeApi, kit: kdbx.KdbxStore, sealer: sealing.Sealer, stacks: Stacks
 ) -> None:
     stacks.runner(K8S_BASE).stacks.clear()
 
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         _ = derived.cloudflare_dns01(kit, sealer=sealer)
     assert _dns01_live(api) == []
 
 
 def test_rotating_the_dns01_token_retires_the_one_it_replaces(
-    api: FakeApi, kit: KdbxStore, sealer: sealing.Sealer
+    api: FakeApi, kit: kdbx.KdbxStore, sealer: sealing.Sealer
 ) -> None:
     first = derived.cloudflare_dns01(kit, sealer=sealer)
 
@@ -609,7 +610,7 @@ def tenancy(monkeypatch: pytest.MonkeyPatch) -> Tenancy:
 
 
 @pytest.fixture
-def oci_kit(tenancy: Tenancy) -> KdbxStore:
+def oci_kit(tenancy: Tenancy) -> kdbx.KdbxStore:
     """A kit holding the OCI seed, created the way a bring-up creates it."""
     store = MemoryKit()
     root = masters.Credential(
@@ -632,7 +633,7 @@ def _reader_keys(tenancy: Tenancy) -> list[str]:
 
 
 def test_the_metrics_reader_is_sealed_for_the_pull_in_monitoring_and_signs_as_the_reader(
-    tenancy: Tenancy, oci_kit: KdbxStore, sealer: sealing.Sealer, stacks: Stacks, kubeseal: str, key_pair: KeyPair
+    tenancy: Tenancy, oci_kit: kdbx.KdbxStore, sealer: sealing.Sealer, stacks: Stacks, kubeseal: str, key_pair: KeyPair
 ) -> None:
     value = conventions.sealed.OCI_METRICS
 
@@ -652,24 +653,24 @@ def test_the_metrics_reader_is_sealed_for_the_pull_in_monitoring_and_signs_as_th
 
 
 def test_the_metrics_reader_mint_refuses_a_missing_declaring_stack_before_anything_is_minted(
-    tenancy: Tenancy, oci_kit: KdbxStore, sealer: sealing.Sealer, stacks: Stacks
+    tenancy: Tenancy, oci_kit: kdbx.KdbxStore, sealer: sealing.Sealer, stacks: Stacks
 ) -> None:
     stacks.runner(K8S_BASE).stacks.clear()
 
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         _ = derived.oci_metrics(oci_kit, sealer=sealer, connect=tenancy)
     assert _reader_keys(tenancy) == []
 
 
 def test_a_metrics_reader_seal_that_fails_leaves_the_key_already_sealed_live(
-    tenancy: Tenancy, oci_kit: KdbxStore, stacks: Stacks
+    tenancy: Tenancy, oci_kit: kdbx.KdbxStore, stacks: Stacks
 ) -> None:
     sealer = sealing.Sealer(open_stack=stacks.open, run=sealed_as_marked)
     _ = derived.oci_metrics(oci_kit, sealer=sealer, connect=tenancy)
     (live,) = _reader_keys(tenancy)
     stacks.runner(K8S_BASE).misreports = 'value'
 
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         _ = derived.oci_metrics(oci_kit, sealer=sealer, connect=tenancy)
 
     # The key the cluster holds is retired only once its successor is written,
@@ -680,7 +681,7 @@ def test_a_metrics_reader_seal_that_fails_leaves_the_key_already_sealed_live(
 
 
 def test_rotating_the_metrics_reader_retires_the_key_it_replaces(
-    tenancy: Tenancy, oci_kit: KdbxStore, stacks: Stacks
+    tenancy: Tenancy, oci_kit: kdbx.KdbxStore, stacks: Stacks
 ) -> None:
     sealer = sealing.Sealer(open_stack=stacks.open, run=sealed_as_marked)
     _ = derived.oci_metrics(oci_kit, sealer=sealer, connect=tenancy)
@@ -694,7 +695,7 @@ def test_rotating_the_metrics_reader_retires_the_key_it_replaces(
 
 def test_the_address_reader_is_sealed_in_monitoring_under_its_own_row_and_signs_as_its_own_user(
     tenancy: Tenancy,
-    oci_kit: KdbxStore,
+    oci_kit: kdbx.KdbxStore,
     sealer: sealing.Sealer,
     stacks: Stacks,
     kubeseal: str,
@@ -753,7 +754,7 @@ def b2_account(monkeypatch: pytest.MonkeyPatch) -> b2_api.FakeApi:
 
 
 @pytest.fixture
-def b2_kit(b2_account: b2_api.FakeApi) -> KdbxStore:
+def b2_kit(b2_account: b2_api.FakeApi) -> kdbx.KdbxStore:
     """A kit holding the B2 seed, created the way a bring-up creates it."""
     store = MemoryKit()
     root = masters.Credential(
@@ -765,7 +766,7 @@ def b2_kit(b2_account: b2_api.FakeApi) -> KdbxStore:
 
 def test_the_freshness_key_is_sealed_for_the_check_in_monitoring_as_the_minted_key(
     b2_account: b2_api.FakeApi,
-    b2_kit: KdbxStore,
+    b2_kit: kdbx.KdbxStore,
     sealer: sealing.Sealer,
     stacks: Stacks,
     kubeseal: str,
@@ -786,23 +787,23 @@ def test_the_freshness_key_is_sealed_for_the_check_in_monitoring_as_the_minted_k
 
 
 def test_the_freshness_mint_refuses_a_missing_declaring_stack_before_anything_is_minted(
-    b2_account: b2_api.FakeApi, b2_kit: KdbxStore, sealer: sealing.Sealer, stacks: Stacks
+    b2_account: b2_api.FakeApi, b2_kit: kdbx.KdbxStore, sealer: sealing.Sealer, stacks: Stacks
 ) -> None:
     stacks.runner(K8S_BASE).stacks.clear()
 
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         _ = derived.b2_freshness_dumps(b2_kit, sealer=sealer)
     assert b2_account.named(b2.FRESHNESS_DUMPS_NAME) == []
 
 
 def test_a_freshness_write_that_fails_leaves_the_key_the_check_holds_live(
-    b2_account: b2_api.FakeApi, b2_kit: KdbxStore, stacks: Stacks
+    b2_account: b2_api.FakeApi, b2_kit: kdbx.KdbxStore, stacks: Stacks
 ) -> None:
     sealer = sealing.Sealer(open_stack=stacks.open, run=sealed_as_marked)
     live = derived.b2_freshness_dumps(b2_kit, sealer=sealer)
     stacks.runner(K8S_BASE).misreports = 'value'
 
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         _ = derived.b2_freshness_dumps(b2_kit, sealer=sealer)
 
     # The stack did not take the new key: the key the cluster's check holds
@@ -840,7 +841,7 @@ def test_a_record_with_nothing_to_seal_the_workers_end_with_leaves_the_gateways_
     secret = tmp_path / 'password'
     _ = secret.write_text('a-drawn-password\n')
 
-    with pytest.raises(KdbxError):
+    with pytest.raises(kdbx.KdbxError):
         _ = devices.deliver(BGP, stack=stacks.open(BGP.stack), given={'password': str(secret)}, sealer=None)
 
     assert stacks.runner(PHYSICAL).config == {}
@@ -852,11 +853,11 @@ def test_a_seal_that_fails_leaves_the_gateways_end_unwritten(stacks: Stacks, tmp
 
     def refusing(args: Sequence[str], *, stdin: str | None) -> str:
         _ = args, stdin
-        raise SlotRefused('kubeseal refused: a certificate it cannot use')
+        raise pulumi_config.SlotRefused('kubeseal refused: a certificate it cannot use')
 
     sealer = sealing.Sealer(open_stack=stacks.open, run=refusing)
 
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         _ = devices.deliver(BGP, stack=stacks.open(BGP.stack), given={'password': str(secret)}, sealer=sealer)
     # The two ends are one value: a gateway configured with a password the
     # worker never received is a session down until somebody notices.
@@ -870,7 +871,7 @@ def test_a_record_whose_declaring_stack_does_not_exist_writes_neither_end(
     _ = secret.write_text('a-drawn-password\n')
     stacks.runner(K8S_BASE).stacks.clear()
 
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         _ = devices.deliver(BGP, stack=stacks.open(BGP.stack), given={'password': str(secret)}, sealer=sealer)
     # Refused before the gateway's end is written, for the reason a refused
     # seal is: the two ends are one value.
@@ -891,7 +892,7 @@ def test_seal_writes_the_worker_s_copy_of_what_the_gateway_s_stack_holds(
 def test_seal_before_the_password_is_recorded_names_the_command_that_records_it(
     stacks: Stacks, sealer: sealing.Sealer
 ) -> None:
-    with pytest.raises(SlotRefused) as refused:
+    with pytest.raises(pulumi_config.SlotRefused) as refused:
         devices.seal(BGP, stack=stacks.open(BGP.stack), sealer=sealer)
     assert ('derived', devices.BGP, 'record') in named_leaves(str(refused.value))
     assert written(stacks, conventions.sealed.BGP_PASSWORD) == {}
@@ -902,7 +903,7 @@ def test_seal_before_the_declaring_stack_exists_is_refused_and_writes_nothing(st
     stacks.runner(K8S_BASE).stacks.clear()
     sealer = sealing.Sealer(open_stack=stacks.open, run=sealed_as_marked)
 
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         devices.seal(BGP, stack=stacks.open(BGP.stack), sealer=sealer)
 
     assert written(stacks, conventions.sealed.BGP_PASSWORD) == {}
@@ -941,7 +942,7 @@ def test_seal_against_a_state_backend_that_does_not_answer_is_not_told_the_passw
         run=runner,
     )
 
-    with pytest.raises(SlotRefused) as refused:
+    with pytest.raises(pulumi_config.SlotRefused) as refused:
         devices.seal(BGP, stack=slot, sealer=unreached)
 
     assert refused.value is runner.refusals[0]
@@ -953,11 +954,11 @@ def test_seal_of_a_password_the_stack_holds_but_cannot_be_read_is_not_told_it_is
     """The stack lists the key, so whatever the read was refused for, the password is not absent."""
     stacks.runner(PHYSICAL).undecryptable.add(physical.GATEWAY_BGP_PASSWORD)
 
-    with pytest.raises(SlotRefused) as refused:
+    with pytest.raises(pulumi_config.SlotRefused) as refused:
         devices.seal(BGP, stack=stacks.open(BGP.stack), sealer=unreached)
 
     # The read's own refusal, unchanged, rather than one that says it is missing.
-    with pytest.raises(SlotRefused) as read:
+    with pytest.raises(pulumi_config.SlotRefused) as read:
         _ = stacks.open(BGP.stack).get(physical.GATEWAY_BGP_PASSWORD)
     assert str(refused.value) == str(read.value)
     assert written(stacks, conventions.sealed.BGP_PASSWORD) == {}
@@ -1015,7 +1016,7 @@ def test_a_value_that_is_not_a_webhook_id_is_refused_before_anything_is_sealed(
 
     with (
         caplog.at_level(logging.DEBUG),
-        pytest.raises(SlotRefused) as refused,
+        pytest.raises(pulumi_config.SlotRefused) as refused,
     ):
         devices.record_sealed(WEBHOOK, sealer=sealer, given={'webhook-id': str(_webhook_id_file(tmp_path, pasted))})
 
@@ -1181,7 +1182,7 @@ def test_a_dkim_key_the_mail_zones_do_not_publish_is_refused_before_anything_is_
 
     with (
         caplog.at_level(logging.DEBUG),
-        pytest.raises(SlotRefused) as refused,
+        pytest.raises(pulumi_config.SlotRefused) as refused,
     ):
         devices.record_sealed(DKIM, sealer=sealer, given={'key': str(key)})
 
@@ -1249,7 +1250,7 @@ def test_the_dkim_key_is_sealed_at_its_path_for_exims_secret_and_read_back(
     assert unseal(kubeseal, key_pair, value, written(stacks, value)) == {'tls.key': pem.strip()}
 
     apps.misreports = 'value'
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         devices.record_sealed(_published_as(txt), sealer=sealer, given={'key': str(key)})
 
 
@@ -1266,7 +1267,7 @@ def test_a_dkim_key_is_never_taken_at_a_terminal(
 
     monkeypatch.setattr('sys.stdin', Terminal('-----BEGIN PRIVATE KEY-----\n'))
 
-    with pytest.raises(KdbxError):
+    with pytest.raises(kdbx.KdbxError):
         devices.record_sealed(DKIM, sealer=sealer, given={'key': given})
 
 
@@ -1323,7 +1324,7 @@ def test_grafanas_client_is_sealed_from_the_piped_secret_data_at_its_paths_and_r
 
     runner.misreports = 'value'
     _piped(monkeypatch, _secret_data(CLIENT))
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         devices.record_sealed(GRAFANA, sealer=sealer, given={'data': None})
 
 
@@ -1353,7 +1354,7 @@ def test_grafanas_client_is_refused_unless_both_keys_carry_a_value_and_nothing_i
     sealer, run = recorded
     _piped(monkeypatch, piped)
 
-    with caplog.at_level(logging.DEBUG), pytest.raises(SlotRefused) as refused:
+    with caplog.at_level(logging.DEBUG), pytest.raises(pulumi_config.SlotRefused) as refused:
         devices.record_sealed(GRAFANA, sealer=sealer, given={'data': None})
 
     assert not run.seals()
@@ -1412,7 +1413,7 @@ def test_what_is_no_fine_grained_token_is_refused_before_anything_is_sealed(
     sealer, run = recorded
     _piped(monkeypatch, piped)
 
-    with caplog.at_level(logging.DEBUG), pytest.raises(SlotRefused) as refused:
+    with caplog.at_level(logging.DEBUG), pytest.raises(pulumi_config.SlotRefused) as refused:
         devices.record_sealed(RUNNERS, sealer=sealer, given={'token': None})
 
     assert not run.seals()
@@ -1521,7 +1522,7 @@ def test_seal_into_an_apps_stack_that_does_not_exist_refuses_before_the_kit_is_o
     sealer, _ = recorded
     _ = escrow.adopt(vault, STORAGE_LABEL, _storage_key(1))
 
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         _ = derived.authelia_storage_key_seal(_no_kit, registry=vault.registry, sealer=sealer)
 
 
@@ -1555,7 +1556,9 @@ class StorageKeyCheckout:
         return self._run('seal', *options, opens_kit=True)
 
     def _run(self, *command: str, opens_kit: bool) -> int:
-        def opened(_cls: type[escrow.Vault], _kit: KdbxStore, _registry: escrow.Registry | None = None) -> escrow.Vault:
+        def opened(
+            _cls: type[escrow.Vault], _kit: kdbx.KdbxStore, _registry: escrow.Registry | None = None
+        ) -> escrow.Vault:
             return self.vault if opens_kit else _no_kit()
 
         self.monkeypatch.setattr(escrow.Vault, 'open', classmethod(opened))
@@ -1731,7 +1734,7 @@ class StatePulumi(PathPulumi):
 
     def __call__(self, args: Sequence[str], *, cwd: Path, env: Mapping[str, str], stdin: str | None) -> str:
         if list(args[:2]) == ['stack', 'output'] and env.get('PULUMI_CONFIG_PASSPHRASE') != 'the-physical-passphrase':
-            raise SlotRefused('`pulumi stack output` failed: error: incorrect passphrase')
+            raise pulumi_config.SlotRefused('`pulumi stack output` failed: error: incorrect passphrase')
         return super().__call__(args, cwd=cwd, env=env, stdin=stdin)
 
 
@@ -1800,7 +1803,7 @@ def test_the_etcd_snapshots_key_physical_does_not_export_refuses_its_seal_before
     }
     sealer = sealing.Sealer(open_stack=backed.open, run=sealed_as_marked)
 
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         _ = derived.b2_writer_seal(sealer=sealer, only=conventions.sealed.ETCD_WRITER_KEY.name)
 
     assert nothing_written(backed)
@@ -1811,7 +1814,7 @@ def test_an_only_that_names_no_writer_key_refuses_before_physical_is_read(backed
     name = conventions.sealed.ALERT_WEBHOOK.name
     sealer = sealing.Sealer(open_stack=backed.open, run=sealed_as_marked)
 
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         _ = derived.b2_writer_seal(sealer=sealer, only=name)
 
     assert not [args for args in backed.runner(PHYSICAL).invocations if args[:2] == ['stack', 'output']]
@@ -1825,7 +1828,7 @@ def test_a_writer_key_physical_does_not_export_refuses_the_seal_before_anything_
     backed.runner(PHYSICAL).outputs = {BACKUP_KEYS: {scope: key for scope, key in EXPORTED.items() if scope != missing}}
     sealer = sealing.Sealer(open_stack=backed.open, run=sealed_as_marked)
 
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         _ = derived.b2_writer_seal(sealer=sealer)
 
     assert nothing_written(backed)
@@ -1845,7 +1848,7 @@ def test_a_writer_key_half_that_is_not_a_key_half_refuses_the_seal_before_anythi
     backed.runner(PHYSICAL).outputs = {BACKUP_KEYS: EXPORTED | {scope: exported}}
     sealer = sealing.Sealer(open_stack=backed.open, run=sealed_as_marked)
 
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         _ = derived.b2_writer_seal(sealer=sealer)
 
     assert nothing_written(backed)
@@ -1856,7 +1859,7 @@ def test_a_writer_key_left_as_the_unknown_sentinel_is_refused(backed: Stacks) ->
     backed.runner(PHYSICAL).outputs = {BACKUP_KEYS: EXPORTED | {scope: {'id': rpc.UNKNOWN, 'secret': rpc.UNKNOWN}}}
     sealer = sealing.Sealer(open_stack=backed.open, run=sealed_as_marked)
 
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         _ = derived.b2_writer_seal(sealer=sealer)
 
     assert nothing_written(backed)
@@ -1869,7 +1872,7 @@ def test_a_writer_key_seal_into_a_stack_that_does_not_exist_reads_nothing_of_phy
     backed.runner(stack).stacks.clear()
     sealer = sealing.Sealer(open_stack=backed.open, run=sealed_as_marked)
 
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         _ = derived.b2_writer_seal(sealer=sealer)
 
     assert not [args for args in backed.runner(PHYSICAL).invocations if args[:2] == ['stack', 'output']]
@@ -1933,7 +1936,7 @@ def test_an_only_that_names_a_writer_key_refuses_the_reader_seal_before_physical
     name = conventions.sealed.ETCD_WRITER_KEY.name
     sealer = sealing.Sealer(open_stack=backed.open, run=sealed_as_marked)
 
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         _ = derived.b2_reader_seal(sealer=sealer, only=name)
 
     assert not [args for args in backed.runner(PHYSICAL).invocations if args[:2] == ['stack', 'output']]
@@ -1946,7 +1949,7 @@ def test_a_reader_physical_does_not_export_refuses_its_seal_before_anything_is_w
     backed.runner(PHYSICAL).outputs = {BACKUP_KEYS: EXPORTED}
     sealer = sealing.Sealer(open_stack=backed.open, run=sealed_as_marked)
 
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         _ = derived.b2_reader_seal(sealer=sealer)
 
     assert nothing_written(backed)
@@ -2005,7 +2008,7 @@ def test_a_bucket_key_seal_needs_no_kit_on_a_machine_holding_both_passphrase_slo
     credential_files.mkdir(parents=True)
     _ = (credential_files / workstation.PASSPHRASE).write_text('the-stack-passphrase\n')
     _ = (credential_files / workstation.PHYSICAL_PASSPHRASE).write_text('the-physical-passphrase\n')
-    kit = KdbxStore.create(tmp_path / 'kit.kdbx', 'kit-password')
+    kit = kdbx.KdbxStore.create(tmp_path / 'kit.kdbx', 'kit-password')
     bundle = tmp_path / 'bundle'
     bundle.mkdir()
     _ = (bundle / 'backend-url').write_text('postgres://operator@192.0.2.10:5432/pulumi_state\n')
@@ -2174,7 +2177,7 @@ def test_the_etcd_drill_generator_into_a_k8s_base_that_does_not_exist_draws_noth
     sealer = sealing.Sealer(open_stack=absent.open, run=sealed_as_marked)
     recipient_file = tmp_path / 'etcd-drill-recipient.txt'
 
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         _ = derived.etcd_drill_age_identity(sealer=sealer, recipient_file=recipient_file)
     assert not recipient_file.exists()
     assert absent.runner(K8S_BASE).plain == {}
@@ -2192,7 +2195,7 @@ def test_a_seal_that_fails_leaves_the_recipient_on_file_as_it_was(stacks: Stacks
     recipient_file = tmp_path / 'etcd-drill-recipient.txt'
     _ = recipient_file.write_text('# the key in service\nage1inservice\n')
 
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         _ = derived.etcd_drill_age_identity(sealer=sealer, recipient_file=recipient_file)
     assert recipients_on_file(recipient_file) == ['age1inservice']
     assert stacks.runner(K8S_BASE).plain == {}
@@ -2212,7 +2215,7 @@ def test_the_etcd_drill_generator_needs_no_kit_on_a_machine_holding_its_stacks_p
     """
     credential_files.mkdir(parents=True)
     _ = (credential_files / workstation.PASSPHRASE).write_text('the-stack-passphrase\n')
-    kit = KdbxStore.create(tmp_path / 'kit.kdbx', 'kit-password')
+    kit = kdbx.KdbxStore.create(tmp_path / 'kit.kdbx', 'kit-password')
     bundle_dir = tmp_path / 'bundle'
     bundle_dir.mkdir()
     _ = (bundle_dir / 'backend-url').write_text('postgres://operator@192.0.2.10:5432/pulumi_state\n')
@@ -2389,7 +2392,7 @@ def test_the_upkeep_seal_into_a_k8s_base_that_does_not_exist_opens_no_escrow() -
 
     sealer = sealing.Sealer(open_stack=absent.open, run=sealed_as_marked)
 
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         _ = derived.state_backend_upkeep(unopened, sealer=sealer)
     assert absent.runner(K8S_BASE).plain == {}
 
@@ -2500,7 +2503,7 @@ def test_a_generation_the_escrow_here_lacks_refuses_the_restore_rather_than_bein
         for number, certificate in ((1, first), (2, second), (3, third))
     ]
 
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         _ = sealing.restore_plan({1: first, 2: second}, cluster)
 
 
@@ -2643,7 +2646,7 @@ def test_a_restart_the_controller_does_not_take_refuses_the_restore(
         secrets={'sealed-secrets-keystray': (sealing.ACTIVE, stray)}, served=stray, ignore_restart=True
     )
 
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         _ = _restore(vault, stacks, committed, controller)
     assert controller.labels() == {
         sealing.key_secret_name(1): sealing.ACTIVE,
@@ -2672,7 +2675,7 @@ def test_a_failed_write_of_a_sealing_key_quotes_none_of_it(tmp_path: Path, monke
     monkeypatch.setenv('PATH', str(tmp_path), prepend=os.pathsep)
     key = sealing.SealingKey.parse(_sealing_value(START))
 
-    with pytest.raises(SlotRefused) as refused:
+    with pytest.raises(pulumi_config.SlotRefused) as refused:
         sealing.Cluster(tmp_path / 'kubeconfig').write(sealing.key_secret_name(1), key)
 
     # The whole traceback, the exceptions the refusal was raised from included.
@@ -2750,7 +2753,7 @@ def test_a_listing_with_a_secret_that_holds_no_data_prints_no_other_secrets_priv
         {'metadata': {'name': 'whole', 'labels': labels}, 'data': data},
         {'metadata': {'name': 'bare', 'labels': labels}},
     ]
-    with _serving(tmp_path, secrets) as kubeconfig, pytest.raises(SlotRefused) as refused:
+    with _serving(tmp_path, secrets) as kubeconfig, pytest.raises(pulumi_config.SlotRefused) as refused:
         _ = sealing.Cluster(kubeconfig, run=run).keys()
 
     assert 'bare' in str(refused.value), 'the refusal does not name the Secret'
@@ -2876,7 +2879,7 @@ def test_a_value_sealed_with_no_cluster_opens_under_the_generation_whose_certifi
 def test_a_checkout_with_no_certificate_has_nothing_to_seal_with_and_names_the_command_that_writes_one(
     stacks: Stacks, tmp_path: Path
 ) -> None:
-    with pytest.raises(SlotRefused) as refused:
+    with pytest.raises(pulumi_config.SlotRefused) as refused:
         _ = sealing.Sealer(open_stack=stacks.open, certificate=tmp_path / 'absent.pem')
 
     assert ('derived', derived.SEALING_KEY_ROW, 'generate') in named_leaves(str(refused.value))
@@ -2925,7 +2928,7 @@ def test_an_expired_certificate_has_nothing_sealed_to_it_and_the_refusal_names_t
     expired = tmp_path / 'sealing-certificate.pem'
     _ = expired.write_text(_certificate_of(_sealing_value(START - 2 * sealing.KEY_VALIDITY)))
 
-    with pytest.raises(SlotRefused) as refused:
+    with pytest.raises(pulumi_config.SlotRefused) as refused:
         _ = sealing.Sealer(open_stack=stacks.open, certificate=expired)
 
     assert str(expired) in str(refused.value)
@@ -2972,7 +2975,7 @@ def test_import_refuses_a_certificate_over_another_key_before_the_kit_is_opened(
     def unopened() -> escrow.Vault:
         raise AssertionError('the kit was opened for a value refused on sight')
 
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         _ = derived.sealing_key_import(
             unopened, f'{certificate}{key}', certificate_file=tmp_path / 'sealing-certificate.pem'
         )

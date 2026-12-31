@@ -16,7 +16,7 @@ Two properties are the point:
     `bootstrap` probes the kit it fills. `rotate` probes the successor it
     writes, and where a row is there it finishes that row's retirement rather
     than minting again; the one thing it records is the successor's lineage
-    (`KdbxStore.mark_successor_of`), which says what the file is and not what
+    (`kdbx.KdbxStore.mark_successor_of`), which says what the file is and not what
     ran.
 -   **One password, and only for the kit.** The kit is unlocked once and
     passed down, so a bootstrap that pauses for two console visits does not
@@ -36,14 +36,12 @@ from pathlib import Path
 
 from kluster.lib import bundle, stack_environment
 
-from . import aws, b2, cloudflare, entries, escrow, masters, oci_iam, pulumi_config, workstation
-from .kdbx import KdbxError, KdbxStore, kit_stands_at, require_writable
-from .masters import CredentialRejected, Prompt
+from . import aws, b2, cloudflare, entries, escrow, kdbx, masters, oci_iam, pulumi_config, workstation
 
 log = logging.getLogger(__name__)
 
 
-def root(member: str, prompt: Prompt) -> masters.Credential:
+def root(member: str, prompt: masters.Prompt) -> masters.Credential:
     """The account root a mint needs, read at the moment it is needed.
 
     Late rather than up front: a bootstrap that has to stop for a console
@@ -63,7 +61,7 @@ def _ask_token(seed: entries.Seed) -> str:
     """One hidden paste of a console credential's secret; empty is a refusal to give one."""
     secret = getpass.getpass(f'{seed.title} — the token: ').strip()
     if not secret:
-        raise KdbxError(f'{seed.title}: the token is required')
+        raise kdbx.KdbxError(f'{seed.title}: the token is required')
     return secret
 
 
@@ -78,7 +76,7 @@ def _read_console_token(seed: entries.Seed) -> str:
     return _ask_token(seed)
 
 
-def _left_behind(seed: entries.Seed, rotated: Sequence[str], into: KdbxStore) -> str:
+def _left_behind(seed: entries.Seed, rotated: Sequence[str], into: kdbx.KdbxStore) -> str:
     """What stopping a rotation at `seed`'s row leaves in the two kits, and how it goes on.
 
     Said by the refusal that stops there, because nothing else says it: the
@@ -101,7 +99,7 @@ def _left_behind(seed: entries.Seed, rotated: Sequence[str], into: KdbxStore) ->
     )
 
 
-def _adopt_pasted_seed(seed: entries.Seed, *, into: KdbxStore, rotated: Sequence[str]) -> str:
+def _adopt_pasted_seed(seed: entries.Seed, *, into: kdbx.KdbxStore, rotated: Sequence[str]) -> str:
     """The console-made row of a rotation: a refused paste is asked again.
 
     Every refusal `cloudflare.adopt_seed` raises -- the value is not a token,
@@ -109,12 +107,12 @@ def _adopt_pasted_seed(seed: entries.Seed, *, into: KdbxStore, rotated: Sequence
     operator fixes on the dashboard page they are standing on, so asking
     again costs one paste where stopping costs a second run of `rotate` and a
     second console visit. The line between what is asked again and what is
-    raised is `CredentialRejected`'s own -- the API said no -- so the network,
+    raised is `masters.CredentialRejected`'s own -- the API said no -- so the network,
     which no page fixes, is raised as it is. Nothing is stored by a refused
     paste; `adopt_seed` writes the row after its last check.
 
     Stopping is Ctrl-C or end of input, and the error that stops the run says
-    what state the two kits are left in -- as a `KdbxError`, so it ends the
+    what state the two kits are left in -- as a `kdbx.KdbxError`, so it ends the
     command the way every other refusal does, with that message and no
     traceback. An empty paste is asked again like a refused one: a copy that
     did not take is the very class of slip the re-ask exists to make cheap,
@@ -127,13 +125,13 @@ def _adopt_pasted_seed(seed: entries.Seed, *, into: KdbxStore, rotated: Sequence
         try:
             token = getpass.getpass(f'{seed.title} — the token (Ctrl-C to stop): ').strip()
         except (EOFError, KeyboardInterrupt) as exc:
-            raise KdbxError(f'{seed.title}: stopped at the paste; {_left_behind(seed, rotated, into)}') from exc
+            raise kdbx.KdbxError(f'{seed.title}: stopped at the paste; {_left_behind(seed, rotated, into)}') from exc
         if not token:
             log.warning('nothing pasted; paste the token, or Ctrl-C to stop')
             continue
         try:
             return cloudflare.adopt_seed(token=token, seeds=into, seed_entry=seed.entry)
-        except CredentialRejected as exc:
+        except masters.CredentialRejected as exc:
             log.error('%s: refused, and nothing was stored: %s', seed.title, exc)
             # The paste at this prompt is the only command the operator is
             # given: no refusal names one (`require_zone_visibility` says why),
@@ -142,7 +140,7 @@ def _adopt_pasted_seed(seed: entries.Seed, *, into: KdbxStore, rotated: Sequence
             log.warning('fix it on the dashboard page and paste the token again at this prompt, or Ctrl-C to stop')
 
 
-def _record_console_seed(seed: entries.Seed, prompt: Prompt, *, into: KdbxStore, entry: str) -> None:
+def _record_console_seed(seed: entries.Seed, prompt: masters.Prompt, *, into: kdbx.KdbxStore, entry: str) -> None:
     """Walk the operator through a credential no API can create, and write it.
 
     Reading and writing are one function because they are one act: a row's
@@ -156,7 +154,7 @@ def _record_console_seed(seed: entries.Seed, prompt: Prompt, *, into: KdbxStore,
     # keeps a token value from being typed into the identifier, echoed.
     identifier = prompt(f'{seed.title} — {seed.identifier} (the secret itself is asked next, hidden): ').strip()
     if not identifier:
-        raise KdbxError(f'{seed.title}: {seed.identifier} is required')
+        raise kdbx.KdbxError(f'{seed.title}: {seed.identifier} is required')
 
     into.put(entry, identifier, _ask_token(seed))
 
@@ -164,8 +162,8 @@ def _record_console_seed(seed: entries.Seed, prompt: Prompt, *, into: KdbxStore,
 def create_seed(
     seed: entries.Seed,
     *,
-    kit: KdbxStore,
-    prompt: Prompt,
+    kit: kdbx.KdbxStore,
+    prompt: masters.Prompt,
     entry: str | None = None,
     registry: escrow.Registry | None = None,
 ) -> None:
@@ -214,11 +212,11 @@ def create_seed(
         case _ if seed.kind == 'console':
             _record_console_seed(seed, prompt, into=kit, entry=where)
         case _:  # pragma: no cover - every §2 row is one of the above
-            raise KdbxError(f'minting {seed.member} is in the register (§2) but not yet implemented')
+            raise kdbx.KdbxError(f'minting {seed.member} is in the register (§2) but not yet implemented')
 
 
 def environment(
-    kit: KdbxStore, bundle_dir: Path, registry: escrow.Registry | None = None
+    kit: kdbx.KdbxStore, bundle_dir: Path, registry: escrow.Registry | None = None
 ) -> pulumi_config.BackendEnvironment:
     """What a Pulumi run needs here, recovered and read rather than stored.
 
@@ -346,7 +344,7 @@ def _physical_passphrase(vault: Callable[[], escrow.Vault]) -> str:
         raise stack_environment.EnvironmentRefused(str(exc)) from exc
 
 
-def re_encrypt_physical(kit: KdbxStore, bundle_dir: Path, registry: escrow.Registry | None = None) -> bool:
+def re_encrypt_physical(kit: kdbx.KdbxStore, bundle_dir: Path, registry: escrow.Registry | None = None) -> bool:
     """Move `physical` onto the newest generation of its own passphrase (`pulumi_config.Stack.re_encrypt`).
 
     Every passphrase it may be under comes out of the kit, which is what lets
@@ -412,7 +410,7 @@ def _slot_holding(passphrase: str) -> str | None:
     return None
 
 
-def re_encrypt_stacks(kit: KdbxStore, bundle_dir: Path, registry: escrow.Registry | None = None) -> list[str]:
+def re_encrypt_stacks(kit: kdbx.KdbxStore, bundle_dir: Path, registry: escrow.Registry | None = None) -> list[str]:
     """Move every stack under the stack passphrase onto its newest generation (`pulumi_config.ON_STACK_PASSPHRASE`).
 
     The newest generation is what the environment hands those stacks, held
@@ -448,11 +446,11 @@ def require_member(only: str | None) -> None:
     touches none of them, and reports the empty result as a finished run.
     """
     if only is not None and only not in entries.SEEDS:
-        raise KdbxError(f'no seed named {only!r}; expected one of {", ".join(entries.SEEDS)}')
+        raise kdbx.KdbxError(f'no seed named {only!r}; expected one of {", ".join(entries.SEEDS)}')
 
 
 def bootstrap(
-    kit: KdbxStore, *, prompt: Prompt, only: str | None = None, registry: escrow.Registry | None = None
+    kit: kdbx.KdbxStore, *, prompt: masters.Prompt, only: str | None = None, registry: escrow.Registry | None = None
 ) -> list[str]:
     """Fill the kit with every §2 row. Returns the members it created.
 
@@ -484,7 +482,7 @@ def bootstrap(
     return created
 
 
-def prove_account(kit: KdbxStore, seed: entries.Seed) -> None:
+def prove_account(kit: kdbx.KdbxStore, seed: entries.Seed) -> None:
     """Hold one row's account against what `conventions` records, changing nothing.
 
     **The account check each self-reproducing row's `rotate_seed` makes before
@@ -520,7 +518,7 @@ def prove_account(kit: KdbxStore, seed: entries.Seed) -> None:
         case entries.AWS:
             aws.verify_account(aws.Session.from_entry(kit, seed.entry).account_id)
         case _ if seed.mints_own_successor:
-            raise KdbxError(
+            raise kdbx.KdbxError(
                 f'rotating {seed.member} is in the register (§2) but its account check is not in the pre-flight'
             )
         case _:
@@ -539,13 +537,13 @@ class Successor:
 
     path: Path
     #: Unlocks an existing file.
-    open: Callable[[Path], KdbxStore]
+    open: Callable[[Path], kdbx.KdbxStore]
     #: Makes a new one. Called only once every refusal the pre-flight can
     #: raise has passed, and not at all where the file exists.
-    create: Callable[[Path], KdbxStore]
+    create: Callable[[Path], kdbx.KdbxStore]
 
 
-def holds(store: KdbxStore, seed: entries.Seed) -> bool:
+def holds(store: kdbx.KdbxStore, seed: entries.Seed) -> bool:
     """Whether `store` holds a complete row for `seed`: its own reader would succeed on it.
 
     Each family that has a reader answers for itself (`escrow.holds_recovery`,
@@ -570,7 +568,7 @@ def holds(store: KdbxStore, seed: entries.Seed) -> bool:
             )
 
 
-def live(kit: KdbxStore, into: KdbxStore | None, seed: entries.Seed) -> KdbxStore:
+def live(kit: kdbx.KdbxStore, into: kdbx.KdbxStore | None, seed: entries.Seed) -> kdbx.KdbxStore:
     """The kit whose row for `seed` is the live credential: the successor where it holds one, else the kit.
 
     Once a row has rotated its predecessor is retired at the platform, so a
@@ -583,7 +581,7 @@ def live(kit: KdbxStore, into: KdbxStore | None, seed: entries.Seed) -> KdbxStor
     return kit
 
 
-def require_successor_of(kit: KdbxStore, into: KdbxStore) -> None:
+def require_successor_of(kit: kdbx.KdbxStore, into: kdbx.KdbxStore) -> None:
     """Refuse an existing `--into` that is not `kit`'s own successor (§4.2).
 
     The successor's lineage marker names the predecessor it was written from,
@@ -596,20 +594,20 @@ def require_successor_of(kit: KdbxStore, into: KdbxStore) -> None:
     new one.
     """
     if into.uuid == kit.uuid:
-        raise KdbxError(
+        raise kdbx.KdbxError(
             f'{into.path} is the kit being rotated, or a copy of it (the same database identity as '
             f'{kit.path}); a rotation writes a new file, and resumes only into the one it was writing'
         )
     predecessor = into.predecessor_uuid()
     if predecessor is None:
-        raise KdbxError(
+        raise kdbx.KdbxError(
             f'{into.path} exists and carries no lineage marker, so it is not the successor of {kit.path}: '
             f'if `credentials --kdbx {into.path} kit ls` shows no row it is a successor that died before its '
             'marker was written, and is deleted by hand; if it shows rows it is some other kit, and a rotation '
             'writes a new file'
         )
     if predecessor != kit.uuid:
-        raise KdbxError(
+        raise kdbx.KdbxError(
             f'{into.path} is the successor of another kit ({predecessor}), not of {kit.path} ({kit.uuid}): a '
             'retired kit of this installation, or a successor written from a different one; a rotation resumes '
             'only into the successor it was writing'
@@ -617,10 +615,10 @@ def require_successor_of(kit: KdbxStore, into: KdbxStore) -> None:
 
 
 def rotate(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     successor: Successor,
     *,
-    prompt: Prompt,
+    prompt: masters.Prompt,
     only: str | None = None,
     registry: escrow.Registry | None = None,
 ) -> list[str]:
@@ -669,10 +667,10 @@ def rotate(
     """
     require_member(only)
     kit.unlock()
-    require_writable(successor.path)
+    kdbx.require_writable(successor.path)
     walk = [(member, seed) for member, seed in entries.SEEDS.items() if only is None or member == only]
-    into: KdbxStore | None = None
-    if kit_stands_at(successor.path):
+    into: kdbx.KdbxStore | None = None
+    if kdbx.kit_stands_at(successor.path):
         into = successor.open(successor.path)
         require_successor_of(kit, into)
         log.info('resuming into %s: a row it already holds is finished, not rotated again', successor.path)
@@ -721,6 +719,6 @@ def rotate(
                 else:
                     _record_console_seed(seed, prompt, into=into, entry=seed.entry)
             case _:
-                raise KdbxError(f'rotating {member} is in the register (§2) but not yet implemented')
+                raise kdbx.KdbxError(f'rotating {member} is in the register (§2) but not yet implemented')
         rotated.append(member)
     return rotated

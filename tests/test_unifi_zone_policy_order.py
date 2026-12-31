@@ -27,7 +27,7 @@ from mock_monitor import declaring, run_with
 from pulumi.runtime import rpc
 from unifi_controller import FIRST_CUSTOM, FIRST_PREDEFINED, Answer, Controller, ZonePolicies, refusal
 
-from kluster.components.gateway import unifi
+import kluster.components.gateway.unifi as unifi
 from kluster.providers import unifi_zone_policy_order as order
 
 PROJECT = 'kluster'

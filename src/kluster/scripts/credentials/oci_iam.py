@@ -92,10 +92,8 @@ from kluster.lib.secret import Secret
 
 from ... import conventions
 from ...lib import templates
-from . import entries, masters
+from . import entries, kdbx, masters
 from .delivery import Delivery
-from .kdbx import KdbxStore
-from .masters import CredentialRejected
 
 log = logging.getLogger(__name__)
 
@@ -501,7 +499,7 @@ def signing_config(tenancy: str, user: str, private_key_pem: str) -> dict[str, A
     try:
         oci.config.validate_config(config)
     except oci.exceptions.InvalidConfig as exc:
-        raise CredentialRejected(f'the OCI credential is not usable: {exc}') from exc
+        raise masters.CredentialRejected(f'the OCI credential is not usable: {exc}') from exc
     return config
 
 
@@ -567,7 +565,7 @@ class Principal:
         """
         ocid = getattr(resource, 'ocid', None)
         if not ocid:
-            raise CredentialRejected(
+            raise masters.CredentialRejected(
                 f'the identity domain returned a {kind} without an OCID, which is the name the kit and '
                 'the signing configuration need'
             )
@@ -1139,7 +1137,9 @@ def _mint_verified(iam: Iam, user: Principal, *, name: str) -> str:
     log.info('uploading a new API key for %s', name)
     assigned = iam.upload_key(user, pair.public_pem)
     if assigned != fingerprint(private_pem):
-        raise CredentialRejected(f'OCI registered fingerprint {assigned}, which is not the one this key computes to')
+        raise masters.CredentialRejected(
+            f'OCI registered fingerprint {assigned}, which is not the one this key computes to'
+        )
     minted = Iam.authorize(iam.tenancy, user.ocid, private_pem, connect=iam.connect, domain_url=iam.domain_url)
     log.info(
         'waiting for %s to authenticate (propagation is eventually consistent, usually well under a minute)', assigned
@@ -1267,7 +1267,7 @@ def _room_for_one_more(iam: Iam, user_id: str, *, name: str, live: str | None) -
         return
     spare = [fingerprint for fingerprint in held if fingerprint != live]
     if live is not None and len(spare) < len(held):
-        raise CredentialRejected(
+        raise masters.CredentialRejected(
             f'{name} already holds {len(held)} API keys (the quota) and the sweep could not make room. '
             f'Keep {live}: it is the key this kit holds the private half of and the one this command signs '
             f'as, and deleting it would leave the row recoverable only from the account root. Delete the '
@@ -1276,7 +1276,7 @@ def _room_for_one_more(iam: Iam, user_id: str, *, name: str, live: str | None) -
             f'`credentials {" ".join(DOMAIN_REPAIR)}` records it once, and until it does every rotation strands '
             'another key here (docs/credentials.md §4.3).'
         )
-    raise CredentialRejected(
+    raise masters.CredentialRejected(
         f'{name} already holds {len(held)} API keys (the quota), and this run cannot tell which of them is '
         'in use: nothing it reads holds the private half of any of them. Delete all but one in the console '
         'and run this again, or delete all of them and run this again, which is equally safe because the '
@@ -1298,7 +1298,7 @@ def domain_url(iam: Iam) -> str:
     for candidate in found:
         if candidate.kind == oci.identity.models.Domain.TYPE_DEFAULT:
             return candidate.url
-    raise CredentialRejected(
+    raise masters.CredentialRejected(
         'the tenancy has no default identity domain to retire API keys through '
         f'(it has: {", ".join(candidate.display_name for candidate in found) or "none"})'
     )
@@ -1315,7 +1315,7 @@ def _discovered_domain(iam: Iam, *, whose: str) -> str | None:
     """
     try:
         return domain_url(iam)
-    except (oci.exceptions.ServiceError, CredentialRejected) as exc:
+    except (oci.exceptions.ServiceError, masters.CredentialRejected) as exc:
         log.warning(
             'could not read the tenancy identity domain as the %s (%s); superseded keys may survive this run. '
             'Run `credentials seed oci domain` once, which reads it with the account root and records it on the row.',
@@ -1325,7 +1325,7 @@ def _discovered_domain(iam: Iam, *, whose: str) -> str | None:
         return None
 
 
-def _store(kit: KdbxStore, entry: str, row: SeedRow, *, domain: str | None) -> None:
+def _store(kit: kdbx.KdbxStore, entry: str, row: SeedRow, *, domain: str | None) -> None:
     """Write the row: user OCID, PEM attachment, tenancy and domain attributes (§2)."""
     kit.put(entry, row.user, '')
     kit.attach(entry, entries.OCI_KEY_ATTACHMENT, row.private_key.encode())
@@ -1349,7 +1349,7 @@ class SeedRow:
     private_key: Annotated[str, Secret] = field(repr=False, compare=False)
 
 
-def load_seed(store: KdbxStore, entry: str) -> SeedRow:
+def load_seed(store: kdbx.KdbxStore, entry: str) -> SeedRow:
     """The row's three stored parts."""
     return SeedRow(
         tenancy=store.attribute(entry, entries.OCI_TENANCY_ATTRIBUTE),
@@ -1358,7 +1358,7 @@ def load_seed(store: KdbxStore, entry: str) -> SeedRow:
     )
 
 
-def holds_seed(store: KdbxStore, entry: str) -> bool:
+def holds_seed(store: kdbx.KdbxStore, entry: str) -> bool:
     """Whether `entry` is a complete seed row: every part `load_seed` reads is there.
 
     `_store` is three saves, so a run that died between them leaves a row
@@ -1375,7 +1375,7 @@ def holds_seed(store: KdbxStore, entry: str) -> bool:
     )
 
 
-def load_domain(store: KdbxStore, entry: str) -> str | None:
+def load_domain(store: kdbx.KdbxStore, entry: str) -> str | None:
     """The row's identity domain URL, or None for a row written before it.
 
     Absent is a state rather than an error: kits exist that predate the
@@ -1410,7 +1410,7 @@ class _SeedSession:
         return self.iam.domain_url
 
 
-def _seed_session(store: KdbxStore, seed_entry: str, *, connect: Connect) -> _SeedSession:
+def _seed_session(store: kdbx.KdbxStore, seed_entry: str, *, connect: Connect) -> _SeedSession:
     """Read the seed row and authorize as it, repairing a pre-domain row on the way.
 
     The one preamble of every command the seed performs, its own rotation and
@@ -1436,7 +1436,7 @@ def _seed_session(store: KdbxStore, seed_entry: str, *, connect: Connect) -> _Se
 
 
 def adopt_domain(
-    store: KdbxStore, *, seed_entry: str, root: masters.Credential, connect: Connect = identity_client
+    store: kdbx.KdbxStore, *, seed_entry: str, root: masters.Credential, connect: Connect = identity_client
 ) -> str:
     """Record the tenancy's identity domain on a row that predates it.
 
@@ -1484,7 +1484,7 @@ def ensure(iam: Iam, identity: Identity) -> Principal:
 
 
 def create_seed(
-    *, root: masters.Credential, seeds: KdbxStore, seed_entry: str, connect: Connect = identity_client
+    *, root: masters.Credential, seeds: kdbx.KdbxStore, seed_entry: str, connect: Connect = identity_client
 ) -> str:
     """Create the seed user, its group, its policy and its key. Returns the user OCID.
 
@@ -1553,7 +1553,7 @@ def _pending_seed(iam: Iam, user: Principal) -> Delivery[_SeedSession]:
     return Delivery.of(minted, lambda: _sweep(minted.iam, user.ocid, fingerprint(private_pem)))
 
 
-def _keep_seed(kit: KdbxStore, entry: str, mint: Callable[[], Delivery[_SeedSession]]) -> SeedRow:
+def _keep_seed(kit: kdbx.KdbxStore, entry: str, mint: Callable[[], Delivery[_SeedSession]]) -> SeedRow:
     """Store in `kit` the seed key `mint` makes. Returns its row."""
     minted, _ = Delivery.deliver(
         open_slot=kit.open_for_writing,
@@ -1564,7 +1564,7 @@ def _keep_seed(kit: KdbxStore, entry: str, mint: Callable[[], Delivery[_SeedSess
 
 
 def rotate_seed(
-    store: KdbxStore, *, seed_entry: str, into: KdbxStore | None = None, connect: Connect = identity_client
+    store: kdbx.KdbxStore, *, seed_entry: str, into: kdbx.KdbxStore | None = None, connect: Connect = identity_client
 ) -> str:
     """Have the seed mint its own successor key and retire the predecessor.
 
@@ -1670,7 +1670,7 @@ def verify_tenancy(tenancy: str) -> None:
     """
     intended = conventions.OCI_TENANCY.tenancy_ocid
     if tenancy != intended:
-        raise CredentialRejected(
+        raise masters.CredentialRejected(
             f'this seed signs for {tenancy}, but `conventions.OCI_TENANCY` records {intended} as the account '
             'this program declares into: one of the two is stale, and minting here would leave a live key in '
             'an account the stack does not act in'
@@ -1700,7 +1700,7 @@ def verify_adopted_tenancy(tenancy: str) -> None:
     """
     intended = conventions.OCI_TENANCY.tenancy_ocid
     if tenancy != intended:
-        raise CredentialRejected(
+        raise masters.CredentialRejected(
             f'this account root signs for {tenancy}, but `conventions.OCI_TENANCY` records {intended} as the '
             'account this program declares into: one of the two is stale, and recording the identity domain of '
             'the first on the kit would leave a row whose successors are minted in one tenancy and whose '
@@ -1748,13 +1748,13 @@ def ensure_compartment(iam: Iam, consumer: str, *, override: str | None = None) 
         )
         return ocid
     if found is None:
-        raise CredentialRejected(
+        raise masters.CredentialRejected(
             f'`conventions` records {intended.ocid} as the {intended.name} compartment, but this tenancy has '
             'none of that name: either the mapping is stale, or this is not the tenancy it describes — a drill '
             'names its own compartment with --compartment'
         )
     if found != intended.ocid:
-        raise CredentialRejected(
+        raise masters.CredentialRejected(
             f'the compartment named {intended.name} in this tenancy is {found}, but `conventions` records '
             f'{intended.ocid} for {consumer}: one of the two is stale, and minting against the wrong one would '
             'confine the key to a compartment the stack does not act in'
@@ -1763,7 +1763,7 @@ def ensure_compartment(iam: Iam, consumer: str, *, override: str | None = None) 
 
 
 def mint_api_key(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     *,
     consumer: str,
     compartment_id: str | None = None,
@@ -1821,7 +1821,7 @@ def mint_api_key(
     return _mint_for(seed, Identity.for_consumer(consumer, compartment_id=compartment))
 
 
-def converge_policy(kit: KdbxStore, *, consumer: str, seed_entry: str, connect: Connect = identity_client) -> None:
+def converge_policy(kit: kdbx.KdbxStore, *, consumer: str, seed_entry: str, connect: Connect = identity_client) -> None:
     """Set `consumer`'s live policy to the register's statements, and leave its user, its group and its key as they are.
 
     What a change of the statements needs where nothing has to rotate. It
@@ -1840,7 +1840,9 @@ def converge_policy(kit: KdbxStore, *, consumer: str, seed_entry: str, connect: 
         log.info('%s', statement)
 
 
-def mint_metrics_reader(kit: KdbxStore, *, seed_entry: str, connect: Connect = identity_client) -> Delivery[ApiKey]:
+def mint_metrics_reader(
+    kit: kdbx.KdbxStore, *, seed_entry: str, connect: Connect = identity_client
+) -> Delivery[ApiKey]:
     """Mint the metrics reader's API key from the seed, with the IAM objects under it.
 
     The reader reads `conventions.OCI_PULLED_METRICS` in `physical`'s compartment
@@ -1857,7 +1859,9 @@ def mint_metrics_reader(kit: KdbxStore, *, seed_entry: str, connect: Connect = i
     )
 
 
-def mint_address_reader(kit: KdbxStore, *, seed_entry: str, connect: Connect = identity_client) -> Delivery[ApiKey]:
+def mint_address_reader(
+    kit: kdbx.KdbxStore, *, seed_entry: str, connect: Connect = identity_client
+) -> Delivery[ApiKey]:
     """Mint the address reader's API key from the seed, with the IAM objects under it.
 
     The reader follows the state backend's reserved address to the instance
@@ -1875,7 +1879,7 @@ def mint_address_reader(kit: KdbxStore, *, seed_entry: str, connect: Connect = i
 
 
 def _mint_reader(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     *,
     consumer: str,
     identity: Callable[[str], Identity],

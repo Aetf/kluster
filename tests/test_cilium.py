@@ -46,10 +46,10 @@ from node_selection import matches
 from pulumi.output import UNKNOWN
 from referenced_stack import reading_back
 
+import kluster.components.gateway.routing as routing
 from kluster import conventions
 from kluster.components import talos
 from kluster.components.cilium import worker_gua_sync
-from kluster.components.gateway import routing
 
 CONFIG_GROUP = 'kubernetes:yaml/v2:ConfigGroup'
 NAMESPACE = 'kubernetes:core/v1:Namespace'

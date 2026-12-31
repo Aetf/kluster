@@ -54,12 +54,11 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Backend, declared_constraints, expose, issuer_aliases
+from kluster.components.apps import Backend, declared_constraints, expose, issuer_aliases, storage
 from kluster.components.apps.database import API_CLIENTS, Database, Drill, OwnArchive, database
 from kluster.components.apps.pod import pod
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
 from kluster.components.apps.startup import starts_after
-from kluster.components.apps.storage import Claim, backed, claim
 from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions.routes import Exposure
 from kluster.lib.k8s import (
@@ -275,7 +274,7 @@ def _server(
     issuer: conventions.sso.Issuer,
     auth_secret: pulumi.Input[str],
     database: Database,
-    receipts: Claim,
+    receipts: storage.Claim,
 ) -> k8s.core.v1.PodTemplateSpecArgs:
     """The server's pod: SplitPro, started after its database, reading the ported Secret and the database owner's, on its receipts and empty directories, reaching the issuer at its alias."""
     plain = {
@@ -407,7 +406,7 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
     namespace: ApplicationNamespace
     auth: crds.bitnami.v1alpha1.SealedSecret
     database: Database
-    receipts: Claim
+    receipts: storage.Claim
     deployment: k8s.apps.v1.Deployment
     service: k8s.core.v1.Service
 
@@ -464,11 +463,11 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
         # What a receipt annotates is an expense, which the database keeps as
         # `PRECIOUS`, and a receipt is a photo of a paper nobody keeps: lost,
         # it is not taken again, so it is kept as long as the expense's row.
-        self.receipts = claim(
+        self.receipts = storage.claim(
             f'{name}-receipts',
             _RECEIPTS,
             _RECEIPTS_GIB,
-            backed(
+            storage.backed(
                 conventions.PRECIOUS,
                 receipts_writer_key,
                 may_be_empty='it holds what people upload, and it is empty until someone uploads something',

@@ -16,7 +16,7 @@ import pytest
 
 from kluster.lib.state_backend import state
 from kluster.scripts.backup_bucket import rclone
-from kluster.scripts.credentials.kdbx import KdbxStore
+from kluster.scripts.credentials import kdbx
 from kluster.scripts.etcd_snapshot import cli as etcd_snapshot
 from kluster.scripts.etcd_snapshot import fetch
 from kluster.scripts.state_backend import cli as state_backend
@@ -45,7 +45,7 @@ def nothing_opened(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.chdir(tmp_path)
     _ = Path('state.dump.age').write_bytes(state.AGE_MAGIC)
     _ = Path('identity.txt').write_text('AGE-SECRET-KEY-1ANOTHER\n')
-    monkeypatch.setattr(KdbxStore, 'from_env', answering(None))
+    monkeypatch.setattr(kdbx.KdbxStore, 'from_env', answering(None))
     monkeypatch.setattr(state, 'connection', answering(None))
     monkeypatch.setattr(state, 'served', answering(()))
     outputs = {rclone.BACKUP_KEYS: {fetch.READER_SCOPE: {'id': 'a-key-id', 'secret': 'a-key'}}}

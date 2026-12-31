@@ -7,7 +7,7 @@ The rest are of the end of a directory that holds what another user wrote.
 Whose files a container leaves, and what the root of another container may
 remove, are rootless podman's mapping of users, which nothing here declares.
 So the first of them runs real containers: one leaves the files as a user
-other than its root, as PostgreSQL's image does, and `Products.remove`
+other than its root, as PostgreSQL's image does, and `products.Products.remove`
 starts its own. The cases of a removal that fails need no such files.
 """
 
@@ -32,7 +32,6 @@ import pytest
 from pinned_image import APPLIANCE_RCLONE, COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pulled, require_podman
 
 from kluster.scripts.dispatch import products
-from kluster.scripts.dispatch.products import NotRemoved, Products
 
 pytestmark = pytest.mark.images(APPLIANCE_RCLONE)
 
@@ -107,7 +106,7 @@ def test_an_install_from_a_dispatchs_directory_takes_no_release_younger_than_the
     checkout, root = tmp_path / 'checkout', tmp_path / 'dispatch'
     checkout.mkdir()
     _ = (checkout / 'pyproject.toml').write_text('[tool.uv]\nexclude-newer = "7 days"\n')
-    built = Products(root)
+    built = products.Products(root)
 
     built.hold_release_age(checkout)
 
@@ -151,13 +150,13 @@ def _foreign(directory: Path, image: str) -> Generator[Path]:
 def test_a_directory_holding_another_users_files_is_removed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """With no podman to reach, the removal leaves the files and gives the command; with it, they go, and nothing beside them."""
     require_podman('the files a container of another user leaves are made with it')
-    built = Products(tmp_path, pulled(APPLIANCE_RCLONE))
+    built = products.Products(tmp_path, pulled(APPLIANCE_RCLONE))
     directory, beside = built.of(WORKSPACE), built.of('b-live')
     for made in (directory, beside):
         made.mkdir()
 
     with _foreign(directory, built.image) as left:
-        with monkeypatch.context() as without, pytest.raises(NotRemoved) as refused:
+        with monkeypatch.context() as without, pytest.raises(products.NotRemoved) as refused:
             without.setenv('PATH', str(beside))
             built.remove(WORKSPACE)
         assert built.by_hand(directory) in str(refused.value)
@@ -183,7 +182,7 @@ def test_a_container_that_leaves_an_entry_has_failed_whatever_it_exits(
 ) -> None:
     """Busybox's `find` names the entry it could not delete and exits 0, which the stand-in podman does."""
     tools, root = tmp_path / 'bin', tmp_path / 'dispatch'
-    built = Products(root)
+    built = products.Products(root)
     for made in (tools, built.of(WORKSPACE)):
         made.mkdir(parents=True)
     podman = tools / 'podman'
@@ -191,20 +190,20 @@ def test_a_container_that_leaves_an_entry_has_failed_whatever_it_exits(
     podman.chmod(0o755)
     monkeypatch.setenv('PATH', str(tools))
 
-    with _refusing(root), pytest.raises(NotRemoved, match='find: /dispatch/data: Directory not empty'):
+    with _refusing(root), pytest.raises(products.NotRemoved, match='find: /dispatch/data: Directory not empty'):
         built.remove(WORKSPACE)
 
 
 def test_a_link_in_the_directorys_place_is_never_handed_to_podman(tmp_path: Path) -> None:
     """Neither by the removal nor by the command it gives, since podman would mount what the link leads to."""
     root, outside = tmp_path / 'dispatch', tmp_path / 'outside'
-    built = Products(root)
+    built = products.Products(root)
     for made in (root, outside):
         made.mkdir()
     _ = (outside / 'held').write_text('')
     built.of(WORKSPACE).symlink_to(outside)
 
-    with _refusing(root), pytest.raises(NotRemoved) as refused:
+    with _refusing(root), pytest.raises(products.NotRemoved) as refused:
         built.remove(WORKSPACE)
 
     assert 'podman' not in str(refused.value)
@@ -221,8 +220,8 @@ def test_a_removal_that_fails_for_another_reason_leaves_the_directory_by_name(
 
     monkeypatch.setattr(products, 'remove', busy)
     monkeypatch.setenv('PATH', str(tmp_path))
-    built = Products(tmp_path)
+    built = products.Products(tmp_path)
 
-    with pytest.raises(NotRemoved, match='Directory not empty') as refused:
+    with pytest.raises(products.NotRemoved, match='Directory not empty') as refused:
         built.remove(WORKSPACE)
     assert 'the container to empty it failed' not in str(refused.value)

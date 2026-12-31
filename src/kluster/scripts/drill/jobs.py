@@ -16,8 +16,8 @@ import datetime as dt
 import re
 from collections.abc import Callable, Mapping, Sequence
 
+import kluster.conventions.schedule as schedule
 from kluster import conventions
-from kluster.conventions import schedule
 from kluster.conventions.schedule import ScheduledJob
 from kluster.scripts.drill.record import Verdict
 from kluster.scripts.drill.stores import Kubectl, Pause

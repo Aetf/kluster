@@ -42,8 +42,8 @@ import pytest
 from memory_forge import MemoryForge
 
 from kluster.scripts.dispatch.forge import CODE
+from kluster.scripts.dispatch.gates import gate
 from kluster.scripts.dispatch.gates.forge import PullComment
-from kluster.scripts.dispatch.gates.gate import Canon, Gate, Spec
 from kluster.scripts.dispatch.gates.model import Messages
 from kluster.scripts.dispatch.gates.tree import Tree, TreeGit
 from kluster.scripts.dispatch.prcheck import PullRequest
@@ -69,14 +69,14 @@ BRANCH = 'b-917-notes'
 
 
 #: The stub gate's declaration.
-SPEC = Spec(canon=Canon(RULE_DOCUMENT, RULE_SECTION), trigger=('docs/**',))
+SPEC = gate.Spec(canon=gate.Canon(RULE_DOCUMENT, RULE_SECTION), trigger=('docs/**',))
 
 
-def stub_gate(directory: Path) -> Gate:
+def stub_gate(directory: Path) -> gate.Gate:
     """The stub gate, copied into `directory`."""
     copy = directory / 'stub'
     _ = shutil.copytree(STUB, copy)
-    return Gate.load(copy, SPEC)
+    return gate.Gate.load(copy, SPEC)
 
 
 def scratch_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:

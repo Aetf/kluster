@@ -80,9 +80,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from typing import Any, cast
 
-from . import examples
-from .calibration import MARGIN, near
-from .comment import Entry
+from . import calibration, comment, examples
 from .model import MAX_TOKENS, ROUNDS, Model, Reply, Request, Usage, dumps
 from .tree import DEFINITIONS, TOOL_BYTES, Tree
 from .verdict import MAJORITY, SAMPLES, Answer, Sample, Verdict, undecided
@@ -234,7 +232,7 @@ def harness() -> str:
     counted = {
         'samples': SAMPLES,
         'majority': MAJORITY,
-        'margin': MARGIN,
+        'margin': calibration.MARGIN,
         'call_cap': CALL_CAP,
         'max_tokens': MAX_TOKENS,
         'rounds': ROUNDS,
@@ -290,7 +288,7 @@ def findings(reply: Reply, call: Sequence[Part]) -> Read:
 
 
 def written(samples: Sequence[Found], call: Sequence[Part]) -> tuple[list[Found], dict[str, int]]:
-    """`samples`, one call's, each holding only its findings within `MARGIN` of a line the change writes at their path.
+    """`samples`, one call's, each holding only its findings within `calibration.MARGIN` of a line the change writes at their path.
 
     A finding stands where a part of the call at its path holds its lines
     so (`view.Part.writes`). Beside them, how many findings were dropped at
@@ -347,7 +345,7 @@ def places(found: Sequence[tuple[int, Finding]], size: int) -> list[Place]:
     it reaches, it is near (`calibration.near`); in that order, that is near
     one of the place's findings. The findings of a span that join no place
     open one together. So a place is linked within itself, each of its
-    findings within `MARGIN` of another of them, it holds no two findings of
+    findings within `calibration.MARGIN` of another of them, it holds no two findings of
     one sample, since a sample that names two places there told them apart,
     and nothing in it turns on which sample is which.
     """
@@ -364,7 +362,7 @@ def places(found: Sequence[tuple[int, Finding]], size: int) -> list[Place]:
                 (
                     n
                     for n, (first, reach) in enumerate(bounds)
-                    if out[n][index] is None and near(first, reach, line, end_line)
+                    if out[n][index] is None and calibration.near(first, reach, line, end_line)
                 ),
                 None,
             )
@@ -381,7 +379,7 @@ def places(found: Sequence[tuple[int, Finding]], size: int) -> list[Place]:
     return out
 
 
-def matched(call: Sequence[Part], samples: Sequence[Found]) -> list[Entry]:
+def matched(call: Sequence[Part], samples: Sequence[Found]) -> list[comment.Entry]:
     """The entries of one call's `samples`: each place a sample found, with every sample's word on it.
 
     The places are each path's (`places`), whatever order the samples are
@@ -395,11 +393,11 @@ def matched(call: Sequence[Part], samples: Sequence[Found]) -> list[Entry]:
     entries = [_entry(place, samples) for path in sorted(by_path) for place in places(by_path[path], len(samples))]
     rest = tuple(None if found is None else Answer(Verdict.PASS, '') for found in samples)
     if undecided(rest):
-        entries += [Entry(part.path, part.first, part.last, rest) for part in call]
+        entries += [comment.Entry(part.path, part.first, part.last, rest) for part in call]
     return entries
 
 
-def _entry(place: Sequence[Finding | None], samples: Sequence[Found]) -> Entry:
+def _entry(place: Sequence[Finding | None], samples: Sequence[Found]) -> comment.Entry:
     named = [f for f in place if f is not None]
 
     def said(finding: Finding | None, found: Found) -> Sample:
@@ -407,7 +405,7 @@ def _entry(place: Sequence[Finding | None], samples: Sequence[Found]) -> Entry:
             return None
         return Answer(Verdict.PASS, '') if finding is None else Answer(Verdict.FINDING, finding.why)
 
-    return Entry(
+    return comment.Entry(
         named[0].path,
         min(f.line for f in named),
         max(f.end_line for f in named),
@@ -419,7 +417,7 @@ def _entry(place: Sequence[Finding | None], samples: Sequence[Found]) -> Entry:
 class Judged:
     """One gate's entries over what it was shown, and how many of its samples answered nothing."""
 
-    entries: list[Entry]
+    entries: list[comment.Entry]
     #: The samples, over every call of the gate, that answered nothing (`findings`).
     unanswered: int
     #: How many findings of its samples stood on no line the change writes, at each path (`written`).
@@ -494,7 +492,7 @@ def judge(asked: Sequence[Asked], model: Callable[[], Model]) -> list[Judged]:
         samples.setdefault((gate, call), []).append(got)
     judged: list[Judged] = []
     for gate, found in enumerate(cut):
-        entries: list[Entry] = []
+        entries: list[comment.Entry] = []
         dropped: dict[str, int] = {}
         for call, parts in enumerate(found):
             kept, gone = written([got.found for got in samples[(gate, call)]], parts)

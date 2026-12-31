@@ -16,16 +16,16 @@ from __future__ import annotations
 from pathlib import Path
 from uuid import uuid4
 
-from kluster.scripts.credentials.kdbx import LINEAGE_PREFIX, KdbxError, KdbxStore
+from kluster.scripts.credentials import kdbx
 
 
-class MemoryKit(KdbxStore):
+class MemoryKit(kdbx.KdbxStore):
     """The kit's interface over a dictionary rather than a database file.
 
     A subclass rather than a look-alike so that everything typed against the
     store keeps type-checking, and so the parts a caller does not touch
     (the secret store) stay exactly the ones it does not touch: an
-    override that drifts from `KdbxStore` is a type error rather than a
+    override that drifts from `kdbx.KdbxStore` is a type error rather than a
     surprise. It is open from the start and can always be written: there is
     no password and no file.
     """
@@ -48,16 +48,16 @@ class MemoryKit(KdbxStore):
         return self.identity
 
     def mark_successor_of(self, predecessor_uuid: str) -> None:
-        self.description = f'{LINEAGE_PREFIX}{predecessor_uuid}'
+        self.description = f'{kdbx.LINEAGE_PREFIX}{predecessor_uuid}'
 
     def predecessor_uuid(self) -> str | None:
-        if self.description is None or not self.description.startswith(LINEAGE_PREFIX):
+        if self.description is None or not self.description.startswith(kdbx.LINEAGE_PREFIX):
             return None
-        return self.description.removeprefix(LINEAGE_PREFIX)
+        return self.description.removeprefix(kdbx.LINEAGE_PREFIX)
 
     def _row(self, entry: str) -> dict[str, str]:
         if entry not in self.rows:
-            raise KdbxError(f'no entry at {entry}')
+            raise kdbx.KdbxError(f'no entry at {entry}')
         return self.rows[entry]
 
     def has(self, entry: str) -> bool:

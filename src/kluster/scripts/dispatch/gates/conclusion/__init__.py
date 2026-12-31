@@ -15,14 +15,14 @@ it does rather than by the words it uses.
 
 from __future__ import annotations
 
-from ..gate import Canon, Spec
+from .. import gate
 
 #: Where the program declares a workload and where it runs.
 CODE = ('src/kluster/components/**', 'src/kluster/lib/k8s*', 'src/kluster/conventions/**')
 #: The briefs of an issue in `area/cluster`, wherever that area falls among the issue's.
 BRIEFS = (':brief/cluster/**', ':brief/**/cluster/**')
 
-GATE = Spec(
-    canon=Canon('docs/style/pulumi.md', 'The program declares constraints, not conclusions'),
+GATE = gate.Spec(
+    canon=gate.Canon('docs/style/pulumi.md', 'The program declares constraints, not conclusions'),
     trigger=(*CODE, *BRIEFS),
 )

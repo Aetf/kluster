@@ -385,7 +385,7 @@ def test_a_render_the_machines_files_cannot_give_is_refused_without_a_traceback(
         del path
         return kit
 
-    monkeypatch.setattr(cli.KdbxStore, 'from_env', the_kit)
+    monkeypatch.setattr(cli.kdbx.KdbxStore, 'from_env', the_kit)
     machine = tmp_path / 'machine'
     _ = shutil.copytree(Path(render.__file__).with_name(render.MACHINE), machine)
     # Absolute, so it stands wherever the package's own directory is joined ahead of it.

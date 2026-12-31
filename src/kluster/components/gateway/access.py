@@ -17,17 +17,10 @@ from typing import final
 
 import pulumi
 
+import kluster.components.gateway.persistence as persistence
 from kluster import conventions
-from kluster.components.gateway.persistence import (
-    FILE_MODE,
-    TEMPLATE_PACKAGE,
-    DevicePersistence,
-    executable_hook,
-    executable_path,
-    skeleton_path,
-)
 from kluster.lib import templates
-from kluster.providers.device_files.provider import Connection, DeviceDirectory, DeviceFile
+from kluster.providers.device_files import provider
 from putils import Component
 
 __all__ = (
@@ -86,7 +79,7 @@ class PublicKey:
 
 def key_path(name: str) -> str:
     """Where one declared key sits, before the converger appends it."""
-    return f'{skeleton_path(KEY_DIRECTORY)}/{name}{KEY_SUFFIX}'
+    return f'{persistence.skeleton_path(KEY_DIRECTORY)}/{name}{KEY_SUFFIX}'
 
 
 def converger_script() -> str:
@@ -98,10 +91,10 @@ def converger_script() -> str:
     file's last line before it appends to it (physical/gateway.md §1.4).
     """
     return templates.render(
-        TEMPLATE_PACKAGE,
+        persistence.TEMPLATE_PACKAGE,
         f'templates/{CONVERGER}.j2',
         cluster=conventions.CLUSTER_NAME,
-        key_dir=skeleton_path(KEY_DIRECTORY),
+        key_dir=persistence.skeleton_path(KEY_DIRECTORY),
         suffix=KEY_SUFFIX,
         authorized_keys=AUTHORIZED_KEYS,
     )
@@ -114,21 +107,21 @@ def converger_unit() -> str:
     inactive, and a oneshot without it is inactive as soon as it succeeds.
     """
     return templates.render(
-        TEMPLATE_PACKAGE,
+        persistence.TEMPLATE_PACKAGE,
         f'templates/{CONVERGER_UNIT}.j2',
         cluster=conventions.CLUSTER_NAME,
-        key_dir=skeleton_path(KEY_DIRECTORY),
-        executable=executable_path(CONVERGER),
+        key_dir=persistence.skeleton_path(KEY_DIRECTORY),
+        executable=persistence.executable_path(CONVERGER),
     )
 
 
 def converger_hook() -> str:
     """Append whatever key just landed, without waiting for a boot.
 
-    Guarded as `executable_hook` is. After a key file's delete it appends
+    Guarded as `persistence.executable_hook` is. After a key file's delete it appends
     nothing and removes nothing: a delete is not a revocation.
     """
-    return executable_hook(CONVERGER)
+    return persistence.executable_hook(CONVERGER)
 
 
 class AuthorizedKeys(Component, pulumi_type='kluster:gateway:AuthorizedKeys'):
@@ -138,8 +131,8 @@ class AuthorizedKeys(Component, pulumi_type='kluster:gateway:AuthorizedKeys'):
         self,
         name: str,
         *,
-        connection: Connection,
-        mechanism: DevicePersistence,
+        connection: provider.Connection,
+        mechanism: persistence.DevicePersistence,
         keys: Sequence[PublicKey],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
@@ -176,24 +169,26 @@ class AuthorizedKeys(Component, pulumi_type='kluster:gateway:AuthorizedKeys'):
             )
         super().__init__(name, opts=opts)
 
-        self.directory: DeviceDirectory = mechanism.skeleton_dir(KEY_DIRECTORY, opts=self.child_opts())
-        self.converger: DeviceFile = mechanism.executable(CONVERGER, converger_script(), opts=self.child_opts())
+        self.directory: provider.DeviceDirectory = mechanism.skeleton_dir(KEY_DIRECTORY, opts=self.child_opts())
+        self.converger: provider.DeviceFile = mechanism.executable(
+            CONVERGER, converger_script(), opts=self.child_opts()
+        )
         # The unit is what runs the converger at boot; it waits for the
         # executable, because installing a unit starts it.
-        self.unit: DeviceFile = mechanism.unit(
+        self.unit: provider.DeviceFile = mechanism.unit(
             CONVERGER_UNIT, converger_unit(), opts=self.child_opts(depends_on=[self.converger])
         )
         # One file per key, each waiting for the directory it lands in and for
         # the hook it will run: a hook that is not on the device yet fails the
         # write that delivered the file.
         after = self.child_opts(depends_on=[self.directory, self.converger])
-        self.keys: dict[str, DeviceFile] = {
-            key.name: DeviceFile(
+        self.keys: dict[str, provider.DeviceFile] = {
+            key.name: provider.DeviceFile(
                 f'{name}-key-{key.name}',
                 connection=connection,
                 path=key_path(key.name),
                 content=f'{key.key.strip()}\n',
-                mode=FILE_MODE,
+                mode=persistence.FILE_MODE,
                 owner=conventions.gateway.SSH_USER,
                 hook=converger_hook(),
                 opts=after,

@@ -34,7 +34,7 @@ from gate_stub import RULE, RULE_DOCUMENT, SPEC, GateMemoryForge, commit, git, s
 from kluster.lib import workstation
 from kluster.scripts.dispatch import cli
 from kluster.scripts.dispatch.forge import ForgeError
-from kluster.scripts.dispatch.gates import ask, calibration, examples, gate, run
+from kluster.scripts.dispatch.gates import ask, calibration, comment, examples, gate, run
 from kluster.scripts.dispatch.gates.calibrate import (
     CANDIDATE,
     STANDING,
@@ -45,17 +45,8 @@ from kluster.scripts.dispatch.gates.calibrate import (
     calibrate,
     score,
 )
-from kluster.scripts.dispatch.gates.calibration import (
-    FALSE_FINDINGS,
-    RECALL,
-    Calibration,
-    Status,
-    standing,
-)
 from kluster.scripts.dispatch.gates.cases import Case
-from kluster.scripts.dispatch.gates.comment import Entry
 from kluster.scripts.dispatch.gates.forge import GateGh
-from kluster.scripts.dispatch.gates.gate import CASES, RECORD, Gate
 from kluster.scripts.dispatch.gates.harvest import HarvestGit, harvest
 from kluster.scripts.dispatch.gates.model import Model, Reply, Request
 from kluster.scripts.dispatch.gates.verdict import SAMPLES, Answer, Verdict
@@ -170,7 +161,7 @@ def repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _history(
-    repo: Path, stub: Gate, size: int, *, findings: int | None = None, extra: str = '', bare: bool = False
+    repo: Path, stub: gate.Gate, size: int, *, findings: int | None = None, extra: str = '', bare: bool = False
 ) -> History:
     """`size` pull requests, each its own note over the last, written as the stub gate's history.
 
@@ -193,11 +184,11 @@ def _history(
             cases.append(Case(n, head, _note(n, bare=bare), 1, 1, Verdict.PASS, source))
         forge.requests[n] = PullRequest(n, f'docs: note {n}', '', 'MERGED', f'b-{n}', head, base, ())
         base = head
-    _ = (stub.directory / CASES).write_text(''.join(f'{c.to_json()}\n' for c in cases))
+    _ = (stub.directory / gate.CASES).write_text(''.join(f'{c.to_json()}\n' for c in cases))
     return History(repo, forge, cases)
 
 
-def _calibrate(stub: Gate, history: History, model: Model) -> Calibration:
+def _calibrate(stub: gate.Gate, history: History, model: Model) -> calibration.Calibration:
     return calibrate(stub, history.repo, lambda: model, history.forge, Git(history.repo)).record
 
 
@@ -230,7 +221,7 @@ def test_a_record_whose_hash_mismatches_reads_as_shadow_and_says_why(
     elif part == 'counts':
         monkeypatch.setattr(ask, 'MAJORITY', ask.MAJORITY - 1)
     elif part == 'margin':
-        monkeypatch.setattr(ask, 'MARGIN', ask.MARGIN + 1)
+        monkeypatch.setattr(calibration, 'MARGIN', calibration.MARGIN + 1)
     elif part == 'budget':
         monkeypatch.setattr(examples, 'BUDGET', examples.BUDGET + 1)
     elif part == 'selection':
@@ -251,12 +242,12 @@ def test_a_record_whose_hash_mismatches_reads_as_shadow_and_says_why(
         return (repository / path).read_text()
 
     now = stub.hashes(stub.canon(text).text)
-    status, why = standing(stub.record(), now)
+    status, why = calibration.standing(stub.record(), now)
 
     record = stub.record()
     assert record is not None
     assert record.hashes.changed(now) == [said]
-    assert status is Status.SHADOW
+    assert status is calibration.Status.SHADOW
     assert why.startswith(f'{said} changed since the calibration record was measured')
 
 
@@ -296,7 +287,7 @@ def test_a_gate_that_recovers_every_finding_and_makes_none_false_earns_blocking_
     record = _calibrate(stub, history, Scripted())
 
     assert (record.status, record.pull_requests, record.findings, record.recovered, record.false_findings) == (
-        Status.BLOCKING,
+        calibration.Status.BLOCKING,
         PULL_REQUESTS,
         PULL_REQUESTS,
         PULL_REQUESTS,
@@ -317,27 +308,27 @@ def test_a_place_the_samples_list_as_clean_is_no_finding_and_the_log_counts_each
     with caplog.at_level(logging.INFO):
         record = _calibrate(stub, history, Scripted(clean='GPU'))
 
-    assert (record.status, record.recovered, record.false_findings) == (Status.BLOCKING, PULL_REQUESTS, 0)
+    assert (record.status, record.recovered, record.false_findings) == (calibration.Status.BLOCKING, PULL_REQUESTS, 0)
     set_aside = [r.getMessage() for r in caplog.records if 'judged clean' in r.getMessage()]
     assert len(set_aside) == PULL_REQUESTS
     assert all(f': {SAMPLES} items' in message for message in set_aside)
 
 
 #: The most review findings of `PULL_REQUESTS` a gate at the bar misses, and the most false findings it makes.
-_MISSED = PULL_REQUESTS - math.ceil(RECALL * PULL_REQUESTS)
-_FALSE = math.floor(FALSE_FINDINGS * PULL_REQUESTS)
+_MISSED = PULL_REQUESTS - math.ceil(calibration.RECALL * PULL_REQUESTS)
+_FALSE = math.floor(calibration.FALSE_FINDINGS * PULL_REQUESTS)
 
 
 @pytest.mark.parametrize(
     ('missed', 'false', 'status'),
     [
-        pytest.param(_MISSED, _FALSE, Status.BLOCKING, id='at-the-bar'),
-        pytest.param(_MISSED + 1, 0, Status.SHADOW, id='a-miss-past-it'),
-        pytest.param(0, _FALSE + 1, Status.SHADOW, id='a-false-finding-past-it'),
+        pytest.param(_MISSED, _FALSE, calibration.Status.BLOCKING, id='at-the-bar'),
+        pytest.param(_MISSED + 1, 0, calibration.Status.SHADOW, id='a-miss-past-it'),
+        pytest.param(0, _FALSE + 1, calibration.Status.SHADOW, id='a-false-finding-past-it'),
     ],
 )
 def test_the_score_is_findings_recovered_over_the_history_and_false_findings_per_pull_request(
-    tmp_path: Path, repository: Path, missed: int, false: int, status: Status
+    tmp_path: Path, repository: Path, missed: int, false: int, status: calibration.Status
 ) -> None:
     stub = stub_gate(tmp_path)
     history = _history(repository, stub, PULL_REQUESTS)
@@ -358,13 +349,13 @@ def test_the_score_is_findings_recovered_over_the_history_and_false_findings_per
 @pytest.mark.parametrize(
     ('size', 'findings', 'status'),
     [
-        pytest.param(PULL_REQUESTS, FINDINGS, Status.BLOCKING, id='at-the-minimum'),
-        pytest.param(PULL_REQUESTS, FINDINGS - 1, Status.SHADOW, id='a-finding-short'),
-        pytest.param(PULL_REQUESTS - 1, PULL_REQUESTS - 1, Status.SHADOW, id='a-pull-request-short'),
+        pytest.param(PULL_REQUESTS, FINDINGS, calibration.Status.BLOCKING, id='at-the-minimum'),
+        pytest.param(PULL_REQUESTS, FINDINGS - 1, calibration.Status.SHADOW, id='a-finding-short'),
+        pytest.param(PULL_REQUESTS - 1, PULL_REQUESTS - 1, calibration.Status.SHADOW, id='a-pull-request-short'),
     ],
 )
 def test_a_history_short_of_either_minimum_earns_no_status_whatever_it_scores(
-    tmp_path: Path, repository: Path, size: int, findings: int, status: Status
+    tmp_path: Path, repository: Path, size: int, findings: int, status: calibration.Status
 ) -> None:
     stub = stub_gate(tmp_path)
     history = _history(repository, stub, size, findings=findings)
@@ -385,16 +376,16 @@ def test_a_pull_request_the_gate_does_not_run_on_counts_its_findings_missed_and_
     history.forge.requests[3] = replace(held, number=3, head=head, base=held.head)
     source = 'https://github.com/Aetf/kluster/pull/3#issuecomment-3'
     extra = Case(3, head, 'src/app.py', 1, 1, Verdict.FINDING, source)
-    _ = (stub.directory / CASES).write_text(''.join(f'{c.to_json()}\n' for c in [*history.cases, extra]))
+    _ = (stub.directory / gate.CASES).write_text(''.join(f'{c.to_json()}\n' for c in [*history.cases, extra]))
 
     record = _calibrate(stub, history, Scripted())
 
     assert (record.pull_requests, record.findings, record.recovered) == (2, 3, 2)
 
 
-def _entry(path: str, line: int, end_line: int | None = None) -> Entry:
+def _entry(path: str, line: int, end_line: int | None = None) -> comment.Entry:
     found = Answer(Verdict.FINDING, 'found')
-    return Entry(path, line, line if end_line is None else end_line, (found, found, found))
+    return comment.Entry(path, line, line if end_line is None else end_line, (found, found, found))
 
 
 def test_gate_findings_recover_review_findings_one_to_one_whatever_order_they_come_in() -> None:
@@ -456,10 +447,10 @@ def test_a_gate_finding_recovers_no_review_finding_at_the_same_lines_of_another_
     assert (scored.recovered, scored.unconfirmed) == ((), (_entry('b.md', 3),))
 
 
-def _command(monkeypatch: pytest.MonkeyPatch, stub: Gate, history: History, scripted: Scripted) -> int:
+def _command(monkeypatch: pytest.MonkeyPatch, stub: gate.Gate, history: History, scripted: Scripted) -> int:
     """`dispatch gates calibrate stub`, its gate `stub`, its checkout and forge `history`'s, its model `scripted`."""
 
-    def named(name: str) -> Gate:
+    def named(name: str) -> gate.Gate:
         assert name == stub.name
         return stub
 
@@ -482,12 +473,12 @@ def test_a_run_in_which_a_sample_answered_nothing_writes_no_record_and_refuses(
     stub = stub_gate(tmp_path)
     history = _history(repository, stub, 2)
     _ = _calibrate(stub, history, Scripted())
-    before = (stub.directory / RECORD).read_text()
+    before = (stub.directory / gate.RECORD).read_text()
 
     # One call of six fails, so two samples still find every finding and the score would read as whole.
     assert _command(monkeypatch, stub, history, Scripted(failures=1)) == cli.REFUSED
 
-    assert (stub.directory / RECORD).read_text() == before
+    assert (stub.directory / gate.RECORD).read_text() == before
     # The samples that did answer are still reported, each with its reason.
     out = capsys.readouterr().out
     assert all(f'scripted for It runs on node {n}.' in out for n in (1, 2))
@@ -503,7 +494,7 @@ def test_a_finding_no_case_confirms_writes_no_record_and_names_its_place(tmp_pat
     with pytest.raises(Unconfirmed) as refused:
         _ = _calibrate(stub, history, Scripted(stray='week'))
 
-    assert not (stub.directory / RECORD).exists()
+    assert not (stub.directory / gate.RECORD).exists()
     heads = {c.pr: c.head for c in history.cases}
     assert [(r.pr, r.head, e.path, e.line) for r, e in refused.value.judgement.unconfirmed] == [
         (n, heads[n], _note(n), 6) for n in (1, 2)
@@ -552,11 +543,11 @@ def test_a_ruling_in_the_form_the_refusal_prints_confirms_each_place_it_rules_an
     assert (record.pull_requests, record.findings, record.recovered, record.false_findings) == (2, 3, 3, 1)
 
 
-def _lost(history: History, stub: Gate, head: str) -> Case:
+def _lost(history: History, stub: gate.Gate, head: str) -> Case:
     """A case of pull request 3 at `head`, added to `history`'s and the stub gate's."""
     history.forge.requests[3] = replace(history.forge.requests[2], number=3, head=head)
     lost = Case(3, head, _note(3), 1, 1, Verdict.FINDING, 'https://github.com/Aetf/kluster/pull/3#issuecomment-3')
-    _ = (stub.directory / CASES).write_text(''.join(f'{c.to_json()}\n' for c in [*history.cases, lost]))
+    _ = (stub.directory / gate.CASES).write_text(''.join(f'{c.to_json()}\n' for c in [*history.cases, lost]))
     return lost
 
 
@@ -598,7 +589,7 @@ def test_a_case_on_no_line_its_change_writes_is_left_out_and_named_and_one_on_an
     # A review finding at a path the change writes and the gate is not shown, which it missed.
     unshown = Case(3, head, 'src/app.py', 1, 1, Verdict.FINDING, source)
     held = ''.join(f'{c.to_json()}\n' for c in [*history.cases, off, on, unshown])
-    _ = (stub.directory / CASES).write_text(held)
+    _ = (stub.directory / gate.CASES).write_text(held)
 
     calibrated = calibrate(stub, repository, Scripted, history.forge, Git(repository))
 
@@ -606,7 +597,7 @@ def test_a_case_on_no_line_its_change_writes_is_left_out_and_named_and_one_on_an
     assert calibrated.judgement.left_out == [off]
     assert f'case {long}:1 lies on no line the change writes' in calibrated.report()
     # The history is measured as it stands and kept as it was.
-    assert (stub.directory / CASES).read_text() == held
+    assert (stub.directory / gate.CASES).read_text() == held
 
 
 def test_a_head_the_forge_serves_and_the_store_lacks_refuses_naming_it(tmp_path: Path, repository: Path) -> None:
@@ -624,13 +615,13 @@ def test_a_history_every_head_of_which_the_forge_no_longer_serves_writes_no_reco
     stub = stub_gate(tmp_path)
     history = _history(repository, stub, 2)
     _ = _calibrate(stub, history, Scripted())
-    before = (stub.directory / RECORD).read_text()
+    before = (stub.directory / gate.RECORD).read_text()
     history.forge.unserved.update(c.head for c in history.cases)
 
     with pytest.raises(Unmeasured) as refused:
         _ = _calibrate(stub, history, Scripted())
 
-    assert (stub.directory / RECORD).read_text() == before
+    assert (stub.directory / gate.RECORD).read_text() == before
     assert [pr for pr, _, _ in refused.value.judgement.dropped] == [1, 2]
 
 
@@ -668,7 +659,7 @@ def test_only_a_422_from_the_commits_endpoint_reads_as_a_commit_the_forge_no_lon
         assert GateGh().serves('f' * 40) is not gone
 
 
-def _reviewed(history: History, stub: Gate) -> None:
+def _reviewed(history: History, stub: gate.Gate) -> None:
     """Each pull request of `history` given a review whose tags rule its cases, each case's source that review."""
     ruled: list[Case] = []
     for n, request in sorted(history.forge.requests.items()):
@@ -679,7 +670,7 @@ def _reviewed(history: History, stub: Gate) -> None:
         ]
         said = history.forge.say(n, f'## Review (head {request.head})\n\n' + '\n'.join(lines) + '\n')
         ruled += [replace(c, source=said.url, written=said.created) for c in held]
-    _ = (stub.directory / CASES).write_text(''.join(f'{c.to_json()}\n' for c in ruled))
+    _ = (stub.directory / gate.CASES).write_text(''.join(f'{c.to_json()}\n' for c in ruled))
 
 
 def test_each_pull_request_is_asked_with_examples_drawn_from_every_other_pull_requests_cases_alone(
@@ -720,14 +711,14 @@ def test_a_candidate_that_does_worse_than_the_gate_its_record_holds_writes_nothi
     stub = stub_gate(tmp_path)
     history = _history(repository, stub, 2)
     _ = _calibrate(stub, history, Scripted(blind=_BLIND))
-    before = (stub.directory / RECORD).read_text()
+    before = (stub.directory / gate.RECORD).read_text()
     _ = (stub.directory / gate.PROMPT).write_text(f'{stub.prompt}\n{_BLIND}\n')
     scripted = Scripted(blind=_BLIND)
 
     with pytest.raises(Regressed) as refused:
         _ = _calibrate(stub, history, scripted)
 
-    assert (stub.directory / RECORD).read_text() == before
+    assert (stub.directory / gate.RECORD).read_text() == before
     assert refused.value.standing is not None
     assert (refused.value.judgement.tally.recovered, refused.value.standing.tally.recovered) == (0, 2)
     assert f'{CANDIDATE}: 0 of 2 review findings recovered' in str(refused.value)
@@ -772,7 +763,7 @@ def test_a_pull_request_reviewed_at_two_heads_is_shown_the_rulings_of_neither(tm
         Case(1, second, _note(1), 1, 1, Verdict.FINDING, said.url, said.created),
         Case(1, second, _note(1), 2, 2, Verdict.PASS, said.url, said.created),
     ]
-    with (stub.directory / CASES).open('a') as held:
+    with (stub.directory / gate.CASES).open('a') as held:
         _ = held.write(''.join(f'{c.to_json()}\n' for c in again))
     scripted = Scripted()
 
@@ -794,13 +785,13 @@ def test_a_candidate_that_recovers_as_much_and_makes_more_false_findings_writes_
     # Under the candidate's words alone, it finds the GPU line of the first note, which a case holds clean.
     scripted = Scripted(false={_note(1)}, false_when=_BLIND)
     _ = _calibrate(stub, history, scripted)
-    before = (stub.directory / RECORD).read_text()
+    before = (stub.directory / gate.RECORD).read_text()
     _ = (stub.directory / gate.PROMPT).write_text(f'{stub.prompt}\n{_BLIND}\n')
 
     with pytest.raises(Regressed) as refused:
         _ = _calibrate(stub, history, scripted)
 
-    assert (stub.directory / RECORD).read_text() == before
+    assert (stub.directory / gate.RECORD).read_text() == before
     assert refused.value.standing is not None
     tallies = [refused.value.judgement.tally, refused.value.standing.tally]
     assert [(t.recovered, t.false_findings) for t in tallies] == [(2, 1), (2, 0)]
@@ -812,7 +803,7 @@ def test_a_change_to_the_fixed_text_alone_that_does_worse_than_the_records_score
     stub = stub_gate(tmp_path)
     history = _history(repository, stub, 2)
     _ = _calibrate(stub, history, Scripted(blind=_BLIND))
-    before = (stub.directory / RECORD).read_text()
+    before = (stub.directory / gate.RECORD).read_text()
     # The words the model finds nothing under, in the fixed text above every example.
     monkeypatch.setattr(examples, 'FRAME', f'{examples.FRAME} {_BLIND}')
     scripted = Scripted(blind=_BLIND)
@@ -820,7 +811,7 @@ def test_a_change_to_the_fixed_text_alone_that_does_worse_than_the_records_score
     with pytest.raises(Regressed) as refused:
         _ = _calibrate(stub, history, scripted)
 
-    assert (stub.directory / RECORD).read_text() == before
+    assert (stub.directory / gate.RECORD).read_text() == before
     # The record's prompt, canon and model are the checkout's, so the gate is asked once, against the record's score.
     assert (refused.value.standing, len(scripted.asked)) == (None, 6)
     assert refused.value.judgement.tally.recovered == 0
@@ -832,18 +823,18 @@ def test_against_a_history_grown_since_the_record_a_selection_change_is_held_to_
 ) -> None:
     stub = stub_gate(tmp_path)
     history = _history(repository, stub, 3)
-    grown = (stub.directory / CASES).read_text()
-    _ = (stub.directory / CASES).write_text(''.join(f'{c.to_json()}\n' for c in history.cases if c.pr != 3))
+    grown = (stub.directory / gate.CASES).read_text()
+    _ = (stub.directory / gate.CASES).write_text(''.join(f'{c.to_json()}\n' for c in history.cases if c.pr != 3))
     _ = _calibrate(stub, history, Scripted())
-    before = (stub.directory / RECORD).read_text()
-    _ = (stub.directory / CASES).write_text(grown)
+    before = (stub.directory / gate.RECORD).read_text()
+    _ = (stub.directory / gate.CASES).write_text(grown)
     monkeypatch.setattr(examples, 'BUDGET', examples.BUDGET + 1)
 
     # Two of three recovered: as many as the record's two of two, and a smaller share.
     with pytest.raises(Regressed) as refused:
         _ = _calibrate(stub, history, Scripted(missed={_note(3)}))
 
-    assert (stub.directory / RECORD).read_text() == before
+    assert (stub.directory / gate.RECORD).read_text() == before
     assert 'compared as rates' in str(refused.value)
 
 

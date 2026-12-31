@@ -43,7 +43,7 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.talos import BGP_PORT
+from kluster.components import talos
 from kluster.lib.k8s import Ciphertext, lb_pool_labels, sealed_value
 from putils import Component
 
@@ -141,7 +141,7 @@ class BgpSession(Component, pulumi_type='kluster:cilium:BgpSession'):
                     crds.cilium.v2.CiliumBGPClusterConfigSpecBgpInstancesArgs(
                         name=conventions.CLUSTER_NAME,
                         local_asn=conventions.CLUSTER_ASN,
-                        local_port=BGP_PORT,
+                        local_port=talos.BGP_PORT,
                         peers=[
                             crds.cilium.v2.CiliumBGPClusterConfigSpecBgpInstancesPeersArgs(
                                 name=PEER,

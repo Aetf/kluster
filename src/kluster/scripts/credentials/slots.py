@@ -11,7 +11,7 @@ operator's head.
 closed set of storage channels §1 rule 6 names. A channel a program reads is a
 dataclass of its own, and three of that set collapse into one there: a CI
 Environment secret, an ops-repository secret and the `kluster` repository
-secret are all a `Slot` in `github_secrets.py`, differing in which repository
+secret are all a `github_secrets.Slot` in `github_secrets.py`, differing in which repository
 they sit in and whether they name an Environment. The channels nothing here
 reads, only prints, are one dataclass, `Recorded`, under the term §3 names each
 by.
@@ -110,17 +110,15 @@ from urllib.parse import urlsplit
 
 from pulumi.runtime import rpc
 
+from kluster.lib import pulumi_cli
 from kluster.lib import workstation as lib_workstation
-from kluster.lib.pulumi_cli import Runner
 from kluster.lib.secret import Secret
 from kluster.lib.state_backend import settings as appliance_settings
 
 from ... import conventions
 from ...lib import config, stack_environment
 from ..state_backend import config as appliance
-from . import connectors, derived, devices, escrow, pki, pulumi_config, workstation
-from .github_secrets import Forge, Slot
-from .pulumi_config import SlotRefused
+from . import connectors, derived, devices, escrow, github_secrets, pki, pulumi_config, workstation
 
 log = logging.getLogger(__name__)
 
@@ -331,9 +329,9 @@ class Recorded:
         return f'{self.term} {self.what}' if self.term in _SPACE_JOINED else f'{self.term}: {self.what}'
 
 
-#: Everything a row may be delivered into. `Slot` is the GitHub one; `sync`
+#: Everything a row may be delivered into. `github_secrets.Slot` is the GitHub one; `sync`
 #: fills it, and the `PulumiConfig` targets that `Row.config_sinks` names.
-Channel = Slot | PulumiConfig | SealedSecret | escrow.WorkstationSlot | Recorded
+Channel = github_secrets.Slot | PulumiConfig | SealedSecret | escrow.WorkstationSlot | Recorded
 
 
 #: How §3's "Slot" column names each channel a program reads: the fixed term an
@@ -348,7 +346,7 @@ _TERMS: Mapping[type[Channel], str] = {
     escrow.WorkstationSlot: 'workstation slot',
 }
 
-#: `Slot` is four terms rather than one, keyed by repository and by whether an
+#: `github_secrets.Slot` is four terms rather than one, keyed by repository and by whether an
 #: Environment is named: rule 6 counts a CI Environment secret, an
 #: ops-repository secret and a `kluster` repository secret as separate channels,
 #: and this module carries all of them as one dataclass (`github_secrets.py`).
@@ -389,11 +387,11 @@ def register_column(channel: Channel) -> str:
     can see -- caught here, at the row that names it, rather than as a lookup
     whose message is a tuple.
     """
-    if isinstance(channel, Slot):
+    if isinstance(channel, github_secrets.Slot):
         term = _GITHUB_TERMS.get((channel.repository, channel.environment is not None))
         if term is None:
             declared = sorted({repository for repository, _ in _GITHUB_TERMS})
-            raise SlotRefused(
+            raise pulumi_config.SlotRefused(
                 f'{channel.repository} is no repository of this installation, so §3 has no term for a secret '
                 f'in it; the forge census declares {", ".join(declared)}'
             )
@@ -432,7 +430,7 @@ class Context:
 
     #: The forge's secret store, as the GitHub admin token, for a row with a
     #: GitHub slot. Called at most once.
-    open_forge: Callable[[], Forge]
+    open_forge: Callable[[], github_secrets.Forge]
     #: The kit's escrow, for a derived row. Called at most once.
     open_vault: Callable[[], escrow.Vault]
     #: The backend URL and the stack passphrase, for a state read.
@@ -441,8 +439,8 @@ class Context:
     project: Path = field(default_factory=pulumi_config.project_dir)
     #: How that `pulumi` is invoked. A seam, so a state read is testable
     #: without a backend, exactly as the config slot's is.
-    runner: Runner = pulumi_config.run_pulumi
-    _forge: Annotated[Forge | None, Secret] = field(default=None, init=False, repr=False, compare=False)
+    runner: pulumi_cli.Runner = pulumi_config.run_pulumi
+    _forge: Annotated[github_secrets.Forge | None, Secret] = field(default=None, init=False, repr=False, compare=False)
     _vault: Annotated[escrow.Vault | None, Secret] = field(default=None, init=False, repr=False, compare=False)
     _environment: Annotated[pulumi_config.BackendEnvironment | None, Secret] = field(
         default=None, init=False, repr=False, compare=False
@@ -457,7 +455,7 @@ class Context:
     )
 
     @property
-    def forge(self) -> Forge:
+    def forge(self) -> github_secrets.Forge:
         if self._forge is None:
             self._forge = self.open_forge()
         return self._forge
@@ -527,7 +525,7 @@ class Source(ABC):
 
     @abstractmethod
     def parts(self, context: Context, into: Collection[str]) -> Mapping[str, str]:
-        """What the named secrets receive, or `SlotRefused` naming what stands in the way.
+        """What the named secrets receive, or `pulumi_config.SlotRefused` naming what stands in the way.
 
         A source may answer with more than it was asked for; what it may not do
         is answer with less, which `Row.resolve` refuses by name -- there, where
@@ -545,7 +543,7 @@ class SingleValue(Source):
 
     @abstractmethod
     def value(self, context: Context) -> str:
-        """The value itself, or `SlotRefused` naming what stands in the way."""
+        """The value itself, or `pulumi_config.SlotRefused` naming what stands in the way."""
 
     def parts(self, context: Context, into: Collection[str]) -> Mapping[str, str]:
         return dict.fromkeys(into, self.value(context))
@@ -581,13 +579,15 @@ def _appliance_address(context: Context) -> str:
     """
     url = context.environment.url
     if not url:
-        raise SlotRefused(
+        raise pulumi_config.SlotRefused(
             'this workstation has no client bundle, so which appliance to issue for is unknown; '
             '`state-backend bundle operator --address <ip>` writes one'
         )
     address = urlsplit(url).hostname
     if address is None:
-        raise SlotRefused(f"the connection string beside this workstation's bundle names no host: {url!r}")
+        raise pulumi_config.SlotRefused(
+            f"the connection string beside this workstation's bundle names no host: {url!r}"
+        )
     return address
 
 
@@ -686,7 +686,7 @@ class Minted(SingleValue):
 
     def value(self, context: Context) -> str:
         _ = context
-        raise SlotRefused(
+        raise pulumi_config.SlotRefused(
             f'a minted credential is disclosed only to the call that creates it, so it cannot be pushed from '
             f'here; `{self.command}` mints it and fills its slot in one run'
         )
@@ -714,10 +714,12 @@ class StateRead(SingleValue):
     def value(self, context: Context) -> str:
         stack = context.stack(self.stack)
         if not stack.exists():
-            raise SlotRefused(f'the `{self.stack}` stack has no state, so `{self.output}` does not exist to be pushed')
+            raise pulumi_config.SlotRefused(
+                f'the `{self.stack}` stack has no state, so `{self.output}` does not exist to be pushed'
+            )
         outputs = stack.outputs()
         if self.output not in outputs:
-            raise SlotRefused(f'the `{self.stack}` stack exports no `{self.output}`')
+            raise pulumi_config.SlotRefused(f'the `{self.stack}` stack exports no `{self.output}`')
         # The boundary between a stack's exported state and a secret this
         # pushes: every row read this way exports a string, and an output that
         # stopped being one must refuse rather than be coerced into the four
@@ -725,7 +727,7 @@ class StateRead(SingleValue):
         try:
             value = config.text(outputs[self.output], f'the `{self.stack}` stack output `{self.output}`')
         except ValueError as exc:
-            raise SlotRefused(str(exc)) from exc
+            raise pulumi_config.SlotRefused(str(exc)) from exc
         # A stack output read after a targeted apply can be present, well-typed
         # and meaningless, so being a string is not enough. An apply restricted
         # by `--target` skips the resources outside the set, but the stack's own
@@ -735,7 +737,7 @@ class StateRead(SingleValue):
         # (`docs/framework/pulumi.md` §1.4). Without this the sentinel goes into
         # the slot and the push verifies, because the value did arrive.
         if value == rpc.UNKNOWN:
-            raise SlotRefused(
+            raise pulumi_config.SlotRefused(
                 f"the `{self.stack}` stack exports `{self.output}` as Pulumi's unknown sentinel, which is what an "
                 f'apply restricted by `--target` leaves behind for an export whose value comes from a resource it '
                 f'skipped -- the output is there and is a string, and it stands for nothing yet. Apply `{self.stack}` '
@@ -768,7 +770,9 @@ class Manual(SingleValue):
 
     def value(self, context: Context) -> NoReturn:
         _ = context
-        raise SlotRefused(f'a person hands this value over, so it cannot be pushed from here; {self.describe()}')
+        raise pulumi_config.SlotRefused(
+            f'a person hands this value over, so it cannot be pushed from here; {self.describe()}'
+        )
 
 
 # --------------------------------------------------------------------------
@@ -790,7 +794,7 @@ class Row:
     #: the term that column names it by (`register_column`), each with what
     #: stands in the way. Empty when every slot the register promises is
     #: written down above. A real mapping, so a row is frozen without being
-    #: hashable -- nothing hashes one, and what a push keys by is the `Slot`.
+    #: hashable -- nothing hashes one, and what a push keys by is the `github_secrets.Slot`.
     pending: Mapping[str, str] = field(default_factory=dict[str, str])
 
     def __post_init__(self) -> None:
@@ -805,21 +809,21 @@ class Row:
         """
         unknown = sorted(set(self.pending) - REGISTER_COLUMNS)
         if unknown:
-            raise SlotRefused(
+            raise pulumi_config.SlotRefused(
                 f"{self.register}: {', '.join(unknown)} is no channel of §3's Slot column, so a reason filed "
                 f'under it explains nothing; the column says {", ".join(sorted(REGISTER_COLUMNS))}'
             )
         addressed = sorted(set(self.pending) & {register_column(target) for target in self.targets})
         if addressed:
-            raise SlotRefused(
+            raise pulumi_config.SlotRefused(
                 f'{self.register}: {", ".join(addressed)} is a channel this row addresses, so it is not '
                 'waiting on anything -- a reason there reads as work left to do on a slot that is filled'
             )
 
     @property
-    def sinks(self) -> tuple[Slot, ...]:
+    def sinks(self) -> tuple[github_secrets.Slot, ...]:
         """The GitHub secrets among the targets, which `sync` fills for every row it walks."""
-        return tuple(target for target in self.targets if isinstance(target, Slot))
+        return tuple(target for target in self.targets if isinstance(target, github_secrets.Slot))
 
     @property
     def config_sinks(self) -> tuple[PulumiConfig, ...]:
@@ -853,7 +857,7 @@ class Row:
             if isinstance(target, escrow.WorkstationSlot) and target.locate is not None
         )
 
-    def resolve(self, context: Context) -> dict[Slot | PulumiConfig | escrow.WorkstationSlot, str]:
+    def resolve(self, context: Context) -> dict[github_secrets.Slot | PulumiConfig | escrow.WorkstationSlot, str]:
         """What the push writes into each slot `sync` fills for this row.
 
         Almost every row is one credential fanned out into every slot that needs
@@ -863,7 +867,9 @@ class Row:
         issuance, so asking twice would deliver halves of two bundles. A part
         is named by the GitHub secret's name, or by the config key.
         """
-        named: dict[Slot | PulumiConfig | escrow.WorkstationSlot, str] = {slot: slot.name for slot in self.sinks}
+        named: dict[github_secrets.Slot | PulumiConfig | escrow.WorkstationSlot, str] = {
+            slot: slot.name for slot in self.sinks
+        }
         named |= {target: target.key for target in self.config_sinks}
         named |= {target: target.name for target in self.workstation_sinks}
         parts = self.source.parts(context, tuple(named.values()))
@@ -872,7 +878,7 @@ class Row:
             # A sink added without the part that fills it, which is the one way
             # a bundle row can be wrong that the register interlock cannot see:
             # §3 names the channel, and the secret's own name is this map's.
-            raise SlotRefused(
+            raise pulumi_config.SlotRefused(
                 f'{self.register}: nothing here produces {", ".join(missing)}, so that slot has no value to '
                 f'be pushed; this row delivers {", ".join(sorted(parts))}'
             )
@@ -889,12 +895,14 @@ def _workstation_talosconfig() -> Path:
     return lib_workstation.talosconfig()
 
 
-def _github(name: str, environments: tuple[str, ...]) -> tuple[Slot, ...]:
+def _github(name: str, environments: tuple[str, ...]) -> tuple[github_secrets.Slot, ...]:
     repository = conventions.forge.DEPLOYMENT.full_name
-    return tuple(Slot(repository=repository, name=name, environment=environment) for environment in environments)
+    return tuple(
+        github_secrets.Slot(repository=repository, name=name, environment=environment) for environment in environments
+    )
 
 
-def _every_environment(name: str, *, but: tuple[str, ...] = ()) -> tuple[Slot, ...]:
+def _every_environment(name: str, *, but: tuple[str, ...] = ()) -> tuple[github_secrets.Slot, ...]:
     """That secret in every Environment of the deployment repository that holds credentials, less those `but` names.
 
     The Environments come from the forge census (`conventions.forge`), which is
@@ -1158,7 +1166,7 @@ ROWS: dict[str, Row] = {
         # The slot is filled ahead of its reader by design -- a workflow lands
         # on a slot that is already there, never on an empty one -- so the
         # push is the operator's step before the producer's, not after it.
-        Slot(repository=conventions.forge.DEPLOYMENT.full_name, name=DISPATCH_APP_KEY),
+        github_secrets.Slot(repository=conventions.forge.DEPLOYMENT.full_name, name=DISPATCH_APP_KEY),
     ),
     derived.GITHUB_TRIGGER_KEY_ROW: _escrowed(
         'GitHub App key (trigger)',
@@ -1173,7 +1181,7 @@ ROWS: dict[str, Row] = {
         # sealed copy is for the cluster, where nothing reads it yet
         # (`SealedValue.unread`).
         SealedSecret(conventions.sealed.GITHUB_TRIGGER_KEY),
-        Slot(repository=conventions.forge.OPS.full_name, name=TRIGGER_APP_KEY),
+        github_secrets.Slot(repository=conventions.forge.OPS.full_name, name=TRIGGER_APP_KEY),
     ),
     derived.GITHUB_ALERTS_KEY_ROW: _escrowed(
         'GitHub App key (alerts)',
@@ -1187,7 +1195,7 @@ ROWS: dict[str, Row] = {
         # secret too, which `derived sync --only github-alerts-key` recovers
         # from the escrow and pushes.
         SealedSecret(conventions.sealed.GITHUB_ALERTS_KEY),
-        Slot(repository=conventions.forge.DEPLOYMENT.full_name, name=ALERTS_APP_KEY),
+        github_secrets.Slot(repository=conventions.forge.DEPLOYMENT.full_name, name=ALERTS_APP_KEY),
     ),
     'zerotier-identity-physical': Row(
         register='overlay CI member identities (`ci-physical`, `ci-dns`)',
@@ -1484,7 +1492,7 @@ def _waiting_on(row: Row) -> str:
     return '; '.join(f'{channel}: {why}' for channel, why in row.pending.items())
 
 
-def _verify(forge: Forge, slot: Slot, before: str | None) -> None:
+def _verify(forge: github_secrets.Forge, slot: github_secrets.Slot, before: str | None) -> None:
     """Prove the push landed, as far as a write-only channel can be proven.
 
     The value cannot be read back, so what is checked is that the name is in the
@@ -1494,7 +1502,7 @@ def _verify(forge: Forge, slot: Slot, before: str | None) -> None:
     """
     after = forge.listing(slot).get(slot.name)
     if after is None:
-        raise SlotRefused(f'{slot}: pushed, but the secret listing does not show it')
+        raise pulumi_config.SlotRefused(f'{slot}: pushed, but the secret listing does not show it')
     if before is not None and after == before:
         log.warning('%s: the listing still reads %s - a re-push inside one second looks like this', slot, after)
     else:
@@ -1513,7 +1521,7 @@ def _existing(context: Context, row: Row) -> list[pulumi_config.Stack]:
     stacks = [context.stack(target.stack) for target in row.config_sinks]
     for stack in stacks:
         if not stack.exists():
-            raise SlotRefused(
+            raise pulumi_config.SlotRefused(
                 f'the `{stack.name}` stack does not exist in the state backend, so it has no configuration to '
                 f'copy {row.register} into. {stack.restore_or_create}'
             )
@@ -1625,7 +1633,7 @@ def sync(context: Context, *, rows: Mapping[str, Row] | None = None, only: str |
     """
     table = rows if rows is not None else ROWS
     if only is not None and only not in table:
-        raise SlotRefused(f'no slot map row named {only!r}; `credentials derived ls` lists them')
+        raise pulumi_config.SlotRefused(f'no slot map row named {only!r}; `credentials derived ls` lists them')
 
     pushed: list[str] = []
     refused: list[str] = []
@@ -1634,7 +1642,7 @@ def sync(context: Context, *, rows: Mapping[str, Row] | None = None, only: str |
             continue
         if isinstance(row.source, Minted):
             if only is not None:
-                raise SlotRefused(
+                raise pulumi_config.SlotRefused(
                     f'{name}: born into its slot, {row.source.describe()} -- there is nothing here to copy, '
                     'and obtaining the value again would mint a different credential'
                 )
@@ -1644,14 +1652,14 @@ def sync(context: Context, *, rows: Mapping[str, Row] | None = None, only: str |
         if not row.sinks and not row.config_sinks and not row.workstation_sinks:
             reason = _waiting_on(row)
             if only is not None:
-                raise SlotRefused(f'{name}: no GitHub secret slot; still waiting on - {reason}')
+                raise pulumi_config.SlotRefused(f'{name}: no GitHub secret slot; still waiting on - {reason}')
             log.info('%s: no GitHub secret slot; still waiting on - %s', name, reason)
             continue
 
         # One listing per collection, read before the push: it is what the
         # freshness check afterwards is compared against. A row with no GitHub
         # slot reads none, so the forge is never opened for it.
-        before: dict[Slot, str | None] = {}
+        before: dict[github_secrets.Slot, str | None] = {}
         if row.sinks:
             log.info('%s: reading what the forge already holds', name)
             before = {slot: context.forge.listing(slot).get(slot.name) for slot in row.sinks}
@@ -1662,7 +1670,7 @@ def sync(context: Context, *, rows: Mapping[str, Row] | None = None, only: str |
             # value is read out of anything.
             stacks = _existing(context, row)
             values = row.resolve(context)
-        except SlotRefused as exc:
+        except pulumi_config.SlotRefused as exc:
             if only is not None:
                 raise
             log.error('%s: %s', name, exc)
@@ -1692,7 +1700,9 @@ def sync(context: Context, *, rows: Mapping[str, Row] | None = None, only: str |
     # Deliberately after the walk rather than inside it: what is delivered is
     # delivered either way, and the exit status still says the map is not full.
     if refused:
-        raise SlotRefused(f'{len(refused)} row(s) were refused: {", ".join(refused)}; each said why above')
+        raise pulumi_config.SlotRefused(
+            f'{len(refused)} row(s) were refused: {", ".join(refused)}; each said why above'
+        )
     return pushed
 
 
@@ -1716,7 +1726,6 @@ __all__ = (
     'Minted',
     'Row',
     'SingleValue',
-    'Slot',
     'Source',
     'StateRead',
     'describe',

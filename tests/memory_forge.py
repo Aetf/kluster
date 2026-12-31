@@ -29,7 +29,7 @@ from typing import Any
 import process_sessions
 import pytest
 
-from kluster.scripts.dispatch import brief, claim, ledger, merge, record, train
+from kluster.scripts.dispatch import brief, claim, ledger, merge, products, record, train
 from kluster.scripts.dispatch.forge import (
     CODE,
     LEDGER,
@@ -53,8 +53,6 @@ from kluster.scripts.dispatch.forge import (
     Wait,
     said,
 )
-from kluster.scripts.dispatch.merge import Asked, Jj
-from kluster.scripts.dispatch.products import Products
 
 #: The session that holds every member's dispatch in a `World`.
 SESSION = 'session-of-the-dispatcher'
@@ -776,14 +774,14 @@ class World:
 
     checkout: Path
     forge: RemoteForge
-    built: Products
+    built: products.Products
     members: dict[str, Member] = field(default_factory=dict[str, Member])
 
     @classmethod
     def made(cls, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
         remote, checkout = repositories(tmp_path, monkeypatch)
         forge = RemoteForge(remote=remote)
-        return cls(checkout, forge, Products(tmp_path / 'dispatch'))
+        return cls(checkout, forge, products.Products(tmp_path / 'dispatch'))
 
     def add(
         self,
@@ -866,16 +864,20 @@ class World:
     ) -> None:
         for name in names:
             member = self.members[name]
-            asked = Asked.of(member.number, member.reviewed, remains=remains, operator_word=word, past=past, step=step)
-            merge.queue(self.forge, Jj(self.checkout), asked, SESSION)
+            asked = merge.Asked.of(
+                member.number, member.reviewed, remains=remains, operator_word=word, past=past, step=step
+            )
+            merge.queue(self.forge, merge.Jj(self.checkout), asked, SESSION)
 
     def withdraw(self, name: str) -> None:
         self.forge.unlabel_pull(self.members[name].number, 'merge-ready')
 
-    def land(self, repository: Jj | None = None, session: str = SESSION, *, asked: str | None = None) -> dict[str, str]:
+    def land(
+        self, repository: merge.Jj | None = None, session: str = SESSION, *, asked: str | None = None
+    ) -> dict[str, str]:
         """Land the queue, and stay for the member `asked`; why each member that did not land did not, by its name."""
         pull = self.members[asked].number if asked is not None else None
-        checkout = repository or Jj(self.checkout)
+        checkout = repository or merge.Jj(self.checkout)
         wait = self.forge.clock.wait()
         # Its `main` holds none of the modules a landing judges by.
         out = train.land(self.forge, checkout, session, pull=pull, wait=wait, built=self.built, rules={})

@@ -65,6 +65,7 @@ from moto.core.models import DEFAULT_ACCOUNT_ID
 from moto.s3.models import s3_backends
 from renovate_config import effective, presented, renovate_config
 
+import kluster.conventions.schedule as schedule
 from kluster import conventions
 from kluster.components.apps import runners
 from kluster.components.apps.database import Drill, Empty, database, drill_job
@@ -106,7 +107,6 @@ from kluster.components.monitoring.rules import (
     slo,
     target_down,
 )
-from kluster.conventions import schedule
 from kluster.conventions.alert import Citation, Tier
 from kluster.conventions.routes import PROXIED, REWRITE, Held, Route
 from kluster.lib.k8s import (

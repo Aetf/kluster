@@ -34,8 +34,8 @@ from pathlib import Path
 
 from kluster.lib import Refused
 
+from . import merge
 from .forge import MAIN, run_local
-from .merge import AS_GIT_SHIPS
 
 log = logging.getLogger(__name__)
 
@@ -138,7 +138,7 @@ def moved(checkout: Checkout, there: str, work: str) -> Move:
     old, new = (checkout.commits(f'heads(::{MAIN} & ::{head})')[0] for head in (there, work))
     # The merge exits 1 where it conflicts, and names the files it conflicts in below the tree.
     merged = checkout.git(
-        *AS_GIT_SHIPS, 'merge-tree', '--write-tree', '--name-only', '--no-messages', new, there, answers=(0, 1)
+        *merge.AS_GIT_SHIPS, 'merge-tree', '--write-tree', '--name-only', '--no-messages', new, there, answers=(0, 1)
     )
     kept, *conflicts = merged.splitlines()
     differs = checkout.git('diff', '--no-renames', '--name-only', kept, work).splitlines()

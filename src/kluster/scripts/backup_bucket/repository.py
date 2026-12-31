@@ -23,8 +23,7 @@ from typing import cast
 
 from kluster.lib import Refused
 
-from . import rclone
-from .hide import Prefix
+from . import hide, rclone
 
 #: The snapshots tree of a restic repository.
 SNAPSHOTS = 'snapshots/'
@@ -69,7 +68,7 @@ def _entry(raw: object, *, what: str) -> Snapshot:
     return Snapshot(name=name, hidden=bool(hidden_count), stored=stored.astimezone(UTC))
 
 
-def snapshots(prefix: Prefix, environment: Mapping[str, str]) -> tuple[Snapshot, ...]:
+def snapshots(prefix: hide.Prefix, environment: Mapping[str, str]) -> tuple[Snapshot, ...]:
     """Every current and hidden snapshot version under `prefix`'s `snapshots/` directory."""
     what = f'the snapshots under {prefix.address}{SNAPSHOTS}'
     printed = rclone.run(

@@ -29,21 +29,15 @@ from fake_systemd import FakeSystemd
 from mock_monitor import declaring, run_under_backstop
 from unifi_controller import Controller, zone_id
 
+import kluster.components.gateway.access as access
+import kluster.components.gateway.container as container
+import kluster.components.gateway.ddns as ddns
+import kluster.components.gateway.nspawn as nspawn
+import kluster.components.gateway.persistence as persistence
+import kluster.components.gateway.routing as routing
+import kluster.components.gateway.unifi as unifi
 from kluster import conventions
-from kluster.components.gateway import (
-    BACKUP_PULL_PACKAGES,
-    HEALTH_PROGRAM,
-    NETWORK_BRIDGES,
-    PLAYBOOKS,
-    Gateway,
-    access,
-    container,
-    ddns,
-    nspawn,
-    persistence,
-    routing,
-    unifi,
-)
+from kluster.components import gateway as gateway_component
 from kluster.components.gateway.prefix import WAN_INTERFACE
 from kluster.lib.versions import ImagePin
 from kluster.providers import pd_lease
@@ -94,9 +88,9 @@ async def monitor() -> Site:
     return await run_under_backstop(Site(site=SITE), stack='physical')
 
 
-def declare(name: str, host: str) -> Gateway:
+def declare(name: str, host: str) -> gateway_component.Gateway:
     """The whole device, the way the stack program declares it."""
-    return Gateway(
+    return gateway_component.Gateway(
         name,
         host=host,
         caddy=container.CaddyService(
@@ -125,12 +119,12 @@ def declare(name: str, host: str) -> Gateway:
 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module', autouse=True)
-async def gateway(monitor: Controller) -> Gateway:
+async def gateway(monitor: Controller) -> gateway_component.Gateway:
     """The device every case below reads, declared once.
 
     `standing_in` closes before `declaring` drains, so any `apply` callback
     that reads `conventions.hosts` late instead of capturing it in
-    `Gateway.__init__` sees the real table rather than the invented one.
+    `gateway_component.Gateway.__init__` sees the real table rather than the invented one.
     """
     async with declaring():
         with invented_hosts.standing_in():
@@ -140,7 +134,7 @@ async def gateway(monitor: Controller) -> Gateway:
 
 @pytest.mark.asyncio
 async def test_the_machine_carrying_the_session_actuates_after_every_other_child(
-    gateway: Gateway, monitor: Controller
+    gateway: gateway_component.Gateway, monitor: Controller
 ) -> None:
     """Restarting the overlay daemon drops the session the apply is riding.
 
@@ -194,7 +188,9 @@ async def urns(resources: tuple[pulumi.Resource, ...]) -> set[str]:
 
 
 @pytest.mark.asyncio
-async def test_each_resolver_actuates_behind_the_one_declared_before_it(gateway: Gateway, monitor: Controller) -> None:
+async def test_each_resolver_actuates_behind_the_one_declared_before_it(
+    gateway: gateway_component.Gateway, monitor: Controller
+) -> None:
     """One change moves every resolver's pin, and two resolvers restarting at once leave the site with none.
 
     So every piece of a resolver waits for every piece of the one declared
@@ -245,7 +241,7 @@ def test_the_device_keeps_the_program_the_backup_pull_runs_on_its_end(monitor: C
     """
     packages = rendered_packages(monitor)
 
-    for package in BACKUP_PULL_PACKAGES:
+    for package in gateway_component.BACKUP_PULL_PACKAGES:
         assert package in packages, package
 
 
@@ -404,7 +400,7 @@ def test_the_gateways_daemon_binds_the_one_port_the_wan_local_allow_admits(monit
     UPnP and NAT-PMP, unless `portMappingEnabled` is false. The file reaches
     that read as the network's settings do, bound read-only from the
     machine's directory. What the firewall opens is the one allow from
-    `External` to `Gateway`. So the case reads both declarations and holds
+    `External` to `gateway_component.Gateway`. So the case reads both declarations and holds
     the relation: every bind the daemon makes, at start and after an
     outage, is one bind of the allow's UDP port. A port the allow does not
     name is a member a peer reaches only by hole punching.
@@ -470,15 +466,15 @@ def test_the_health_reading_reads_every_machine_and_every_unit_the_program_deliv
         and os.path.dirname(path := str(declaration.inputs.get('path', ''))) == persistence.UNIT_SOURCE_DIR
         and path.endswith(persistence.UNIT_SUFFIX)
     }
-    delivered = monitor.inputs_of(f'{NAME}-bin-{HEALTH_PROGRAM}')
-    assert delivered['path'] == persistence.executable_path(HEALTH_PROGRAM)
+    delivered = monitor.inputs_of(f'{NAME}-bin-{gateway_component.HEALTH_PROGRAM}')
+    assert delivered['path'] == persistence.executable_path(gateway_component.HEALTH_PROGRAM)
 
     # The package script is the device's; a stand-in at its place answers that
     # the cache passes, so what remains to report is systemd's.
     packages = tmp_path / persistence.PACKAGES_SCRIPT
     _ = packages.write_text('#!/bin/sh\nexit 0\n')
     packages.chmod(0o755)
-    program = tmp_path / HEALTH_PROGRAM
+    program = tmp_path / gateway_component.HEALTH_PROGRAM
     _ = program.write_text(
         str(delivered['content']).replace(persistence.on_boot_path(persistence.PACKAGES_SCRIPT), str(packages))
     )
@@ -487,7 +483,7 @@ def test_the_health_reading_reads_every_machine_and_every_unit_the_program_deliv
     _ = dig.write_text('#!/bin/sh\nexit 1\n')
     dig.chmod(0o755)
     reading = process_sessions.run(
-        device_shell.argv(HEALTH_PROGRAM, program),
+        device_shell.argv(gateway_component.HEALTH_PROGRAM, program),
         env={'PATH': f'{systemd.tools}:/usr/bin:/bin'},
         text=True,
         timeout=30,
@@ -496,21 +492,29 @@ def test_the_health_reading_reads_every_machine_and_every_unit_the_program_deliv
     findings = [re.match(r'^([^:]+): .* "(.+)"$', line) for line in reading.stdout.splitlines()]
     assert all(findings), reading.stdout
     read = [(finding[1], finding[2]) for finding in findings if finding is not None]
-    assert {subject for subject, title in read if title == PLAYBOOKS.machine} == {
+    assert {subject for subject, title in read if title == gateway_component.PLAYBOOKS.machine} == {
         nspawn.machine_unit(machine) for machine in machines
     }
-    assert {subject for subject, title in read if title in {PLAYBOOKS.unit, PLAYBOOKS.boot_chain}} == unit_sources
+    assert {
+        subject
+        for subject, title in read
+        if title in {gateway_component.PLAYBOOKS.unit, gateway_component.PLAYBOOKS.boot_chain}
+    } == unit_sources
     # No routing suite answers here either, so the peer it holds the BGP daemon
     # to is reported, and it is the session's.
-    assert {subject for subject, title in read if title == PLAYBOOKS.routing} == {str(conventions.HOMELAB_NODE_IPV4)}
+    assert {subject for subject, title in read if title == gateway_component.PLAYBOOKS.routing} == {
+        str(conventions.HOMELAB_NODE_IPV4)
+    }
     # No public resolver answers here either, so every DDNS-backed host name
     # the gateway keeps is reported, and no overlay-only host is.
-    assert {subject for subject, title in read if title == PLAYBOOKS.uplink} == {
+    assert {subject for subject, title in read if title == gateway_component.PLAYBOOKS.uplink} == {
         host.public_name for host in invented_hosts.DDNS_HOSTS
     }
     # No PD lease exists on the test host, so every declared bridge reports the
     # lease finding without embedding any static prefix or /64 from the lease.
-    assert {subject for subject, title in read if title == PLAYBOOKS.lease} == set(NETWORK_BRIDGES.values())
+    assert {subject for subject, title in read if title == gateway_component.PLAYBOOKS.lease} == set(
+        gateway_component.NETWORK_BRIDGES.values()
+    )
     content = str(delivered['content'])
     assert str(LEASE.prefix) not in content
     for subnet in LEASE.subnets.values():
@@ -519,7 +523,7 @@ def test_the_health_reading_reads_every_machine_and_every_unit_the_program_deliv
 
 @pytest.mark.asyncio
 async def test_the_health_program_is_identical_across_delegated_prefix_rotations(monitor: Site) -> None:
-    """`Gateway.health` embeds no prefix or /64 value, so rotating the delegated /60 rewrites zero bytes on the device."""
+    """`gateway_component.Gateway.health` embeds no prefix or /64 value, so rotating the delegated /60 rewrites zero bytes on the device."""
     try:
         monitor.lease = LEASE
         async with declaring():
@@ -535,8 +539,8 @@ async def test_the_health_program_is_identical_across_delegated_prefix_rotations
     assert await before.delegated_prefix.future() == str(LEASE.prefix)
     assert await after.delegated_prefix.future() == str(ROTATED_LEASE.prefix)
     assert await before.delegated_prefix.future() != await after.delegated_prefix.future()
-    content_before = str(monitor.inputs_of(f'rot-a-bin-{HEALTH_PROGRAM}', DEVICE_FILE)['content'])
-    content_after = str(monitor.inputs_of(f'rot-b-bin-{HEALTH_PROGRAM}', DEVICE_FILE)['content'])
+    content_before = str(monitor.inputs_of(f'rot-a-bin-{gateway_component.HEALTH_PROGRAM}', DEVICE_FILE)['content'])
+    content_after = str(monitor.inputs_of(f'rot-b-bin-{gateway_component.HEALTH_PROGRAM}', DEVICE_FILE)['content'])
     assert content_before == content_after
     for lease in (LEASE, ROTATED_LEASE):
         assert str(lease.prefix) not in content_before
@@ -564,9 +568,9 @@ async def test_an_ipv6_host_is_bracketed_in_the_controller_url_and_an_ipv4_host_
 
 @pytest.mark.asyncio
 async def test_external_v6_rules_target_the_cluster_zone_and_delegated_prefix_is_exposed(
-    gateway: Gateway,
+    gateway: gateway_component.Gateway,
 ) -> None:
-    """External IPv6 allows target the cluster zone whole, and `Gateway` still exposes `delegated_prefix` and `held_subnets`.
+    """External IPv6 allows target the cluster zone whole, and `gateway_component.Gateway` still exposes `delegated_prefix` and `held_subnets`.
 
     Both `peer-v6` and `front-v6` target the cluster zone without a literal IP
     so delegated prefix rotations leave them in force, while `delegated_prefix`
@@ -585,7 +589,7 @@ async def test_external_v6_rules_target_the_cluster_zone_and_delegated_prefix_is
 
 @pytest.mark.asyncio
 async def test_the_gateway_delivers_kluster_ddns_with_a_secret_token_file(
-    gateway: Gateway, monitor: Controller
+    gateway: gateway_component.Gateway, monitor: Controller
 ) -> None:
     """`kluster-ddns` receives every uplink target, its token in a secret `0600` file, and no UniFi `DynamicDns` exists."""
     token_file = monitor.inputs_of(f'{NAME}-ddns-token', DEVICE_FILE)
@@ -601,10 +605,12 @@ async def test_the_gateway_delivers_kluster_ddns_with_a_secret_token_file(
 
 
 @pytest.mark.asyncio
-async def test_the_read_runs_over_the_devices_own_session_on_the_wan(gateway: Gateway, monitor: Controller) -> None:
+async def test_the_read_runs_over_the_devices_own_session_on_the_wan(
+    gateway: gateway_component.Gateway, monitor: Controller
+) -> None:
     """The read dials the device the other device resources dial, with the same pin, on the WAN the prefix is on."""
     read = monitor.inputs_of(f'{NAME}-prefix', PREFIX_READ)
-    health = monitor.inputs_of(f'{NAME}-bin-{HEALTH_PROGRAM}', DEVICE_FILE)
+    health = monitor.inputs_of(f'{NAME}-bin-{gateway_component.HEALTH_PROGRAM}', DEVICE_FILE)
 
     connection = ('host', 'port', 'username', 'host_key')
     assert {key: read[key] for key in connection} == {key: health[key] for key in connection}

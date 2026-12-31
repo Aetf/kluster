@@ -49,12 +49,10 @@ from typing import ClassVar
 
 import pulumi
 
+import kluster.components.gateway.persistence as persistence
 from kluster import conventions
-from kluster.components.gateway import persistence
-from kluster.components.gateway.persistence import DevicePersistence
 from kluster.lib import templates
-from kluster.providers.device_files.provider import SUPERSEDED_SUFFIX, DeviceDirectory, DeviceFile, marker_path
-from kluster.providers.device_files.ssh import STAGING_SUFFIX
+from kluster.providers.device_files import provider, ssh
 from putils import Component
 
 __all__ = (
@@ -228,7 +226,7 @@ RESERVED_NAMES = (STATE, STAMP, INITIAL_STATE, f'{ROOTFS}*', f'*{NSPAWN_SUFFIX}'
 #: because a rollback takes the marker away with the swap and a suffix that
 #: disagreed would take nothing away. The push's other suffix — the tree it
 #: displaced — is the provider's constant, used as it stands.
-MARKER_SUFFIX = marker_path('')
+MARKER_SUFFIX = provider.marker_path('')
 
 #: Where the tree being rolled *out of* waits while the swap happens. A swap
 #: needs a third name, and this one exists only between two renames.
@@ -456,7 +454,7 @@ def machines_script() -> str:
         # in flight, and a suffix that disagreed with the one the provider
         # writes would skip nothing.
         marker_suffix=MARKER_SUFFIX,
-        staging_suffix=STAGING_SUFFIX,
+        staging_suffix=ssh.STAGING_SUFFIX,
     )
 
 
@@ -475,7 +473,7 @@ def rollback_program() -> str:
         unit_template=UNIT_TEMPLATE,
         rootfs=ROOTFS,
         marker_suffix=MARKER_SUFFIX,
-        superseded_suffix=SUPERSEDED_SUFFIX,
+        superseded_suffix=provider.SUPERSEDED_SUFFIX,
         rejected_suffix=REJECTED_SUFFIX,
     )
 
@@ -503,7 +501,7 @@ class NspawnRuntime(Component, pulumi_type='kluster:gateway:NspawnRuntime'):
         self,
         name: str,
         *,
-        mechanism: DevicePersistence,
+        mechanism: persistence.DevicePersistence,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         """Declare the runtime, which knows of no machine in particular.
@@ -513,34 +511,38 @@ class NspawnRuntime(Component, pulumi_type='kluster:gateway:NspawnRuntime'):
         does.
         """
         super().__init__(name, opts=opts)
-        self._packages: DeviceFile = mechanism.packages
+        self._packages: provider.DeviceFile = mechanism.packages
         # Kept because a machine's drop-in is declared when that machine is, and
         # by the component that has the machine: what the runtime supplies is
         # the content and the unit it goes on (`dropin`).
-        self._mechanism: DevicePersistence = mechanism
+        self._mechanism: persistence.DevicePersistence = mechanism
 
-        self.skeleton: DeviceDirectory = mechanism.skeleton_dir(SKELETON, opts=self.child_opts())
+        self.skeleton: provider.DeviceDirectory = mechanism.skeleton_dir(SKELETON, opts=self.child_opts())
         # The settings converger before the machine converger, in the order the
         # boot chain runs them and a hook re-runs them.
-        self.nspawn_units: DeviceFile = mechanism.on_boot_script(
+        self.nspawn_units: provider.DeviceFile = mechanism.on_boot_script(
             NSPAWN_UNITS_SCRIPT, nspawn_units_script(), opts=self.child_opts()
         )
-        self.machines: DeviceFile = mechanism.on_boot_script(MACHINES_SCRIPT, machines_script(), opts=self.child_opts())
+        self.machines: provider.DeviceFile = mechanism.on_boot_script(
+            MACHINES_SCRIPT, machines_script(), opts=self.child_opts()
+        )
         # The rollback the health gate takes when a machine does not come up. It
         # is a converger of nothing, so it has no hook of its own; what it needs
         # is to be on the device before a hook can reach for it.
-        self.rollback: DeviceFile = mechanism.executable(ROLLBACK_PROGRAM, rollback_program(), opts=self.child_opts())
-        self.watchdog_worker: DeviceFile = mechanism.executable(
+        self.rollback: provider.DeviceFile = mechanism.executable(
+            ROLLBACK_PROGRAM, rollback_program(), opts=self.child_opts()
+        )
+        self.watchdog_worker: provider.DeviceFile = mechanism.executable(
             WATCHDOG_WORKER, watchdog_worker(), opts=self.child_opts()
         )
-        self.watchdog: DeviceFile = mechanism.unit(WATCHDOG_UNIT, watchdog_unit(), opts=self.child_opts())
+        self.watchdog: provider.DeviceFile = mechanism.unit(WATCHDOG_UNIT, watchdog_unit(), opts=self.child_opts())
         # networkd told before any machine creates a port for it to act on, the
         # guard first, so the restart the `.network` file's delivery causes is
         # under foreign management already off (physical/gateway.md §1.2).
-        self.networkd_dropin: DeviceFile = mechanism.networkd_file(
+        self.networkd_dropin: provider.DeviceFile = mechanism.networkd_file(
             persistence.NETWORKD_CONF, NETWORKD_DROPIN, networkd_dropin(), opts=self.child_opts()
         )
-        self.machines_network: DeviceFile = mechanism.networkd_file(
+        self.machines_network: provider.DeviceFile = mechanism.networkd_file(
             persistence.NETWORKD_NETWORK,
             MACHINES_NETWORK,
             machines_network(),
@@ -569,7 +571,7 @@ class NspawnRuntime(Component, pulumi_type='kluster:gateway:NspawnRuntime'):
             self.machines_network,
         )
 
-    def dropin(self, machine: str, *, bridge: str | None, opts: pulumi.ResourceOptions) -> DeviceFile:
+    def dropin(self, machine: str, *, bridge: str | None, opts: pulumi.ResourceOptions) -> provider.DeviceFile:
         """One machine's drop-in on the template unit, as a resource of the caller's.
 
         The runtime decides the content and the unit it goes on; the file

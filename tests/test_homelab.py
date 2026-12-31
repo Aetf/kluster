@@ -131,14 +131,16 @@ async def monitor(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Providers:
 
 
 def build_cluster(worker_nodes: tuple[str, ...] = (WORKER,)) -> Any:
-    from kluster.components.talos import Role, TalosCluster, TalosNode
+    from kluster.components import talos
 
-    def node(role: Role, site: conventions.Site, name: str) -> TalosNode:
+    def node(role: talos.Role, site: conventions.Site, name: str) -> talos.TalosNode:
         # Any image reference serves: no case here reads the installer, and
         # every node has to name one.
-        return TalosNode(role=role, site=site, installer=f'factory.talos.dev/installer/{name}:v1.11.0', bgp_peer=None)
+        return talos.TalosNode(
+            role=role, site=site, installer=f'factory.talos.dev/installer/{name}:v1.11.0', bgp_peer=None
+        )
 
-    return TalosCluster(
+    return talos.TalosCluster(
         CLUSTER,
         cluster_name=CLUSTER,
         endpoint='https://203.0.113.10:6443',

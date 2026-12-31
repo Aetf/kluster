@@ -39,7 +39,6 @@ import pytest
 
 from kluster import conventions
 from kluster.scripts import kubernetes_upgrade
-from kluster.scripts.kubernetes_upgrade import Done, Finding, Release
 
 #: A Talos release, and the Kubernetes release it defaults to.
 TALOS = 'v1.13.14'
@@ -375,33 +374,41 @@ class Recorded:
     stdins: list[str] = field(default_factory=list[str])
     streamed: list[list[str]] = field(default_factory=list[list[str]])
 
-    def run(self, argv: Sequence[str], stdin: str | None) -> Done:
+    def run(self, argv: Sequence[str], stdin: str | None) -> kubernetes_upgrade.Done:
         self.calls.append(list(argv))
         if stdin is not None:
             self.stdins.append(stdin)
         tool = argv[0]
         if tool == 'talosctl' and 'images' in argv:
-            return Done(0, self.images, '')
+            return kubernetes_upgrade.Done(0, self.images, '')
         if tool == 'kubectl':
             if not self.answers:
-                return Done(1, '', 'Unable to connect to the server: dial tcp 10.0.0.11:6443: i/o timeout')
+                return kubernetes_upgrade.Done(
+                    1, '', 'Unable to connect to the server: dial tcp 10.0.0.11:6443: i/o timeout'
+                )
             if 'nodes' in argv:
-                return Done(0, node_list(self.kubelets, not_ready=self.not_ready, talos=self.talos), '')
+                return kubernetes_upgrade.Done(
+                    0, node_list(self.kubelets, not_ready=self.not_ready, talos=self.talos), ''
+                )
             if 'pods' in argv:
-                return Done(0, static_pods(self.pods), '')
+                return kubernetes_upgrade.Done(0, static_pods(self.pods), '')
             if 'diff' in argv:
-                return Done(1, DIFF, '')
+                return kubernetes_upgrade.Done(1, DIFF, '')
         if tool == 'talosctl':
             node = argv[argv.index('-n') + 1]
             name = next(name for name, addresses in ADDRESSES.items() if node in addresses)
             if 'machineconfig' in argv:
                 if name in self.unreadable:
-                    return Done(1, '', 'rpc error: code = Unavailable desc = connection refused')
-                return Done(0, machineconfig(node, APPLIED, self.configurations.get(name, APPLIED)), '')
+                    return kubernetes_upgrade.Done(1, '', 'rpc error: code = Unavailable desc = connection refused')
+                return kubernetes_upgrade.Done(
+                    0, machineconfig(node, APPLIED, self.configurations.get(name, APPLIED)), ''
+                )
             if 'manifests' in argv:
-                return Done(0, manifests(node), '')
+                return kubernetes_upgrade.Done(0, manifests(node), '')
             if 'read' in argv:
-                return Done(0, WEIGHTS_READ[argv[-1].removeprefix('/sys/fs/cgroup/').removesuffix('/cpu.weight')], '')
+                return kubernetes_upgrade.Done(
+                    0, WEIGHTS_READ[argv[-1].removeprefix('/sys/fs/cgroup/').removesuffix('/cpu.weight')], ''
+                )
         raise AssertionError(f'no recording answers {argv}')
 
     def stream(self, argv: Sequence[str], line: Callable[[str], None]) -> int:
@@ -506,12 +513,22 @@ def run_command(
 # whether the plan raises the issue, the drift check, and up-physical's step.
 # `ahead` has no verdict: the plan fails.
 ROWS = [
-    pytest.param(cluster(PIN), PIN, IMAGES_DEFAULT, Finding.AT_THE_PIN, None, False, True, 'nothing', id='at the pin'),
+    pytest.param(
+        cluster(PIN),
+        PIN,
+        IMAGES_DEFAULT,
+        kubernetes_upgrade.Finding.AT_THE_PIN,
+        None,
+        False,
+        True,
+        'nothing',
+        id='at the pin',
+    ),
     pytest.param(
         cluster(PIN, moved={'kube-scheduler@cp-2': EARLIER, 'kubelet@worker-1': EARLIER}),
         PIN,
         IMAGES_DEFAULT,
-        Finding.BEHIND,
+        kubernetes_upgrade.Finding.BEHIND,
         'step',
         True,
         False,
@@ -522,7 +539,7 @@ ROWS = [
         cluster(PIN, moved={'kubelet@cp-1': LATER}),
         PIN,
         IMAGES_DEFAULT,
-        Finding.AHEAD,
+        kubernetes_upgrade.Finding.AHEAD,
         'fails',
         False,
         False,
@@ -533,7 +550,7 @@ ROWS = [
         cluster(PIN, answers=False),
         PIN,
         IMAGES_DEFAULT,
-        Finding.UNREAD,
+        kubernetes_upgrade.Finding.UNREAD,
         None,
         False,
         False,
@@ -544,7 +561,7 @@ ROWS = [
         cluster(PIN, answers=False),
         EARLIER,
         IMAGES_DEFAULT,
-        Finding.UNREAD,
+        kubernetes_upgrade.Finding.UNREAD,
         'step',
         True,
         False,
@@ -555,7 +572,7 @@ ROWS = [
         cluster(PIN),
         PIN,
         IMAGES_DEFAULT_TWO_MINORS_ON,
-        Finding.TRAILS,
+        kubernetes_upgrade.Finding.TRAILS,
         None,
         False,
         False,
@@ -566,7 +583,7 @@ ROWS = [
         cluster(PIN, moved={'kubelet@cp-1': LATER, 'kube-scheduler@cp-2': EARLIER}),
         PIN,
         IMAGES_DEFAULT,
-        Finding.AHEAD,
+        kubernetes_upgrade.Finding.AHEAD,
         'fails',
         False,
         False,
@@ -577,7 +594,7 @@ ROWS = [
         cluster(PIN, talos={'worker-1': 'v1.13.8'}),
         PIN,
         IMAGES_DEFAULT_TWO_MINORS_ON,
-        Finding.AT_THE_PIN,
+        kubernetes_upgrade.Finding.AT_THE_PIN,
         None,
         False,
         True,
@@ -588,7 +605,7 @@ ROWS = [
         cluster(PIN),
         PIN,
         IMAGES_DEFAULT_NEXT_MINOR,
-        Finding.AT_THE_PIN,
+        kubernetes_upgrade.Finding.AT_THE_PIN,
         None,
         False,
         True,
@@ -606,7 +623,7 @@ def test_each_row_of_the_table_gives_its_verdict(
     recorded: Recorded,
     applied: str,
     images: str,
-    expected: Finding,
+    expected: kubernetes_upgrade.Finding,
     verdict: str | None,
     issue: bool,
     drift: bool,
@@ -783,7 +800,9 @@ def test_a_node_that_holds_nothing_staged_is_upgraded(tmp_path: Path, persistent
     assert status == 0
     (argv,) = recorded.streamed
     assert argv[argv.index('-n') + 1] == ADDRESSES['cp-1'][0]
-    assert {f'--to={Release.parse(PIN).bare}', '--with-docs=false', '--with-examples=false'} <= set(argv)
+    assert {f'--to={kubernetes_upgrade.Release.parse(PIN).bare}', '--with-docs=false', '--with-examples=false'} <= set(
+        argv
+    )
     assert f'Every component runs {PIN}.' in outputs['report']
     assert outputs['report'].count('(as derived)') == len(CONTROL_PLANES)
 

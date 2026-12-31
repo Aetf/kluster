@@ -77,9 +77,9 @@ import yaml
 from mock_monitor import declaring, run_with
 from unifi_controller import NETWORK_LOOKUP, ZONE_LOOKUP, Controller, zone_id
 
+import kluster.components.gateway.unifi as unifi
 from kluster import conventions
 from kluster.components import talos
-from kluster.components.gateway import unifi
 from kluster.providers import unifi_zone_policy_order
 
 NAME = 'kluster'

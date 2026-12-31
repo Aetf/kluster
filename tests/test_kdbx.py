@@ -22,14 +22,13 @@ from keyring import errors as keyring_errors
 
 from kluster.lib import Refused
 from kluster.scripts.credentials import cli, kdbx
-from kluster.scripts.credentials.kdbx import PATH_ENV, KdbxError, KdbxStore
 
 PASSWORD = 'correct horse battery staple'
 
 
 @pytest.fixture
-def store(tmp_path: Path) -> KdbxStore:
-    return KdbxStore.create(tmp_path / 'kit.kdbx', PASSWORD)
+def store(tmp_path: Path) -> kdbx.KdbxStore:
+    return kdbx.KdbxStore.create(tmp_path / 'kit.kdbx', PASSWORD)
 
 
 @pytest.fixture
@@ -59,7 +58,7 @@ def secret_store(monkeypatch: pytest.MonkeyPatch) -> dict[tuple[str, str], str]:
     return stored
 
 
-def test_created_database_round_trips_a_secret(store: KdbxStore) -> None:
+def test_created_database_round_trips_a_secret(store: kdbx.KdbxStore) -> None:
     store.put('seeds/B2 seed key', 'key-id', 'key-secret')
 
     assert store.get('seeds/B2 seed key') == 'key-secret'
@@ -69,43 +68,43 @@ def test_created_database_round_trips_a_secret(store: KdbxStore) -> None:
 def test_a_kit_named_by_neither_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     # `locate` rather than `from_env`, which refuses a path where no file is:
     # a path guessed here would pass unseen behind that second refusal.
-    monkeypatch.delenv(PATH_ENV, raising=False)
+    monkeypatch.delenv(kdbx.PATH_ENV, raising=False)
 
-    with pytest.raises(KdbxError):
+    with pytest.raises(kdbx.KdbxError):
         _ = kdbx.locate()
 
 
 def test_the_environment_names_the_kit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     synced = tmp_path / 'sync' / 'kluster.kdbx'
-    _ = KdbxStore.create(synced, PASSWORD)
-    monkeypatch.setenv(PATH_ENV, str(synced))
+    _ = kdbx.KdbxStore.create(synced, PASSWORD)
+    monkeypatch.setenv(kdbx.PATH_ENV, str(synced))
 
-    assert KdbxStore.from_env().path == synced
+    assert kdbx.KdbxStore.from_env().path == synced
 
 
 def test_kdbx_wins_over_the_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # `--kdbx` names a kit for one run: a stick out of its envelope, or a
     # successor being checked, beside the kit the environment names.
-    synced = KdbxStore.create(tmp_path / 'sync' / 'kit.kdbx', PASSWORD)
-    stick = KdbxStore.create(tmp_path / 'stick' / 'kit.kdbx', PASSWORD)
-    monkeypatch.setenv(PATH_ENV, str(synced.path))
+    synced = kdbx.KdbxStore.create(tmp_path / 'sync' / 'kit.kdbx', PASSWORD)
+    stick = kdbx.KdbxStore.create(tmp_path / 'stick' / 'kit.kdbx', PASSWORD)
+    monkeypatch.setenv(kdbx.PATH_ENV, str(synced.path))
 
-    assert KdbxStore.from_env(stick.path).path == stick.path
+    assert kdbx.KdbxStore.from_env(stick.path).path == stick.path
 
 
 def test_create_refuses_an_existing_file(tmp_path: Path) -> None:
     path = tmp_path / 'kit.kdbx'
-    _ = KdbxStore.create(path, PASSWORD)
+    _ = kdbx.KdbxStore.create(path, PASSWORD)
     before = path.read_bytes()
 
     # Rotation writes a new file; the retired one outlives it (§2.2).
     with pytest.raises(kdbx.KdbxError):
-        _ = KdbxStore.create(path, PASSWORD)
+        _ = kdbx.KdbxStore.create(path, PASSWORD)
     assert path.read_bytes() == before
 
 
-def _reopened(path: Path) -> KdbxStore:
-    store = KdbxStore(path=path)
+def _reopened(path: Path) -> kdbx.KdbxStore:
+    store = kdbx.KdbxStore(path=path)
     store.unlock_with(PASSWORD)
     return store
 
@@ -119,8 +118,8 @@ def test_a_database_has_a_uuid_of_its_own_that_a_copy_shares(tmp_path: Path) -> 
     `shutil.copy` -- the same database under another name -- keeps it too.
     """
     path = tmp_path / 'kit.kdbx'
-    store = KdbxStore.create(path, PASSWORD)
-    other = KdbxStore.create(tmp_path / 'other.kdbx', PASSWORD)
+    store = kdbx.KdbxStore.create(path, PASSWORD)
+    other = kdbx.KdbxStore.create(tmp_path / 'other.kdbx', PASSWORD)
 
     assert store.uuid != other.uuid
     store.put('seeds/one', 'a', 'x')
@@ -133,8 +132,8 @@ def test_the_lineage_marker_round_trips_and_a_fresh_database_carries_none(tmp_pa
     # What `rotate` writes into a successor and reads back on the re-run
     # (§4.2): the predecessor's `uuid`, in the file's own description.
     path = tmp_path / 'successor.kdbx'
-    successor = KdbxStore.create(path, PASSWORD)
-    predecessor = KdbxStore.create(tmp_path / 'kit.kdbx', PASSWORD)
+    successor = kdbx.KdbxStore.create(path, PASSWORD)
+    predecessor = kdbx.KdbxStore.create(tmp_path / 'kit.kdbx', PASSWORD)
     assert successor.predecessor_uuid() is None
 
     successor.mark_successor_of(predecessor.uuid)
@@ -147,10 +146,10 @@ def test_the_lineage_marker_round_trips_and_a_fresh_database_carries_none(tmp_pa
 
 def test_writes_survive_a_reopen(tmp_path: Path) -> None:
     path = tmp_path / 'kit.kdbx'
-    KdbxStore.create(path, PASSWORD).put('seeds/Recovery key', 'age1identifier', 'AAAA')
+    kdbx.KdbxStore.create(path, PASSWORD).put('seeds/Recovery key', 'age1identifier', 'AAAA')
 
     # Every put saves, so an interrupted bring-up keeps what it already wrote.
-    reopened = KdbxStore(path=path)
+    reopened = kdbx.KdbxStore(path=path)
     reopened.unlock_with(PASSWORD)
     assert reopened.get('seeds/Recovery key') == 'AAAA'
 
@@ -161,7 +160,7 @@ def test_an_edit_survives_a_reopen(tmp_path: Path) -> None:
     # held only in memory would leave the file naming a key that no longer
     # exists.
     path = tmp_path / 'kit.kdbx'
-    store = KdbxStore.create(path, PASSWORD)
+    store = kdbx.KdbxStore.create(path, PASSWORD)
     store.put('seeds/B2 seed key', 'old-id', 'old-secret')
 
     store.put('seeds/B2 seed key', 'new-id', 'new-secret')
@@ -171,13 +170,13 @@ def test_an_edit_survives_a_reopen(tmp_path: Path) -> None:
     assert reopened.get('seeds/B2 seed key') == 'new-secret'
 
 
-def test_nested_groups_are_created_on_demand(store: KdbxStore) -> None:
+def test_nested_groups_are_created_on_demand(store: kdbx.KdbxStore) -> None:
     store.put('seeds/providers/oci/API key', 'ocid1', 'pem')
 
     assert store.entries('seeds/providers') == ['seeds/providers/oci/API key']
 
 
-def test_entries_are_filtered_by_group(store: KdbxStore) -> None:
+def test_entries_are_filtered_by_group(store: kdbx.KdbxStore) -> None:
     store.put('seeds/one', 'a', 'x')
     store.put('other/two', 'b', 'y')
 
@@ -185,7 +184,7 @@ def test_entries_are_filtered_by_group(store: KdbxStore) -> None:
     assert store.entries() == ['other/two', 'seeds/one']
 
 
-def test_put_is_idempotent(store: KdbxStore) -> None:
+def test_put_is_idempotent(store: kdbx.KdbxStore) -> None:
     store.put('seeds/one', 'a', 'x')
     store.put('seeds/one', 'a2', 'x2')
 
@@ -194,12 +193,12 @@ def test_put_is_idempotent(store: KdbxStore) -> None:
     assert store.get('seeds/one', attribute='UserName') == 'a2'
 
 
-def test_a_missing_entry_is_refused(store: KdbxStore) -> None:
+def test_a_missing_entry_is_refused(store: kdbx.KdbxStore) -> None:
     with pytest.raises(kdbx.KdbxError):
         _ = store.get('seeds/absent')
 
 
-def test_describe_omits_the_password(store: KdbxStore) -> None:
+def test_describe_omits_the_password(store: kdbx.KdbxStore) -> None:
     store.put('seeds/one', 'a', 'the-secret')
 
     described = store.describe('seeds/one')
@@ -211,22 +210,22 @@ def test_describe_omits_the_password(store: KdbxStore) -> None:
 
 def test_a_wrong_password_is_refused(tmp_path: Path) -> None:
     path = tmp_path / 'kit.kdbx'
-    _ = KdbxStore.create(path, PASSWORD)
+    _ = kdbx.KdbxStore.create(path, PASSWORD)
 
     # A rotation must fail before it mints anything, not halfway through.
     with pytest.raises(kdbx.KdbxError):
-        KdbxStore(path=path).unlock_with('wrong')
+        kdbx.KdbxStore(path=path).unlock_with('wrong')
 
 
 def test_a_mistyped_password_is_refused_rather_than_read_as_a_missing_entry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / 'kit.kdbx'
-    KdbxStore.create(path, PASSWORD).put('seeds/one', 'a', 'x')
+    kdbx.KdbxStore.create(path, PASSWORD).put('seeds/one', 'a', 'x')
     monkeypatch.setattr('getpass.getpass', _types('mistyped'))
 
-    with pytest.raises(KdbxError):
-        _ = KdbxStore(path=path).has('seeds/one')
+    with pytest.raises(kdbx.KdbxError):
+        _ = kdbx.KdbxStore(path=path).has('seeds/one')
 
 
 @pytest.mark.parametrize('command', [['ls'], ['password', 'remember'], ['bootstrap']], ids=' '.join)
@@ -235,7 +234,7 @@ def test_ending_the_password_prompt_ends_the_command_as_a_refusal(
 ) -> None:
     path = tmp_path / 'kit.kdbx'
     if command != ['bootstrap']:
-        _ = KdbxStore.create(path, PASSWORD)
+        _ = kdbx.KdbxStore.create(path, PASSWORD)
 
     def ended(_prompt: str) -> str:
         raise EOFError
@@ -251,10 +250,10 @@ def test_ending_the_password_prompt_ends_the_command_as_a_refusal(
 @pytest.mark.skipif(os.geteuid() == 0, reason='root writes a directory whatever its mode')
 def test_a_kit_named_by_a_link_is_judged_and_saved_where_the_link_leads(tmp_path: Path) -> None:
     held = tmp_path / 'synced'
-    kit = KdbxStore.create(held / 'kit.kdbx', PASSWORD)
+    kit = kdbx.KdbxStore.create(held / 'kit.kdbx', PASSWORD)
     link = tmp_path / 'link.kdbx'
     link.symlink_to(kit.path)
-    named = KdbxStore(link)
+    named = kdbx.KdbxStore(link)
     named.unlock_with(PASSWORD)
 
     held.chmod(0o500)
@@ -265,7 +264,7 @@ def test_a_kit_named_by_a_link_is_judged_and_saved_where_the_link_leads(tmp_path
         held.chmod(0o700)
     named.put('seeds/a row', 'an-identifier', 'a-secret')
 
-    behind = KdbxStore(kit.path)
+    behind = kdbx.KdbxStore(kit.path)
     behind.unlock_with(PASSWORD)
     assert behind.get('seeds/a row') == 'a-secret'
     assert link.is_symlink()
@@ -306,8 +305,8 @@ def test_a_path_that_cannot_be_followed_is_refused_by_name_and_no_kit_is_made_th
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     path, why = named(tmp_path / 'there')
-    in_hand = KdbxStore.create(tmp_path / 'in hand' / 'kit.kdbx', PASSWORD).path
-    monkeypatch.setattr(KdbxStore, '_remembered', _stored(PASSWORD))
+    in_hand = kdbx.KdbxStore.create(tmp_path / 'in hand' / 'kit.kdbx', PASSWORD).path
+    monkeypatch.setattr(kdbx.KdbxStore, '_remembered', _stored(PASSWORD))
     # A new kit is made under a password asked for, so a prompt is a kit about to be made.
     monkeypatch.setattr('getpass.getpass', _refuse)
     before = {entry: entry.is_symlink() for entry in tmp_path.rglob('*')}
@@ -328,9 +327,9 @@ def test_links_that_lead_somewhere_are_followed_to_a_kit_and_to_a_place_for_one(
     link = tmp_path / 'link.kdbx'
     link.symlink_to(folder / 'kits' / 'kit.kdbx')
 
-    made = KdbxStore.create(folder / 'kits' / 'kit.kdbx', PASSWORD)
+    made = kdbx.KdbxStore.create(folder / 'kits' / 'kit.kdbx', PASSWORD)
 
-    found = KdbxStore.from_env(link)
+    found = kdbx.KdbxStore.from_env(link)
     found.unlock_with(PASSWORD)
     assert found.uuid == made.uuid
 
@@ -354,23 +353,23 @@ def test_a_kit_no_password_opens_is_refused_without_asking_for_one(
     spoil: Callable[[Path], None], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / 'kit.kdbx'
-    KdbxStore.create(path, PASSWORD).put('seeds/one', 'a', 'x')
+    kdbx.KdbxStore.create(path, PASSWORD).put('seeds/one', 'a', 'x')
     spoil(path)
     # The stored password is the right one: taking the refusal for its fault
     # would prompt, and a caller that asks again would never stop.
-    monkeypatch.setattr(KdbxStore, '_remembered', _stored(PASSWORD))
+    monkeypatch.setattr(kdbx.KdbxStore, '_remembered', _stored(PASSWORD))
     monkeypatch.setattr('getpass.getpass', _refuse)
 
     with pytest.raises(Refused):
-        _ = KdbxStore(path=path).has('seeds/one')
+        _ = kdbx.KdbxStore(path=path).has('seeds/one')
 
 
 def test_a_remembered_password_skips_the_prompt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = tmp_path / 'kit.kdbx'
-    _ = KdbxStore.create(path, PASSWORD)
+    _ = kdbx.KdbxStore.create(path, PASSWORD)
 
-    store = KdbxStore(path=path)
-    monkeypatch.setattr(KdbxStore, '_remembered', _stored(PASSWORD))
+    store = kdbx.KdbxStore(path=path)
+    monkeypatch.setattr(kdbx.KdbxStore, '_remembered', _stored(PASSWORD))
     monkeypatch.setattr('getpass.getpass', _refuse)
 
     store.unlock()
@@ -379,12 +378,12 @@ def test_a_remembered_password_skips_the_prompt(tmp_path: Path, monkeypatch: pyt
 
 def test_a_stale_stored_password_falls_through_to_the_prompt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = tmp_path / 'kit.kdbx'
-    _ = KdbxStore.create(path, PASSWORD)
+    _ = kdbx.KdbxStore.create(path, PASSWORD)
 
-    store = KdbxStore(path=path)
+    store = kdbx.KdbxStore(path=path)
     # The database's password was changed since it was remembered: one typed
     # password, not a failed run.
-    monkeypatch.setattr(KdbxStore, '_remembered', _stored('stale'))
+    monkeypatch.setattr(kdbx.KdbxStore, '_remembered', _stored('stale'))
     monkeypatch.setattr('getpass.getpass', _types(PASSWORD))
 
     store.unlock()
@@ -393,9 +392,9 @@ def test_a_stale_stored_password_falls_through_to_the_prompt(tmp_path: Path, mon
 
 def test_no_secret_store_is_not_an_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = tmp_path / 'kit.kdbx'
-    _ = KdbxStore.create(path, PASSWORD)
+    _ = kdbx.KdbxStore.create(path, PASSWORD)
 
-    store = KdbxStore(path=path)
+    store = kdbx.KdbxStore(path=path)
 
     # A headless machine has no Secret Service at all; that is the case the
     # prompt exists for, not a failure.
@@ -416,14 +415,14 @@ def test_a_kit_in_another_directory_opens_with_the_stored_password(
     # on a second workstation, or the same folder after a move.
     first = tmp_path / 'sync' / 'kit.kdbx'
     first.parent.mkdir()
-    _ = KdbxStore.create(first, PASSWORD)
-    KdbxStore(path=first).remember(PASSWORD)
+    _ = kdbx.KdbxStore.create(first, PASSWORD)
+    kdbx.KdbxStore(path=first).remember(PASSWORD)
     moved = tmp_path / 'moved' / 'kit.kdbx'
     moved.parent.mkdir()
     _ = shutil.move(first, moved)
     monkeypatch.setattr('getpass.getpass', _refuse)
 
-    store = KdbxStore(path=moved)
+    store = kdbx.KdbxStore(path=moved)
     store.unlock()
 
     assert store.entries() == []
@@ -435,15 +434,15 @@ def test_forget_removes_the_entry_from_another_directory(
 ) -> None:
     kit = tmp_path / 'sync' / 'kit.kdbx'
     kit.parent.mkdir()
-    _ = KdbxStore.create(kit, PASSWORD)
-    KdbxStore(path=kit).remember(PASSWORD)
+    _ = kdbx.KdbxStore.create(kit, PASSWORD)
+    kdbx.KdbxStore(path=kit).remember(PASSWORD)
     elsewhere = tmp_path / 'elsewhere'
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
 
     # Relative to a directory the kit is not in, and no file there at all:
     # forgetting needs only the name.
-    KdbxStore(path=Path('kit.kdbx')).forget()
+    kdbx.KdbxStore(path=Path('kit.kdbx')).forget()
 
     assert not secret_store
 
@@ -457,11 +456,11 @@ def test_the_prompt_names_the_command_that_stops_it(
     # A ceremony is a dozen commands; a machine that has never opted in
     # prompts on each one, and nothing in the prompt says that is a choice.
     path = tmp_path / 'kit.kdbx'
-    _ = KdbxStore.create(path, PASSWORD)
+    _ = kdbx.KdbxStore.create(path, PASSWORD)
     monkeypatch.setattr('getpass.getpass', _types(PASSWORD))
     caplog.set_level(logging.INFO)
 
-    KdbxStore(path=path).unlock()
+    kdbx.KdbxStore(path=path).unlock()
 
     assert not secret_store
     ((leaf, _),) = named_commands(caplog.text)
@@ -472,7 +471,7 @@ def _refuse(_prompt: str) -> str:
     raise AssertionError('the operator was prompted despite a stored password')
 
 
-def _stored(password: str | None) -> Callable[[KdbxStore], str | None]:
+def _stored(password: str | None) -> Callable[[kdbx.KdbxStore], str | None]:
     return lambda _self: password
 
 

@@ -29,9 +29,9 @@ import pytest_asyncio
 from control_plane import CASE_TIMEOUT, SERVER_PINS, ApiServer, running, typed
 from k8s_base_installation import VERSIONS_CONFIG, Run, applied
 
+import kluster.conventions.schedule as schedule
 from kluster import conventions
 from kluster.components.monitoring import stores
-from kluster.conventions import schedule
 from kluster.lib.versions import ImagePin
 
 pytestmark = pytest.mark.images(

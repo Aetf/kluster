@@ -34,7 +34,6 @@ from ruamel.yaml import YAML
 
 from kluster import conventions
 from kluster.lib import Refused, pulumi_cli, stack_environment
-from kluster.lib.pulumi_cli import Runner
 from kluster.lib.secret import Secret
 
 log = logging.getLogger(__name__)
@@ -301,7 +300,7 @@ class Stack:
     #: derives from the kit rather than expecting in the ambient environment.
     #: The stack's own passphrase is picked out of it by name below.
     environment: BackendEnvironment = field(default_factory=lambda: BackendEnvironment())
-    run: Runner = run_pulumi
+    run: pulumi_cli.Runner = run_pulumi
 
     @property
     def env(self) -> Mapping[str, str]:
@@ -892,7 +891,7 @@ def re_encrypt_on_stack_passphrase(
     *,
     former: Sequence[str],
     directory: Path | None = None,
-    run: Runner = run_pulumi,
+    run: pulumi_cli.Runner = run_pulumi,
 ) -> list[str]:
     """Move every stack under the stack passphrase onto the one `environment` finds, from whichever of `former` opens it.
 

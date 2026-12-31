@@ -37,7 +37,6 @@ from kluster import conventions
 from kluster.lib import acquisition, stack_environment
 from kluster.lib import workstation as lib_workstation
 from kluster.scripts.credentials import age, cli, devices, entries, escrow, kdbx, masters, pki
-from kluster.scripts.credentials.kdbx import PATH_ENV, KdbxStore
 
 PASSWORD = 'kit-password'
 
@@ -55,9 +54,9 @@ needs_age = pytest.mark.usefixtures('pinned_age')
 
 
 @pytest.fixture(scope='module')
-def kit(tmp_path_factory: pytest.TempPathFactory) -> KdbxStore:
+def kit(tmp_path_factory: pytest.TempPathFactory) -> kdbx.KdbxStore:
     """One real database for the whole module: creating one is the slow part."""
-    return KdbxStore.create(tmp_path_factory.mktemp('cli') / 'kit.kdbx', PASSWORD)
+    return kdbx.KdbxStore.create(tmp_path_factory.mktemp('cli') / 'kit.kdbx', PASSWORD)
 
 
 class _Vault:
@@ -114,7 +113,7 @@ class Dispatch:
             given.append((name, bound.arguments['registry']))
         return given
 
-    def install(self, monkeypatch: pytest.MonkeyPatch, kit: KdbxStore) -> None:
+    def install(self, monkeypatch: pytest.MonkeyPatch, kit: kdbx.KdbxStore) -> None:
         handlers: tuple[tuple[types.ModuleType, str, Any], ...] = (
             (cli.lifecycle, 'bootstrap', []),
             (cli.lifecycle, 'rotate', []),
@@ -199,8 +198,8 @@ class Dispatch:
             monkeypatch.setattr(module, attribute, self.stub(name, result))
         # A vault that opens nothing: what is under test is the dispatch, and
         # a real one would want a real recovery key.
-        self.signatures['store.get'] = inspect.signature(KdbxStore.get)
-        monkeypatch.setattr(KdbxStore, 'get', self.stub('store.get', 'a-secret'))
+        self.signatures['store.get'] = inspect.signature(kdbx.KdbxStore.get)
+        monkeypatch.setattr(kdbx.KdbxStore, 'get', self.stub('store.get', 'a-secret'))
         # The underlying function rather than the bound classmethod, because
         # the stub replacing it is bound the same way and so is recorded with
         # `cls` among its arguments.
@@ -214,16 +213,16 @@ class Dispatch:
             ('unlock_with', None),
         )
         for attribute, result in methods:
-            self.signatures[f'store.{attribute}'] = inspect.signature(getattr(KdbxStore, attribute))
-            monkeypatch.setattr(KdbxStore, attribute, self.stub(f'store.{attribute}', result))
+            self.signatures[f'store.{attribute}'] = inspect.signature(getattr(kdbx.KdbxStore, attribute))
+            monkeypatch.setattr(kdbx.KdbxStore, attribute, self.stub(f'store.{attribute}', result))
         # `kit rotate` creates the successor database, and `kit bootstrap`
         # creates the kit when there is none; neither should write a file here.
         # Opening is recorded too, so that which of the two `rotate`'s
         # destination reaches can be told apart.
-        self.signatures['store.create'] = inspect.signature(KdbxStore.create)
-        monkeypatch.setattr(KdbxStore, 'create', self.stub('store.create', kit))
-        self.signatures['store.from_env'] = inspect.signature(KdbxStore.from_env)
-        monkeypatch.setattr(KdbxStore, 'from_env', self.stub('store.from_env', kit))
+        self.signatures['store.create'] = inspect.signature(kdbx.KdbxStore.create)
+        monkeypatch.setattr(kdbx.KdbxStore, 'create', self.stub('store.create', kit))
+        self.signatures['store.from_env'] = inspect.signature(kdbx.KdbxStore.from_env)
+        monkeypatch.setattr(kdbx.KdbxStore, 'from_env', self.stub('store.from_env', kit))
         monkeypatch.setattr('getpass.getpass', lambda _prompt='': PASSWORD)
         # `derived <row> recover` refuses to print a secret to a terminal,
         # and whether the test runner has one is not this test's business;
@@ -233,7 +232,7 @@ class Dispatch:
 
 
 @pytest.fixture
-def dispatch(kit: KdbxStore, monkeypatch: pytest.MonkeyPatch) -> Iterator[Dispatch]:
+def dispatch(kit: kdbx.KdbxStore, monkeypatch: pytest.MonkeyPatch) -> Iterator[Dispatch]:
     """Every handler stubbed, and a secret store of the case's own for what a leaf keeps there.
 
     The store is the in-memory one rather than the closed one `conftest`
@@ -241,7 +240,7 @@ def dispatch(kit: KdbxStore, monkeypatch: pytest.MonkeyPatch) -> Iterator[Dispat
     of the operator passphrase -- is seen doing so, as the stubbed
     `workstation.write` is seen writing a file.
     """
-    monkeypatch.setenv(PATH_ENV, str(kit.path))
+    monkeypatch.setenv(kdbx.PATH_ENV, str(kit.path))
     recorder = Dispatch()
     recorder.install(monkeypatch, kit)
     with installed(recorder.store):
@@ -330,7 +329,7 @@ def test_rotate_carries_its_only_and_its_destination_through(dispatch: Dispatch,
 
 
 def test_rotate_hands_the_walk_an_opener_and_a_creator_for_its_destination(
-    dispatch: Dispatch, kit: KdbxStore, tmp_path: Path
+    dispatch: Dispatch, kit: kdbx.KdbxStore, tmp_path: Path
 ) -> None:
     # An existing `--into` is opened the way every other command opens the
     # kit, and an absent one is created with a password asked for it; neither
@@ -523,7 +522,7 @@ def test_the_drill_credentials_reach_their_mint_with_both_seeds_as_the_admin_tok
     assert [kwargs['b2_seed_entry'] for _, kwargs in calls] == [b2, 'seeds/other', b2]
     assert [kwargs['oci_seed_entry'] for _, kwargs in calls] == [oci, oci, 'seeds/other']
     assert {args[1].token for args, _ in calls} == {'a-token'}
-    assert {type(args[0]) for args, _ in calls} == {KdbxStore}
+    assert {type(args[0]) for args, _ in calls} == {kdbx.KdbxStore}
 
 
 @pytest.mark.parametrize('argv', derived_commands_taking('--entry'), ids=lambda argv: argv[1])
@@ -829,21 +828,21 @@ def test_check_fails_on_a_single_problem_of_any_kind(
     assert problem in caplog.text
 
 
-def _kit_in_hand(monkeypatch: pytest.MonkeyPatch, registry: escrow.Registry) -> KdbxStore:
+def _kit_in_hand(monkeypatch: pytest.MonkeyPatch, registry: escrow.Registry) -> kdbx.KdbxStore:
     """A kit with a recovery key, reached the way every command reaches one, and the registry that key filed.
 
     In memory rather than a database on disk, which is the slow part; the
-    command opens it through `KdbxStore.from_env` exactly as it opens a real
+    command opens it through `kdbx.KdbxStore.from_env` exactly as it opens a real
     one.
     """
     kit = MemoryKit()
     _ = escrow.init(kit, registry)
 
-    def from_env(_path: Path | None = None) -> KdbxStore:
+    def from_env(_path: Path | None = None) -> kdbx.KdbxStore:
         return kit
 
-    monkeypatch.setattr(KdbxStore, 'from_env', from_env)
-    monkeypatch.setenv(PATH_ENV, str(kit.path))
+    monkeypatch.setattr(kdbx.KdbxStore, 'from_env', from_env)
+    monkeypatch.setenv(kdbx.PATH_ENV, str(kit.path))
     return kit
 
 
@@ -920,10 +919,10 @@ def test_import_reads_its_pipe_before_unlocking_the_kit(
 ) -> None:
     # An empty pipe is refused with no password prompt in front of it: the
     # value is read, and found missing, before the kit is opened.
-    def from_env(_path: Path | None = None) -> KdbxStore:
+    def from_env(_path: Path | None = None) -> kdbx.KdbxStore:
         return _Locked()
 
-    monkeypatch.setattr(KdbxStore, 'from_env', from_env)
+    monkeypatch.setattr(kdbx.KdbxStore, 'from_env', from_env)
     monkeypatch.setattr('sys.stdin', io.StringIO(''))
 
     argv = ['--escrow', str(tmp_path / 'escrow'), 'derived', escrow.row_name(escrow.CA), 'import']
@@ -935,7 +934,7 @@ def test_import_reads_its_pipe_before_unlocking_the_kit(
 class _Prompts:
     """A real kit on disk, filed with a recovery key and a stack passphrase, whose every unlock is counted.
 
-    Each command reaches it the way a run does, a locked `KdbxStore` from
+    Each command reaches it the way a run does, a locked `kdbx.KdbxStore` from
     `from_env`, so what is counted is the master password being asked for and
     the database file being opened, each as often as a run would.
     """
@@ -957,18 +956,18 @@ class _Prompts:
         monkeypatch.setattr('getpass.getpass', getpass)
         monkeypatch.setattr(kdbx, 'PyKeePass', pykeepass)
         self.registry = escrow.Registry.open(tmp_path / 'escrow')
-        made = KdbxStore.create(tmp_path / 'kit.kdbx', PASSWORD)
+        made = kdbx.KdbxStore.create(tmp_path / 'kit.kdbx', PASSWORD)
         _ = escrow.init(made, self.registry)
         self.stack_passphrase = escrow.generate(escrow.Vault.open(made, self.registry), escrow.PASSPHRASE)
         # The kit is filed; what is counted from here is the command's own.
         self.asked.clear()
         self.opened.clear()
 
-        def from_env(_path: Path | None = None) -> KdbxStore:
-            return KdbxStore(path=made.path)
+        def from_env(_path: Path | None = None) -> kdbx.KdbxStore:
+            return kdbx.KdbxStore(path=made.path)
 
-        monkeypatch.setattr(KdbxStore, 'from_env', from_env)
-        monkeypatch.setenv(PATH_ENV, str(made.path))
+        monkeypatch.setattr(kdbx.KdbxStore, 'from_env', from_env)
+        monkeypatch.setenv(kdbx.PATH_ENV, str(made.path))
 
     def main(self, *argv: str, bundle: Path) -> int:
         return cli.main(['--escrow', str(self.registry.root), *argv, '--bundle-dir', str(bundle)])

@@ -41,8 +41,8 @@ from pulumi import runtime
 from rendered_pods import DEPLOYMENT, SecretKey, config_files, container_of, environment, mounts, pod_of, the_one
 
 from kluster import conventions
+from kluster.components.apps import storage
 from kluster.components.apps.matrix import NAMESPACE, OIDC, Matrix, delegation, server_configuration
-from kluster.components.apps.storage import claim_name
 from kluster.conventions.routes import Exposure
 from kluster.lib.versions import set_pins
 
@@ -156,7 +156,7 @@ def test_the_server_listens_on_the_port_its_service_and_probes_reach(homeserver:
 
 def test_the_database_is_on_the_claim_backed_up_as_precious_and_protected(homeserver: Recorder) -> None:
     """The database path is the claim's mount, and the claim is backed up under `PRECIOUS` and protected (rfc-008 §4.2)."""
-    name = claim_name('data', 1)
+    name = storage.claim_name('data', 1)
     (logical,) = [it.name for it in homeserver.of_type(CLAIM) if it.inputs['metadata']['name'] == name]
     pod = pod_of(homeserver, SERVER)
     volume = mounts(pod, container_of(pod))[configuration(homeserver)['database_path']].volume

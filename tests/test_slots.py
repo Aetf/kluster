@@ -42,9 +42,7 @@ from kluster import conventions
 from kluster.lib import bundle as bundle_files
 from kluster.lib import pulumi_cli, stack_environment, workstation
 from kluster.lib.state_backend import settings as appliance_settings
-from kluster.scripts.credentials import devices, escrow, pki, pulumi_config, slots
-from kluster.scripts.credentials.github_secrets import Forge, Slot
-from kluster.scripts.credentials.pulumi_config import SlotRefused
+from kluster.scripts.credentials import devices, escrow, github_secrets, pki, pulumi_config, slots
 
 #: The forge census, read here as the map reads it (`conventions.forge`).
 #: Copying the repository names or ci.md §3's Environments into this file
@@ -246,15 +244,15 @@ def test_the_map_targets_environments_the_forge_census_declares() -> None:
     assert undeclared_environments(slots.ROWS) == {}
 
 
-def sinking_into(slot: Slot) -> Mapping[str, slots.Row]:
+def sinking_into(slot: github_secrets.Slot) -> Mapping[str, slots.Row]:
     """A one-row map whose only delivery is that slot."""
     return {'a-row': slots.Row(register='a credential', source=slots.Derived('a-label'), targets=(slot,))}
 
 
 def test_an_environment_is_held_against_the_repository_its_sink_names() -> None:
-    drill = Slot(repository=OPS_REPOSITORY, name='A_SECRET', environment=DRILL_ENVIRONMENT)
-    misplaced = Slot(repository=REPOSITORY, name='A_SECRET', environment=DRILL_ENVIRONMENT)
-    foreign = Slot(repository=OPS_REPOSITORY, name='A_SECRET', environment=ENVIRONMENTS[0])
+    drill = github_secrets.Slot(repository=OPS_REPOSITORY, name='A_SECRET', environment=DRILL_ENVIRONMENT)
+    misplaced = github_secrets.Slot(repository=REPOSITORY, name='A_SECRET', environment=DRILL_ENVIRONMENT)
+    foreign = github_secrets.Slot(repository=OPS_REPOSITORY, name='A_SECRET', environment=ENVIRONMENTS[0])
 
     # The drills' credentials live in the ops repository's own Environment, so
     # the first sink to name it must pass rather than read as undeclared.
@@ -310,12 +308,12 @@ def promised_channels(cell: str) -> dict[str, bool]:
 
 
 def channels_of_every_kind() -> tuple[slots.Channel, ...]:
-    """One channel of each kind the map may deliver into, `Slot` in all four of its guises."""
+    """One channel of each kind the map may deliver into, `github_secrets.Slot` in all four of its guises."""
     return (
-        Slot(repository=REPOSITORY, name='A_SECRET'),
-        Slot(repository=REPOSITORY, name='A_SECRET', environment=ENVIRONMENTS[0]),
-        Slot(repository=OPS_REPOSITORY, name='A_SECRET'),
-        Slot(repository=OPS_REPOSITORY, name='A_SECRET', environment=DRILL_ENVIRONMENT),
+        github_secrets.Slot(repository=REPOSITORY, name='A_SECRET'),
+        github_secrets.Slot(repository=REPOSITORY, name='A_SECRET', environment=ENVIRONMENTS[0]),
+        github_secrets.Slot(repository=OPS_REPOSITORY, name='A_SECRET'),
+        github_secrets.Slot(repository=OPS_REPOSITORY, name='A_SECRET', environment=DRILL_ENVIRONMENT),
         slots.PulumiConfig('a-stack', 'aKey'),
         slots.SealedSecret(conventions.sealed.DNS01_TOKEN),
         escrow.WorkstationSlot('a-file', read_by='a test reads it'),
@@ -373,7 +371,11 @@ def test_rule_6_names_every_channel_the_cells_have_a_term_for() -> None:
     # into: the kit's own channel, which no §3 row lands in, and the GitHub
     # secrets under their prose names, which the cells abbreviate and
     # `promised_channels` holds against the cells alone.
-    terms = {slots.register_column(channel) for channel in channels_of_every_kind() if not isinstance(channel, Slot)}
+    terms = {
+        slots.register_column(channel)
+        for channel in channels_of_every_kind()
+        if not isinstance(channel, github_secrets.Slot)
+    }
 
     assert terms <= named, sorted(terms - named)
 
@@ -423,9 +425,9 @@ def test_every_register_slot_cell_names_the_channels_its_rows_address() -> None:
 #: entry's business and not a secret name.
 SECRET_NAME = re.compile(r'`([A-Z][A-Z0-9_]*)`')
 
-#: The Slot column's terms for a GitHub secret, one per kind of `Slot`.
+#: The Slot column's terms for a GitHub secret, one per kind of `github_secrets.Slot`.
 GITHUB_TERMS = frozenset(
-    slots.register_column(channel) for channel in channels_of_every_kind() if isinstance(channel, Slot)
+    slots.register_column(channel) for channel in channels_of_every_kind() if isinstance(channel, github_secrets.Slot)
 )
 
 
@@ -435,7 +437,7 @@ def test_a_secret_a_register_cell_names_is_the_one_its_rows_fill() -> None:
     The channel terms are held one case up, and a term says what kind of
     secret a credential lands in, not what the secret is called. The name is
     what a workflow author copies out of the register, so an entry that names
-    its secrets is held to the `Slot.name`s, on that channel, of every row of
+    its secrets is held to the `github_secrets.Slot.name`s, on that channel, of every row of
     that credential -- all of them, because an entry naming some of them reads
     as the whole list. An entry naming none ("CI env") claims no name to hold.
     """
@@ -545,14 +547,14 @@ def test_a_sink_naming_a_repository_the_census_does_not_declare_is_refused() -> 
     # nothing declares has no term -- and a secret pushed there is one no job of
     # this installation can see. The map refuses it by name, at the row that
     # names it, rather than raising a lookup whose message is a tuple.
-    with pytest.raises(SlotRefused, match='Aetf/not-a-repository'):
-        _ = slots.register_column(Slot(repository='Aetf/not-a-repository', name='A_SECRET'))
+    with pytest.raises(pulumi_config.SlotRefused, match='Aetf/not-a-repository'):
+        _ = slots.register_column(github_secrets.Slot(repository='Aetf/not-a-repository', name='A_SECRET'))
 
-    with pytest.raises(SlotRefused, match='Aetf/not-a-repository'):
+    with pytest.raises(pulumi_config.SlotRefused, match='Aetf/not-a-repository'):
         _ = slots.Row(
             register='a credential',
             source=slots.Derived('a-label'),
-            targets=(Slot(repository='Aetf/not-a-repository', name='A_SECRET'),),
+            targets=(github_secrets.Slot(repository='Aetf/not-a-repository', name='A_SECRET'),),
         )
 
 
@@ -560,7 +562,7 @@ def test_a_reason_filed_under_a_channel_the_register_cannot_name_is_refused() ->
     # The keys are §3's own vocabulary, so a reason filed under anything else
     # explains a cell no reader can find -- and the interlock above would read
     # it as a channel the row waits on that the register never promised.
-    with pytest.raises(SlotRefused, match='no channel of'):
+    with pytest.raises(pulumi_config.SlotRefused, match='no channel of'):
         _ = slots.Row(
             register='a credential',
             source=slots.Derived('a-label'),
@@ -572,7 +574,7 @@ def test_a_reason_filed_under_a_channel_the_row_addresses_is_refused() -> None:
     # A row cannot both name where a value lands and say that channel is
     # waiting on something: one of the two lines is wrong, and which one is a
     # question for whoever wrote them.
-    with pytest.raises(SlotRefused, match='a channel this row addresses'):
+    with pytest.raises(pulumi_config.SlotRefused, match='a channel this row addresses'):
         _ = slots.Row(
             register='a credential',
             source=slots.Derived('a-label'),
@@ -868,11 +870,11 @@ class RecordedPulumi:
                 if (stack, key) not in self.config:
                     # What the real CLI does with a key the stack has no value
                     # for: exit non-zero, which `run_pulumi` turns into this.
-                    raise SlotRefused(f"`pulumi config get` failed: configuration key '{key}' not found")
+                    raise pulumi_config.SlotRefused(f"`pulumi config get` failed: configuration key '{key}' not found")
                 return self.config[(stack, key)] + '\n'
             case ['config', 'get', key, '--json', '--stack', stack]:
                 if (stack, key) not in self.config:
-                    raise SlotRefused(f"`pulumi config get` failed: configuration key '{key}' not found")
+                    raise pulumi_config.SlotRefused(f"`pulumi config get` failed: configuration key '{key}' not found")
                 # The shape the pinned CLI prints: the value, without the
                 # newline the plain form adds, and whether it is encrypted.
                 return json.dumps({'value': self.config[(stack, key)], 'secret': (stack, key) not in self.plain})
@@ -936,7 +938,7 @@ def context(
         passphrase=lambda: STACK_PASSPHRASE, url=backend_url, physical=lambda: PHYSICAL_PASSPHRASE
     )
     return slots.Context(
-        open_forge=lambda: Forge(token='the-admin-token', run=gh),
+        open_forge=lambda: github_secrets.Forge(token='the-admin-token', run=gh),
         open_vault=open_vault,
         open_environment=lambda: resolved,
         runner=runner if runner is not None else RecordedPulumi(),
@@ -989,7 +991,7 @@ def test_the_trigger_app_key_is_recovered_once_and_pushed_to_the_ops_repository_
     pushed = slots.sync(context(gh, open_vault=lambda: vault), only='github-trigger-key')
 
     assert vault.recovered == [escrow.TRIGGER_KEY]
-    assert pushed == [str(Slot(repository=OPS_REPOSITORY, name=slots.TRIGGER_APP_KEY))]
+    assert pushed == [str(github_secrets.Slot(repository=OPS_REPOSITORY, name=slots.TRIGGER_APP_KEY))]
     assert gh.values == {(OPS_REPOSITORY, None, slots.TRIGGER_APP_KEY): PASSPHRASE}
     # The listing read before and the verification after both scope the same
     # way as the write: `--repo` naming the ops repository, and no `--env`.
@@ -1013,7 +1015,7 @@ def test_the_dispatch_app_key_is_recovered_once_and_pushed_to_the_deployment_rep
     pushed = slots.sync(context(gh, open_vault=lambda: vault), only='github-dispatch-key')
 
     assert vault.recovered == [escrow.DISPATCH_KEY]
-    assert pushed == [str(Slot(repository=REPOSITORY, name=slots.DISPATCH_APP_KEY))]
+    assert pushed == [str(github_secrets.Slot(repository=REPOSITORY, name=slots.DISPATCH_APP_KEY))]
     assert gh.values == {(REPOSITORY, None, slots.DISPATCH_APP_KEY): PASSPHRASE}
     # The listing read before and the verification after both scope the same
     # way as the write: `--repo` naming the deployment repository, and no
@@ -1038,7 +1040,7 @@ def test_the_alerts_app_key_is_recovered_and_pushed_to_the_deployment_repository
     pushed = slots.sync(context(gh, open_vault=lambda: vault), only='github-alerts-key')
 
     assert vault.recovered == [escrow.ALERTS_KEY]
-    assert pushed == [str(Slot(repository=REPOSITORY, name=slots.ALERTS_APP_KEY))]
+    assert pushed == [str(github_secrets.Slot(repository=REPOSITORY, name=slots.ALERTS_APP_KEY))]
     assert gh.values == {(REPOSITORY, None, slots.ALERTS_APP_KEY): PASSPHRASE}
     for invocation in gh.invocations:
         assert invocation[invocation.index('--repo') + 1] == REPOSITORY, invocation
@@ -1134,7 +1136,7 @@ def test_the_bundle_cannot_be_issued_on_a_workstation_that_has_none_itself() -> 
     # Which box to issue for is read off this workstation's own bundle, so a
     # machine with no bundle is told to write one rather than asked to type an
     # address that could name the wrong appliance.
-    with pytest.raises(SlotRefused, match='no client bundle'):
+    with pytest.raises(pulumi_config.SlotRefused, match='no client bundle'):
         _ = slots.sync(context(gh, open_vault=opened), only='state-backend-certificates')
 
     assert not gh.values
@@ -1145,13 +1147,15 @@ def test_a_sink_naming_a_part_the_bundle_does_not_carry_is_refused_by_name() -> 
     mistyped = slots.Row(
         register=bundle.register,
         source=bundle.source,
-        targets=(Slot(repository=REPOSITORY, name='PULUMI_BACKEND_CERTIFICATE', environment=ENVIRONMENTS[0]),),
+        targets=(
+            github_secrets.Slot(repository=REPOSITORY, name='PULUMI_BACKEND_CERTIFICATE', environment=ENVIRONMENTS[0]),
+        ),
     )
 
     # A carrier misspelled, or a fifth one added without the part that fills it.
     # The row says which secret has no value and what it does deliver, rather
     # than failing on a lookup whose whole message is the name that was missing.
-    with pytest.raises(SlotRefused, match='PULUMI_BACKEND_CERTIFICATE'):
+    with pytest.raises(pulumi_config.SlotRefused, match='PULUMI_BACKEND_CERTIFICATE'):
         _ = mistyped.resolve(context(RecordedGh(), open_vault=opened, backend_url=OPERATOR_URL))
 
 
@@ -1159,14 +1163,14 @@ def test_a_backend_url_that_names_no_host_is_refused() -> None:
     gh = RecordedGh()
     broken = context(gh, open_vault=opened, backend_url='postgres:///pulumi_state')
 
-    with pytest.raises(SlotRefused, match='names no host'):
+    with pytest.raises(pulumi_config.SlotRefused, match='names no host'):
         _ = slots.sync(broken, only='state-backend-certificates')
 
 
 def test_a_slot_that_does_not_show_the_secret_afterwards_is_a_failure() -> None:
     gh = RecordedGh(forgets=True)
 
-    with pytest.raises(SlotRefused, match='does not show it'):
+    with pytest.raises(pulumi_config.SlotRefused, match='does not show it'):
         _ = slots.sync(context(gh, open_vault=opened), only='pulumi-passphrase')
 
 
@@ -1211,7 +1215,7 @@ def test_a_state_read_pushes_the_output_the_map_names() -> None:
 def test_a_state_read_before_the_stack_exists_says_so() -> None:
     gh = RecordedGh()
 
-    with pytest.raises(SlotRefused, match='has no state'):
+    with pytest.raises(pulumi_config.SlotRefused, match='has no state'):
         _ = slots.sync(context(gh, runner=RecordedPulumi()), only='zerotier-identity-dns')
 
 
@@ -1222,7 +1226,7 @@ def test_a_state_read_of_an_output_the_program_does_not_export_says_so() -> None
     # The output name is a contract the program has to keep -- it exports under
     # it or the read finds nothing -- so an unkept one is named rather than
     # pushed as an empty secret.
-    with pytest.raises(SlotRefused, match='exports no'):
+    with pytest.raises(pulumi_config.SlotRefused, match='exports no'):
         _ = slots.sync(context(gh, runner=pulumi), only='zerotier-identity-dns')
 
 
@@ -1232,7 +1236,7 @@ def test_a_state_read_of_an_output_that_is_not_a_string_says_so() -> None:
 
     # A `null` output would otherwise be coerced into the four characters
     # `null` and pushed as though CI had been handed an identity.
-    with pytest.raises(SlotRefused, match='must be a non-empty string'):
+    with pytest.raises(pulumi_config.SlotRefused, match='must be a non-empty string'):
         _ = slots.sync(context(gh, runner=pulumi), only='zerotier-identity-dns')
 
 
@@ -1248,7 +1252,7 @@ def test_a_state_read_of_the_unknown_sentinel_says_the_apply_was_targeted() -> N
     # is a string, so the type boundary above lets it through: it is present,
     # well-typed and meaningless, and pushing it fills the slot with a value CI
     # would only discover to be worthless when a workflow tried to use it.
-    with pytest.raises(SlotRefused, match='unknown sentinel'):
+    with pytest.raises(pulumi_config.SlotRefused, match='unknown sentinel'):
         _ = slots.sync(context(gh, runner=pulumi), only='zerotier-identity-dns')
 
     assert not gh.values
@@ -1269,7 +1273,7 @@ def workstation_copy(config_home: Path) -> Path:
     return config_home / 'kube' / 'kluster'
 
 
-def no_forge() -> Forge:
+def no_forge() -> github_secrets.Forge:
     """A forge nobody may open: copying a row with no GitHub slot must not read the admin token."""
     raise AssertionError('the copy opened the forge, which a row with no GitHub slot does not need')
 
@@ -1335,7 +1339,7 @@ def test_a_kubeconfig_physical_has_not_published_is_refused_by_name_and_copied_n
     pulumi = published()
     pulumi.outputs = {}
 
-    with pytest.raises(SlotRefused, match=f'exports no `{KUBECONFIG_OUTPUT}`'):
+    with pytest.raises(pulumi_config.SlotRefused, match=f'exports no `{KUBECONFIG_OUTPUT}`'):
         _ = slots.sync(kubeconfig_copy(pulumi), only='kubeconfig')
 
     assert pulumi.config == {}
@@ -1346,7 +1350,7 @@ def test_a_copy_into_a_stack_that_does_not_exist_is_refused_before_physical_is_r
     pulumi = published()
     pulumi.stacks.remove(APPS_STACK)
 
-    with pytest.raises(SlotRefused, match=f'`{APPS_STACK}` stack does not exist'):
+    with pytest.raises(pulumi_config.SlotRefused, match=f'`{APPS_STACK}` stack does not exist'):
         _ = slots.sync(kubeconfig_copy(pulumi), only='kubeconfig')
 
     assert pulumi.config == {}
@@ -1469,7 +1473,7 @@ def test_a_manual_row_s_config_slots_are_left_to_its_own_command() -> None:
 
 
 def test_naming_a_manual_row_is_refused_by_pointing_at_the_command_that_takes_its_value() -> None:
-    with pytest.raises(SlotRefused) as refusal:
+    with pytest.raises(pulumi_config.SlotRefused) as refusal:
         _ = slots.sync(context(RecordedGh()), only='unifi')
 
     assert named_leaves(str(refusal.value)) == [('derived', 'unifi', 'record')]
@@ -1482,7 +1486,7 @@ def test_a_minted_or_manual_row_refuses_by_naming_the_command_that_delivers_it(n
     # each goes and who puts it there. The command named is held to the tree
     # rather than to the row's own spelling of it, which a misspelled row
     # would repeat.
-    with pytest.raises(SlotRefused) as refusal:
+    with pytest.raises(pulumi_config.SlotRefused) as refusal:
         _ = slots.ROWS[name].resolve(context(RecordedGh()))
 
     named = named_leaves(str(refusal.value))
@@ -1510,7 +1514,7 @@ def test_naming_a_minted_row_is_refused_by_pointing_at_the_command_that_mints_it
     # Obtaining the value again means minting again, which rotates a live
     # credential; the operator asking for a copy has to hear that rather than
     # watch a run do nothing.
-    with pytest.raises(SlotRefused, match='born into its slot'):
+    with pytest.raises(pulumi_config.SlotRefused, match='born into its slot'):
         _ = slots.sync(context(RecordedGh()), only='oci-physical')
 
 
@@ -1549,7 +1553,7 @@ def test_a_row_that_cannot_produce_its_value_does_not_stop_the_walk(caplog: pyte
     # A row read out of a stack's state has no value until that stack has run, so
     # a run over several rows has to deliver what it can and report the rest — and
     # still exit non-zero, because the map is not filled.
-    with pytest.raises(SlotRefused, match='zerotier-identity-dns'):
+    with pytest.raises(pulumi_config.SlotRefused, match='zerotier-identity-dns'):
         _ = slots.sync(context(gh, open_vault=opened), rows=both)
 
     assert gh.values == {
@@ -1608,7 +1612,7 @@ def dropping(gh: RecordedGh, pulumi: Dropping) -> slots.Context:
         physical=lambda: PHYSICAL_PASSPHRASE,
     )
     return slots.Context(
-        open_forge=lambda: Forge(token='the-admin-token', run=gh),
+        open_forge=lambda: github_secrets.Forge(token='the-admin-token', run=gh),
         open_vault=unopened,
         open_environment=lambda: environment,
         runner=pulumi,
@@ -1631,7 +1635,7 @@ def test_a_backend_that_does_not_answer_within_the_bound_is_waited_out_once_and_
         'into-the-forge': INTO_THE_FORGE,
     }
 
-    with pytest.raises(SlotRefused) as refused:
+    with pytest.raises(pulumi_config.SlotRefused) as refused:
         _ = slots.sync(dropping(gh, pulumi), rows=walked)
 
     assert len(pulumi.reached) == 1, pulumi.reached
@@ -1658,7 +1662,7 @@ def test_a_copy_stopped_at_the_bound_refuses_its_row_and_the_walk_goes_on(caplog
         for name in ('kubeconfig', 'into-the-checkout', 'zerotier-identity-dns')
     }
 
-    with caplog.at_level(logging.ERROR), pytest.raises(SlotRefused) as refused:
+    with caplog.at_level(logging.ERROR), pytest.raises(pulumi_config.SlotRefused) as refused:
         _ = slots.sync(dropping(RecordedGh(), pulumi), rows=walked)
 
     assert 'kubeconfig' in str(refused.value)
@@ -1688,7 +1692,7 @@ def test_naming_a_row_with_no_github_slot_is_refused_rather_than_ignored() -> No
     # refusal: the operator walks away believing the slot is filled.
     gh = RecordedGh()
 
-    with pytest.raises(SlotRefused, match='no GitHub secret slot'):
+    with pytest.raises(pulumi_config.SlotRefused, match='no GitHub secret slot'):
         _ = slots.sync(context(gh), rows={'waiting': WAITING}, only='waiting')
 
     assert gh.invocations == []
@@ -1697,7 +1701,7 @@ def test_naming_a_row_with_no_github_slot_is_refused_rather_than_ignored() -> No
 def test_an_unknown_row_name_is_refused_before_anything_is_pushed() -> None:
     gh = RecordedGh()
 
-    with pytest.raises(SlotRefused, match='no slot map row named'):
+    with pytest.raises(pulumi_config.SlotRefused, match='no slot map row named'):
         _ = slots.sync(context(gh), only='nonesuch')
 
     assert gh.invocations == []

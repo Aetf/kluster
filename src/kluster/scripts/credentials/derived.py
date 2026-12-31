@@ -130,10 +130,8 @@ from kluster.lib.state_backend import settings as appliance_settings
 
 from ... import conventions
 from ..state_backend import config as appliance
-from . import age, aws, b2, cloudflare, entries, escrow, oci_iam, pki, pulumi_config, sealing
+from . import age, aws, b2, cloudflare, entries, escrow, github_secrets, kdbx, oci_iam, pki, pulumi_config, sealing
 from .delivery import Delivery
-from .github_secrets import Forge, Slot
-from .kdbx import KdbxStore
 
 log = logging.getLogger(__name__)
 
@@ -299,7 +297,7 @@ SEALING_KEY_ROW = escrow.row_name(escrow.SEALING_KEY)
 SEALING_CERTIFICATE_FILE = conventions.SEALING_CERTIFICATE
 
 
-def _drill_slot(name: str) -> Slot:
+def _drill_slot(name: str) -> github_secrets.Slot:
     """One secret in the ops repository's `drill` Environment, read by the rebuild drill and by nothing else (ci.md §3).
 
     The name carries the Environment as a prefix. Inside a job an Environment
@@ -308,7 +306,9 @@ def _drill_slot(name: str) -> Slot:
     Environment secret is named `<ENVIRONMENT>_<what>`; a test holds every
     such slot in the map to it.
     """
-    return Slot(repository=conventions.forge.OPS.full_name, name=name, environment=conventions.forge.DRILL.name)
+    return github_secrets.Slot(
+        repository=conventions.forge.OPS.full_name, name=name, environment=conventions.forge.DRILL.name
+    )
 
 
 #: Where the drill age identity's private half lands. One value, imported by
@@ -397,7 +397,7 @@ def _deliverable(stack: pulumi_config.Stack) -> None:
 
 
 def cloudflare_zones(
-    kit: KdbxStore, *, stacks: Sequence[pulumi_config.Stack], seed_entry: str = CLOUDFLARE_SEED_ENTRY
+    kit: kdbx.KdbxStore, *, stacks: Sequence[pulumi_config.Stack], seed_entry: str = CLOUDFLARE_SEED_ENTRY
 ) -> None:
     """Mint the zones token from the seed and install it in every stack that reads it.
 
@@ -445,7 +445,7 @@ def cloudflare_zones(
 
 
 def _gateway_token(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     *,
     stack: pulumi_config.Stack,
     role: cloudflare.Role,
@@ -483,7 +483,7 @@ def _gateway_token(
 
 
 def cloudflare_gateway_acme(
-    kit: KdbxStore, *, stack: pulumi_config.Stack, seed_entry: str = CLOUDFLARE_SEED_ENTRY
+    kit: kdbx.KdbxStore, *, stack: pulumi_config.Stack, seed_entry: str = CLOUDFLARE_SEED_ENTRY
 ) -> str:
     """Mint the gateway's ACME token from the seed into a stack's config. Returns its id.
 
@@ -505,7 +505,7 @@ def cloudflare_gateway_acme(
 
 
 def cloudflare_gateway_dyndns(
-    kit: KdbxStore, *, stack: pulumi_config.Stack, seed_entry: str = CLOUDFLARE_SEED_ENTRY
+    kit: kdbx.KdbxStore, *, stack: pulumi_config.Stack, seed_entry: str = CLOUDFLARE_SEED_ENTRY
 ) -> str:
     """Mint the gateway's dynamic DNS token from the seed into a stack's config. Returns its id.
 
@@ -525,7 +525,7 @@ def cloudflare_gateway_dyndns(
     )
 
 
-def cloudflare_dns01(kit: KdbxStore, *, sealer: sealing.Sealer, seed_entry: str = CLOUDFLARE_SEED_ENTRY) -> str:
+def cloudflare_dns01(kit: kdbx.KdbxStore, *, sealer: sealing.Sealer, seed_entry: str = CLOUDFLARE_SEED_ENTRY) -> str:
     """Mint cert-manager's DNS-01 token from the seed and seal it into the stack that declares it. Returns its id.
 
     The scope is the zones the cluster serves (`conventions.routes.served_zones`),
@@ -1198,7 +1198,7 @@ def _push_api_key(stack: pulumi_config.Stack, key: oci_iam.ApiKey, *, holds: str
 
 
 def oci_physical(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     *,
     stack: pulumi_config.Stack,
     compartment_id: str | None = None,
@@ -1234,7 +1234,7 @@ def oci_physical(
 
 
 def oci_state_backend(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     *,
     stack: pulumi_config.Stack,
     compartment_id: str | None = None,
@@ -1282,7 +1282,7 @@ def _reader_data(key: oci_iam.ApiKey) -> dict[str, str]:
 
 
 def oci_metrics(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     *,
     sealer: sealing.Sealer,
     seed_entry: str = OCI_SEED_ENTRY,
@@ -1302,7 +1302,7 @@ def oci_metrics(
 
 
 def oci_address_reader(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     *,
     sealer: sealing.Sealer,
     seed_entry: str = OCI_SEED_ENTRY,
@@ -1353,7 +1353,7 @@ def _sealed_reader(
     return delivered.user
 
 
-def b2_management(kit: KdbxStore, *, stack: pulumi_config.Stack, seed_entry: str = B2_SEED_ENTRY) -> str:
+def b2_management(kit: kdbx.KdbxStore, *, stack: pulumi_config.Stack, seed_entry: str = B2_SEED_ENTRY) -> str:
     """Mint the B2 management key into a stack's config. Returns its key id.
 
     Bucket, key and lifecycle administration and no file capability at all
@@ -1412,7 +1412,9 @@ def _fill_state_backend(
     stack.fill(secret=secret, plain=plain, holds=holds)
 
 
-def b2_state_backend_management(kit: KdbxStore, *, stack: pulumi_config.Stack, seed_entry: str = B2_SEED_ENTRY) -> str:
+def b2_state_backend_management(
+    kit: kdbx.KdbxStore, *, stack: pulumi_config.Stack, seed_entry: str = B2_SEED_ENTRY
+) -> str:
     """Mint the `state-backend` stack's own B2 management key into its config. Returns its key id.
 
     The shape `b2_management` delivers to `physical`, under a role of its own
@@ -1692,7 +1694,7 @@ def backup_recipients_problems(registry: escrow.Registry, path: Path) -> list[st
     return committed.out_of_step(path, on_file, escrowed=registry.labels())
 
 
-def _push(forge: Forge, slot: Slot, value: str) -> None:
+def _push(forge: github_secrets.Forge, slot: github_secrets.Slot, value: str) -> None:
     """Push one GitHub secret through the sink and prove it landed, as far as the channel can.
 
     The value is never readable again, so what is checked is what the map's
@@ -1716,7 +1718,7 @@ def _push(forge: Forge, slot: Slot, value: str) -> None:
         log.info('%s: updated %s', slot, after)
 
 
-def drill_age_identity(forge: Forge, *, recipient_file: Path, rotate: bool) -> str:
+def drill_age_identity(forge: github_secrets.Forge, *, recipient_file: Path, rotate: bool) -> str:
     """Draw the drill age identity: private half to the ops-repo Environment, public half to a file.
 
     Returns the recipient written. The identity exists in this process, then
@@ -1848,7 +1850,7 @@ def etcd_drill_age_identity(*, sealer: sealing.Sealer, recipient_file: Path) -> 
     return identity.public
 
 
-def _push_drill_api_key(forge: Forge, key: oci_iam.ApiKey) -> None:
+def _push_drill_api_key(forge: github_secrets.Forge, key: oci_iam.ApiKey) -> None:
     """Write the drill's OCI signing configuration into its three Environment secrets.
 
     The same three values `_push_api_key` writes into a stack's config, for
@@ -1864,7 +1866,7 @@ def _push_drill_api_key(forge: Forge, key: oci_iam.ApiKey) -> None:
     _push(forge, DRILL_OCI_PRIVATE_KEY_SLOT, key.private_key.strip())
 
 
-def _drill_environment_in_reach(forge: Forge) -> None:
+def _drill_environment_in_reach(forge: github_secrets.Forge) -> None:
     """Refuse a drill credential the ops repository's `drill` Environment has no way to take, before it is minted.
 
     The admin token lists the Environment's secrets, which one that is
@@ -1896,8 +1898,8 @@ def _dump_bucket(session: b2.Session) -> str:
 
 
 def drill_credentials(
-    kit: KdbxStore,
-    forge: Forge,
+    kit: kdbx.KdbxStore,
+    forge: github_secrets.Forge,
     *,
     only: str | None = None,
     oci_seed_entry: str = OCI_SEED_ENTRY,
@@ -1998,7 +2000,7 @@ def _freshness_data(key: b2.AppKey) -> dict[str, str]:
     return {'AWS_ACCESS_KEY_ID': key.key_id, 'AWS_SECRET_ACCESS_KEY': key.key}
 
 
-def b2_freshness_dumps(kit: KdbxStore, *, sealer: sealing.Sealer, seed_entry: str = B2_SEED_ENTRY) -> str:
+def b2_freshness_dumps(kit: kdbx.KdbxStore, *, sealer: sealing.Sealer, seed_entry: str = B2_SEED_ENTRY) -> str:
     """Mint the dump-freshness key and seal it into the stack that declares it. Returns its key id.
 
     `b2.mint_freshness_dumps_key` over the bucket the appliance dumps into --
@@ -2044,7 +2046,7 @@ def b2_freshness_dumps(kit: KdbxStore, *, sealer: sealing.Sealer, seed_entry: st
     return delivered.key_id
 
 
-def aws_archive_management(kit: KdbxStore, *, stack: pulumi_config.Stack, seed_entry: str = AWS_SEED_ENTRY) -> str:
+def aws_archive_management(kit: kdbx.KdbxStore, *, stack: pulumi_config.Stack, seed_entry: str = AWS_SEED_ENTRY) -> str:
     """Mint the archive bucket's management key into a stack's config. Returns its key id.
 
     The bucket's settings and no object in it (`aws.MANAGEMENT`), as the B2
@@ -2064,7 +2066,7 @@ def aws_archive_management(kit: KdbxStore, *, stack: pulumi_config.Stack, seed_e
     return delivered.key_id
 
 
-def aws_archive_writer(kit: KdbxStore, *, sealer: sealing.Sealer, seed_entry: str = AWS_SEED_ENTRY) -> str:
+def aws_archive_writer(kit: kdbx.KdbxStore, *, sealer: sealing.Sealer, seed_entry: str = AWS_SEED_ENTRY) -> str:
     """Mint the archive bucket's writer key and seal it into the stack that declares it. Returns its key id.
 
     `aws.WRITER`: it lists, reads and writes the bucket's objects and deletes

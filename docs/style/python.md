@@ -192,11 +192,19 @@ for names and one-liners the code owns.
 never by member.** A replacement is one assignment to the module's
 attribute, which reaches only callers that look the name up there at call
 time, while `from module import name` binds a copy that the replacement
-never reaches. Every module whose attributes the tests replace is in
-ruff's `banned-from`. Today's instances are `kluster.lib.workstation`,
-whose `slots` the harness replaces (framework/testing.md §1.1), and
-`kluster.lib.state_backend.table`, whose `PSQL` and `LISTING_TIMEOUT`
-the cases replace.
+never reaches. `kluster.lib.workstation` is such a module: the harness
+replaces its `slots` (framework/testing.md §1.1), and a reader that held
+`slots` by member would go on reading the operator's own files. The
+modules that `ruff` refuses a member import of are the list `banned-from`
+in `pyproject.toml`, and a change whose test replaces an attribute of a
+module that is not on it adds the module. Two forms need care:
+
+-   `ruff` reads the absolute import alone. `from .module import name` is
+    under the rule as well, and review holds it.
+-   Where a package is on the list, `ruff` takes `from package import module`
+    for a member import. So its module is imported by path,
+    `import package.module as module`, or read through the package where
+    that binds it, as `conventions.routes`.
 
 ## Tests
 

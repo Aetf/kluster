@@ -32,7 +32,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
-from .calibration import near
+from . import calibration
 from .verdict import Verdict
 
 #: A comment's id at the end of its URL: an issue or pull-request comment's, or a review comment's.
@@ -83,7 +83,7 @@ class Case:
 
     def near(self, path: str, line: int, end_line: int) -> bool:
         """Whether lines `line`–`end_line` of `path` at this case's head name its place (`calibration.near`)."""
-        return path == self.path and near(self.line, self.end_line, line, end_line)
+        return path == self.path and calibration.near(self.line, self.end_line, line, end_line)
 
     def to_json(self) -> str:
         fields = {**asdict(self), 'verdict': self.verdict.value}

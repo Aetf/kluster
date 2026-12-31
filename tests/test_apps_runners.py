@@ -33,7 +33,7 @@ from kluster import conventions
 from kluster.components import talos
 from kluster.components.actions_runners.admission import POLICY, runner_pods
 from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL
-from kluster.scripts.update_crds.values import ValuePaths
+from kluster.scripts.update_crds import values
 
 pytestmark = pytest.mark.images(pinned_image.pinned('oci-sdk'), *control_plane.SERVER_PINS)
 
@@ -112,7 +112,7 @@ def listener_pod(declared: Recorder) -> Pod:
 
 def test_every_value_is_one_the_pinned_chart_has(declared: Recorder) -> None:
     """Helm ignores a value the chart does not have, so a bump that renamed one would install a set without it."""
-    chart = ValuePaths.from_entry(chart_values_written()['versions:chart-gha-runner-scale-set'])
+    chart = values.ValuePaths.from_entry(chart_values_written()['versions:chart-gha-runner-scale-set'])
 
     assert [path for path in set_paths(chart_values(declared)) if not chart.accepts(path)] == []
 

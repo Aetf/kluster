@@ -17,7 +17,7 @@ from typing import final
 
 import pulumi
 
-from kluster.providers.device_files.provider import Connection
+from kluster.providers.device_files import provider
 from kluster.providers.pd_lease import DelegatedPrefixLease
 
 __all__ = ('WAN_INTERFACE', 'HeldPrefix', 'held_prefix')
@@ -43,7 +43,7 @@ class HeldPrefix:
 def held_prefix(
     name: str,
     *,
-    connection: Connection,
+    connection: provider.Connection,
     opts: pulumi.ResourceOptions,
 ) -> HeldPrefix:
     """Read the prefix delegated on `WAN_INTERFACE` off the device `connection` names, on every run."""

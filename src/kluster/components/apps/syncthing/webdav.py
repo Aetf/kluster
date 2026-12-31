@@ -5,8 +5,8 @@ syncthing folder and live in a claim backed up under `STANDARD`, and, at
 `STUFF_MOUNT` under them, the `Stuff` folder syncthing keeps on the NAS, which
 the server writes to as a peer of the instance would. The folder is the
 export's `Sync/Stuff`, so the server runs at the home site, which alone
-reaches the export (`nas_claim`): its pod states the NAS claim's constraints,
-and its claim's movers run beside the claim (`claim`). What it writes there
+reaches the export (`storage.nas_claim`): its pod states the NAS claim's constraints,
+and its claim's movers run beside the claim (`storage.claim`). What it writes there
 the instance finds at its next scan.
 
 **The gate is all that guards it.** The server allows every operation to every
@@ -19,7 +19,7 @@ TLS for the name.
 The image is `sigoden/dufs`, pinned as `versions:image-webdav`. Its image
 config names no user, so the pod states a numeric one, `USER`, which owns what
 the server writes in its claim and which the claim's movers run as; what it
-writes on the NAS is the export's anonymous user's (`nas_claim`).
+writes on the NAS is the export's anonymous user's (`storage.nas_claim`).
 """
 
 from __future__ import annotations
@@ -30,9 +30,8 @@ import pulumi
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Backend, declared_constraints, expose
+from kluster.components.apps import Backend, declared_constraints, expose, storage
 from kluster.components.apps.pod import pod
-from kluster.components.apps.storage import Claim, NasClaim, backed, claim, nas_claim
 from kluster.components.apps.syncthing import SYNC
 from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions.routes import Exposure
@@ -123,8 +122,8 @@ class WebDav(Component, pulumi_type='kluster:apps:WebDav'):
     """
 
     namespace: ApplicationNamespace
-    files: Claim
-    stuff: NasClaim
+    files: storage.Claim
+    stuff: storage.NasClaim
     deployment: k8s.apps.v1.Deployment
     service: k8s.core.v1.Service
 
@@ -147,14 +146,14 @@ class WebDav(Component, pulumi_type='kluster:apps:WebDav'):
         namespace = self.namespace.namespace.metadata.name
         in_namespace = self.child_opts(depends_on=[self.namespace.namespace])
 
-        self.stuff = nas_claim(
+        self.stuff = storage.nas_claim(
             f'{name}-stuff', 'stuff', f'{SYNC}/Stuff', namespace=NAME, read_only=False, opts=in_namespace
         )
-        self.files = claim(
+        self.files = storage.claim(
             f'{name}-files',
             'files',
             _FILES_SIZE,
-            backed(conventions.STANDARD, writer_key),
+            storage.backed(conventions.STANDARD, writer_key),
             namespace=NAME,
             uid=USER,
             generation=1,

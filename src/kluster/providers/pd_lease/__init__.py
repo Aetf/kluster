@@ -27,7 +27,7 @@ the ISP moved is a diff a plain preview shows, with no refresh.
 
 **The session is the one every device resource uses**, reached through
 `device_files.provider.DeviceSessionProvider`: the address, the user and the
-pinned host key are declared inputs (`Connection`), the client key is read
+pinned host key are declared inputs (`provider.Connection`), the client key is read
 in `configure` (framework/pulumi.md §5.2), and the transport is
 `kluster.providers.device_files.ssh`. The resource's identity is the WAN
 interface the prefix is delegated on: the address moving is the same device
@@ -83,13 +83,7 @@ import pulumi.dynamic as dynamic
 from pulumi.runtime import rpc
 
 from kluster.providers.configured import STAMPS, declared_change, has_unknowns
-from kluster.providers.device_files.provider import (
-    ADDRESS,
-    PIN,
-    Connection,
-    DeviceSessionProvider,
-    endpoint,
-)
+from kluster.providers.device_files import provider
 from kluster.providers.device_files.sessions import run_sync
 
 __all__ = (
@@ -114,7 +108,7 @@ WAN = 'wan'
 
 #: What a caller declares: where the device answers, the key it must present,
 #: and the WAN whose delegation is read.
-DECLARED = (WAN, *ADDRESS, *PIN)
+DECLARED = (WAN, *provider.ADDRESS, *provider.PIN)
 
 #: The delegated prefix with its length, as `check` read it.
 PREFIX = 'prefix'
@@ -197,7 +191,7 @@ def parse(text: str, wan: str, *, path: str = LEASES) -> Lease:
 
 
 @final
-class DelegatedPrefixLeaseProvider(DeviceSessionProvider):
+class DelegatedPrefixLeaseProvider(provider.DeviceSessionProvider):
     """The delegation the device holds, observed in `check`; every other operation sends nothing."""
 
     def _version(self) -> str:
@@ -232,11 +226,11 @@ class DelegatedPrefixLeaseProvider(DeviceSessionProvider):
         return None
 
     async def _read(self, props: Mapping[str, Any]) -> Lease:
-        pulumi.log.info(f'reading the delegated prefix on {props[WAN]} from {LEASES} on {endpoint(props)}')
+        pulumi.log.info(f'reading the delegated prefix on {props[WAN]} from {LEASES} on {provider.endpoint(props)}')
         async with self._open(props) as transport:
             text = await transport.read(LEASES)
         if text is None:
-            raise RuntimeError(f'{endpoint(props)} holds no {LEASES}, so its delegated prefix cannot be read')
+            raise RuntimeError(f'{provider.endpoint(props)} holds no {LEASES}, so its delegated prefix cannot be read')
         return parse(text.decode(errors='replace'), str(props[WAN]))
 
 
@@ -253,7 +247,7 @@ class DelegatedPrefixLease(dynamic.Resource, module='pd_lease', name='DelegatedP
         self,
         name: str,
         *,
-        connection: Connection,
+        connection: provider.Connection,
         wan: pulumi.Input[str],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:

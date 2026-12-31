@@ -46,7 +46,7 @@ import pytest
 import root_credentials
 
 from kluster.lib import workstation
-from kluster.scripts.credentials.kdbx import PATH_ENV
+from kluster.scripts.credentials import kdbx
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -120,7 +120,7 @@ def close(patch: pytest.MonkeyPatch) -> None:
     _LAYER.running = workstation.repo_root().resolve()
     _LAYER.kubeconfig = _KUBECONFIG()
     _LAYER.talosconfig = _TALOSCONFIG()
-    _LAYER.kit = os.environ.get(PATH_ENV)
+    _LAYER.kit = os.environ.get(kdbx.PATH_ENV)
     _LAYER.opened.clear()
     patch.setattr(workstation, 'slots', _slots)
     patch.setattr(workstation, 'kubeconfig', _kubeconfig)
@@ -159,5 +159,5 @@ def live() -> Generator[None]:
     assert _LAYER.running is not None, 'the file layer was never closed, so there is nothing to reopen'
     with pytest.MonkeyPatch.context() as patch:
         if _LAYER.kit is not None:
-            patch.setenv(PATH_ENV, _LAYER.kit)
+            patch.setenv(kdbx.PATH_ENV, _LAYER.kit)
         yield

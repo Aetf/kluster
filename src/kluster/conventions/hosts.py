@@ -38,8 +38,8 @@ from dataclasses import dataclass
 from ipaddress import IPv4Address
 from typing import ClassVar
 
+import kluster.conventions.gateway as gateway
 from kluster.conventions.dns import HOST_LABEL, HOSTS_ZONE, WAN_LABEL, WAN_ZONE
-from kluster.conventions.gateway import CADDY
 from kluster.conventions.homelab import HOMELAB_HOST, HOMELAB_NODE_IPV4, HOMELAB_NODE_MAC
 from kluster.conventions.overlay import MEMBER_HOMELAB, MEMBER_UDM, RosterEntry, member
 from kluster.conventions.site import (
@@ -251,7 +251,7 @@ HAOS = Host('haos', at=HOME_ASSISTANT)
 # (declarative/dns.md §3, §4).
 GATEWAY = FixedHost(
     'gw',
-    addresses=(CADDY.address, CONTAINER_VLAN.require_gateway()),
+    addresses=(gateway.CADDY.address, CONTAINER_VLAN.require_gateway()),
     overlay=member(MEMBER_UDM),
 )
 # The XPS under Arch: docked Ethernet first, built-in Wi-Fi second, overlay

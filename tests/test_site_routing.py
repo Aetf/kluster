@@ -16,8 +16,8 @@ import pytest
 import pytest_asyncio
 from mock_monitor import Recorder, declaring, run_with
 
+import kluster.components.gateway.routing as routing
 from kluster import conventions
-from kluster.components.gateway import routing
 from kluster.components.gateway.routing import RoutingSession, SiteRouting
 
 NAME = 'routing'

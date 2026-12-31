@@ -188,10 +188,9 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import declared_constraints, expose
+from kluster.components.apps import declared_constraints, expose, storage
 from kluster.components.apps.metrics import Metrics, scraped
 from kluster.components.apps.pod import pod
-from kluster.components.apps.storage import NodeVolumeClaim, node_volume_claim
 from kluster.components.cilium import InternetPoolMembers
 from kluster.components.monitoring.rules import COUNT, TARGET_DOWN_PENDING, AlertRule, chinese, counted
 from kluster.conventions.alert import Citation, Tier
@@ -476,7 +475,7 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
 
     namespace: ApplicationNamespace
     login: crds.bitnami.v1alpha1.SealedSecret
-    cache: NodeVolumeClaim
+    cache: storage.NodeVolumeClaim
     deployment: k8s.apps.v1.Deployment
     exporter_config: k8s.core.v1.ConfigMap
     exporter: k8s.apps.v1.Deployment
@@ -506,7 +505,9 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
         in_namespace = self.child_opts(depends_on=[self.namespace.namespace])
 
         self.login = sealed_value(f'{name}-login', PORTED, ciphertext=login, opts=in_namespace)
-        self.cache = node_volume_claim(f'{name}-cache', 'cache', CACHE_VOLUME, namespace=NAMESPACE, opts=in_namespace)
+        self.cache = storage.node_volume_claim(
+            f'{name}-cache', 'cache', CACHE_VOLUME, namespace=NAMESPACE, opts=in_namespace
+        )
         self.deployment = k8s.apps.v1.Deployment(
             name,
             metadata=k8s.meta.v1.ObjectMetaArgs(

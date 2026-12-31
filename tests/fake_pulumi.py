@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from kluster.scripts.credentials.pulumi_config import PASSPHRASE_ENV, SlotRefused
+from kluster.scripts.credentials import pulumi_config
 
 
 @dataclass
@@ -43,8 +43,8 @@ class RecordedPulumi:
             case ['stack', 'ls', '--json']:
                 return json.dumps([{'name': name} for name in self.stacks])
             case ['config', 'set', _, '--secret', '--config-file', _, '--stack', _]:
-                if self.salted_under is not None and env.get(PASSPHRASE_ENV) != self.salted_under:
-                    raise SlotRefused('`pulumi config set` failed: error: incorrect passphrase')
+                if self.salted_under is not None and env.get(pulumi_config.PASSPHRASE_ENV) != self.salted_under:
+                    raise pulumi_config.SlotRefused('`pulumi config set` failed: error: incorrect passphrase')
                 return ''
             case ['config', 'set', key, '--secret', '--stack', _]:
                 assert stdin is not None, 'a secret was passed as an argument rather than on standard input'
@@ -59,24 +59,26 @@ class RecordedPulumi:
                 if value.startswith('-'):
                     # What the pinned CLI does with an argument that opens
                     # with a dash: its flag parser takes it for a flag.
-                    raise SlotRefused(f'`pulumi config set` failed: bad flag syntax: {value}')
+                    raise pulumi_config.SlotRefused(f'`pulumi config set` failed: bad flag syntax: {value}')
                 self.config[key] = value
                 return ''
             case ['config', '--json', '--stack', name] if name not in self.stacks:
                 # What the pinned CLI does for a stack the backend does not
                 # hold: exit 6, naming the stack.
-                raise SlotRefused(f"`pulumi config --json` failed: error: no stack named '{name}' found")
+                raise pulumi_config.SlotRefused(f"`pulumi config --json` failed: error: no stack named '{name}' found")
             case ['config', '--json', '--stack', _]:
                 return json.dumps(self._listing(cwd))
             case ['config', 'get', key, '--stack', name]:
                 if key in self.undecryptable:
-                    raise SlotRefused(f'`pulumi config get {key}` failed: error: incorrect passphrase')
+                    raise pulumi_config.SlotRefused(f'`pulumi config get {key}` failed: error: incorrect passphrase')
                 if key not in self.config:
                     # What the real CLI does with a key the stack has no value
                     # for: exit non-zero, which `run_pulumi` turns into this.
                     # A `KeyError` here instead would make a caller's own
                     # refusal untestable.
-                    raise SlotRefused(f'`pulumi config get {key}` failed: missing required configuration variable')
+                    raise pulumi_config.SlotRefused(
+                        f'`pulumi config get {key}` failed: missing required configuration variable'
+                    )
                 return ('tampered' if self.corrupts else self.config[key]) + '\n'
             case unknown:  # pragma: no cover - an invocation the slot is not meant to make
                 raise AssertionError(f'unexpected pulumi invocation {unknown}')
@@ -115,9 +117,9 @@ UNANSWERED = (
 class Unanswering:
     """A `pulumi` whose state backend does not answer: every run is refused, as `run_pulumi` refuses one."""
 
-    refusals: list[SlotRefused] = field(default_factory=list[SlotRefused])
+    refusals: list[pulumi_config.SlotRefused] = field(default_factory=list[pulumi_config.SlotRefused])
 
     def __call__(self, args: Sequence[str], *, cwd: Path, env: Mapping[str, str], stdin: str | None) -> str:
-        refusal = SlotRefused(f'`pulumi {" ".join(args)}` failed: {UNANSWERED}')
+        refusal = pulumi_config.SlotRefused(f'`pulumi {" ".join(args)}` failed: {UNANSWERED}')
         self.refusals.append(refusal)
         raise refusal

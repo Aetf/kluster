@@ -32,9 +32,8 @@ from memory_forge import MemoryForge, repositories
 from memory_forge import run as run_cmd
 
 from kluster.lib import workstation
-from kluster.scripts.dispatch import brief, claim, hooks
+from kluster.scripts.dispatch import brief, claim, hooks, products
 from kluster.scripts.dispatch.forge import ForgeError, PullRequest
-from kluster.scripts.dispatch.products import Products
 
 LABELS = ('area/apps', 'kind/task')
 #: The rfc-008 slice that shipped as Aetf/kluster#922 under the rfc's own issue.
@@ -63,7 +62,8 @@ class Repository:
 def dispatch_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     """The root of the dispatches' directories `main` reaches, the case's own."""
     root = tmp_path / 'dispatch'
-    monkeypatch.setattr(hooks, 'Products', lambda: Products(root))
+    built = products.Products(root)
+    monkeypatch.setattr(products, 'Products', lambda: built)
     return root
 
 

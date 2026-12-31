@@ -60,7 +60,7 @@ from typing import Annotated, Protocol, cast
 
 from kluster.lib.secret import Secret
 
-from .pulumi_config import SlotRefused
+from . import pulumi_config
 
 log = logging.getLogger(__name__)
 
@@ -133,11 +133,13 @@ def run_gh(args: Sequence[str], *, token: str, stdin: str | None) -> str:
             check=False,
         )
     except FileNotFoundError as exc:
-        raise SlotRefused(f'`{GH}` is not installed; the GitHub-secret slots are pushed through it') from exc
+        raise pulumi_config.SlotRefused(
+            f'`{GH}` is not installed; the GitHub-secret slots are pushed through it'
+        ) from exc
     except sp.TimeoutExpired as exc:
-        raise SlotRefused(f'`{GH} {" ".join(args)}` did not finish within {TIMEOUT}s') from exc
+        raise pulumi_config.SlotRefused(f'`{GH} {" ".join(args)}` did not finish within {TIMEOUT}s') from exc
     if completed.returncode != 0:
-        raise SlotRefused(f'`{GH} {" ".join(args)}` failed: {_why(completed)}')
+        raise pulumi_config.SlotRefused(f'`{GH} {" ".join(args)}` failed: {_why(completed)}')
     return completed.stdout
 
 
@@ -205,18 +207,22 @@ class Forge:
         try:
             listed: object = json.loads(raw.strip() or '[]')
         except ValueError as exc:
-            raise SlotRefused(f'{slot}: the secret listing was not JSON') from exc
+            raise pulumi_config.SlotRefused(f'{slot}: the secret listing was not JSON') from exc
         # The shape is checked in the same step as the parse. Valid JSON that
         # is not a list of objects -- which is what `gh` prints when it has
         # something else to say -- would otherwise survive the guard above and
         # die on an index two lines later.
         if not isinstance(listed, list):
-            raise SlotRefused(f'{slot}: the secret listing is a {type(listed).__name__}, not a list of secrets')
+            raise pulumi_config.SlotRefused(
+                f'{slot}: the secret listing is a {type(listed).__name__}, not a list of secrets'
+            )
         found: dict[str, str] = {}
         for index, entry in enumerate(cast('list[object]', listed)):
             name = cast('dict[str, object]', entry).get('name') if isinstance(entry, dict) else None
             if not isinstance(name, str) or not name:
-                raise SlotRefused(f'{slot}: entry {index} of the secret listing has no name, and is {entry!r}')
+                raise pulumi_config.SlotRefused(
+                    f'{slot}: entry {index} of the secret listing has no name, and is {entry!r}'
+                )
             found[name] = str(cast('dict[str, object]', entry).get('updatedAt', ''))
         return found
 

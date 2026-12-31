@@ -34,8 +34,7 @@ from state_dump_box import CHECKPOINT, CHECKPOINT_BAK, META, OPENED, SERVING, UN
 
 from kluster.lib.bundle import CA_FILE, CERT_FILE, KEY_FILE, URL_FILE, dump_url
 from kluster.lib.state_backend import render, settings, state, table
-from kluster.scripts.credentials import age, escrow
-from kluster.scripts.credentials.kdbx import PATH_ENV, KdbxStore
+from kluster.scripts.credentials import age, escrow, kdbx
 from kluster.scripts.state_backend import cli
 from kluster.scripts.state_backend import cli as state_backend_cli
 
@@ -239,12 +238,12 @@ def drill_recipient_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Pat
 
 
 @pytest.fixture
-def kit() -> KdbxStore:
+def kit() -> kdbx.KdbxStore:
     return MemoryKit()
 
 
 @pytest.fixture
-def registry(kit: KdbxStore, tmp_path: Path) -> escrow.Registry:
+def registry(kit: kdbx.KdbxStore, tmp_path: Path) -> escrow.Registry:
     """An escrow holding the backup identities and nothing else.
 
     The labels are read from `escrow.backup_labels()` rather than listed, so
@@ -266,17 +265,17 @@ def bundle(tmp_path: Path) -> Path:
     return directory
 
 
-def _identities(kit: KdbxStore, registry: escrow.Registry) -> list[str]:
+def _identities(kit: kdbx.KdbxStore, registry: escrow.Registry) -> list[str]:
     vault = escrow.Vault.open(kit, registry)
     return [vault.recover(label) for label in escrow.backup_labels()]
 
 
-def _dump(kit: KdbxStore, registry: escrow.Registry, bundle: Path, output: Path | None = None) -> int:
+def _dump(kit: kdbx.KdbxStore, registry: escrow.Registry, bundle: Path, output: Path | None = None) -> int:
     return cli._dump(kit, registry=registry, bundle_dir=bundle, output=output)  # pyright: ignore[reportPrivateUsage]
 
 
 def _restore(
-    kit: KdbxStore | None,
+    kit: kdbx.KdbxStore | None,
     registry: escrow.Registry,
     bundle: Path,
     source: Path,
@@ -295,7 +294,7 @@ def _restore(
 
 
 def test_a_dump_is_the_archive_encrypted_to_the_escrow(
-    double: Callable[..., Double], kit: KdbxStore, registry: escrow.Registry, bundle: Path, tmp_path: Path
+    double: Callable[..., Double], kit: kdbx.KdbxStore, registry: escrow.Registry, bundle: Path, tmp_path: Path
 ) -> None:
     """The one property the whole command exists for: it opens again.
 
@@ -319,7 +318,7 @@ def test_a_dump_is_the_archive_encrypted_to_the_escrow(
 
 
 def test_the_plaintext_archive_does_not_survive_the_command(
-    double: Callable[..., Double], kit: KdbxStore, registry: escrow.Registry, bundle: Path, tmp_path: Path
+    double: Callable[..., Double], kit: kdbx.KdbxStore, registry: escrow.Registry, bundle: Path, tmp_path: Path
 ) -> None:
     # The archive is the whole state in the clear. It exists for the two
     # steps that read it and nowhere else, least of all beside the file the
@@ -334,7 +333,7 @@ def test_the_plaintext_archive_does_not_survive_the_command(
 
 
 def test_a_dump_that_cannot_list_its_tables_is_not_written(
-    double: Callable[..., Double], kit: KdbxStore, registry: escrow.Registry, bundle: Path, tmp_path: Path
+    double: Callable[..., Double], kit: kdbx.KdbxStore, registry: escrow.Registry, bundle: Path, tmp_path: Path
 ) -> None:
     """A file of a plausible size and name that is not an archive at all.
 
@@ -352,7 +351,7 @@ def test_a_dump_that_cannot_list_its_tables_is_not_written(
 
 
 def test_a_truncated_archive_is_refused_by_its_rows_not_its_listing(
-    double: Callable[..., Double], registry: escrow.Registry, kit: KdbxStore, bundle: Path, tmp_path: Path
+    double: Callable[..., Double], registry: escrow.Registry, kit: kdbx.KdbxStore, bundle: Path, tmp_path: Path
 ) -> None:
     """A file cut short is refused, by the read that reaches the cut.
 
@@ -386,7 +385,12 @@ NO_STACK = {
 
 @pytest.mark.parametrize('holds', list(NO_STACK.values()), ids=list(NO_STACK))
 def test_a_dump_of_a_backend_serving_no_stack_is_not_written(
-    double: Callable[..., Double], kit: KdbxStore, registry: escrow.Registry, bundle: Path, tmp_path: Path, holds: str
+    double: Callable[..., Double],
+    kit: kdbx.KdbxStore,
+    registry: escrow.Registry,
+    bundle: Path,
+    tmp_path: Path,
+    holds: str,
 ) -> None:
     """`state-backend dump` of an empty box fails, and leaves no file to trust.
 
@@ -416,7 +420,7 @@ def test_the_archive_is_verified_by_its_stack_checkpoints(double: Callable[..., 
 
 
 def test_a_dump_never_overwrites_one(
-    double: Callable[..., Double], kit: KdbxStore, registry: escrow.Registry, bundle: Path, tmp_path: Path
+    double: Callable[..., Double], kit: kdbx.KdbxStore, registry: escrow.Registry, bundle: Path, tmp_path: Path
 ) -> None:
     _ = double()
     output = tmp_path / 'taken.dump.age'
@@ -429,7 +433,7 @@ def test_a_dump_never_overwrites_one(
 
 
 def test_a_dump_opens_with_either_live_generation(
-    double: Callable[..., Double], monkeypatch: pytest.MonkeyPatch, kit: KdbxStore, tmp_path: Path, bundle: Path
+    double: Callable[..., Double], monkeypatch: pytest.MonkeyPatch, kit: kdbx.KdbxStore, tmp_path: Path, bundle: Path
 ) -> None:
     """The generational pair, which is what makes retention work (§5).
 
@@ -457,7 +461,7 @@ def test_a_dump_opens_with_either_live_generation(
 
 
 def test_a_restore_decrypts_verifies_and_lands_the_archive(
-    double: Callable[..., Double], kit: KdbxStore, registry: escrow.Registry, bundle: Path, tmp_path: Path
+    double: Callable[..., Double], kit: kdbx.KdbxStore, registry: escrow.Registry, bundle: Path, tmp_path: Path
 ) -> None:
     tools = double()
     dump = tmp_path / 'taken.dump.age'
@@ -544,7 +548,7 @@ def test_an_age_identity_file_holding_only_comments_is_refused(tmp_path: Path) -
 
 
 def test_a_restore_refuses_a_backend_that_already_serves_stacks(
-    double: Callable[..., Double], kit: KdbxStore, registry: escrow.Registry, bundle: Path, tmp_path: Path
+    double: Callable[..., Double], kit: kdbx.KdbxStore, registry: escrow.Registry, bundle: Path, tmp_path: Path
 ) -> None:
     """Restoring over live state is how the state is lost, not recovered.
 
@@ -563,7 +567,7 @@ def test_a_restore_refuses_a_backend_that_already_serves_stacks(
 
 
 def test_force_restores_over_them(
-    double: Callable[..., Double], kit: KdbxStore, registry: escrow.Registry, bundle: Path, tmp_path: Path
+    double: Callable[..., Double], kit: kdbx.KdbxStore, registry: escrow.Registry, bundle: Path, tmp_path: Path
 ) -> None:
     tools = double(before=('dns', 'physical'))
     dump = tmp_path / 'taken.dump.age'
@@ -597,7 +601,7 @@ def test_force_does_not_restore_an_archive_holding_no_stack(
 
 
 def test_a_backend_that_cannot_answer_yet_is_not_a_reason_to_refuse(
-    double: Callable[..., Double], kit: KdbxStore, registry: escrow.Registry, bundle: Path, tmp_path: Path
+    double: Callable[..., Double], kit: kdbx.KdbxStore, registry: escrow.Registry, bundle: Path, tmp_path: Path
 ) -> None:
     """A backend that cannot answer the guard's question is not read as serving state.
 
@@ -616,7 +620,7 @@ def test_a_backend_that_cannot_answer_yet_is_not_a_reason_to_refuse(
 
 
 def test_a_restore_that_lands_nothing_reports_failure(
-    double: Callable[..., Double], kit: KdbxStore, registry: escrow.Registry, bundle: Path, tmp_path: Path
+    double: Callable[..., Double], kit: kdbx.KdbxStore, registry: escrow.Registry, bundle: Path, tmp_path: Path
 ) -> None:
     # `pg_restore` succeeded and the backend still serves nothing: the
     # command's own verification is what turns that into a failure.
@@ -653,7 +657,7 @@ def test_a_dump_that_is_not_there_says_so(
 
 
 def test_a_truncated_ciphertext_never_becomes_an_archive(
-    double: Callable[..., Double], kit: KdbxStore, registry: escrow.Registry, bundle: Path, tmp_path: Path
+    double: Callable[..., Double], kit: kdbx.KdbxStore, registry: escrow.Registry, bundle: Path, tmp_path: Path
 ) -> None:
     """A download that stopped early still starts with the age header.
 
@@ -676,7 +680,7 @@ def test_a_restore_whose_kit_password_is_mistyped_says_so_and_calls_no_key_missi
     double: Callable[..., Double],
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     registry: escrow.Registry,
     bundle: Path,
     tmp_path: Path,
@@ -687,7 +691,7 @@ def test_a_restore_whose_kit_password_is_mistyped_says_so_and_calls_no_key_missi
     assert _dump(kit, registry, bundle, dump) == 0
     # The kit on disk holds the key that opens the dump.
     path = tmp_path / 'kit.kdbx'
-    KdbxStore.create(path, 'the password').put(escrow.RECOVERY_ENTRY, 'an-id', kit.get(escrow.RECOVERY_ENTRY))
+    kdbx.KdbxStore.create(path, 'the password').put(escrow.RECOVERY_ENTRY, 'an-id', kit.get(escrow.RECOVERY_ENTRY))
 
     def mistyped(_prompt: str) -> str:
         return 'the pasword'
@@ -715,7 +719,7 @@ def test_an_armored_dump_is_recognized_as_one(tmp_path: Path) -> None:
 def test_the_drill_key_restores_without_a_kit(
     double: Callable[..., Double],
     monkeypatch: pytest.MonkeyPatch,
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     registry: escrow.Registry,
     bundle: Path,
     tmp_path: Path,
@@ -731,7 +735,7 @@ def test_the_drill_key_restores_without_a_kit(
     assert _dump(kit, registry, bundle, dump) == 0
     key = tmp_path / 'drill.key'
     _ = key.write_text(f'# created by age-keygen\n{_identities(kit, registry)[0]}\n')
-    monkeypatch.setenv(PATH_ENV, str(tmp_path / 'there-is-no-kit-here.kdbx'))
+    monkeypatch.setenv(kdbx.PATH_ENV, str(tmp_path / 'there-is-no-kit-here.kdbx'))
 
     code = cli.main(['restore', str(dump), '--identity-file', str(key), '--bundle', str(bundle)])
 
@@ -741,7 +745,7 @@ def test_the_drill_key_restores_without_a_kit(
 
 def test_a_dump_taken_with_the_drill_recipient_on_file_opens_with_the_drill_key_alone(
     double: Callable[..., Double],
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     registry: escrow.Registry,
     bundle: Path,
     tmp_path: Path,
@@ -771,7 +775,7 @@ def test_a_dump_taken_with_the_drill_recipient_on_file_opens_with_the_drill_key_
 
 
 def test_the_wrong_identity_is_a_refusal_rather_than_a_restore(
-    double: Callable[..., Double], kit: KdbxStore, registry: escrow.Registry, bundle: Path, tmp_path: Path
+    double: Callable[..., Double], kit: kdbx.KdbxStore, registry: escrow.Registry, bundle: Path, tmp_path: Path
 ) -> None:
     tools = double()
     dump = tmp_path / 'taken.dump.age'
@@ -795,7 +799,12 @@ def test_the_wrong_identity_is_a_refusal_rather_than_a_restore(
     ids=['damaged', 'damaged-post-quantum', 'no-identity'],
 )
 def test_what_age_cannot_take_for_an_identity_is_not_in_the_refusal(
-    double: Callable[..., Double], kit: KdbxStore, registry: escrow.Registry, bundle: Path, tmp_path: Path, held: str
+    double: Callable[..., Double],
+    kit: kdbx.KdbxStore,
+    registry: escrow.Registry,
+    bundle: Path,
+    tmp_path: Path,
+    held: str,
 ) -> None:
     """The refusal quotes `age`, so this is a property of the pinned `age` too."""
     _ = double()
@@ -835,7 +844,7 @@ def _steps(tools: Double) -> list[str]:
 
 
 def test_the_dump_and_the_restore_run_their_steps_in_order_and_each_once(
-    double: Callable[..., Double], kit: KdbxStore, registry: escrow.Registry, bundle: Path, tmp_path: Path
+    double: Callable[..., Double], kit: kdbx.KdbxStore, registry: escrow.Registry, bundle: Path, tmp_path: Path
 ) -> None:
     """The archive is verified before it is encrypted, and before it lands.
 
@@ -896,13 +905,13 @@ def test_the_dump_and_the_kit_restore_hand_their_handlers_what_the_command_line_
     monkeypatch.setattr(cli, '_dump', recording('dump', cli._dump))  # pyright: ignore[reportPrivateUsage]
     monkeypatch.setattr(cli, '_restore', recording('restore', cli._restore))  # pyright: ignore[reportPrivateUsage]
 
-    def the_kit(_path: Path | None = None) -> KdbxStore:
+    def the_kit(_path: Path | None = None) -> kdbx.KdbxStore:
         return kit
 
     def the_registry(_root: Path | None = None) -> escrow.Registry:
         return registry
 
-    monkeypatch.setattr(cli.KdbxStore, 'from_env', the_kit)
+    monkeypatch.setattr(kdbx.KdbxStore, 'from_env', the_kit)
     monkeypatch.setattr(cli.escrow.Registry, 'open', the_registry)
     bundle, output, dump = tmp_path / 'bundle', tmp_path / 'taken.dump.age', tmp_path / 'a.dump.age'
 
@@ -959,7 +968,7 @@ def test_the_connection_is_the_url_plus_the_bundle_beside_it(bundle: Path) -> No
 def test_every_tool_that_connects_is_handed_the_bundle(
     double: Callable[..., Double],
     monkeypatch: pytest.MonkeyPatch,
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     registry: escrow.Registry,
     bundle: Path,
     tmp_path: Path,
@@ -986,7 +995,7 @@ def test_every_tool_that_connects_is_handed_the_bundle(
 
 def test_a_url_that_still_carries_its_paths_works_and_says_what_to_re_run(
     double: Callable[..., Double],
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     registry: escrow.Registry,
     bundle: Path,
     tmp_path: Path,

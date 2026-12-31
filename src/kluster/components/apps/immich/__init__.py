@@ -17,7 +17,7 @@ the ported ciphertexts are sealed to it (declarative/workloads.md §5):
 
 **The server runs at the home site, and the machine-learning service beside the
 GPU.** The library is on the NAS, which the home site alone reaches, so the
-claim on it holds the server's pod there (`NasClaim.constraints`). Both the
+claim on it holds the server's pod there (`storage.NasClaim.constraints`). Both the
 server and the machine-learning service use the GPU, through the namespace's
 one request of it (`kluster.components.gpu.gpu_request`), the server for
 ffmpeg's QSV transcodes and the service for OpenVINO, which keeps each to the
@@ -40,9 +40,9 @@ successor starts while its predecessor still holds it.
     server keeps the root it last ran with, and started under another it
     rewrites every recorded path to it;
 -   the server's cache, mounted at `CACHE`, in an unbacked `local` claim
-    (`off`);
+    (`storage.off`);
 -   the models, 11 GiB that the service downloads again, in a claim nothing
-    backs up (`off`), so the namespace has no restic repository;
+    backs up (`storage.off`), so the namespace has no restic repository;
 -   the database, archived by barman under `PRECIOUS`, which is the
     namespace's one backup family (`conventions.backup.BACKED_NAMESPACES`).
 
@@ -131,12 +131,12 @@ from kluster.components.apps import (
     exim,
     expose,
     issuer_aliases,
+    storage,
 )
 from kluster.components.apps.database import Database, Drill, ExtensionImage, ManagedExtension, OwnArchive, database
 from kluster.components.apps.pod import pod
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
 from kluster.components.apps.startup import Store, starts_after
-from kluster.components.apps.storage import Claim, NasClaim, claim, nas_claim, off
 from kluster.components.cilium import InternetPoolMembers
 from kluster.components.gpu import GpuRequest, gpu_request
 from kluster.conventions.routes import Exposure
@@ -628,8 +628,8 @@ def _server(
     *,
     database: Database,
     redis: Store,
-    library: NasClaim,
-    cache: Claim,
+    library: storage.NasClaim,
+    cache: storage.Claim,
     config: k8s.core.v1.ConfigMap,
     constraints: Constraints,
     issuer: Issuer,
@@ -683,7 +683,7 @@ def _server(
 
 
 def _machine_learning(
-    constraints: Constraints, image: ImagePin, cache: Claim, gpu: GpuRequest
+    constraints: Constraints, image: ImagePin, cache: storage.Claim, gpu: GpuRequest
 ) -> k8s.core.v1.PodTemplateSpecArgs:
     """The machine-learning service's pod: its models on their claim, whose node keeps it as the GPU does."""
     ping = k8s.core.v1.HTTPGetActionArgs(path='/ping', port='http')
@@ -789,9 +789,9 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
     config: crds.bitnami.v1alpha1.SealedSecret
     config_map: k8s.core.v1.ConfigMap
     gpu: GpuRequest
-    library: NasClaim
-    server_cache: Claim
-    cache: Claim
+    library: storage.NasClaim
+    server_cache: storage.Claim
+    cache: storage.Claim
     database: Database
     redis: k8s.apps.v1.Deployment
     redis_service: k8s.core.v1.Service
@@ -844,23 +844,23 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
             data={_CONFIG_KEY: json.dumps(server_configuration(client.served, client, issuer=issuer.url), indent=2)},
             opts=self.child_opts(),
         )
-        self.library = nas_claim(
+        self.library = storage.nas_claim(
             f'{name}-library', 'library', LIBRARY, namespace=NAMESPACE, read_only=False, opts=behind
         )
-        self.server_cache = claim(
+        self.server_cache = storage.claim(
             f'{name}-server-cache',
             'server-cache',
             _SERVER_CACHE_GIB,
-            off("the server's cache, which it rebuilds"),
+            storage.off("the server's cache, which it rebuilds"),
             namespace=NAMESPACE,
             uid=USER,
             opts=behind,
         )
-        self.cache = claim(
+        self.cache = storage.claim(
             f'{name}-cache',
             'cache',
             _CACHE_GIB,
-            off('the models, which the service downloads again'),
+            storage.off('the models, which the service downloads again'),
             namespace=NAMESPACE,
             uid=USER,
             opts=behind,

@@ -79,15 +79,13 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from ..merge import REVIEW_HEADING, head_read
+from .. import merge
 from ..prcheck import Git, PullRequest
-from . import comment, tags, view
+from . import comment, run, tags, view
+from . import gate as model_gate
 from .cases import Case, record
 from .change import COMMITS, Change, change, is_message, message_path
-from .comment import Evidence
 from .forge import GateForge, PullComment
-from .gate import CASES, Gate
-from .run import findings_comment
 from .verdict import Verdict
 
 log = logging.getLogger(__name__)
@@ -177,7 +175,7 @@ def _message(named: str, changed: Change) -> str | None:
     return found[0] if len(found) == 1 else None
 
 
-def _pair(tagged: Case, gate: str, evidence: Evidence | None, source: str) -> Note | None:
+def _pair(tagged: Case, gate: str, evidence: comment.Evidence | None, source: str) -> Note | None:
     """The disagreement between a review's case and the gate's verdict at the same head; None where none.
 
     The gate found the place where a finding of its run stands near it
@@ -216,7 +214,7 @@ class _Reader:
 
     forge: GateForge
     git: HarvestGit
-    gates: Sequence[Gate]
+    gates: Sequence[model_gate.Gate]
     _changes: dict[tuple[int, str], Change] = field(default_factory=dict[tuple[int, str], Change])
     _shown: dict[tuple[str, str], dict[str, view.Part]] = field(
         default_factory=dict[tuple[str, str], dict[str, view.Part]]
@@ -230,7 +228,7 @@ class _Reader:
             self._changes[(pr, head)] = change(self.git, self.git.merge_base(base, head), head)
         return self._changes[(pr, head)]
 
-    def belongs(self, gate: Gate, pr: int, head: str) -> bool:
+    def belongs(self, gate: model_gate.Gate, pr: int, head: str) -> bool:
         """Whether `head` is a commit of pull request `pr`.
 
         It is where the gate's history already holds a case of `pr` at
@@ -253,10 +251,10 @@ class _Reader:
 
     def own(self, body: str) -> str | None:
         """A review's own head, the one it read (`merge.head_read`); None where the local store does not hold it."""
-        named = head_read(body)
+        named = merge.head_read(body)
         return self.git.resolve(named) if named is not None else None
 
-    def shown(self, gate: Gate, changed: Change) -> dict[str, view.Part]:
+    def shown(self, gate: model_gate.Gate, changed: Change) -> dict[str, view.Part]:
         """What `gate` is shown of `changed`, by path, read once."""
         if (gate.name, changed.head) not in self._shown:
             self._shown[(gate.name, changed.head)] = {p.path: p for p in view.parts(changed, gate.spec.trigger)}
@@ -268,7 +266,7 @@ def _read(body: str) -> bool | None:
     opening = body.lstrip()
     if RULING.match(opening):
         return True
-    return False if REVIEW_HEADING.match(opening) else None
+    return False if merge.REVIEW_HEADING.match(opening) else None
 
 
 def _comment(
@@ -280,7 +278,7 @@ def _comment(
     own = None if ruling else reader.own(said.body)
     if not ruling and own is None:
         notes.append(Note(Kind.NO_HEAD, url, 'names no head the local store holds; fetch the one it read'))
-    found = findings_comment(held, own) if own is not None else None
+    found = run.findings_comment(held, own) if own is not None else None
     evidence = comment.parse(found.body) if found else None
     if own is not None and found is None:
         notes.append(Note(Kind.UNPAIRED, url, f'no findings comment of {own[:12]} to pair the review against'))
@@ -399,8 +397,8 @@ def _comment(
     return drawn, notes
 
 
-def _recorded(gate: Gate, new: Sequence[Case], harvested: Harvested) -> None:
-    done = record(gate.directory / CASES, new)
+def _recorded(gate: model_gate.Gate, new: Sequence[Case], harvested: Harvested) -> None:
+    done = record(gate.directory / model_gate.CASES, new)
     harvested.appended.setdefault(gate.name, []).extend(done.appended)
     for old, case in done.replaced:
         why = (
@@ -416,7 +414,7 @@ def _recorded(gate: Gate, new: Sequence[Case], harvested: Harvested) -> None:
         harvested.notes.append(Note(Kind.KEPT, case.source, why, held.place))
 
 
-def harvest(forge: GateForge, git: HarvestGit, numbers: Sequence[int], gates: Sequence[Gate]) -> Harvested:
+def harvest(forge: GateForge, git: HarvestGit, numbers: Sequence[int], gates: Sequence[model_gate.Gate]) -> Harvested:
     """Record every case the reviews and rulings on pull requests `numbers` tag in its gate's history."""
     harvested = Harvested()
     by_name = {g.name: g for g in gates}

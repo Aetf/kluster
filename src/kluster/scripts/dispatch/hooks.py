@@ -25,8 +25,8 @@ hook blocks nothing, so it reports a failure there rather than exiting with it.
 
 Each check reads the forge through `Forge`, or `PullForge` where it reads a
 pull request, the `jj` repository through `Repository`, and the dispatches'
-directories through `Products`, so the cases run against stand-ins and the
-real ones are reached only from `Gh`, `Jj` and `Products()`.
+directories through `products.Products`, so the cases run against stand-ins and the
+real ones are reached only from `Gh`, `Jj` and `products.Products()`.
 """
 
 from __future__ import annotations
@@ -47,9 +47,8 @@ from ruamel.yaml import YAML, YAMLError
 
 from kluster.lib import Refused, workstation
 
-from . import brief, ledger, pr, record
+from . import brief, ledger, pr, products, record
 from .forge import CODE, Forge, Gh, PullForge, Wait, run_local
-from .products import Products
 
 if TYPE_CHECKING:
     from .status import StatusForge
@@ -612,7 +611,7 @@ def session_start(
     forge: StatusForge,
     session: str | None,
     repository: Repository,
-    built: Products,
+    built: products.Products,
     contains: Callable[[str], bool] | None = None,
     *,
     jj: bool = True,
@@ -660,7 +659,7 @@ def main(argv: list[str] | None = None) -> int:
                     Gh(once=True),
                     _session(),
                     Jj(root),
-                    Products(),
+                    products.Products(),
                     lambda commit: status.contains(root, commit),
                     jj=(root / '.jj').exists(),
                 )

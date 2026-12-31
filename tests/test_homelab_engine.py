@@ -120,7 +120,7 @@ import pulumi
 from pulumi.dynamic import CreateResult, DiffResult, Resource, ResourceProvider
 
 from kluster.components.homelab.rebuild import SourceGuard
-from kluster.providers.talos_factory import FactoryImage
+from kluster.providers import talos_factory
 
 def log(line):
     # Read as it runs: state carries the provider, and with it the values it was made with.
@@ -167,7 +167,7 @@ class Stand(Resource):
         super().__init__(provider, name, props, opts)
 
 
-image = FactoryImage('image', url=os.environ['PROBE_URL'], path=os.environ['PROBE_IMAGE'])
+image = talos_factory.FactoryImage('image', url=os.environ['PROBE_URL'], path=os.environ['PROBE_IMAGE'])
 guard = SourceGuard()
 disk = Stand(
     'disk',

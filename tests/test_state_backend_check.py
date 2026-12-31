@@ -57,10 +57,10 @@ from moto.core.models import DEFAULT_ACCOUNT_ID
 from moto.iam.models import iam_backends
 from state_dump_box import Box, Bucket, pinned_rclone
 
+import kluster.conventions.schedule as schedule
 from kluster import conventions
 from kluster.components.monitoring import state_backend
 from kluster.components.monitoring import state_backend_check as check
-from kluster.conventions import schedule
 from kluster.lib import bucket
 from kluster.lib.state_backend import settings, state
 from kluster.scripts.credentials import b2, derived, pki

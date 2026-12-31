@@ -25,8 +25,7 @@ from pathlib import Path
 from kluster.lib import Refused
 from kluster.lib.command_line import CommandParser
 from kluster.lib.state_backend import render, settings, state, table
-from kluster.scripts.credentials import escrow, pki, workstation
-from kluster.scripts.credentials.kdbx import KdbxStore
+from kluster.scripts.credentials import escrow, kdbx, pki, workstation
 
 from . import census, config, provision
 
@@ -151,7 +150,7 @@ def build_parser() -> CommandParser:
     return parser
 
 
-def _dump(store: KdbxStore, *, registry: escrow.Registry, bundle_dir: Path, output: Path | None) -> int:
+def _dump(store: kdbx.KdbxStore, *, registry: escrow.Registry, bundle_dir: Path, output: Path | None) -> int:
     """A dump on demand, in the form the appliance's own timer writes.
 
     Encrypted to the escrow's recipients rather than left in plain text --
@@ -173,7 +172,7 @@ def _dump(store: KdbxStore, *, registry: escrow.Registry, bundle_dir: Path, outp
 
 
 def _restore(
-    store: KdbxStore | None,
+    store: kdbx.KdbxStore | None,
     *,
     registry: escrow.Registry,
     bundle_dir: Path,
@@ -237,8 +236,8 @@ def main(argv: list[str] | None = None) -> int:
     # before them: `pins`, `ssh`, `census` and a drill's `restore
     # --identity-file` run on machines that have no offline database, and
     # asking for one would fail before the command started.
-    def kit() -> KdbxStore:
-        return KdbxStore.from_env(args.kdbx)
+    def kit() -> kdbx.KdbxStore:
+        return kdbx.KdbxStore.from_env(args.kdbx)
 
     def registry() -> escrow.Registry:
         return escrow.Registry.open(args.escrow)

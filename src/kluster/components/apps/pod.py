@@ -4,13 +4,13 @@ What a claim asks of the pod that mounts it is the claim's to say, and `pod`
 writes all of it (declarative/workloads.md §2). A component hands the claim
 itself, under the name its containers mount it by, and states none of this:
 
--   **its volume**, and for a read-only `NasClaim`, the read-only flag on
+-   **its volume**, and for a read-only `storage.NasClaim`, the read-only flag on
     the volume and on every container and init-container mount of it;
 -   **its hold** (`constraints`): the home site for a claim on the NAS, and
     for a claim on a node that node, which the scheduler reads from the
     volume, so the pod runs at the held priority and states no affinity for
     it. The hold of the GPU a pod requests is written beside them;
--   for a `Claim`, **the user it runs as**, which its movers share, **the
+-   for a `storage.Claim`, **the user it runs as**, which its movers share, **the
     label** a restore's mover finds the pod's node by, on the template alone,
     since a workload's selector cannot change, and **the blockio class**
     `conventions.ETCD_DISK_WRITER`, which caps what the pod writes to the
@@ -35,8 +35,7 @@ from collections.abc import Mapping, Sequence
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import GPU_HOLD
-from kluster.components.apps.storage import Claim, NasClaim, NodeVolumeClaim
+from kluster.components.apps import GPU_HOLD, storage
 from kluster.components.gpu import GpuPodFields, GpuRequest
 from kluster.lib.k8s import Constraints, restricted_pod
 
@@ -50,9 +49,9 @@ __all__ = ('Mounted', 'pod')
 #: asks of the pod, and ruff refuses the source that takes one
 #: (`pyproject.toml`).
 type Mounted = (
-    Claim
-    | NasClaim
-    | NodeVolumeClaim
+    storage.Claim
+    | storage.NasClaim
+    | storage.NodeVolumeClaim
     | k8s.core.v1.ConfigMap
     | k8s.core.v1.ConfigMapVolumeSourceArgs
     | k8s.core.v1.SecretVolumeSourceArgs
@@ -87,32 +86,32 @@ def pod(
         by, in the order the pod lists its volumes.
     :param gpu: The GPU, where a container of the pod requests it. The
         container takes its `resources`.
-    :param user: The user the pod runs as where it mounts no `Claim`, or
-        `None` for the image's. Refused beside a `Claim`, whose `uid` it is.
+    :param user: The user the pod runs as where it mounts no `storage.Claim`, or
+        `None` for the image's. Refused beside a `storage.Claim`, whose `uid` it is.
     :param group: The group the pod runs in, where it is not its user's
         number. The volumes are given to the user's number all the same,
         which a claim's movers run in.
 
-    A second `Claim` is refused: a pod carries one claim's label, and runs as
-    the user of one claim's movers. A read-only `NasClaim` sets
+    A second `storage.Claim` is refused: a pod carries one claim's label, and runs as
+    the user of one claim's movers. A read-only `storage.NasClaim` sets
     `read_only=True` on its volume and on every container and init-container
     mount of it; a mount of such a volume that sets `read_only` itself is
     refused, since the claim already decides it, as is a deferred mount input
     that cannot be read at declaration time.
     """
-    mounted = [it for it in volumes.values() if isinstance(it, Claim)]
+    mounted = [it for it in volumes.values() if isinstance(it, storage.Claim)]
     if len(mounted) > 1:
         raise ValueError(f'a pod mounts one `Claim` at most, and this one {", ".join(it.name for it in mounted)}')
     claim = mounted[0] if mounted else None
     if claim is not None and user is not None:
         raise ValueError(f'the pod that mounts {claim.name!r} runs as the user its movers do, so it names none')
 
-    read_only_nas = frozenset(name for name, it in volumes.items() if isinstance(it, NasClaim) and it.read_only)
+    read_only_nas = frozenset(name for name, it in volumes.items() if isinstance(it, storage.NasClaim) and it.read_only)
     resolved_containers = _containers(containers, read_only_nas)
     resolved_init_containers = None if init_containers is None else _containers(init_containers, read_only_nas)
 
     for it in volumes.values():
-        if isinstance(it, Claim | NasClaim | NodeVolumeClaim):
+        if isinstance(it, storage.Claim | storage.NasClaim | storage.NodeVolumeClaim):
             constraints &= it.constraints
     if gpu is not None:
         constraints &= GPU_HOLD
@@ -189,12 +188,12 @@ def _container(
 def _volume(name: str, mounted: Mounted) -> k8s.core.v1.VolumeArgs:
     """The volume `name` of a pod, over what it mounts."""
     match mounted:
-        case Claim() | NasClaim() | NodeVolumeClaim():
+        case storage.Claim() | storage.NasClaim() | storage.NodeVolumeClaim():
             return k8s.core.v1.VolumeArgs(
                 name=name,
                 persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(  # noqa: TID251 -- `pod` writes what the claim asks of the pod beside it
                     claim_name=mounted.claim.metadata.name,
-                    read_only=True if isinstance(mounted, NasClaim) and mounted.read_only else None,
+                    read_only=True if isinstance(mounted, storage.NasClaim) and mounted.read_only else None,
                 ),
             )
         case k8s.core.v1.ConfigMap():

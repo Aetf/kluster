@@ -32,12 +32,9 @@ from ipaddress import IPv4Address
 from typing import final
 
 from kluster import conventions
-from kluster.conventions.gateway import SSH_PORT, UNIFI_API_PORT
 from kluster.lib import templates
 
-#: The gateway's management ports are `conventions.gateway`'s, and the rules
-#: that admit `ci-physical` to them pass them on.
-__all__ = ('SSH_PORT', 'UNIFI_API_PORT', 'FlowRules', 'flow_rules', 'roles')
+__all__ = ('FlowRules', 'flow_rules', 'roles')
 
 #: The package `importlib.resources` resolves this module's `templates/`
 #: directory against (framework/pulumi.md §6).
@@ -133,19 +130,19 @@ def flow_rules(
             conventions.overlay.MEMBER_CI_PHYSICAL: (
                 _Target(
                     f'{gateway_overlay_address}/32',
-                    SSH_PORT,
+                    conventions.gateway.SSH_PORT,
                     'the gateway, for the desired-state push',
                     member=True,
                 ),
                 _Target(
                     f'{gateway_overlay_address}/32',
-                    UNIFI_API_PORT,
+                    conventions.gateway.UNIFI_API_PORT,
                     'the controller API on the gateway, for the firewall resources',
                     member=True,
                 ),
                 _Target(
                     f'{homelab_overlay_address}/32',
-                    SSH_PORT,
+                    conventions.gateway.SSH_PORT,
                     'the homelab host, for the libvirt session',
                     member=True,
                 ),

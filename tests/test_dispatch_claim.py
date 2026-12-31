@@ -49,13 +49,10 @@ from memory_forge import MemoryForge
 
 from kluster.lib import workstation
 from kluster.scripts.dispatch import brief, channel, claim, cli, ledger, products, record
-from kluster.scripts.dispatch.claim import Asking, Precondition, Refused
 from kluster.scripts.dispatch.forge import BODY, CODE, LEDGER, ForgeError, Pull, Update
-from kluster.scripts.dispatch.gates import conclusion
-from kluster.scripts.dispatch.gates.calibration import FINDINGS, PULL_REQUESTS, Calibration, Status
-from kluster.scripts.dispatch.gates.gate import RECORD, Gate, named
+from kluster.scripts.dispatch.gates import calibration, conclusion
+from kluster.scripts.dispatch.gates import gate as model_gate
 from kluster.scripts.dispatch.gates.model import KeyMissing, Model
-from kluster.scripts.dispatch.products import UV_SETTINGS, Products
 
 ISSUE = 917
 SESSION = 'session-a'
@@ -87,8 +84,8 @@ def _replies() -> Recorded:
     return Recorded([reply([{'path': SHOWN, 'line': FOUND, 'end_line': FOUND, 'why': 'It pins the pods to a node.'}])])
 
 
-def _asking(*gates: Gate, model: Callable[[], Model] | None = None) -> Asking:
-    return Asking(gates or (named('conclusion'),), _checkout, model or _replies().model)
+def _asking(*gates: model_gate.Gate, model: Callable[[], Model] | None = None) -> claim.Asking:
+    return claim.Asking(gates or (model_gate.named('conclusion'),), _checkout, model or _replies().model)
 
 
 def _forge(*labels: str, kind: type[MemoryForge] = MemoryForge) -> MemoryForge:
@@ -101,31 +98,31 @@ def _dispatch() -> claim.Dispatch:
     return claim.Dispatch(brief=brief.read(TEXT.encode()), session=SESSION, file='b-917-demo.md')
 
 
-def _blocking(tmp_path: Path) -> Gate:
+def _blocking(tmp_path: Path) -> model_gate.Gate:
     """A copy of `conclusion` whose calibration record earns `blocking` for it as the checkout holds it."""
     copy = tmp_path / 'conclusion'
     _ = shutil.copytree(Path(conclusion.__file__).parent, copy, ignore=shutil.ignore_patterns('__pycache__'))
-    gate = Gate.load(copy, conclusion.GATE)
+    gate = model_gate.Gate.load(copy, conclusion.GATE)
     canon = gate.canon(_checkout).text
-    measured = Calibration(
+    measured = calibration.Calibration(
         gate.hashes(canon),
         gate.measured(canon),
         'unread here',
-        pull_requests=PULL_REQUESTS,
-        findings=FINDINGS,
-        recovered=FINDINGS,
+        pull_requests=calibration.PULL_REQUESTS,
+        findings=calibration.FINDINGS,
+        recovered=calibration.FINDINGS,
         false_findings=0,
     )
-    _ = (copy / RECORD).write_text(measured.to_json())
+    _ = (copy / model_gate.RECORD).write_text(measured.to_json())
     assert gate.record() == measured
     return gate
 
 
-def _triggered_by(tmp_path: Path, name: str, *trigger: str) -> Gate:
+def _triggered_by(tmp_path: Path, name: str, *trigger: str) -> model_gate.Gate:
     """A copy of `conclusion` called `name`, whose trigger is `trigger`."""
     copy = tmp_path / name
     _ = shutil.copytree(Path(conclusion.__file__).parent, copy, ignore=shutil.ignore_patterns('__pycache__'))
-    return Gate.load(copy, replace(conclusion.GATE, trigger=trigger))
+    return model_gate.Gate.load(copy, replace(conclusion.GATE, trigger=trigger))
 
 
 def _no_key() -> Model:
@@ -146,13 +143,13 @@ def test_a_shadow_gates_findings_on_the_brief_are_logged_and_the_claim_goes_ahea
     assert all(line in r['messages'][0]['content'] for r in replies.requests for line in TEXT.splitlines())
     assert verdict.brief_evidence is not None
     found = {(r.gate, r.status, e.place) for r in verdict.brief_evidence.gates for e in r.findings}
-    assert found == {('conclusion', Status.SHADOW, f'{SHOWN}:{FOUND}')}
+    assert found == {('conclusion', calibration.Status.SHADOW, f'{SHOWN}:{FOUND}')}
     assert f'{SHOWN}:{FOUND}' in caplog.text
     assert ledger.CLAIMED in forge.issues_[ISSUE].labels
 
 
 def test_the_brief_of_an_issue_outside_the_cluster_area_is_not_the_conclusion_gates(tmp_path: Path) -> None:
-    asking = _asking(named('conclusion'), _triggered_by(tmp_path, 'every-brief', ':brief/**'))
+    asking = _asking(model_gate.named('conclusion'), _triggered_by(tmp_path, 'every-brief', ':brief/**'))
 
     verdict = claim.claim(_forge('area/dns', 'kind/task'), _dispatch(), ISSUE, asking)
 
@@ -171,7 +168,7 @@ def test_a_blocking_gates_finding_on_the_brief_is_logged_and_refuses_nothing(
 
     assert verdict.brief_evidence is not None
     assert [(r.status, [e.place for e in r.findings]) for r in verdict.brief_evidence.gates] == [
-        (Status.BLOCKING, [f'{SHOWN}:{FOUND}'])
+        (calibration.Status.BLOCKING, [f'{SHOWN}:{FOUND}'])
     ]
     assert f'conclusion, blocking: {SHOWN}:{FOUND}' in caplog.text
     assert ledger.CLAIMED in forge.issues_[ISSUE].labels
@@ -184,7 +181,7 @@ def test_where_no_model_can_be_asked_the_gates_ask_nothing_and_the_claim_goes_ah
     assert shadow.brief_evidence is not None
     assert [(r.gate, r.asked) for r in shadow.brief_evidence.gates] == [('conclusion', False)]
     assert blocking.brief_evidence is not None
-    assert [(r.status, r.asked) for r in blocking.brief_evidence.gates] == [(Status.BLOCKING, False)]
+    assert [(r.status, r.asked) for r in blocking.brief_evidence.gates] == [(calibration.Status.BLOCKING, False)]
 
 
 def test_a_place_a_blocking_gate_left_undecided_on_the_brief_is_logged_and_the_claim_goes_ahead(
@@ -270,7 +267,7 @@ def test_the_command_line_hands_the_claim_the_brief_and_prints_what_the_gates_an
     _ = written.write_text(TEXT)
     monkeypatch.setattr(cli, 'Gh', lambda: forge)
     monkeypatch.setattr(claim, 'workstation_asking', _asking)
-    built = Products(tmp_path / 'dispatch')
+    built = products.Products(tmp_path / 'dispatch')
     monkeypatch.setattr(products, 'Products', lambda: built)
     monkeypatch.setenv(cli.SESSION, SESSION)
 
@@ -280,7 +277,7 @@ def test_the_command_line_hands_the_claim_the_brief_and_prints_what_the_gates_an
     assert f'conclusion, shadow: {SHOWN}:{FOUND}' in caplog.text
     assert f'#{ISSUE + 1} (the reading)' in caplog.text
     assert ledger.CLAIMED in forge.issues_[ISSUE].labels
-    assert (built.root / UV_SETTINGS).is_file()
+    assert (built.root / products.UV_SETTINGS).is_file()
 
 
 @pytest.mark.parametrize('name', [None, '', 'two words', 'session/a', 'session-a\n'])
@@ -330,7 +327,7 @@ def test_the_hook_at_a_sessions_start_names_it_to_the_commands_after(
 
 
 def test_a_gate_whose_trigger_names_no_brief_asks_nothing_about_one(tmp_path: Path) -> None:
-    asking = _asking(named('conclusion'), _triggered_by(tmp_path, 'everything', '**'))
+    asking = _asking(model_gate.named('conclusion'), _triggered_by(tmp_path, 'everything', '**'))
 
     verdict = claim.claim(_forge(), _dispatch(), ISSUE, asking)
 
@@ -340,14 +337,14 @@ def test_a_gate_whose_trigger_names_no_brief_asks_nothing_about_one(tmp_path: Pa
 
 def test_a_claim_leaves_the_projects_release_age_over_the_dispatches_directories(tmp_path: Path) -> None:
     """The one `uv` holds the project itself to, whatever stood there before."""
-    built = Products(tmp_path / 'dispatch')
+    built = products.Products(tmp_path / 'dispatch')
     built.root.mkdir()
-    _ = (built.root / UV_SETTINGS).write_text('exclude-newer = "0 days"\n')
+    _ = (built.root / products.UV_SETTINGS).write_text('exclude-newer = "0 days"\n')
 
     _ = claim.claim(_forge(), _dispatch(), ISSUE, _asking(), built)
 
     project = tomllib.loads((workstation.repo_root() / 'pyproject.toml').read_text())['tool']['uv']
-    held = tomllib.loads((built.root / UV_SETTINGS).read_text())
+    held = tomllib.loads((built.root / products.UV_SETTINGS).read_text())
     assert held == {'exclude-newer': project['exclude-newer']}
 
 
@@ -358,7 +355,7 @@ def test_a_claim_that_cannot_write_the_release_age_leaves_the_forge_as_it_was(tm
     forge = _forge()
 
     with pytest.raises(OSError, match=root.name):
-        _ = claim.claim(forge, _dispatch(), ISSUE, _asking(), Products(root))
+        _ = claim.claim(forge, _dispatch(), ISSUE, _asking(), products.Products(root))
 
     assert not forge.comments(ISSUE)
     assert ledger.CLAIMED not in forge.issues_[ISSUE].labels
@@ -390,8 +387,8 @@ def _claims(forge: MemoryForge, session: str) -> bool:
     own = brief.read(TEXT.replace('b-917-demo', f'b-917-{session}').encode())
     try:
         _ = claim.claim(forge, claim.Dispatch(own, session), ISSUE, now=forge.clock.now)
-    except Refused as exc:
-        assert {refusal.precondition for refusal in exc.refusals} == {Precondition.CLAIMED}
+    except claim.Refused as exc:
+        assert {refusal.precondition for refusal in exc.refusals} == {claim.Precondition.CLAIMED}
         return False
     return True
 
@@ -518,14 +515,14 @@ def test_a_brief_that_fits_no_comment_is_refused_by_as_much_as_it_is_too_long() 
     asking = _asking(model=replies.model)
     text = f'{TEXT}{"a" * BODY}'
 
-    with pytest.raises(Refused) as refused:
+    with pytest.raises(claim.Refused) as refused:
         _ = claims(text)
 
     [refusal] = refused.value.refusals
-    assert refusal.precondition is Precondition.BRIEF_SIZE
+    assert refusal.precondition is claim.Precondition.BRIEF_SIZE
     assert not replies.requests
     over = int(next(word for word in refusal.detail.split() if word.isdigit()))
-    with pytest.raises(Refused, match=' 1 character'):
+    with pytest.raises(claim.Refused, match=' 1 character'):
         _ = claims(text[: 1 - over])
     [comment] = claims(text[:-over]).comments(ISSUE)
     assert len(comment.body) <= BODY
@@ -594,9 +591,9 @@ def test_a_claim_is_quiet_once_its_session_has_given_no_sign_for_a_day(
     forge.add(30, 'area/ops-repo', 'kind/ops', channel.CHANNEL)
     _ = happens(forge)
     if sign:
-        with pytest.raises(Refused) as refused:
+        with pytest.raises(claim.Refused) as refused:
             _ = _taken(forge)
-        assert [r.precondition for r in refused.value.refusals] == [Precondition.CLAIMED]
+        assert [r.precondition for r in refused.value.refusals] == [claim.Precondition.CLAIMED]
         assert f'{forge.clock.now:%Y-%m-%d %H:%M}' in str(refused.value)
         assert _holders(forge) == [SESSION]
         forge.clock.now += timedelta(hours=23)
@@ -614,7 +611,7 @@ def test_a_claim_that_waits_for_the_operator_is_never_quiet(label: str) -> None:
     forge.relabel(ISSUE, add=[label])
     forge.clock.now += timedelta(days=9)
 
-    with pytest.raises(Refused, match=label):
+    with pytest.raises(claim.Refused, match=label):
         _ = _taken(forge)
 
     assert 'He is gone.' in _on_the_word(forge)
@@ -625,7 +622,7 @@ def test_a_claim_whose_pull_request_is_in_the_queue_is_never_quiet() -> None:
     forge.queue.append(PULL)
     forge.clock.now += timedelta(days=9)
 
-    with pytest.raises(Refused, match=f'#{PULL} is in the queue'):
+    with pytest.raises(claim.Refused, match=f'#{PULL} is in the queue'):
         _ = _taken(forge)
 
 
@@ -676,7 +673,8 @@ def test_claiming_beside_a_finished_issue_design_warns_without_recording_it(
     _ = written.write_text(TEXT)
     monkeypatch.setattr(cli, 'Gh', lambda: forge)
     monkeypatch.setattr(claim, 'workstation_asking', _asking)
-    monkeypatch.setattr(products, 'Products', lambda: Products(tmp_path / 'dispatch'))
+    built = products.Products(tmp_path / 'dispatch')
+    monkeypatch.setattr(products, 'Products', lambda: built)
     monkeypatch.setenv(cli.SESSION, SESSION)
 
     with caplog.at_level(logging.WARNING):
@@ -765,11 +763,11 @@ def test_a_workspace_that_several_dispatches_have_ends_none_and_is_told_what_end
     for one in (design, build):
         _ = _claim_as(forge, one)
 
-    with pytest.raises(Refused) as refused:
+    with pytest.raises(claim.Refused) as refused:
         _ = claim.abandon(forge, ISSUE, SESSION, None, 'd-917')
 
     (refusal,) = refused.value.refusals
-    assert refusal.precondition is Precondition.AMBIGUOUS
+    assert refusal.precondition is claim.Precondition.AMBIGUOUS
     assert all(ledger.ending(ISSUE, one) in refusal.detail for one in (design, build))
     assert [d.name for d in ledger.claims(forge).live[ISSUE]] == [design, build]
 
@@ -781,7 +779,7 @@ def test_a_session_that_builds_is_told_what_ends_its_build_and_not_the_review_be
     _ = _claim_as(forge, record.Name('r-917', None), role='review', pr=42)
     forge.add(918, 'area/cluster', 'kind/task')
 
-    with pytest.raises(Refused) as refused:
+    with pytest.raises(claim.Refused) as refused:
         _ = _claim_as(forge, record.Name('b-918', 'two'), issue=918)
 
     assert _type(forge, str(refused.value)) == (build,)

@@ -20,13 +20,13 @@ import pytest
 from component_census import components, dynamic_resources, stated
 from pulumi import dynamic
 
+import kluster.components.talos.image as image
+from kluster.components import gateway
 from kluster.components.dns.zone import ManagedZone
 from kluster.components.forge import ManagedRepository
-from kluster.components.gateway import Gateway
-from kluster.components.talos.image import TalosArtifact, TalosImage
+from kluster.providers import talos_factory
 from kluster.providers.adguard import AdGuardConfiguration
-from kluster.providers.device_files.provider import DeviceFile
-from kluster.providers.talos_factory import FactoryImage
+from kluster.providers.device_files import provider
 from putils import Component, UnstatedTypeError
 
 #: The form style/pulumi.md gives a token: `kluster`, the area of the design
@@ -65,7 +65,7 @@ def test_the_census_reaches_components_of_every_kind() -> None:
     # abstract base, and the abstract base itself.
     found = components()
 
-    assert {ManagedRepository, ManagedZone, Gateway, TalosImage, TalosArtifact} <= set(found)
+    assert {ManagedRepository, ManagedZone, gateway.Gateway, image.TalosImage, image.TalosArtifact} <= set(found)
 
 
 def test_every_component_class_states_its_own_token_in_the_installations_form() -> None:
@@ -103,7 +103,7 @@ def test_no_two_component_classes_share_a_token() -> None:
 def test_an_abstract_base_states_no_token() -> None:
     # It is never registered, so a token on it names nothing; and a token it
     # stated would be the one a subclass that forgot its own reads by lookup.
-    assert stated(TalosArtifact) is None
+    assert stated(image.TalosArtifact) is None
 
 
 def test_a_class_that_states_no_token_is_refused_when_it_is_constructed() -> None:
@@ -146,7 +146,7 @@ def test_the_census_reaches_a_dynamic_resource_of_every_provider() -> None:
     # package that defines one.
     found = dynamic_resources()
 
-    assert {DeviceFile, FactoryImage, AdGuardConfiguration} <= set(found)
+    assert {provider.DeviceFile, talos_factory.FactoryImage, AdGuardConfiguration} <= set(found)
 
 
 def test_every_dynamic_resource_class_states_its_token_in_the_installations_form() -> None:

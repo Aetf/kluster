@@ -40,13 +40,11 @@ from gate_stub import (
     tree,
 )
 
-from kluster.scripts.dispatch.gates import ask, comment, examples, model, run, view
+from kluster.scripts.dispatch.gates import ask, calibration, comment, examples, model, run, view
+from kluster.scripts.dispatch.gates import gate as model_gate
 from kluster.scripts.dispatch.gates.appeal import AppealRefused, appeals, apply, record
-from kluster.scripts.dispatch.gates.ask import Finding
-from kluster.scripts.dispatch.gates.calibration import FINDINGS, MARGIN, PULL_REQUESTS, Calibration, Status, near
 from kluster.scripts.dispatch.gates.cases import Case
 from kluster.scripts.dispatch.gates.change import change, message_path
-from kluster.scripts.dispatch.gates.gate import CASES, RECORD, Gate
 from kluster.scripts.dispatch.gates.model import ROUNDS, KeyMissing, Model, Reply, Request
 from kluster.scripts.dispatch.gates.tree import Tree, TreeGit
 from kluster.scripts.dispatch.gates.verdict import SAMPLES, Answer, Verdict
@@ -70,19 +68,19 @@ def _forge(repository: Path) -> GateMemoryForge:
     return forge
 
 
-def _blocking(gate: Gate) -> None:
+def _blocking(gate: model_gate.Gate) -> None:
     """Write the record of a calibration that earned `blocking` for `gate` as the scratch tree holds it."""
     canon = gate.canon(lambda _: RULE).text
-    measured = Calibration(
+    measured = calibration.Calibration(
         gate.hashes(canon),
         gate.measured(canon),
         'unread here',
-        pull_requests=PULL_REQUESTS,
-        findings=FINDINGS,
-        recovered=FINDINGS,
+        pull_requests=calibration.PULL_REQUESTS,
+        findings=calibration.FINDINGS,
+        recovered=calibration.FINDINGS,
         false_findings=0,
     )
-    _ = (gate.directory / RECORD).write_text(measured.to_json())
+    _ = (gate.directory / model_gate.RECORD).write_text(measured.to_json())
 
 
 def _verdicts(evidence: comment.Evidence) -> list[tuple[str, str, int, int, tuple[Verdict | None, ...]]]:
@@ -139,7 +137,7 @@ def test_a_gate_without_a_record_runs_in_shadow_and_its_finding_blocks_nothing(
 
     assert posted is not None
     (ran,) = posted.evidence.gates
-    assert (ran.status, ran.findings != []) == (Status.SHADOW, True)
+    assert (ran.status, ran.findings != []) == (calibration.Status.SHADOW, True)
     assert 'no calibration record' in ran.why
     assert not run.refuses(0, posted)
 
@@ -251,7 +249,10 @@ def _entry(path: str, line: int, end_line: int, letters: str, appeal: str | None
 
 
 def _run(*gates: tuple[str, tuple[comment.Entry, ...]]) -> comment.Evidence:
-    ran = tuple(comment.Ran(gate, 'claude-haiku-5-5', Status.BLOCKING, 'why', '', entries) for gate, entries in gates)
+    ran = tuple(
+        comment.Ran(gate, 'claude-haiku-5-5', calibration.Status.BLOCKING, 'why', '', entries)
+        for gate, entries in gates
+    )
     return comment.Evidence('a' * 40, ran)
 
 
@@ -286,7 +287,7 @@ def test_an_appeal_answers_nothing_of_another_gate_or_path_at_the_same_lines(gat
 def test_a_finding_in_a_commits_message_is_named_by_its_place_and_appealed_there() -> None:
     sha = 'c' * 40
     found = comment.Entry(message_path(sha), 3, 5, (Answer(Verdict.FINDING, 'a reason'),) * 3)
-    ran = comment.Ran('stub', 'claude-haiku-5-5', Status.BLOCKING, 'why', '', (found,))
+    ran = comment.Ran('stub', 'claude-haiku-5-5', calibration.Status.BLOCKING, 'why', '', (found,))
     evidence = comment.Evidence('a' * 40, (ran,))
 
     rendered = comment.render(evidence)
@@ -333,7 +334,7 @@ def test_a_run_whose_gates_no_model_can_be_asked_posts_that_and_refuses(
 
     assert posted is not None
     (ran,) = posted.evidence.gates
-    assert (ran.asked, ran.entries, ran.status is Status.BLOCKING) == (False, (), blocks)
+    assert (ran.asked, ran.entries, ran.status is calibration.Status.BLOCKING) == (False, (), blocks)
     assert 'no model gates key on this machine' in forge.pull_comments(PULL)[0].body
     assert posted.unasked
     assert run.refuses(0, posted)
@@ -414,7 +415,9 @@ def test_two_thousand_places_fit_in_one_comment_and_read_back_to_the_same_verdic
         )
         for n in range(1, 2001)
     )
-    evidence = comment.Evidence('a' * 40, (comment.Ran('stub', 'claude-haiku-5-5', Status.SHADOW, 'why', '', entries),))
+    evidence = comment.Evidence(
+        'a' * 40, (comment.Ran('stub', 'claude-haiku-5-5', calibration.Status.SHADOW, 'why', '', entries),)
+    )
 
     body = comment.render(evidence)
 
@@ -477,7 +480,7 @@ def test_a_blocking_gate_whose_canon_does_not_read_at_the_head_stays_blocking_an
 
     assert posted is not None
     (ran,) = posted.evidence.gates
-    assert (ran.status, ran.asked) == (Status.BLOCKING, False)
+    assert (ran.status, ran.asked) == (calibration.Status.BLOCKING, False)
     assert run.refuses(0, posted)
 
 
@@ -485,13 +488,16 @@ def test_a_place_a_blocking_gate_left_undecided_holds_until_appealed() -> None:
     undecided = comment.Entry('a.md', 1, 1, (Answer(Verdict.FINDING, 'one'), None, Answer(Verdict.PASS, 'two')))
     passed = comment.Entry('a.md', 2, 2, (Answer(Verdict.PASS, 'three'), None, Answer(Verdict.PASS, 'four')))
 
-    def posted(status: Status) -> run.Posted:
+    def posted(status: calibration.Status) -> run.Posted:
         ran = comment.Ran('stub', 'claude-haiku-5-5', status, 'why', '', (undecided, passed))
         return run.Posted(comment.Evidence('a' * 40, (ran,)), edited=False)
 
-    assert (run.refuses(0, posted(Status.BLOCKING)), run.refuses(0, posted(Status.SHADOW))) == (True, False)
-    assert 'no verdict: too few of its samples answered' in comment.render(posted(Status.BLOCKING).evidence)
-    appealed = apply(posted(Status.BLOCKING).evidence, appeals('Gate appeal: stub a.md:1: a reason.'))
+    assert (run.refuses(0, posted(calibration.Status.BLOCKING)), run.refuses(0, posted(calibration.Status.SHADOW))) == (
+        True,
+        False,
+    )
+    assert 'no verdict: too few of its samples answered' in comment.render(posted(calibration.Status.BLOCKING).evidence)
+    appealed = apply(posted(calibration.Status.BLOCKING).evidence, appeals('Gate appeal: stub a.md:1: a reason.'))
     assert not run.refuses(0, run.Posted(appealed, edited=True))
 
 
@@ -499,7 +505,7 @@ def test_a_split_place_reads_back_with_its_reasons_and_a_unanimous_pass_with_non
     split = comment.Entry('a.md', 1, 1, (Answer(Verdict.FINDING, 'one'), Answer(Verdict.PASS, 'two'), None))
     unanimous = comment.Entry('a.md', 2, 2, tuple(Answer(Verdict.PASS, 'fine') for _ in range(3)))
     evidence = comment.Evidence(
-        'a' * 40, (comment.Ran('stub', 'claude-haiku-5-5', Status.SHADOW, 'why', '', (split, unanimous)),)
+        'a' * 40, (comment.Ran('stub', 'claude-haiku-5-5', calibration.Status.SHADOW, 'why', '', (split, unanimous)),)
     )
 
     parsed = comment.parse(comment.render(evidence))
@@ -635,11 +641,23 @@ def _last(repository: Path) -> Tree:
     ('path', 'kept', 'dropped'),
     [
         # Line 6 rewritten: the margin either side of it, and nothing beyond.
-        pytest.param('docs/modified.md', [6 - MARGIN, 6 + MARGIN], [6 - MARGIN - 1, 6 + MARGIN + 1], id='modified'),
+        pytest.param(
+            'docs/modified.md',
+            [6 - calibration.MARGIN, 6 + calibration.MARGIN],
+            [6 - calibration.MARGIN - 1, 6 + calibration.MARGIN + 1],
+            id='modified',
+        ),
         # Old line 6 removed, from between lines 5 and 6 at the head: either side of where it stood.
-        pytest.param('docs/removed.md', [5 - MARGIN, 6 + MARGIN], [5 - MARGIN - 1, 6 + MARGIN + 1], id='deletion'),
+        pytest.param(
+            'docs/removed.md',
+            [5 - calibration.MARGIN, 6 + calibration.MARGIN],
+            [5 - calibration.MARGIN - 1, 6 + calibration.MARGIN + 1],
+            id='deletion',
+        ),
         # The last line removed, after line 11, the last at the head: only the line ahead of it is left to name.
-        pytest.param('docs/trailing.md', [11 - MARGIN, 11], [11 - MARGIN - 1], id='trailing deletion'),
+        pytest.param(
+            'docs/trailing.md', [11 - calibration.MARGIN, 11], [11 - calibration.MARGIN - 1], id='trailing deletion'
+        ),
         pytest.param('docs/added.md', [1, 12], [], id='added'),
         pytest.param(':commit', [1, 12], [], id='commit message'),
     ],
@@ -670,9 +688,15 @@ def test_findings_on_lines_the_change_does_not_write_are_dropped_before_the_samp
 
     # Two samples agree only on a line past the margin of the rewritten line 6; the third finds a line within it,
     # within the margin of theirs, which would join them into one place standing on all three.
-    judged = _asked(parts, Recorded([at(6 + MARGIN + 1), at(6 + MARGIN + 1), at(6 + MARGIN - 1)]), _last(repository))
+    judged = _asked(
+        parts,
+        Recorded([at(6 + calibration.MARGIN + 1), at(6 + calibration.MARGIN + 1), at(6 + calibration.MARGIN - 1)]),
+        _last(repository),
+    )
 
-    assert [(e.line, e.end_line, e.finding) for e in judged.entries] == [(6 + MARGIN - 1, 6 + MARGIN - 1, False)]
+    assert [(e.line, e.end_line, e.finding) for e in judged.entries] == [
+        (6 + calibration.MARGIN - 1, 6 + calibration.MARGIN - 1, False)
+    ]
 
 
 def test_an_item_its_sample_judged_clean_is_set_aside_and_one_it_judged_to_break_the_rule_stands(
@@ -876,7 +900,8 @@ def test_a_call_still_reading_at_the_bound_on_its_rounds_is_a_sample_that_answer
 def test_after_a_tool_round_a_finding_on_a_line_the_change_does_not_write_is_still_dropped(repository: Path) -> None:
     _, parts = _writes(repository)
     said: list[dict[str, object]] = [
-        {'path': 'docs/modified.md', 'line': n, 'end_line': n, 'why': f'at {n}'} for n in (6, 6 + MARGIN + 1)
+        {'path': 'docs/modified.md', 'line': n, 'end_line': n, 'why': f'at {n}'}
+        for n in (6, 6 + calibration.MARGIN + 1)
     ]
     replies = Recorded([tool_use('list_directory', {'path': 'docs'}), reply(said)], by_turn=True)
 
@@ -908,16 +933,16 @@ def test_a_finding_at_a_line_the_call_did_not_show_is_left_out_and_one_running_p
 
     found = ask.findings(Reply(json.dumps({'findings': said})), call)
 
-    assert found.found == [Finding('docs/a.md', 2, 3, 'runs past')]
+    assert found.found == [ask.Finding('docs/a.md', 2, 3, 'runs past')]
     # A path the call did not show fails the schema, so the sample answered nothing rather than passed.
     assert ask.findings(Reply(json.dumps({'findings': stray})), call).found is None
 
 
 def test_samples_findings_within_the_margin_name_one_place_and_a_finding_stands_on_two() -> None:
-    def at(line: int, end_line: int | None = None) -> Finding:
-        return Finding('docs/a.md', line, end_line or line, f'at {line}')
+    def at(line: int, end_line: int | None = None) -> ask.Finding:
+        return ask.Finding('docs/a.md', line, end_line or line, f'at {line}')
 
-    far = 10 + MARGIN + 1
+    far = 10 + calibration.MARGIN + 1
     samples: list[ask.Found] = [[at(10), at(30)], [at(11, 12), at(10 + far)], [at(10)]]
 
     entries = ask.matched([_part('docs/a.md', 40)], samples)
@@ -943,7 +968,7 @@ def test_the_places_are_the_same_whatever_order_the_samples_come_in(lines: list[
         entries = ask.matched([_part('docs/a.md', 40)], samples)
         return {(e.line, e.end_line, ''.join(sorted(s.verdict.value[0] for s in e.samples if s))) for e in entries}
 
-    found = [[Finding('docs/a.md', line, end_line, 'why')] for line, end_line in lines]
+    found = [[ask.Finding('docs/a.md', line, end_line, 'why')] for line, end_line in lines]
     first, last = lines[0][0], lines[-1][1]
 
     assert {frozenset(places(list(order))) for order in permutations(found)} == {frozenset({(first, last, 'fff')})}
@@ -961,7 +986,7 @@ def test_the_places_are_the_same_whatever_order_the_samples_come_in(lines: list[
 def test_a_place_is_linked_within_itself_each_finding_near_another_of_it(
     samples: list[list[tuple[int, int]]], expected: set[tuple[int, int, str]]
 ) -> None:
-    found = [[Finding('docs/a.md', line, end_line, 'why') for line, end_line in sample] for sample in samples]
+    found = [[ask.Finding('docs/a.md', line, end_line, 'why') for line, end_line in sample] for sample in samples]
 
     for order in permutations(found):
         held = ask.places([(n, f) for n, sample in enumerate(order) for f in sample], len(order))
@@ -969,14 +994,14 @@ def test_a_place_is_linked_within_itself_each_finding_near_another_of_it(
         assert {(min(f.line for f in fs), max(f.end_line for f in fs), 'f' * len(fs)) for fs in named} == expected
         for fs in named:
             assert len(fs) == 1 or all(
-                any(near(f.line, f.end_line, g.line, g.end_line) for g in fs if g is not f) for f in fs
+                any(calibration.near(f.line, f.end_line, g.line, g.end_line) for g in fs if g is not f) for f in fs
             )
 
 
 def test_where_unanswered_samples_could_still_make_a_finding_stand_each_part_of_the_call_is_undecided() -> None:
     call = [_part('docs/a.md', 3), _part('docs/b.md', 5)]
 
-    entries = ask.matched(call, [None, None, [Finding('docs/a.md', 2, 2, 'one')]])
+    entries = ask.matched(call, [None, None, [ask.Finding('docs/a.md', 2, 2, 'one')]])
     one_missing = ask.matched(call, [None, [], []])
 
     assert [(e.path, e.line, e.end_line, e.undecided) for e in entries] == [
@@ -1031,7 +1056,7 @@ def test_a_pull_requests_run_carries_examples_with_their_lines_and_the_reason_th
         Case(4000, earlier, 'docs/notes/queue.md', 1, 1, Verdict.FINDING, review.url, review.created),
         Case(4000, earlier, 'docs/notes/queue.md', 2, 2, Verdict.PASS, review.url, review.created),
     ]
-    _ = (gate.directory / CASES).write_text(''.join(f'{c.to_json()}\n' for c in held))
+    _ = (gate.directory / model_gate.CASES).write_text(''.join(f'{c.to_json()}\n' for c in held))
     replies = recorded()
 
     _ = run.review(forge, Git(repository), PULL, [gate], replies.model)

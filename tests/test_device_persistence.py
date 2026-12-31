@@ -39,11 +39,10 @@ from device_places import DEVICE_DIRECTORY, DEVICE_FILE, PLACES
 from fake_systemd import INSTALLABLE, FakeSystemd
 from mock_monitor import Declaration, Recorder, declaring, run_with
 
+import kluster.components.gateway.persistence as persistence
 from kluster import conventions
-from kluster.components.gateway import persistence
-from kluster.components.gateway.persistence import DevicePersistence
 from kluster.lib import templates
-from kluster.providers.device_files.provider import Connection, DeviceDirectory, DeviceFile
+from kluster.providers.device_files import provider
 from putils import Component
 
 NAME = 'mechanism'
@@ -77,16 +76,20 @@ class Layer(Component, pulumi_type='test:gateway:Layer'):
     file goes or what has to run once it is there.
     """
 
-    def __init__(self, name: str, *, mechanism: DevicePersistence, opts: pulumi.ResourceOptions | None = None) -> None:
+    def __init__(
+        self, name: str, *, mechanism: persistence.DevicePersistence, opts: pulumi.ResourceOptions | None = None
+    ) -> None:
         super().__init__(name, opts=opts)
-        self.script: DeviceFile = mechanism.on_boot_script(SCRIPT, '#!/bin/sh\nexit 0\n', opts=self.child_opts())
-        self.program: DeviceFile = mechanism.executable(PROGRAM, '#!/bin/sh\nexit 0\n', opts=self.child_opts())
-        self.unit: DeviceFile = mechanism.unit(UNIT, '[Unit]\nDescription=Example\n', opts=self.child_opts())
-        self.dropin: DeviceFile = mechanism.dropin(
+        self.script: provider.DeviceFile = mechanism.on_boot_script(
+            SCRIPT, '#!/bin/sh\nexit 0\n', opts=self.child_opts()
+        )
+        self.program: provider.DeviceFile = mechanism.executable(PROGRAM, '#!/bin/sh\nexit 0\n', opts=self.child_opts())
+        self.unit: provider.DeviceFile = mechanism.unit(UNIT, '[Unit]\nDescription=Example\n', opts=self.child_opts())
+        self.dropin: provider.DeviceFile = mechanism.dropin(
             TEMPLATE_UNIT, DROPIN, '[Service]\nRestart=always\n', opts=self.child_opts()
         )
-        self.directory: DeviceDirectory = mechanism.skeleton_dir(DIRECTORY, opts=self.child_opts())
-        self.network: DeviceFile = mechanism.networkd_file(
+        self.directory: provider.DeviceDirectory = mechanism.skeleton_dir(DIRECTORY, opts=self.child_opts())
+        self.network: provider.DeviceFile = mechanism.networkd_file(
             persistence.NETWORKD_NETWORK, NETWORK_FILE, '[Match]\nName=example*\n', opts=self.child_opts()
         )
         self.register_outputs({})
@@ -95,10 +98,16 @@ class Layer(Component, pulumi_type='test:gateway:Layer'):
 class Neighbors(Component, pulumi_type='test:gateway:Neighbors'):
     """Two executables whose names differ only after the dot."""
 
-    def __init__(self, name: str, *, mechanism: DevicePersistence, opts: pulumi.ResourceOptions | None = None) -> None:
+    def __init__(
+        self, name: str, *, mechanism: persistence.DevicePersistence, opts: pulumi.ResourceOptions | None = None
+    ) -> None:
         super().__init__(name, opts=opts)
-        self.shell: DeviceFile = mechanism.executable('example.sh', '#!/bin/sh\nexit 0\n', opts=self.child_opts())
-        self.python: DeviceFile = mechanism.executable('example.py', 'raise SystemExit(0)\n', opts=self.child_opts())
+        self.shell: provider.DeviceFile = mechanism.executable(
+            'example.sh', '#!/bin/sh\nexit 0\n', opts=self.child_opts()
+        )
+        self.python: provider.DeviceFile = mechanism.executable(
+            'example.py', 'raise SystemExit(0)\n', opts=self.child_opts()
+        )
         self.register_outputs({})
 
 
@@ -109,18 +118,26 @@ CONTESTED = 'contested.sh'
 class Claimant(Component, pulumi_type='test:gateway:Claimant'):
     """A component asking for `CONTESTED`, of one type."""
 
-    def __init__(self, name: str, *, mechanism: DevicePersistence, opts: pulumi.ResourceOptions | None = None) -> None:
+    def __init__(
+        self, name: str, *, mechanism: persistence.DevicePersistence, opts: pulumi.ResourceOptions | None = None
+    ) -> None:
         super().__init__(name, opts=opts)
-        self.program: DeviceFile = mechanism.executable(CONTESTED, '#!/bin/sh\nexit 0\n', opts=self.child_opts())
+        self.program: provider.DeviceFile = mechanism.executable(
+            CONTESTED, '#!/bin/sh\nexit 0\n', opts=self.child_opts()
+        )
         self.register_outputs({})
 
 
 class OtherClaimant(Component, pulumi_type='test:gateway:OtherClaimant'):
     """A component asking for `CONTESTED`, of another type."""
 
-    def __init__(self, name: str, *, mechanism: DevicePersistence, opts: pulumi.ResourceOptions | None = None) -> None:
+    def __init__(
+        self, name: str, *, mechanism: persistence.DevicePersistence, opts: pulumi.ResourceOptions | None = None
+    ) -> None:
         super().__init__(name, opts=opts)
-        self.program: DeviceFile = mechanism.executable(CONTESTED, '#!/bin/sh\nexit 0\n', opts=self.child_opts())
+        self.program: provider.DeviceFile = mechanism.executable(
+            CONTESTED, '#!/bin/sh\nexit 0\n', opts=self.child_opts()
+        )
         self.register_outputs({})
 
 
@@ -131,12 +148,12 @@ async def monitor() -> Recorder:
 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module', autouse=True)
-async def mechanism(monitor: Recorder) -> DevicePersistence:
+async def mechanism(monitor: Recorder) -> persistence.DevicePersistence:
     """The mechanism and one consumer of it, declared once."""
     async with declaring():
-        layer_one = DevicePersistence(
+        layer_one = persistence.DevicePersistence(
             NAME,
-            connection=Connection(host=HOST, host_key=HOST_KEY, username=conventions.gateway.SSH_USER),
+            connection=provider.Connection(host=HOST, host_key=HOST_KEY, username=conventions.gateway.SSH_USER),
             packages=PACKAGES,
         )
         _ = Layer(CONSUMER, mechanism=layer_one)
@@ -274,7 +291,7 @@ def test_an_executable_is_delivered_and_nothing_is_told_about_it(monitor: Record
 
 @pytest.mark.asyncio
 async def test_two_files_whose_names_share_a_stem_are_two_resources(
-    monitor: Recorder, mechanism: DevicePersistence
+    monitor: Recorder, mechanism: persistence.DevicePersistence
 ) -> None:
     """The file's whole name decides the resource, because it decides the path.
 
@@ -293,7 +310,7 @@ async def test_two_files_whose_names_share_a_stem_are_two_resources(
 
 @pytest.mark.asyncio
 async def test_two_components_asking_for_one_path_are_listed_by_the_path_census(
-    monitor: Recorder, mechanism: DevicePersistence
+    monitor: Recorder, mechanism: persistence.DevicePersistence
 ) -> None:
     """Two askers of different types are two URNs at one place, and the run is accepted.
 
@@ -325,7 +342,7 @@ async def test_two_components_asking_for_one_path_are_listed_by_the_path_census(
 
 @pytest.mark.asyncio
 async def test_an_asker_that_is_not_a_component_is_refused_before_anything_is_registered(
-    monitor: Recorder, mechanism: DevicePersistence
+    monitor: Recorder, mechanism: persistence.DevicePersistence
 ) -> None:
     """The name comes from the parent, so an `opts` with no component to read it off is refused by the rule.
 
@@ -345,7 +362,7 @@ async def test_an_asker_that_is_not_a_component_is_refused_before_anything_is_re
     assert set(monitor.registrations) == before
 
 
-def test_a_unit_of_a_kind_the_converger_never_walks_is_refused(mechanism: DevicePersistence) -> None:
+def test_a_unit_of_a_kind_the_converger_never_walks_is_refused(mechanism: persistence.DevicePersistence) -> None:
     """The one failure this mechanism could not report, refused where it starts.
 
     `20-units.sh` walks the `.service` sources and nothing else, so a timer or a
@@ -403,7 +420,9 @@ def test_a_guarded_hook_runs_what_landed_and_does_nothing_once_it_is_gone(
 
 
 @pytest.mark.asyncio
-async def test_a_unit_waits_for_the_converger_that_installs_it(monitor: Recorder, mechanism: DevicePersistence) -> None:
+async def test_a_unit_waits_for_the_converger_that_installs_it(
+    monitor: Recorder, mechanism: persistence.DevicePersistence
+) -> None:
     """A hook that runs a script the device has not been given fails its apply.
 
     So every unit delivered through this layer depends on `20-units.sh`,
@@ -416,7 +435,9 @@ async def test_a_unit_waits_for_the_converger_that_installs_it(monitor: Recorder
 
 
 @pytest.mark.asyncio
-async def test_a_file_waits_for_the_directory_it_lands_in(monitor: Recorder, mechanism: DevicePersistence) -> None:
+async def test_a_file_waits_for_the_directory_it_lands_in(
+    monitor: Recorder, mechanism: persistence.DevicePersistence
+) -> None:
     """Create order is free; delete order is not, and only an edge declares it.
 
     A destroy deletes in reverse dependency order, and a directory still holding
@@ -2631,9 +2652,9 @@ async def test_a_mechanism_with_no_packages_is_refused() -> None:
     """
     async with declaring():
         with pytest.raises(ValueError):
-            _ = DevicePersistence(
+            _ = persistence.DevicePersistence(
                 'empty',
-                connection=Connection(host=HOST, host_key=HOST_KEY, username=conventions.gateway.SSH_USER),
+                connection=provider.Connection(host=HOST, host_key=HOST_KEY, username=conventions.gateway.SSH_USER),
                 packages=(),
             )
 
@@ -2704,7 +2725,7 @@ def test_a_drop_in_lands_beside_the_unit_it_amends_and_belongs_to_the_caller(mon
 
 @pytest.mark.asyncio
 async def test_a_drop_in_waits_for_the_converger_that_installs_it(
-    monitor: Recorder, mechanism: DevicePersistence
+    monitor: Recorder, mechanism: persistence.DevicePersistence
 ) -> None:
     """The same two edges a unit has, and for the same two reasons.
 
@@ -2756,7 +2777,7 @@ def test_a_drop_in_comes_off_the_unit_by_the_delete_that_stops_declaring_it(
     assert unit in tree.systemd.enabled and unit in tree.systemd.active
 
 
-def test_a_drop_in_the_device_would_read_by_nothing_is_refused(mechanism: DevicePersistence) -> None:
+def test_a_drop_in_the_device_would_read_by_nothing_is_refused(mechanism: persistence.DevicePersistence) -> None:
     """Two ways to land a file nobody opens, and both are refused where they start.
 
     The converger walks the drop-in directories of one unit kind, and systemd
@@ -3019,7 +3040,7 @@ def test_a_networkd_file_lands_in_its_source_directory_and_belongs_to_the_caller
 
 @pytest.mark.asyncio
 async def test_a_networkd_file_waits_for_the_converger_and_the_directory_it_lands_in(
-    monitor: Recorder, mechanism: DevicePersistence
+    monitor: Recorder, mechanism: persistence.DevicePersistence
 ) -> None:
     """Its hook runs `05-networkd.sh`, and a destroy removes the directory only once the file has gone."""
     edges = monitor.depends_on(f'{CONSUMER}-networkd-{persistence.NETWORKD_NETWORK.source}/{NETWORK_FILE}')
@@ -3028,7 +3049,7 @@ async def test_a_networkd_file_waits_for_the_converger_and_the_directory_it_land
     assert str(await mechanism.skeleton[persistence.NETWORKD_NETWORK.source].urn.future()) in edges
 
 
-def test_a_networkd_file_networkd_would_read_by_nothing_is_refused(mechanism: DevicePersistence) -> None:
+def test_a_networkd_file_networkd_would_read_by_nothing_is_refused(mechanism: persistence.DevicePersistence) -> None:
     """A suffix networkd does not read in that directory would land and mean nothing, with no error anywhere."""
     with pytest.raises(ValueError, match=re.escape(persistence.NETWORKD_CONF.live)):
         _ = mechanism.networkd_file(

@@ -70,12 +70,10 @@ from datetime import datetime, timedelta
 from functools import wraps
 from typing import Concatenate, Protocol
 
-from . import holds, products, ready
-from .claim import Precondition
+from . import claim, holds, merge, products, ready
 from .deploy import Chain, ChainForge, Stopped
 from .forge import LEDGER, MAIN, MERGED, QUEUE, Bucket, Check, ForgeError, Issue, PullRequest, Run, Wait
 from .holds import Holds, Member
-from .merge import Repository, Thread, check, close_out, closing, closing_as_described, opener
 from .prcheck import Dispatched, PullUnreadable, dispatched
 from .record import RecordUnreadable, Waiver
 
@@ -221,7 +219,7 @@ def _unblockable(target: int, members: Sequence[Member], free: Sequence[Member],
     """Whether members that can already land can clear every hold on `target`, directly or in turn."""
     landable = {m.number: m for m in free}
     while target not in landable:
-        closed = {number for m in landable.values() for number in closing(m.pull, m.dispatch)}
+        closed = {number for m in landable.values() for number in merge.closing(m.pull, m.dispatch)}
         repaired = hold.alert is None or any(hold.alert.number in m.names for m in landable.values())
         added = False
         for member in members:
@@ -248,7 +246,7 @@ class _Lander:
     """The landings of one `land`."""
 
     forge: LandForge
-    repository: Repository
+    repository: merge.Repository
     chain: Chain
     #: The dispatcher session that lands, which the `end` records name.
     session: str
@@ -504,7 +502,7 @@ class _Lander:
             self.out[number] = str(exc)
             self.forge.unlabel_pull(number, QUEUE)
             return None
-        thread = Thread.of(pull, dispatch)
+        thread = merge.Thread.of(pull, dispatch)
         landed = self.landed.pop(number, None)
         if landed is not None:
             newer = (
@@ -521,9 +519,9 @@ class _Lander:
         # Read after the record, since what that names may stand on a later `main` than this round's: a session of this
         # machine fetches before it posts one.
         main = self.repository.main()
-        refusals = check(self.forge, self.repository, pull, dispatch, stands, main)
+        refusals = merge.check(self.forge, self.repository, pull, dispatch, stands, main)
         why = '\n'.join(f'- {refusal}' for refusal in refusals)
-        if any(refusal.precondition in {Precondition.HEAD, Precondition.CLOSED} for refusal in refusals):
+        if any(refusal.precondition in {claim.Precondition.HEAD, claim.Precondition.CLOSED} for refusal in refusals):
             self._answer(pull, thread, why)
             return None
         start = stands.start or main
@@ -545,7 +543,7 @@ class _Lander:
     def _dispatch(self, pull: PullRequest) -> Dispatched | None:
         """The live dispatch of the open `pull`, or the ended one whose issue is to be answered on; None for a bump."""
         try:
-            return opener(self.forge, pull)
+            return merge.opener(self.forge, pull)
         except (PullUnreadable, RecordUnreadable):
             if pull.by_renovate:
                 raise
@@ -571,10 +569,10 @@ class _Lander:
         """Leave `member` out, its branch back at its reviewed head where other pull requests' commits are under it."""
         if not self._own_position(member):
             self.repository.push({member.pull.branch: (member.head, member.stands.head)})
-        self._answer(member.pull, Thread.of(member.pull, member.dispatch), why)
+        self._answer(member.pull, merge.Thread.of(member.pull, member.dispatch), why)
 
     @_for_one
-    def _answer(self, pull: PullRequest, thread: Thread, why: str) -> None:
+    def _answer(self, pull: PullRequest, thread: merge.Thread, why: str) -> None:
         """Say on `thread` why `pull` leaves the queue, once for each ready record, and take the label off last."""
         log.warning('#%d is left out: %s', pull.number, why)
         self.out[pull.number] = why
@@ -833,12 +831,12 @@ class _Lander:
         number = pull.number
         self._note(f'closing out #{number}')
         try:
-            dispatch = opener(self.forge, pull)
+            dispatch = merge.opener(self.forge, pull)
             if dispatch is None:
                 log.info('#%d is merged, and a bump has no dispatch to end', number)
                 self.forge.unlabel_pull(number, QUEUE)
                 return
-            dispatch = closing_as_described(pull, dispatch)
+            dispatch = merge.closing_as_described(pull, dispatch)
             issue = dispatch.issue.number
             stands = ready.latest(issue, self.forge.comments(issue), number)
             if stands is None or stands.session not in dispatch.holders:
@@ -851,7 +849,9 @@ class _Lander:
             if stands.word is not None:
                 went_past = [c for c in _red_previews(self.forge.checks(number)) if c.name in stands.word.past]
                 waiver = Waiver(quote=stands.word.quote, passed=_named(went_past)) if went_past else None
-            close_out(self.forge, self.repository, pull, dispatch.front, self.session, stands, waiver, built=self.built)
+            merge.close_out(
+                self.forge, self.repository, pull, dispatch.front, self.session, stands, waiver, built=self.built
+            )
             self.forge.unlabel_pull(number, QUEUE)
         except (ForgeError, OSError, PullUnreadable, RecordUnreadable) as exc:
             if number not in self.forge.queued():
@@ -864,7 +864,7 @@ class _Lander:
 
 def land(
     forge: LandForge,
-    repository: Repository,
+    repository: merge.Repository,
     session: str,
     *,
     pull: int | None = None,

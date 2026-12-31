@@ -37,8 +37,11 @@ from typing import final
 
 import pulumi
 
+import kluster.components.gateway.access as access
+import kluster.components.gateway.ddns as ddns
+import kluster.components.gateway.nspawn as nspawn
+import kluster.components.gateway.persistence as persistence
 from kluster import conventions
-from kluster.components.gateway import access, ddns, nspawn
 from kluster.components.gateway.access import AuthorizedKeys, PublicKey
 from kluster.components.gateway.container import (
     CaddyService,
@@ -48,21 +51,12 @@ from kluster.components.gateway.container import (
     ServiceDeclaration,
 )
 from kluster.components.gateway.ddns import DynamicDns, UplinkTarget, uplink_targets
-from kluster.components.gateway.nspawn import WATCHDOG_UNIT, NspawnRuntime
-from kluster.components.gateway.persistence import (
-    NETWORKD_UNIT,
-    PACKAGES_SCRIPT,
-    TEMPLATE_PACKAGE,
-    UDM_BOOT_UNIT,
-    DevicePersistence,
-    on_boot_path,
-)
 from kluster.components.gateway.prefix import WAN_INTERFACE, held_prefix
 from kluster.components.gateway.routing import RoutingSession, SiteRouting
 from kluster.components.gateway.unifi import SiteFirewall, port_mapping
 from kluster.lib import templates
 from kluster.providers import pd_lease
-from kluster.providers.device_files.provider import Connection, DeviceFile
+from kluster.providers.device_files import provider
 from putils import Component
 
 #: The declaration types a `Gateway` is built from are re-exported here, so
@@ -115,7 +109,7 @@ HEALTH_PROGRAM = 'gateway-health'
 #: enabled and active (physical/gateway.md §1.6). A unit delivered through the
 #: mechanism and missing here is one nothing reads, and the gateway suite
 #: compares this against every unit source the program declares.
-DELIVERED_UNITS: tuple[str, ...] = (UDM_BOOT_UNIT, WATCHDOG_UNIT, access.CONVERGER_UNIT, ddns.UNIT)
+DELIVERED_UNITS: tuple[str, ...] = (persistence.UDM_BOOT_UNIT, nspawn.WATCHDOG_UNIT, access.CONVERGER_UNIT, ddns.UNIT)
 
 #: The controller's database, `unifi-network`, as the device's own PostgreSQL
 #: client reaches it: `psql`, as the account its server admits over the socket
@@ -329,7 +323,7 @@ def health_program(
     peer: IPv4Address,
     bridges: Sequence[str],
     uplinks: Sequence[UplinkTarget],
-    packages_script: str = on_boot_path(PACKAGES_SCRIPT),
+    packages_script: str = persistence.on_boot_path(persistence.PACKAGES_SCRIPT),
     root: str = '',
 ) -> str:
     """The executable that reads the device against the declaration, rendered from the declaration.
@@ -371,7 +365,7 @@ def health_program(
     names = (conventions.gateway.VHOST_CONTROLLER, *(vhost.host for vhost in caddy.legacy[:1]))
     # Every value is quoted for the shell here, so the file splices it as it is.
     return templates.render(
-        TEMPLATE_PACKAGE,
+        persistence.TEMPLATE_PACKAGE,
         f'templates/{HEALTH_PROGRAM}.j2',
         cluster=conventions.CLUSTER_NAME,
         machine_units=tuple(shlex.quote(machine.unit_name) for machine in machines),
@@ -385,12 +379,12 @@ def health_program(
         overlay_machine=shlex.quote(overlay_daemon.service.name),
         zerotier_cli=shlex.quote(ZEROTIER_CLI),
         units=tuple(shlex.quote(unit) for unit in DELIVERED_UNITS),
-        boot_chain_unit=shlex.quote(UDM_BOOT_UNIT),
+        boot_chain_unit=shlex.quote(persistence.UDM_BOOT_UNIT),
         vtysh=shlex.quote(VTYSH),
         peer=shlex.quote(str(peer)),
         peer_asn=conventions.CLUSTER_ASN,
         packages_script=shlex.quote(packages_script),
-        packages_check=shlex.quote(f'{PACKAGES_SCRIPT} --check'),
+        packages_check=shlex.quote(f'{persistence.PACKAGES_SCRIPT} --check'),
         certificates=tuple(shlex.quote(f'{caddy.service.address} {name}') for name in names),
         root=shlex.quote(root),
         debian_version=shlex.quote(f'{root}/etc/debian_version'),
@@ -404,7 +398,7 @@ def health_program(
         python_min_minor=PYTHON_MIN_MINOR,
         rule_families=tuple(shlex.quote(family) for family in POLICY_RULE_FAMILIES),
         main_table=shlex.quote(_MAIN_TABLE),
-        networkd_unit=shlex.quote(NETWORKD_UNIT),
+        networkd_unit=shlex.quote(persistence.NETWORKD_UNIT),
         networkd_config=shlex.quote(NETWORKD_CONFIG),
         networkd_section=shlex.quote(nspawn.NETWORKD_SECTION),
         networkd_settings=tuple(
@@ -520,7 +514,7 @@ class Gateway(Component, pulumi_type='kluster:gateway:Gateway'):
         the device's own resolver, which the firewall component declares.
         """
         super().__init__(name, opts=opts)
-        connection = Connection(
+        connection = provider.Connection(
             host=host,
             host_key=conventions.gateway.HOST_KEY,
             username=conventions.gateway.SSH_USER,
@@ -529,16 +523,16 @@ class Gateway(Component, pulumi_type='kluster:gateway:Gateway'):
         # The mechanism under everything else on the device (physical/gateway.md
         # §1.2). Its package set is the union of what its consumers require,
         # each stating its own.
-        self.persistence = DevicePersistence(
+        self.persistence = persistence.DevicePersistence(
             f'{name}-persistence',
             connection=connection,
-            packages=(*NspawnRuntime.REQUIRED_PACKAGES, *BACKUP_PULL_PACKAGES),
+            packages=(*nspawn.NspawnRuntime.REQUIRED_PACKAGES, *BACKUP_PULL_PACKAGES),
             opts=self.child_opts(),
         )
         # The framework the services run on, told nothing about them: what
         # machines exist is what the `Container` declarations below put on the
         # disk (physical/gateway.md §1.1).
-        self.runtime = NspawnRuntime(f'{name}-nspawn', mechanism=self.persistence, opts=self.child_opts())
+        self.runtime = nspawn.NspawnRuntime(f'{name}-nspawn', mechanism=self.persistence, opts=self.child_opts())
 
         def machine(declaration: ServiceDeclaration, after: Sequence[pulumi.Resource] = ()) -> Container:
             return Container(
@@ -609,7 +603,7 @@ class Gateway(Component, pulumi_type='kluster:gateway:Gateway'):
         # delivered before the overlay member for the reason that member is
         # last. Static with respect to the delegated prefix value, so routine
         # prefix rotations rewrite no file on the device.
-        self.health: DeviceFile = self.persistence.executable(
+        self.health: provider.DeviceFile = self.persistence.executable(
             HEALTH_PROGRAM,
             health_program(
                 caddy=caddy,

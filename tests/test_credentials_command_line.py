@@ -61,8 +61,8 @@ def _nothing(*_args: Any, **_kwargs: Any) -> None:
 @pytest.fixture(autouse=True)
 def nothing_opened(monkeypatch: pytest.MonkeyPatch) -> None:
     """What a `record` opens before it reads its file: a kit, an escrow and a stack, none of them real."""
-    monkeypatch.setattr(cli.KdbxStore, 'from_env', _stand_in())
-    monkeypatch.setenv(cli.PATH_ENV, 'no-kit.kdbx')
+    monkeypatch.setattr(cli.kdbx.KdbxStore, 'from_env', _stand_in())
+    monkeypatch.setenv(cli.kdbx.PATH_ENV, 'no-kit.kdbx')
     monkeypatch.setattr(cli.escrow.Vault, 'open', _stand_in())
     monkeypatch.setattr(cli.lifecycle, 'environment', _stand_in())
     monkeypatch.setattr(

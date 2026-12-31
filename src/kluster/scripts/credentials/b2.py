@@ -42,10 +42,8 @@ import requests
 from kluster.lib.secret import Secret
 
 from ... import conventions
-from . import masters, payload
+from . import kdbx, masters, payload
 from .delivery import Delivery
-from .kdbx import KdbxError, KdbxStore
-from .masters import CredentialRejected
 
 log = logging.getLogger(__name__)
 
@@ -363,7 +361,7 @@ def _authorization(key_id: str, key: str) -> object:
     if resp.status_code == 401:
         # The id is not the secret; naming it is what makes a wrong
         # username field (an account e-mail, say) diagnosable at a glance.
-        raise CredentialRejected(
+        raise masters.CredentialRejected(
             f"B2 rejected key id {key_id!r} — the entry's username must be the key id "
             '(for the master key, that is the account id) and its password the key itself'
         )
@@ -414,7 +412,7 @@ class Session:
         )
 
     @classmethod
-    def from_entry(cls, store: KdbxStore, entry: str) -> Session:
+    def from_entry(cls, store: kdbx.KdbxStore, entry: str) -> Session:
         """Authorize with a credential held in the offline store.
 
         The seed leaves the database for the duration of one call and never
@@ -425,7 +423,7 @@ class Session:
         key = store.get(entry)
         missing = tuple(name for name, value in (('UserName', key_id), ('Password', key)) if not value)
         if missing:
-            raise KdbxError(f'{entry!r} must hold the key id as its username and the key as its password')
+            raise kdbx.KdbxError(f'{entry!r} must hold the key id as its username and the key as its password')
         return cls.authorize(key_id, key)
 
     def post(self, api: str, body: dict[str, Any]) -> object:
@@ -585,14 +583,14 @@ def verify_account(account_id: str, *, root: bool = False) -> None:
     noun, repair = _ROOT_REPAIR if root else _SEED_REPAIR
     intended = conventions.B2_ACCOUNT.account_id
     if intended is None:
-        raise CredentialRejected(
+        raise masters.CredentialRejected(
             f'this B2 {noun} authorizes as the account {account_id}, and `conventions.B2_ACCOUNT` records no '
             'account to hold it against: record it as the `account_id` of `conventions.B2_ACCOUNT` and commit '
             'that line, then re-run — until the account is written down, nothing here can tell this one from '
             'the account a kit seeded somewhere else would mint in'
         )
     if account_id != intended:
-        raise CredentialRejected(
+        raise masters.CredentialRejected(
             f'this B2 {noun} authorizes as {account_id}, but `conventions.B2_ACCOUNT` records {intended} as the '
             'account this installation backs up into: one of the two is stale, and minting here would leave a '
             'live key in an account nothing here manages. If the record is wrong, correct the `account_id` of '
@@ -601,7 +599,7 @@ def verify_account(account_id: str, *, root: bool = False) -> None:
     log.info('the %s authorizes as %s, which is the account `conventions` records', noun, account_id)
 
 
-def create_seed(*, root: masters.Credential, seeds: KdbxStore, seed_entry: str) -> str:
+def create_seed(*, root: masters.Credential, seeds: kdbx.KdbxStore, seed_entry: str) -> str:
     """Create the seed key from the account master key. Returns its key id.
 
     The account master key is not part of the seed kit (credentials.md §2): it
@@ -636,7 +634,7 @@ def _pending_seed(session: Session) -> Delivery[AppKey]:
     return Delivery.of(minted.app_key, lambda: retire_others(minted.session, SEED, keep=minted.app_key.key_id))
 
 
-def _keep_seed(kit: KdbxStore, entry: str, mint: Callable[[], Delivery[AppKey]]) -> str:
+def _keep_seed(kit: kdbx.KdbxStore, entry: str, mint: Callable[[], Delivery[AppKey]]) -> str:
     """Store in `kit` the seed key `mint` makes. Returns its key id."""
     key, _ = Delivery.deliver(
         open_slot=kit.open_for_writing, mint=mint, push=lambda key: kit.put(entry, key.key_id, key.key)
@@ -644,12 +642,12 @@ def _keep_seed(kit: KdbxStore, entry: str, mint: Callable[[], Delivery[AppKey]])
     return key.key_id
 
 
-def holds_seed(store: KdbxStore, entry: str) -> bool:
+def holds_seed(store: kdbx.KdbxStore, entry: str) -> bool:
     """Whether `entry` is a complete seed row: both halves `Session.from_entry` needs."""
     return store.has(entry) and bool(store.get(entry, attribute='UserName')) and bool(store.get(entry))
 
 
-def rotate_seed(store: KdbxStore, *, seed_entry: str, into: KdbxStore | None = None) -> str:
+def rotate_seed(store: kdbx.KdbxStore, *, seed_entry: str, into: kdbx.KdbxStore | None = None) -> str:
     """Have the seed mint its successor, store it, and delete the old keys.
 
     The old key is deleted only after the new one is stored and verified, so
@@ -693,7 +691,7 @@ def rotate_seed(store: KdbxStore, *, seed_entry: str, into: KdbxStore | None = N
     return current
 
 
-def mint_management(store: KdbxStore, *, seed_entry: str, role: Role = MANAGEMENT) -> Delivery[AppKey]:
+def mint_management(store: kdbx.KdbxStore, *, seed_entry: str, role: Role = MANAGEMENT) -> Delivery[AppKey]:
     """Mint a management key in `role` for the bring-up pipeline to place in its slots.
 
     `role` is `MANAGEMENT`, `physical`'s, unless the caller names the

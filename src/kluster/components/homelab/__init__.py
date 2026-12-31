@@ -46,7 +46,7 @@ import pulumi
 import pulumi_libvirt as libvirt
 
 from kluster import conventions
-from kluster.components.talos import TalosCluster
+from kluster.components import talos
 from kluster.lib import templates, workstation
 from putils import Component, async_output, own_provider_opts, resolve, with_provider
 
@@ -298,7 +298,7 @@ class HomelabHost(Component, pulumi_type='kluster:homelab:HomelabHost'):
         self,
         name: str,
         *,
-        cluster: TalosCluster,
+        cluster: talos.TalosCluster,
         host: str,
         volumes_dir: pulumi.Input[str],
         bridge: pulumi.Input[str],
@@ -502,7 +502,7 @@ def _gib(size: int) -> str:
     return f'{whole} GiB' if rest == 0 else f'{size / BYTES_PER_GIB:.2f} GiB ({size} B)'
 
 
-def _sole_worker(cluster: TalosCluster) -> str:
+def _sole_worker(cluster: talos.TalosCluster) -> str:
     """The one worker the cluster names, which this host runs.
 
     A cluster naming any other count is refused: a second worker on this host

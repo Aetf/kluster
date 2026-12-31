@@ -86,8 +86,8 @@ import pulumi_oci.networkloadbalancer
 
 from kluster.lib import Refused
 from kluster.lib.state_backend import table
+from kluster.scripts import stack_up
 from kluster.scripts.credentials import workstation
-from kluster.scripts.stack_up import SIGNALLED, release, signal_name
 from kluster.scripts.state_backend import locks
 
 log = logging.getLogger(__name__)
@@ -242,12 +242,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         log.error(
             '`pulumi refresh` on %s was ended by %s, so the lock it holds is left for framework/ci.md §3.3',
             stack,
-            signal_name(-returncode),
+            stack_up.signal_name(-returncode),
         )
-        return SIGNALLED - returncode
+        return stack_up.SIGNALLED - returncode
     # Whatever stopped the release, the lock may be left, as in `stack-up`.
     try:
-        released = release(stack, start, workstation.bundle_dir())
+        released = stack_up.release(stack, start, workstation.bundle_dir())
     except (Refused, table.StateError) as refusal:
         log.error('%s', refusal)
         released = False

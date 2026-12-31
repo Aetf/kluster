@@ -26,18 +26,18 @@ import pytest
 import pytest_asyncio
 from mock_monitor import Recorder, declaring, run_with
 
+import kluster.components.gateway.access as access
+import kluster.components.gateway.persistence as persistence
 from kluster import conventions
-from kluster.components.gateway import access
 from kluster.components.gateway.access import AuthorizedKeys, PublicKey
-from kluster.components.gateway.persistence import DevicePersistence
-from kluster.providers.device_files.provider import Connection
+from kluster.providers.device_files import provider
 
 MECHANISM = 'mechanism'
 NAME = 'access'
 HOST = str(conventions.overlay.UDM)
 HOST_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexample'
 PACKAGES = ('systemd-container',)
-CONNECTION = Connection(host=HOST, host_key=HOST_KEY, username=conventions.gateway.SSH_USER)
+CONNECTION = provider.Connection(host=HOST, host_key=HOST_KEY, username=conventions.gateway.SSH_USER)
 
 #: Two keys, because the point of one file each is that they are independent.
 #: Both are invented; what matters is the shape of an `authorized_keys` line.
@@ -55,14 +55,14 @@ async def monitor() -> Recorder:
 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module', autouse=True)
-async def mechanism(monitor: Recorder) -> DevicePersistence:
+async def mechanism(monitor: Recorder) -> persistence.DevicePersistence:
     """The persistence layer the component builds on, declared once."""
     async with declaring():
-        return DevicePersistence(MECHANISM, connection=CONNECTION, packages=PACKAGES)
+        return persistence.DevicePersistence(MECHANISM, connection=CONNECTION, packages=PACKAGES)
 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module', autouse=True)
-async def access_layer(mechanism: DevicePersistence) -> AuthorizedKeys:
+async def access_layer(mechanism: persistence.DevicePersistence) -> AuthorizedKeys:
     """The component declared once, the way `Gateway` declares it."""
     async with declaring():
         declared = AuthorizedKeys(
@@ -327,7 +327,7 @@ def test_the_file_the_daemon_reads_is_left_only_to_its_owner(monitor: Recorder, 
 
 
 @pytest.mark.asyncio
-async def test_a_set_with_no_key_in_it_is_refused(mechanism: DevicePersistence) -> None:
+async def test_a_set_with_no_key_in_it_is_refused(mechanism: persistence.DevicePersistence) -> None:
     """The converger removes nothing, so an empty set is not a revocation.
 
     What it would be instead is a device this program can no longer open a
@@ -340,7 +340,7 @@ async def test_a_set_with_no_key_in_it_is_refused(mechanism: DevicePersistence) 
 
 
 @pytest.mark.asyncio
-async def test_a_key_that_is_not_one_line_is_refused(mechanism: DevicePersistence) -> None:
+async def test_a_key_that_is_not_one_line_is_refused(mechanism: persistence.DevicePersistence) -> None:
     """The converger reports a multi-line file present as soon as either line is.
 
     So the second line would never be appended, and a key nobody could use
@@ -356,7 +356,7 @@ async def test_a_key_that_is_not_one_line_is_refused(mechanism: DevicePersistenc
 
 
 @pytest.mark.asyncio
-async def test_two_keys_under_one_name_are_refused(mechanism: DevicePersistence) -> None:
+async def test_two_keys_under_one_name_are_refused(mechanism: persistence.DevicePersistence) -> None:
     """The name is the file, so the second would replace the first on the device."""
     with pytest.raises(ValueError):
         _ = AuthorizedKeys(

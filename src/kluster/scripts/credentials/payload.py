@@ -12,7 +12,7 @@ the answer does not carry, and a field whose value is of another type. What is
 not refused: a field nobody reads, so a provider that adds one to a response
 does not stop a mint.
 
-A refusal is a `CredentialRejected`, because to everything that handles it an
+A refusal is a `masters.CredentialRejected`, because to everything that handles it an
 answer of the wrong shape is one event with a credential the provider refused:
 a run that cannot go on against that provider, reported to the operator as one
 line rather than as a traceback (`cli.py`). It says where, what was needed,
@@ -26,7 +26,7 @@ from typing import Annotated, cast
 
 from kluster.lib.secret import Secret
 
-from .masters import CredentialRejected
+from . import masters
 
 
 def _describe(value: object) -> str:
@@ -74,20 +74,20 @@ class Payload:
     def of(cls, answer: object, where: str) -> Payload:
         """The answer as an object, or a refusal saying what arrived instead."""
         if not isinstance(answer, dict):
-            raise CredentialRejected(f'{where}: expected an object, and the answer is {_describe(answer)}')
+            raise masters.CredentialRejected(f'{where}: expected an object, and the answer is {_describe(answer)}')
         return cls(where=where, fields=cast('dict[str, object]', answer))
 
     @classmethod
     def each(cls, answer: object, where: str) -> tuple[Payload, ...]:
         """The answer as an array of objects, each carrying its own index."""
         if not isinstance(answer, list):
-            raise CredentialRejected(f'{where}: expected a list, and the answer is {_describe(answer)}')
+            raise masters.CredentialRejected(f'{where}: expected a list, and the answer is {_describe(answer)}')
         listed = cast('list[object]', answer)
         return tuple(cls.of(entry, f'{where}[{index}]') for index, entry in enumerate(listed))
 
-    def _refused(self, field: str, needed: str, value: object) -> CredentialRejected:
+    def _refused(self, field: str, needed: str, value: object) -> masters.CredentialRejected:
         """The refusal of a field whose value is not what its reader needs."""
-        return CredentialRejected(f'{self.where}: {field} is {_describe(value)}, not {needed}')
+        return masters.CredentialRejected(f'{self.where}: {field} is {_describe(value)}, not {needed}')
 
     def value(self, field: str) -> object:
         """A field that must be there, as it arrived.
@@ -97,7 +97,7 @@ class Payload:
         it holds is the call's business rather than the envelope's.
         """
         if field not in self.fields:
-            raise CredentialRejected(f'{self.where}: the answer carries no {field}')
+            raise masters.CredentialRejected(f'{self.where}: the answer carries no {field}')
         return self.fields[field]
 
     def truth(self, field: str) -> bool:

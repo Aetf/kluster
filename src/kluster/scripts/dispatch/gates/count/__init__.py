@@ -12,6 +12,8 @@ stands.
 
 from __future__ import annotations
 
-from ..gate import Canon, Spec
+from .. import gate
 
-GATE = Spec(canon=Canon('docs/style/README.md', 'A count stands beside the members it counts'), trigger=('**',))
+GATE = gate.Spec(
+    canon=gate.Canon('docs/style/README.md', 'A count stands beside the members it counts'), trigger=('**',)
+)

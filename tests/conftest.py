@@ -98,8 +98,7 @@ from pykeepass import PyKeePass
 
 from kluster.lib import versions, workstation
 from kluster.scripts import room
-from kluster.scripts.credentials import oci_iam, sealing
-from kluster.scripts.credentials.kdbx import KdbxStore
+from kluster.scripts.credentials import kdbx, oci_iam, sealing
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator, Sequence
@@ -270,7 +269,7 @@ def credential_files(tmp_path: Path) -> Iterator[Path]:
 
 
 @pytest.fixture
-def memory_kit() -> KdbxStore:
+def memory_kit() -> kdbx.KdbxStore:
     return MemoryKit()
 
 
@@ -358,7 +357,7 @@ def cheap_kdbx_kdf(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
     with the parameters it was written with, by the same unpatched pykeepass
     every other caller uses. Nothing here weakens a database that exists
     outside the suite -- the tests create their kits in their own temporary
-    directories and never open an operator's, and `KdbxStore.create` in
+    directories and never open an operator's, and `kdbx.KdbxStore.create` in
     production still reaches the library's own template.
     """
     template = PyKeePass(pykeepass_module.BLANK_DATABASE_LOCATION, pykeepass_module.BLANK_DATABASE_PASSWORD)

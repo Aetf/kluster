@@ -48,12 +48,11 @@ from overlay_flow_rules import (
 
 from kluster import conventions
 from kluster.components import talos
-from kluster.components.overlay import flow_rules as rules_module
 
 CI_PHYSICAL = conventions.overlay.CI_PHYSICAL
 CI_DNS = conventions.overlay.CI_DNS
-SSH = rules_module.SSH_PORT
-UNIFI = rules_module.UNIFI_API_PORT
+SSH = conventions.gateway.SSH_PORT
+UNIFI = conventions.gateway.UNIFI_API_PORT
 ADGUARD = conventions.gateway.ADGUARD_API_PORT
 
 #: A source port a client picks, standing for any of them.

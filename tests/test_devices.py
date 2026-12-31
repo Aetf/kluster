@@ -23,8 +23,7 @@ from fake_pulumi import RecordedPulumi, Unanswering
 
 from kluster import conventions
 from kluster.lib import stack_environment
-from kluster.scripts.credentials import devices, escrow, pulumi_config
-from kluster.scripts.credentials.kdbx import KdbxError
+from kluster.scripts.credentials import devices, escrow, kdbx, pulumi_config
 
 UNIFI = devices.DEVICES['unifi']
 ADGUARD = devices.DEVICES['adguard']
@@ -246,7 +245,7 @@ def test_an_answer_left_blank_is_refused_and_nothing_is_pushed(monkeypatch: pyte
     slot, runner = stack(ADGUARD.stack)
     monkeypatch.setattr('getpass.getpass', lambda _prompt='': '   ')
 
-    with pytest.raises(KdbxError):
+    with pytest.raises(kdbx.KdbxError):
         _ = devices.deliver(ADGUARD, stack=slot)
 
     # Every value is collected before the first one is pushed, so a run
@@ -263,7 +262,7 @@ def test_a_file_whose_producer_failed_is_refused(tmp_path: Path, typed: None) ->
     # delivered as an empty string fails much later, in a stack nobody is
     # watching.
     (field,) = UNIFI.fields
-    with pytest.raises(KdbxError):
+    with pytest.raises(kdbx.KdbxError):
         _ = devices.deliver(UNIFI, stack=slot, given={field.name: str(empty)})
 
     assert runner.config == {}
@@ -274,7 +273,7 @@ def test_a_value_handed_in_under_a_name_no_field_has_is_refused() -> None:
 
     # Dropping it silently turns a scripted run into an interactive one, at
     # exactly the prompt the caller meant to answer.
-    with pytest.raises(KdbxError):
+    with pytest.raises(kdbx.KdbxError):
         _ = devices.deliver(UNIFI, stack=slot, given={'apikey': 'a-value'})
     assert runner.config == {}
 
@@ -442,7 +441,7 @@ def test_a_row_of_several_secrets_has_no_single_value_to_authenticate_with() -> 
     """
     slot, _ = stack(ADGUARD.stack)
 
-    with pytest.raises(KdbxError):
+    with pytest.raises(kdbx.KdbxError):
         _ = devices.borrow(ADGUARD, stack=slot)
 
 

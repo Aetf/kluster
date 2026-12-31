@@ -21,8 +21,8 @@ from device_places import DEVICE_FILE
 from mock_monitor import declaring
 from physical_installation import Installation, install
 
+import kluster.components.gateway.nspawn as nspawn
 from kluster import conventions
-from kluster.components.gateway import nspawn
 from kluster.stacks import physical
 
 #: The daemon's join rule, as a path relative to its state directory.

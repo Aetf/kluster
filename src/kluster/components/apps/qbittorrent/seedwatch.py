@@ -56,10 +56,9 @@ import pulumi
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Backend, declared_constraints, expose
+from kluster.components.apps import Backend, declared_constraints, expose, storage
 from kluster.components.apps.pod import pod
 from kluster.components.apps.startup import Store, starts_after
-from kluster.components.apps.storage import Claim, NasClaim, backed, claim, nas_claim
 from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions.routes import Exposure, Route
 from kluster.lib.k8s import (
@@ -239,8 +238,8 @@ class Seedwatch(Component, pulumi_type='kluster:apps:Seedwatch'):
     read for `expose`.
     """
 
-    data: Claim
-    downloads: NasClaim
+    data: storage.Claim
+    downloads: storage.NasClaim
     policy: k8s.core.v1.ConfigMap
     deployment: k8s.apps.v1.Deployment
     service: k8s.core.v1.Service
@@ -273,7 +272,7 @@ class Seedwatch(Component, pulumi_type='kluster:apps:Seedwatch'):
         in_namespace_name = namespace.namespace.metadata.name
         in_namespace = self.child_opts(depends_on=[namespace.namespace])
 
-        self.downloads = nas_claim(
+        self.downloads = storage.nas_claim(
             f'{name}-downloads',
             f'{NAME}-downloads',
             DOWNLOADS,
@@ -281,11 +280,11 @@ class Seedwatch(Component, pulumi_type='kluster:apps:Seedwatch'):
             read_only=True,
             opts=in_namespace,
         )
-        self.data = claim(
+        self.data = storage.claim(
             f'{name}-data',
             f'{NAME}-data',
             _DATA_SIZE,
-            backed(conventions.STANDARD, writer_key),
+            storage.backed(conventions.STANDARD, writer_key),
             namespace=namespace_name,
             uid=USER,
             opts=in_namespace,

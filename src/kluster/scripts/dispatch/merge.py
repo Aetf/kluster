@@ -46,9 +46,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol, Self, cast
 
-from . import hooks, ledger, prbody, products, ready, record
+from . import claim, hooks, ledger, prbody, products, ready, record
 from .brief import FrontMatter
-from .claim import Precondition, Refusal, Refused, refuse_blank_word
 from .forge import (
     ACTIONS,
     CODE,
@@ -164,7 +163,7 @@ class Asked:
         Raises `WordRefused` for a blank word, and `NoWord` for previews or a
         step named with none.
         """
-        refuse_blank_word(operator_word)
+        claim.refuse_blank_word(operator_word)
         if operator_word is None and (past or step is not None):
             named = ', '.join(past) or 'a step of `physical`'
             raise NoWord(f"{named} is named with no operator's word on it: quote it with `--operator-word`")
@@ -864,12 +863,12 @@ def _standing(forge: MergeForge, pull: PullRequest, dispatch: Dispatched) -> lis
     return found
 
 
-def _refusal(pull: PullRequest, dispatch: Dispatched, standing: Standing) -> Refusal:
+def _refusal(pull: PullRequest, dispatch: Dispatched, standing: Standing) -> claim.Refusal:
     """The refusal of a merge that would close `standing`'s issue, with its remedy."""
     issue = standing.issue
     if standing.unreadable is not None:
-        return Refusal(
-            Precondition.RECORD_UNREADABLE,
+        return claim.Refusal(
+            claim.Precondition.RECORD_UNREADABLE,
             f'the description closes #{issue}, which carries a claim label and records that do not read, so '
             f'nothing says no dispatch on it is live: {standing.unreadable}. End its claim with '
             f"`dispatch abandon {issue}` on the operator's word, or name #{issue} with `Refs` instead",
@@ -880,13 +879,13 @@ def _refusal(pull: PullRequest, dispatch: Dispatched, standing: Standing) -> Ref
         'merge the others first, or '
     )
     if issue == dispatch.issue.number and dispatch.front.closes:
-        return Refusal(
-            Precondition.OTHERS_LIVE,
+        return claim.Refusal(
+            claim.Precondition.OTHERS_LIVE,
             f'the record closes #{issue}, and these dispatches on it are live: {names}. '
             f'{abandon}brief this one to leave the issue open',
         )
-    return Refusal(
-        Precondition.OTHERS_LIVE,
+    return claim.Refusal(
+        claim.Precondition.OTHERS_LIVE,
         f'the description closes #{issue}, and these dispatches on it are live, which merging #{pull.number} does '
         f'not end: {names}. {abandon}name #{issue} with `Refs` instead',
     )
@@ -894,7 +893,7 @@ def _refusal(pull: PullRequest, dispatch: Dispatched, standing: Standing) -> Ref
 
 def check(
     forge: MergeForge, repository: Repository, pull: PullRequest, dispatch: Dispatched | None, stands: Ready, main: str
-) -> list[Refusal]:
+) -> list[claim.Refusal]:
     """Every precondition `pull`, which has not merged, fails to land by the ready record `stands`.
 
     `dispatch` is what `opener` gives of it. The commits both name are in the
@@ -902,10 +901,10 @@ def check(
     last, after `pull` and `stands`, since either may stand on what landed a
     moment before.
     """
-    refusals: list[Refusal] = []
+    refusals: list[claim.Refusal] = []
     unfit = not_landing(pull)
     if unfit is not None:
-        refusals.append(Refusal(Precondition.CLOSED, unfit))
+        refusals.append(claim.Refusal(claim.Precondition.CLOSED, unfit))
     if dispatch is not None:
         refusals += _by_dispatch(forge, pull, dispatch, stands)
     else:
@@ -913,40 +912,42 @@ def check(
         refusals += [_no_bump(pull, others)] if others else []
     head = _moved(forge, repository, pull, stands, main)
     if head is not None:
-        refusals.append(Refusal(Precondition.HEAD, head))
+        refusals.append(claim.Refusal(claim.Precondition.HEAD, head))
     unread = unreviewed(pull, dispatch, stands.head)
     if unread is not None:
-        refusals.append(Refusal(Precondition.REVIEW, unread))
+        refusals.append(claim.Refusal(claim.Precondition.REVIEW, unread))
     return refusals
 
 
-def _no_bump(pull: PullRequest, others: Collection[str]) -> Refusal:
-    return Refusal(
-        Precondition.BUMP,
+def _no_bump(pull: PullRequest, others: Collection[str]) -> claim.Refusal:
+    return claim.Refusal(
+        claim.Precondition.BUMP,
         f"#{pull.number} holds what is not Renovate's: {'; '.join(others)}. It lands under a dispatch whose brief names "
         f'the branch {pull.branch}, or once Renovate has written that anew, which its rebase box asks for (§2.1)',
     )
 
 
-def _by_dispatch(forge: MergeForge, pull: PullRequest, dispatch: Dispatched, stands: Ready) -> list[Refusal]:
+def _by_dispatch(forge: MergeForge, pull: PullRequest, dispatch: Dispatched, stands: Ready) -> list[claim.Refusal]:
     """What `pull` fails of what its dispatch and its description have to say."""
     number, issue = pull.number, dispatch.issue.number
-    refusals: list[Refusal] = []
+    refusals: list[claim.Refusal] = []
     holder = dispatch.opener.live.session
     if dispatch.ended:
-        refusals.append(Refusal(Precondition.NOT_HELD, f'the dispatch on #{issue} that opened #{number} has ended'))
+        refusals.append(
+            claim.Refusal(claim.Precondition.NOT_HELD, f'the dispatch on #{issue} that opened #{number} has ended')
+        )
     elif holder != stands.session:
         refusals.append(
-            Refusal(
-                Precondition.NOT_HELD,
+            claim.Refusal(
+                claim.Precondition.NOT_HELD,
                 f'#{issue} is claimed by dispatcher session {holder} (dispatch.md §2.1, "Taking over")',
             )
         )
     refusals += _lacking(dispatch, stands)
     refusals += [_refusal(pull, dispatch, standing) for standing in _standing(forge, pull, dispatch)]
     refusals += [
-        Refusal(
-            Precondition.DESCRIPTION,
+        claim.Refusal(
+            claim.Precondition.DESCRIPTION,
             f'the merge closes #{closed}, the alert issue of a failed deploy, which holds the queue until a deploy has '
             'succeeded: name it with `Refs`, and brief a dispatch on it with `closes: false` (ci.md §3.4)',
         )
@@ -955,23 +956,26 @@ def _by_dispatch(forge: MergeForge, pull: PullRequest, dispatch: Dispatched, sta
     ]
     rfc, closes = dispatch.front.rfc, dispatch.front.closes
     if rfc is not None and not pull.title.startswith(f'{rfc}:'):
-        refusals.append(Refusal(Precondition.RFC_TITLE, f'the title of #{number} does not lead with `{rfc}:`'))
+        refusals.append(
+            claim.Refusal(claim.Precondition.RFC_TITLE, f'the title of #{number} does not lead with `{rfc}:`')
+        )
     if closes is not None:
         refusals += [
-            Refusal(Precondition.DESCRIPTION, problem) for problem in prbody.lint(pull.body, issue=issue, closes=closes)
+            claim.Refusal(claim.Precondition.DESCRIPTION, problem)
+            for problem in prbody.lint(pull.body, issue=issue, closes=closes)
         ]
     return refusals
 
 
-def _lacking(dispatch: Dispatched, stands: Ready) -> list[Refusal]:
+def _lacking(dispatch: Dispatched, stands: Ready) -> list[claim.Refusal]:
     """What `stands` or the dispatch's own record leaves unsaid of the issue a merge would leave open or close."""
     issue, closes = dispatch.issue.number, dispatch.front.closes
     if closes is None:
-        return [Refusal(Precondition.DESCRIPTION, f'the record of #{issue} says nothing of `closes`')]
+        return [claim.Refusal(claim.Precondition.DESCRIPTION, f'the record of #{issue} says nothing of `closes`')]
     if closes and stands.word is not None and stands.word.step is not None:
         return [
-            Refusal(
-                Precondition.APPROVAL,
+            claim.Refusal(
+                claim.Precondition.APPROVAL,
                 f'its deploy waits for the approval of `physical`, which is asked for on #{issue}, and the merge closes '
                 'that: brief the dispatch with `closes: false`',
             )
@@ -979,8 +983,8 @@ def _lacking(dispatch: Dispatched, stands: Ready) -> list[Refusal]:
     if closes or (stands.remains and stands.remains.strip()):
         return []
     return [
-        Refusal(
-            Precondition.REMAINS,
+        claim.Refusal(
+            claim.Precondition.REMAINS,
             f"the merge leaves #{issue} open, and its comment says what remains: pass `--remains '<what remains>'`",
         )
     ]
@@ -1019,7 +1023,7 @@ def queue(forge: MergeForge, repository: Repository, asked: Asked, session: str)
     """Post the ready record of a pull request, and put it in the queue at `main`, the label last.
 
     Returns the ledger issue number of an open dispatched pull request, and
-    None for a bump or a pull request merged already. Raises `Refused` with
+    None for a bump or a pull request merged already. Raises `claim.Refused` with
     every precondition its landing would fail by that record, and nothing
     written. A record that says the same and that no lander has answered since
     is not posted again. Of a pull request merged already, what is queued is
@@ -1045,7 +1049,7 @@ def queue(forge: MergeForge, repository: Repository, asked: Asked, session: str)
         log.warning('a ready record that does not read is replaced by the one posted now: %s', exc)
         latest = None
     if FULL_SHA.fullmatch(asked.head) is None:
-        raise Refused([Refusal(Precondition.HEAD, f'{asked.head!r} is not a full 40-character SHA')])
+        raise claim.Refused([claim.Refusal(claim.Precondition.HEAD, f'{asked.head!r} is not a full 40-character SHA')])
     stands = Ready(
         session=session,
         pull=number,
@@ -1053,7 +1057,7 @@ def queue(forge: MergeForge, repository: Repository, asked: Asked, session: str)
         remains=None if dispatch is None or dispatch.front.closes else asked.remains,
         word=asked.word,
     )
-    refusals: list[Refusal] = []
+    refusals: list[claim.Refusal] = []
     if dispatch is None or not merged:
         repository.fetch()
         main = repository.main()
@@ -1061,14 +1065,16 @@ def queue(forge: MergeForge, repository: Repository, asked: Asked, session: str)
         try:
             repository.have(asked.head)
         except ForgeError as exc:
-            raise Refused([Refusal(Precondition.HEAD, f'the forge has no commit {asked.head}: {exc}')]) from exc
+            raise claim.Refused(
+                [claim.Refusal(claim.Precondition.HEAD, f'the forge has no commit {asked.head}: {exc}')]
+            ) from exc
         if dispatch is None:
             refusals += _public(asked)
         else:
             try:
                 lower = built_on(forge, repository, pull, asked.head, main)
             except StackUntold as exc:
-                refusals.append(Refusal(Precondition.HEAD, str(exc)))
+                refusals.append(claim.Refusal(claim.Precondition.HEAD, str(exc)))
             except NotLinear:
                 pass  # which `check` refuses
             else:
@@ -1084,9 +1090,9 @@ def queue(forge: MergeForge, repository: Repository, asked: Asked, session: str)
             f'#{thread.number} was claimed by dispatcher session {held}, and no ready record of it lets another close '
             f'#{number} out'
         )
-        refusals.append(Refusal(Precondition.NOT_HELD, why))
+        refusals.append(claim.Refusal(claim.Precondition.NOT_HELD, why))
     if refusals:
-        raise Refused(refusals)
+        raise claim.Refused(refusals)
     if stands != latest or ready.answered(thread.number, comments, number):
         log.info('posting the ready record of #%d on #%d', number, thread.number)
         thread.say(forge, stands.render())
@@ -1095,12 +1101,12 @@ def queue(forge: MergeForge, repository: Repository, asked: Asked, session: str)
     return dispatch.issue.number if dispatch is not None and not merged else None
 
 
-def _public(asked: Asked) -> list[Refusal]:
+def _public(asked: Asked) -> list[claim.Refusal]:
     """What a bump is given that only an issue of the ledger may hold, since its own ready record is public."""
     given = [("the operator's word", asked.word), ('what remains', asked.remains)]
     return [
-        Refusal(
-            Precondition.BUMP,
+        claim.Refusal(
+            claim.Precondition.BUMP,
             f'#{asked.number} has no dispatch, so no issue holds {what}, and a pull request is public: what needs it '
             'lands under a dispatch, from a branch of its own (§2.1)',
         )

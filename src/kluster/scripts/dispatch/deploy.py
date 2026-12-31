@@ -27,9 +27,8 @@ from functools import partial
 from itertools import takewhile
 from typing import Protocol
 
-from . import ledger, ready
+from . import ledger, merge, ready
 from .forge import CODE, MAIN, Bucket, Deploy, Forge, ForgeError, Gone, Issue, Wait, said
-from .merge import MergeForge, Repository
 from .prcheck import PullUnreadable, dispatched
 from .ready import Word
 from .record import RecordUnreadable
@@ -59,7 +58,7 @@ class RunsForge(Forge, Protocol):
         ...
 
 
-class ChainForge(MergeForge, RunsForge, Protocol):
+class ChainForge(merge.MergeForge, RunsForge, Protocol):
     """The forge, with what following a deploy takes."""
 
 
@@ -87,7 +86,7 @@ class Chain:
     """The deploy chain."""
 
     forge: ChainForge
-    repository: Repository
+    repository: merge.Repository
     wait: Wait
     #: Whether each commit asked about holds each other, which does not change.
     _held: dict[tuple[str, str], bool] = field(default_factory=dict[tuple[str, str], bool])
@@ -270,7 +269,7 @@ class Chain:
 
         They are those of the pull requests it carries whose ready record
         names a step of `physical`. Where none does, that is an issue filed
-        here. Serialized on this machine via `Repository.asking` so concurrent
+        here. Serialized on this machine via `merge.Repository.asking` so concurrent
         deploy watchers file and comment once.
         """
         carried = self._carried(run, self._runs())

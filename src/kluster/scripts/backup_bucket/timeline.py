@@ -40,9 +40,9 @@ from dataclasses import dataclass
 
 from kluster.lib import Refused
 
+from . import hide as bucket_hide
 from . import rclone
 from .archive import BASE, RECORD, WALS, Archive, BaseBackup, WalName, read
-from .hide import Prefix
 
 log = logging.getLogger(__name__)
 
@@ -115,7 +115,7 @@ def later(archive: Archive, timeline: str) -> Later:
     return Later(archive, taken, before[-1], max(it for it in held if it < timeline))
 
 
-def hide(prefix: Prefix, taken: Later, environment: Mapping[str, str]) -> None:
+def hide(prefix: bucket_hide.Prefix, taken: Later, environment: Mapping[str, str]) -> None:
     """Hide everything of `taken`, read from the archive under `prefix`; refused where the archive still lists any of it after."""
 
     def delete(tree: str, *arguments: str, what: str) -> None:

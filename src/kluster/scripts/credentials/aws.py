@@ -52,10 +52,8 @@ from kluster.lib import Refused
 from kluster.lib.secret import Secret
 
 from ... import conventions
-from . import masters
+from . import kdbx, masters
 from .delivery import Delivery
-from .kdbx import KdbxError, KdbxStore
-from .masters import CredentialRejected
 from .payload import Payload
 
 log = logging.getLogger(__name__)
@@ -251,7 +249,9 @@ def _ask[T](what: str, call: Callable[[], T], *, just_made: str | None = None) -
             error = Payload.of(exc.response, what).nested('Error')
             code = error.text('Code')
             if just_made is None or code not in _NOT_YET or time.monotonic() >= deadline:
-                raise CredentialRejected(f'AWS refused {what}: {code}: {error.optional_text("Message")}') from exc
+                raise masters.CredentialRejected(
+                    f'AWS refused {what}: {code}: {error.optional_text("Message")}'
+                ) from exc
             if not waited:
                 log.info(
                     'waiting for AWS to know %s everywhere (%s), which usually takes seconds and gets %.0f',
@@ -302,11 +302,11 @@ class Session:
         )
 
     @classmethod
-    def from_entry(cls, store: KdbxStore, entry: str) -> Session:
+    def from_entry(cls, store: kdbx.KdbxStore, entry: str) -> Session:
         """Authenticate as the seed held in the offline store."""
         log.info('opening the AWS seed from the kit')
         if not holds_seed(store, entry):
-            raise KdbxError(
+            raise kdbx.KdbxError(
                 f'the kit holds no AWS seed at {entry!r}, which has the access key id as its username and the secret '
                 'as its password; `credentials seed aws create` makes one from the account root'
             )
@@ -323,7 +323,7 @@ class Session:
         for entry in Payload.of(answer, 'ListAccessKeys').objects('AccessKeyMetadata'):
             created = entry.value('CreateDate')
             if not isinstance(created, dt.datetime):
-                raise CredentialRejected(f'{entry.where}: AWS gives the key no date of creation')
+                raise masters.CredentialRejected(f'{entry.where}: AWS gives the key no date of creation')
             listed.append((created, entry.text('AccessKeyId')))
         return tuple(key_id for _, key_id in sorted(listed, key=lambda key: key[0]))
 
@@ -358,7 +358,7 @@ def verify_account(account_id: str, *, root: bool = False) -> None:
             if root
             else 're-create it from the recorded account with `credentials seed aws create`'
         )
-        raise CredentialRejected(
+        raise masters.CredentialRejected(
             f'this AWS {noun} belongs to the account {account_id}, but `conventions.AWS_ACCOUNT` records {intended}: '
             f'one of the two is stale. If the record is, correct it and commit that line; if the {noun} is, {repair}. '
             'Then re-run this command'
@@ -437,7 +437,7 @@ def _converge_user(session: Session, name: str, policy: dict[str, object], *, bo
             else None
         )
         if user.text('Path') != PATH or carries != boundary:
-            raise CredentialRejected(
+            raise masters.CredentialRejected(
                 f'the account already has a user {name}, under the path {user.text("Path")} and with '
                 f'{carries or "no permissions boundary"}, where this program makes it under {PATH} with '
                 f'{boundary or "none"}: it is not one this program made, so delete it in the console and re-run'
@@ -519,7 +519,7 @@ def retire_others(session: Session, name: str, *, keep: str) -> None:
         ) from exc
 
 
-def holds_seed(store: KdbxStore, entry: str) -> bool:
+def holds_seed(store: kdbx.KdbxStore, entry: str) -> bool:
     """Whether `entry` is a complete seed row: both halves `Session.from_entry` needs."""
     return store.has(entry) and bool(store.get(entry, attribute='UserName')) and bool(store.get(entry))
 
@@ -535,7 +535,7 @@ def _pending_seed(session: Session, *, held: str | None) -> Delivery[AccessKey]:
     return Delivery.of(key, lambda: retire_others(successor, SEED_NAME, keep=key.key_id))
 
 
-def _keep_seed(kit: KdbxStore, entry: str, mint: Callable[[], Delivery[AccessKey]]) -> str:
+def _keep_seed(kit: kdbx.KdbxStore, entry: str, mint: Callable[[], Delivery[AccessKey]]) -> str:
     """Store in `kit` the seed key `mint` makes. Returns its id."""
     key, _ = Delivery.deliver(
         open_slot=kit.open_for_writing, mint=mint, push=lambda key: kit.put(entry, key.key_id, key.secret)
@@ -543,7 +543,7 @@ def _keep_seed(kit: KdbxStore, entry: str, mint: Callable[[], Delivery[AccessKey
     return key.key_id
 
 
-def create_seed(*, root: masters.Credential, seeds: KdbxStore, seed_entry: str) -> str:
+def create_seed(*, root: masters.Credential, seeds: kdbx.KdbxStore, seed_entry: str) -> str:
     """Converge the boundary, the seed's user and its policy as the account root, and mint its key. Returns the key id.
 
     Everything it finds standing is adopted and given this checkout's text, so
@@ -566,7 +566,7 @@ def create_seed(*, root: masters.Credential, seeds: KdbxStore, seed_entry: str) 
     return _keep_seed(seeds, seed_entry, mint)
 
 
-def rotate_seed(store: KdbxStore, *, seed_entry: str, into: KdbxStore | None = None) -> str:
+def rotate_seed(store: kdbx.KdbxStore, *, seed_entry: str, into: kdbx.KdbxStore | None = None) -> str:
     """Have the seed mint its successor, store it, and delete the others.
 
     `into` is where the successor is written, `store` itself unless a
@@ -606,7 +606,7 @@ def _use(role: Role, session: Session) -> None:
         )
 
 
-def mint_archive_key(store: KdbxStore, *, seed_entry: str, role: Role) -> Delivery[AccessKey]:
+def mint_archive_key(store: kdbx.KdbxStore, *, seed_entry: str, role: Role) -> Delivery[AccessKey]:
     """Mint a key of the archive bucket in `role`, on a user the seed converges first.
 
     The user's policy is this checkout's from the converge on, for the key

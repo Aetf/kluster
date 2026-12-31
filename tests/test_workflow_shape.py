@@ -114,8 +114,6 @@ from workflow_files import (
 )
 
 from kluster import conventions
-from kluster.components.overlay.flow_rules import SSH_PORT
-from kluster.conventions import forge
 from kluster.lib import pulumi_engine, stack_environment, versions
 from kluster.scripts import kubernetes_upgrade, noop_automerge
 from kluster.scripts.credentials import slots
@@ -1084,7 +1082,7 @@ def test_a_physical_join_waits_for_every_shell_it_dials_and_a_dns_join_routes_to
     # An Environment holding neither identity has nothing to join with.
     assert [join for join in joins if join not in physical + dns] == []
     homelab = conventions.overlay.member(conventions.overlay.MEMBER_HOMELAB).address
-    shells = {f'{conventions.overlay.UDM}:{SSH_PORT}', f'{homelab}:{SSH_PORT}'}
+    shells = {f'{conventions.overlay.UDM}:{conventions.gateway.SSH_PORT}', f'{homelab}:{conventions.gateway.SSH_PORT}'}
     assert [join.where for join in physical if set(join.wait_for.split()) != shells] == []
     assert [join.where for join in physical if join.wait_for_any.strip()] == []
     assert [join for join in physical if join.routes.strip()] == []
@@ -1868,7 +1866,7 @@ def _run_plan_step_on_a_verdict(tmp_path: Path, verdict: int) -> tuple[int, str,
 
 def _waits_for_a_reviewer(routed: Mapping[str, str]) -> set[bool]:
     """Whether each routed job waits for a reviewer: whether the Environment it names is gated, as declared."""
-    declared = {environment.name: environment for environment in forge.DEPLOYMENT.environments}
+    declared = {environment.name: environment for environment in conventions.forge.DEPLOYMENT.environments}
     unknown = sorted(set(routed.values()) - set(declared))
     assert not unknown, f'routed jobs name Environments the forge does not declare: {unknown}'
     return {declared[environment].gated for environment in routed.values()}

@@ -84,8 +84,7 @@ from kluster.components.backup import UNFINISHED_UPLOAD_DAYS
 from kluster.components.state_backend.hooks import Replacement
 from kluster.lib.secret import Secret
 from kluster.lib.state_backend import committed, render, settings
-from kluster.providers.oci_objects import ArtifactObject
-from kluster.providers.postgres_tls import Readiness
+from kluster.providers import oci_objects, postgres_tls
 from putils import Component, async_output, resolve
 
 __all__ = (
@@ -409,7 +408,7 @@ class StateBackend(Component, pulumi_type='kluster:state_backend:StateBackend'):
         # (physical/state-backend.md §7.5); a run that replaces the box
         # deletes that one as it ends, the engine deleting what is no longer
         # declared after every other step.
-        self.artifact = ArtifactObject(
+        self.artifact = oci_objects.ArtifactObject(
             f'{name}-fcos-{settings.FCOS_RELEASE}',
             url=settings.FCOS_ARTIFACT_URL,
             sha256=settings.FCOS_ARTIFACT_SHA256,
@@ -543,7 +542,7 @@ class StateBackend(Component, pulumi_type='kluster:state_backend:StateBackend'):
             private_ip_id=async_output(self._primary_private_ip),
             opts=self.child_opts(protect=True),
         )
-        self.readiness = Readiness(
+        self.readiness = postgres_tls.Readiness(
             f'{name}-ready',
             address=async_output(self._held_address),
             port=settings.PORT,

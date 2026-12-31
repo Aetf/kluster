@@ -68,6 +68,7 @@ import yaml
 from client_kubeconfig import certificate_user, kubeconfig
 from k8s_base_installation import Run, applied
 
+import kluster.conventions.schedule as schedule
 from kluster import conventions
 from kluster.components.apps import authelia, exim, hath, runners
 from kluster.components.apps.database import drill_job
@@ -129,7 +130,6 @@ from kluster.components.monitoring.rules import (
     scheduled_job_rules,
     target_down,
 )
-from kluster.conventions import schedule
 from kluster.conventions.alert import Tier
 from kluster.conventions.schedule import ScheduledJob
 from kluster.lib.monitoring import readings

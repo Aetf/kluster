@@ -90,9 +90,9 @@ from types import MappingProxyType
 from typing import Literal, final
 from urllib.parse import urlsplit
 
+import kluster.conventions.gateway as gateway
 from kluster.conventions.cluster import MONITORING_NAMESPACE
 from kluster.conventions.dns import ALL_ZONES, ZONE_PRIMARY
-from kluster.conventions.gateway import LEGACY_VHOSTS
 from kluster.conventions.routes import Exposure, Held, Route
 from kluster.conventions.site import LAN_POOL
 
@@ -265,7 +265,10 @@ def redirect_uris(client: Client) -> tuple[str, ...]:
     The names are its host in its zone, then the legacy LAN name of each row
     of `conventions.gateway.LEGACY_VHOSTS` under the same label.
     """
-    served = [client.served, *(f'https://{vhost.host}' for vhost in LEGACY_VHOSTS if vhost.label == client.host)]
+    served = [
+        client.served,
+        *(f'https://{vhost.host}' for vhost in gateway.LEGACY_VHOSTS if vhost.label == client.host),
+    ]
     return (*(f'{url}{path}' for url in served for path in client.paths), *client.native)
 
 

@@ -36,7 +36,7 @@ from dataclasses import dataclass
 from functools import cached_property
 
 from ..paths import OwnedPath
-from .calibration import near
+from . import calibration
 from .change import Change, Changed, message_path, written_here
 
 #: How a row marks a line the change writes, one it leaves as it was, and one it removes.
@@ -120,7 +120,7 @@ class Part:
         must meet to stand: a place off those lines is one the gate is never
         asked about.
         """
-        return any(near(line, end_line, first, last) for first, last in self.written)
+        return any(calibration.near(line, end_line, first, last) for first, last in self.written)
 
     def render(self) -> str:
         whole = '' if (self.first, self.last) == (1, self.total) else f', lines {self.first}–{self.last}'

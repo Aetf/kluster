@@ -41,7 +41,10 @@ import pulumi_b2 as b2
 import pulumi_oci as oci
 import pulumiverse_talos
 
+import kluster.components.talos.image as talos_image
 from kluster import conventions
+from kluster.components import gateway
+from kluster.components import talos as talos_component
 from kluster.components.backup import (
     BackupBucket,
     Scope,
@@ -53,19 +56,9 @@ from kluster.components.cloud import CloudNetwork
 from kluster.components.cloud.guardrails import AlertRule, Guardrails
 from kluster.components.cloud.nodes import CloudNodes, NodeLoadBalancer
 from kluster.components.cloud.storage import NodeVolume
-from kluster.components.gateway import (
-    CaddyService,
-    Gateway,
-    OverlayDaemon,
-    PublicKey,
-    ResolverService,
-    RoutingSession,
-)
 from kluster.components.homelab import HomelabHost
 from kluster.components.overlay import Overlay
 from kluster.components.overlay.flow_rules import flow_rules
-from kluster.components.talos import TalosCluster, TalosDay1, TalosNode
-from kluster.components.talos.image import TalosImage, TalosNocloudImage
 from kluster.lib import config as lib_config
 from kluster.lib.versions import NAMESPACE as VERSIONS
 from kluster.lib.versions import ImagePin, versions
@@ -218,7 +211,7 @@ async def main() -> None:
     network = CloudNetwork(conventions.CLUSTER_NAME, compartment_id=compartment_id, opts=on_cloud)
     # The one component on both: its schematic is the factory's, and the image
     # imported from it is the account's.
-    image = TalosImage(
+    image = talos_image.TalosImage(
         conventions.CLUSTER_NAME,
         compartment_id=compartment_id,
         talos_version=talos_version,
@@ -230,7 +223,9 @@ async def main() -> None:
     # §3), and a file on this machine rather than an entry in a cloud catalog.
     # No cloud provider on it, only the chain's: nothing it declares reaches
     # the account. The disk it becomes is §3's.
-    worker_image = TalosNocloudImage(f'{conventions.CLUSTER_NAME}-worker', talos_version=talos_version, opts=on_talos)
+    worker_image = talos_image.TalosNocloudImage(
+        f'{conventions.CLUSTER_NAME}-worker', talos_version=talos_version, opts=on_talos
+    )
     load_balancer = NodeLoadBalancer(
         conventions.CLUSTER_NAME,
         compartment_id=compartment_id,
@@ -238,7 +233,7 @@ async def main() -> None:
         opts=on_cloud,
     )
 
-    cluster = TalosCluster(
+    cluster = talos_component.TalosCluster(
         conventions.CLUSTER_NAME,
         cluster_name=conventions.CLUSTER_NAME,
         # The Kubernetes API at the balancer: the port is the one the balancer
@@ -267,12 +262,12 @@ async def main() -> None:
         # the image carries (operations.md §2.1).
         nodes={
             **{
-                node: TalosNode(
+                node: talos_component.TalosNode(
                     role='controlplane', site=conventions.Site.CLOUD, installer=image.installer, bgp_peer=None
                 )
                 for node in conventions.CLOUD_NODES
             },
-            conventions.HOMELAB_NODE: TalosNode(
+            conventions.HOMELAB_NODE: talos_component.TalosNode(
                 role='worker',
                 site=conventions.Site.HOME,
                 installer=worker_image.installer,
@@ -354,7 +349,7 @@ async def main() -> None:
     # seed image the VM boots from — so the path through a control plane is
     # needed only once the node is in the mesh, which is where a change to a
     # running worker finds it.
-    day1 = TalosDay1(
+    day1 = talos_component.TalosDay1(
         conventions.CLUSTER_NAME,
         cluster=cluster,
         addresses={
@@ -596,7 +591,7 @@ def _volume_ids(
     return ids
 
 
-def _gateway(config: pulumi.Config) -> Gateway:
+def _gateway(config: pulumi.Config) -> gateway.Gateway:
     """The device and the controller behind it, from what the stack configuration tells it.
 
     Three credentials authorize three different things — the device's own
@@ -649,13 +644,13 @@ def _gateway(config: pulumi.Config) -> Gateway:
                 'moment this key is read (physical/gateway.md §2.5).'
             ) from None
 
-    return Gateway(
+    return gateway.Gateway(
         conventions.CLUSTER_NAME,
         host=bootstrap_host or str(conventions.overlay.UDM),
         # One declaration per census entry, each holding the entry itself: the
         # gateway knows what a service's image is pinned at and what secret it
         # reads, and `conventions` knows the rest (rfc-002 §5.3).
-        caddy=CaddyService(
+        caddy=gateway.CaddyService(
             service=conventions.gateway.CADDY,
             pin=_rootfs(conventions.gateway.CADDY),
             # The gateway buys its own certificates with this, and nothing else
@@ -669,13 +664,13 @@ def _gateway(config: pulumi.Config) -> Gateway:
             legacy=conventions.gateway.LEGACY_VHOSTS,
         ),
         resolvers=tuple(
-            ResolverService(service=service, pin=_rootfs(service)) for service in conventions.gateway.RESOLVERS
+            gateway.ResolverService(service=service, pin=_rootfs(service)) for service in conventions.gateway.RESOLVERS
         ),
-        overlay_daemon=OverlayDaemon(
+        overlay_daemon=gateway.OverlayDaemon(
             service=conventions.gateway.OVERLAY,
             pin=_rootfs(conventions.gateway.OVERLAY),
         ),
-        routing=RoutingSession(
+        routing=gateway.RoutingSession(
             neighbor=conventions.HOMELAB_NODE_IPV4,
             neighbor_link_local=conventions.HOMELAB_NODE_LINK_LOCAL,
             password=config.require_secret(GATEWAY_BGP_PASSWORD),
@@ -689,7 +684,7 @@ def _gateway(config: pulumi.Config) -> Gateway:
         # and the converger takes nothing away. Named for the credential it is
         # the public half of, which is this stack's.
         keys=(
-            PublicKey(
+            gateway.PublicKey(
                 name=f'{conventions.CLUSTER_NAME}-{conventions.PHYSICAL}',
                 key=conventions.gateway.CLIENT_KEY,
             ),

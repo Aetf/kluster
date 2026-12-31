@@ -77,11 +77,10 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Backend, declared_constraints, expose, issuer_aliases
+from kluster.components.apps import Backend, declared_constraints, expose, issuer_aliases, storage
 from kluster.components.apps.pod import pod
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
 from kluster.components.apps.startup import SignInPortal, starts_after
-from kluster.components.apps.storage import Claim, backed, claim
 from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions.routes import Exposure
 from kluster.lib import templates
@@ -270,7 +269,7 @@ def _server(
     image: ImagePin,
     config: k8s.core.v1.ConfigMap,
     oidc_secret: pulumi.Input[str],
-    data: Claim,
+    data: storage.Claim,
     portal: SignInPortal,
 ) -> k8s.core.v1.PodTemplateSpecArgs:
     """The server's pod, started after the portal: continuwuity, reading its configuration, the client's secret and its claim, reaching the issuer at its alias."""
@@ -395,7 +394,7 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
     namespace: ApplicationNamespace
     oidc: crds.bitnami.v1alpha1.SealedSecret
     config: k8s.core.v1.ConfigMap
-    data: Claim
+    data: storage.Claim
     deployment: k8s.apps.v1.Deployment
     service: k8s.core.v1.Service
 
@@ -428,11 +427,11 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
         self.config = immutable_config_map(
             name, namespace=namespace, data={_CONFIG_FILE: configuration}, opts=self.child_opts()
         )
-        self.data = claim(
+        self.data = storage.claim(
             f'{name}-data',
             _CLAIM,
             _CLAIM_GIB,
-            backed(conventions.PRECIOUS, writer_key),
+            storage.backed(conventions.PRECIOUS, writer_key),
             namespace=NAMESPACE,
             uid=MATRIX_USER,
             generation=1,

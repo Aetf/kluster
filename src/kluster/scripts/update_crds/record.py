@@ -53,8 +53,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from kluster.lib.versions import CHART, MANIFEST, NAMESPACE, VersionFiles, Versions
-from kluster.scripts.update_crds import pins, sources
-from kluster.scripts.update_crds.values import ValuePaths
+from kluster.scripts.update_crds import pins, sources, values
 
 #: Beside the bundle, in the directory of the manifest the `packages:` entry names.
 FILE_NAME = 'rendered-from.json'
@@ -132,7 +131,7 @@ def app_versions(files: VersionFiles, declared: Mapping[str, sources.AppVersions
     return entries
 
 
-def chart_values(files: VersionFiles, read: Mapping[str, ValuePaths]) -> dict[str, object]:
+def chart_values(files: VersionFiles, read: Mapping[str, values.ValuePaths]) -> dict[str, object]:
     """Every chart pin, keyed as the pin record keys it, with the value paths its chart has.
 
     `read` is chart name to the paths the run read off that chart. Each entry
@@ -163,7 +162,7 @@ def write_app_versions(files: VersionFiles, declared: Mapping[str, sources.AppVe
     return path
 
 
-def write_chart_values(files: VersionFiles, read: Mapping[str, ValuePaths], directory: Path) -> Path:
+def write_chart_values(files: VersionFiles, read: Mapping[str, values.ValuePaths], directory: Path) -> Path:
     """Write the value paths every chart pin's chart has into `directory`, beside the pin record."""
     path = directory / CHART_VALUES_FILE_NAME
     _ = path.write_text(render(chart_values(files, read)), encoding='utf-8')

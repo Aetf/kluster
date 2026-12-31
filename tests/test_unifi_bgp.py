@@ -26,7 +26,7 @@ from mock_monitor import Recorder, declaring, run_with
 from pulumi.runtime import rpc
 from unifi_bgp_controller import BgpConfigs, refusal
 
-from kluster.components.gateway import unifi
+import kluster.components.gateway.unifi as unifi
 from kluster.providers import unifi_bgp as bgp
 
 PROJECT = 'kluster'

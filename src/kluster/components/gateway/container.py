@@ -30,14 +30,13 @@ from typing import Annotated, final
 
 import pulumi
 
+import kluster.components.gateway.nspawn as nspawn
+import kluster.components.gateway.persistence as persistence
 from kluster import conventions
-from kluster.components.gateway import nspawn
-from kluster.components.gateway.nspawn import NspawnRuntime
-from kluster.components.gateway.persistence import TEMPLATE_PACKAGE
 from kluster.lib import templates
 from kluster.lib.secret import Secret
 from kluster.lib.versions import ImagePin
-from kluster.providers.device_files.provider import Connection, DeviceArtifact, DeviceFile
+from kluster.providers.device_files import provider
 from putils import Component
 
 __all__ = (
@@ -490,7 +489,7 @@ def nspawn_file(declaration: ServiceDeclaration) -> str:
     # Every conditional part is decided here, as the thing itself or as `None`,
     # and a bind is the whole argument rather than a pair the file assembles.
     return templates.render(
-        TEMPLATE_PACKAGE,
+        persistence.TEMPLATE_PACKAGE,
         'templates/machine.nspawn.j2',
         cluster=conventions.CLUSTER_NAME,
         name=service,
@@ -552,7 +551,7 @@ def caddyfile(declaration: CaddyService) -> str:
         row (physical/gateway.md §1.5).
     """
     return templates.render(
-        TEMPLATE_PACKAGE,
+        persistence.TEMPLATE_PACKAGE,
         'templates/Caddyfile.j2',
         acme_contact=conventions.gateway.ACME_CONTACT,
         zone=conventions.ZONE_PRIMARY,
@@ -582,7 +581,7 @@ def resolv_conf() -> str:
     Exactly one entry, the gateway's own resolver (physical/gateway.md §1).
     """
     return templates.render(
-        TEMPLATE_PACKAGE,
+        persistence.TEMPLATE_PACKAGE,
         'templates/resolv.conf.j2',
         cluster=conventions.CLUSTER_NAME,
         resolver=str(conventions.CONTAINER_VLAN.require_gateway()),
@@ -640,8 +639,8 @@ class Container(Component, pulumi_type='kluster:gateway:Container'):
         name: str,
         *,
         declaration: ServiceDeclaration,
-        runtime: NspawnRuntime,
-        connection: Connection,
+        runtime: nspawn.NspawnRuntime,
+        connection: provider.Connection,
         after: Sequence[pulumi.Resource] = (),
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
@@ -653,7 +652,7 @@ class Container(Component, pulumi_type='kluster:gateway:Container'):
         self.unit_name: str = declaration.unit_name
 
         self.mounted_files = {
-            mounted.name: DeviceFile(
+            mounted.name: provider.DeviceFile(
                 f'{name}-file-{mounted.name}',
                 connection=connection,
                 path=mounted_path(service, mounted),
@@ -670,10 +669,10 @@ class Container(Component, pulumi_type='kluster:gateway:Container'):
         # Under the machine's initial-state directory, which keeps it out of the
         # content stamp and tells the converger where it goes
         # (physical/gateway.md §1.1).
-        self.initial_state: DeviceFile | None = (
+        self.initial_state: provider.DeviceFile | None = (
             None
             if initial is None
-            else DeviceFile(
+            else provider.DeviceFile(
                 f'{name}-initial-state',
                 connection=connection,
                 path=nspawn.initial_state_path(service, initial.into),
@@ -688,7 +687,7 @@ class Container(Component, pulumi_type='kluster:gateway:Container'):
         # (`nspawn.machine_dropin`). It is outside the content stamp: a drop-in
         # takes effect on the reload its own delivery does, and is no reason to
         # bounce the machine.
-        self.dropin: DeviceFile = runtime.dropin(service, bridge=declaration.bridge, opts=child)
+        self.dropin: provider.DeviceFile = runtime.dropin(service, bridge=declaration.bridge, opts=child)
 
         before_the_machine_starts: list[pulumi.Resource] = [
             *self.mounted_files.values(),
@@ -697,7 +696,7 @@ class Container(Component, pulumi_type='kluster:gateway:Container'):
         ]
 
         settings = nspawn.nspawn_path(service)
-        self.settings = DeviceFile(
+        self.settings = provider.DeviceFile(
             f'{name}-nspawn',
             connection=connection,
             path=settings,
@@ -708,7 +707,7 @@ class Container(Component, pulumi_type='kluster:gateway:Container'):
             opts=self.child_opts(depends_on=[*runtime.convergers, *after, *before_the_machine_starts]),
         )
         root = nspawn.rootfs_path(service)
-        self.image = DeviceArtifact(
+        self.image = provider.DeviceArtifact(
             f'{name}-image',
             connection=connection,
             repository=declaration.pin.repository,

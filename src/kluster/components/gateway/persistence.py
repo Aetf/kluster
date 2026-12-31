@@ -45,7 +45,7 @@ import pulumi
 
 from kluster import conventions
 from kluster.lib import templates
-from kluster.providers.device_files.provider import Connection, DeviceDirectory, DeviceFile
+from kluster.providers.device_files import provider
 from putils import Component
 
 __all__ = (
@@ -492,7 +492,7 @@ class DevicePersistence(Component, pulumi_type='kluster:gateway:DevicePersistenc
         self,
         name: str,
         *,
-        connection: Connection,
+        connection: provider.Connection,
         packages: Sequence[str],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
@@ -511,28 +511,32 @@ class DevicePersistence(Component, pulumi_type='kluster:gateway:DevicePersistenc
                 'empty set renders a script that fails on the boot it exists to repair'
             )
         super().__init__(name, opts=opts)
-        self._connection: Connection = connection
+        self._connection: provider.Connection = connection
 
         # The unit converger comes first because every unit delivered through
         # this layer runs it as its hook, and a hook that runs a script the
         # device has not been given fails its own apply; networkd's converger
         # is the same to networkd's files.
-        self.units: DeviceFile = self.on_boot_script(UNITS_SCRIPT, units_script(), opts=self.child_opts())
-        self.networkd: DeviceFile = self.on_boot_script(NETWORKD_SCRIPT, networkd_script(), opts=self.child_opts())
-        self.packages: DeviceFile = self.on_boot_script(
+        self.units: provider.DeviceFile = self.on_boot_script(UNITS_SCRIPT, units_script(), opts=self.child_opts())
+        self.networkd: provider.DeviceFile = self.on_boot_script(
+            NETWORKD_SCRIPT, networkd_script(), opts=self.child_opts()
+        )
+        self.packages: provider.DeviceFile = self.on_boot_script(
             PACKAGES_SCRIPT, packages_script(packages), opts=self.child_opts()
         )
-        self.skeleton: dict[str, DeviceDirectory] = {
+        self.skeleton: dict[str, provider.DeviceDirectory] = {
             directory: self.skeleton_dir(directory, opts=self.child_opts()) for directory in SKELETON
         }
         # The anchor of the chain, delivered as a unit source like any other:
         # what makes a wiped `/etc` recoverable is that the device already holds
         # the file, and `20-units.sh` is what puts it back.
-        self.udm_boot: DeviceFile = self.unit(UDM_BOOT_UNIT, udm_boot_unit(), opts=self.child_opts())
+        self.udm_boot: provider.DeviceFile = self.unit(UDM_BOOT_UNIT, udm_boot_unit(), opts=self.child_opts())
 
         self.register_outputs({})
 
-    def on_boot_script(self, name: str, content: pulumi.Input[str], *, opts: pulumi.ResourceOptions) -> DeviceFile:
+    def on_boot_script(
+        self, name: str, content: pulumi.Input[str], *, opts: pulumi.ResourceOptions
+    ) -> provider.DeviceFile:
         """One script of the boot chain, run once it lands.
 
         The delivery runs it, so the path that recovers a device after a
@@ -557,7 +561,7 @@ class DevicePersistence(Component, pulumi_type='kluster:gateway:DevicePersistenc
         *,
         hook: str | None = None,
         opts: pulumi.ResourceOptions,
-    ) -> DeviceFile:
+    ) -> provider.DeviceFile:
         """One executable under `bin/`, delivered with an optional post-apply hook.
 
         Defaults to no hook: whatever runs it finds it at its path when it runs
@@ -568,7 +572,7 @@ class DevicePersistence(Component, pulumi_type='kluster:gateway:DevicePersistenc
         It waits on the directory it lands in, which is the edge a destroy
         needs: Pulumi deletes in reverse dependency order, and a directory
         deleted before the files in it refuses to go and fails the run
-        (`DeviceDirectory`).
+        (`provider.DeviceDirectory`).
         """
         return self._declare(
             'bin',
@@ -581,7 +585,7 @@ class DevicePersistence(Component, pulumi_type='kluster:gateway:DevicePersistenc
             after=(self.skeleton[BIN],),
         )
 
-    def unit(self, name: str, content: pulumi.Input[str], *, opts: pulumi.ResourceOptions) -> DeviceFile:
+    def unit(self, name: str, content: pulumi.Input[str], *, opts: pulumi.ResourceOptions) -> provider.DeviceFile:
         """One systemd unit, converged into the live store — and retired from it.
 
         The source lands under the custom root, where a firmware update leaves
@@ -612,7 +616,9 @@ class DevicePersistence(Component, pulumi_type='kluster:gateway:DevicePersistenc
             after=(self.units, self.skeleton[UNITS]),
         )
 
-    def dropin(self, unit: str, name: str, content: pulumi.Input[str], *, opts: pulumi.ResourceOptions) -> DeviceFile:
+    def dropin(
+        self, unit: str, name: str, content: pulumi.Input[str], *, opts: pulumi.ResourceOptions
+    ) -> provider.DeviceFile:
         """One drop-in on a unit, converged into the live store, and taken back off it.
 
         A drop-in amends a unit, which may be one this program never writes,
@@ -650,7 +656,7 @@ class DevicePersistence(Component, pulumi_type='kluster:gateway:DevicePersistenc
 
     def networkd_file(
         self, directory: NetworkdDirectory, name: str, content: pulumi.Input[str], *, opts: pulumi.ResourceOptions
-    ) -> DeviceFile:
+    ) -> provider.DeviceFile:
         """One file of systemd-networkd's configuration, delivered into the directory networkd reads.
 
         `directory` is one of `NETWORKD_DIRECTORIES`. The source lands under
@@ -687,14 +693,14 @@ class DevicePersistence(Component, pulumi_type='kluster:gateway:DevicePersistenc
             after=(self.networkd, self.skeleton[directory.source]),
         )
 
-    def skeleton_dir(self, name: str, *, opts: pulumi.ResourceOptions) -> DeviceDirectory:
+    def skeleton_dir(self, name: str, *, opts: pulumi.ResourceOptions) -> provider.DeviceDirectory:
         """One directory under the custom root, whose contents are the caller's.
 
         What is declared is the directory itself and nothing inside it, so a
         directory this program stops declaring is removed only while it is
         empty. No hook.
         """
-        return DeviceDirectory(
+        return provider.DeviceDirectory(
             f'{_asker(opts)}-skeleton-{name}',
             connection=self._connection,
             path=skeleton_path(name),
@@ -714,7 +720,7 @@ class DevicePersistence(Component, pulumi_type='kluster:gateway:DevicePersistenc
         hook: str | None,
         opts: pulumi.ResourceOptions,
         after: Sequence[pulumi.Resource] = (),
-    ) -> DeviceFile:
+    ) -> provider.DeviceFile:
         """One file of the mechanism, however it was asked for.
 
         The resource is named for the component that asked (`_asker`), the
@@ -724,7 +730,7 @@ class DevicePersistence(Component, pulumi_type='kluster:gateway:DevicePersistenc
         path: two components asking for one file register two URNs at one
         place, and the path census over the program is what catches that.
         """
-        return DeviceFile(
+        return provider.DeviceFile(
             f'{_asker(opts)}-{kind}-{name}',
             connection=self._connection,
             path=path,

@@ -36,9 +36,7 @@ from tqdm import tqdm
 from kluster.lib import Refused, release_assets, stack_environment, workstation
 from kluster.lib.versions import ChartPin
 from kluster.scripts import manual_run
-from kluster.scripts.update_crds import pins, schemas, spellings
-from kluster.scripts.update_crds.pins import SourceTree
-from kluster.scripts.update_crds.values import ValuePaths, read_chart
+from kluster.scripts.update_crds import pins, schemas, spellings, values
 
 log = logging.getLogger(__name__)
 
@@ -312,10 +310,10 @@ def subchart_app_versions(helm: Path, pin: ChartPin, names: Sequence[str], *, wo
     return declared
 
 
-def chart_value_paths(helm: Path, pin: ChartPin, *, workdir: Path) -> ValuePaths:
+def chart_value_paths(helm: Path, pin: ChartPin, *, workdir: Path) -> values.ValuePaths:
     """The value paths a pinned chart has, read off the chart unpacked at its pinned version (`values`)."""
     log.info(f'Reading the value paths chart {pin.name} {pin.version} has (downloads the chart)')
-    return read_chart(_unpacked(helm, pin, workdir / 'values' / pin.name, workdir=workdir))
+    return values.read_chart(_unpacked(helm, pin, workdir / 'values' / pin.name, workdir=workdir))
 
 
 def version_tuple(version: str) -> tuple[int, ...]:
@@ -357,7 +355,7 @@ def check_floor(pin: ChartPin, app_version: str) -> None:
 # --- Source trees -----------------------------------------------------------
 
 
-def fetch_source_tree(tree: SourceTree, ref: str) -> list[str]:
+def fetch_source_tree(tree: pins.SourceTree, ref: str) -> list[str]:
     """Every YAML file under the pinned directories of a source repository, at `ref`.
 
     Listed through the contents API rather than by a hard-coded file list: the

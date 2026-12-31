@@ -64,10 +64,9 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import declared_constraints, expose
+from kluster.components.apps import declared_constraints, expose, storage
 from kluster.components.apps.exposure import dialed_names
 from kluster.components.apps.pod import pod
-from kluster.components.apps.storage import Claim, backed, claim
 from kluster.components.certificates import ISSUER
 from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions.routes import Exposure, Port
@@ -254,7 +253,7 @@ class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
     namespace: ApplicationNamespace
     config: crds.bitnami.v1alpha1.SealedSecret
     certificate: crds.cert_manager.v1.Certificate
-    cache: Claim
+    cache: storage.Claim
     deployment: k8s.apps.v1.Deployment
 
     def __init__(
@@ -305,11 +304,11 @@ class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
             ),
             opts=self.child_opts(),
         )
-        self.cache = claim(
+        self.cache = storage.claim(
             f'{name}-cache',
             'cache',
             _CACHE_SIZE,
-            backed(conventions.STANDARD, writer_key),
+            storage.backed(conventions.STANDARD, writer_key),
             namespace=NAMESPACE,
             uid=USER,
             generation=1,

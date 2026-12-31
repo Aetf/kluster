@@ -52,6 +52,7 @@ from kluster.scripts.credentials import (
     devices,
     entries,
     escrow,
+    kdbx,
     lifecycle,
     masters,
     oci_iam,
@@ -60,8 +61,6 @@ from kluster.scripts.credentials import (
     workstation,
 )
 from kluster.scripts.credentials import slots as slot_map
-from kluster.scripts.credentials.kdbx import PATH_ENV, KdbxError, KdbxStore
-from kluster.scripts.credentials.masters import CredentialRejected
 
 PASSWORD = 'kit-password'
 
@@ -117,8 +116,8 @@ def test_the_propagation_waits_run_on_the_simulated_clock() -> None:
 
 
 @pytest.fixture
-def kit(tmp_path: Path) -> KdbxStore:
-    return KdbxStore.create(tmp_path / 'kit.kdbx', PASSWORD)
+def kit(tmp_path: Path) -> kdbx.KdbxStore:
+    return kdbx.KdbxStore.create(tmp_path / 'kit.kdbx', PASSWORD)
 
 
 @pytest.fixture
@@ -126,20 +125,20 @@ def registry(tmp_path: Path) -> escrow.Registry:
     return escrow.Registry.open(tmp_path / 'escrow')
 
 
-def _unlocked(path: Path) -> KdbxStore:
+def _unlocked(path: Path) -> kdbx.KdbxStore:
     """An existing database, opened the way the command opens one."""
-    store = KdbxStore(path=path)
+    store = kdbx.KdbxStore(path=path)
     store.unlock_with(PASSWORD)
     return store
 
 
 def _successor(path: Path) -> lifecycle.Successor:
     """Where a rotation under test writes: opened when the file exists, created when it does not."""
-    return lifecycle.Successor(path=path, open=_unlocked, create=lambda path: KdbxStore.create(path, PASSWORD))
+    return lifecycle.Successor(path=path, open=_unlocked, create=lambda path: kdbx.KdbxStore.create(path, PASSWORD))
 
 
 @needs_age
-def test_the_recovery_key_is_generated_without_asking_anyone(kit: KdbxStore, registry: escrow.Registry) -> None:
+def test_the_recovery_key_is_generated_without_asking_anyone(kit: kdbx.KdbxStore, registry: escrow.Registry) -> None:
     created = lifecycle.bootstrap(kit, prompt=_refuse, only='recovery', registry=registry)
 
     assert created == ['recovery']
@@ -150,7 +149,7 @@ def test_the_recovery_key_is_generated_without_asking_anyone(kit: KdbxStore, reg
 
 
 @needs_age
-def test_bootstrap_resumes_rather_than_repeating(kit: KdbxStore, registry: escrow.Registry) -> None:
+def test_bootstrap_resumes_rather_than_repeating(kit: kdbx.KdbxStore, registry: escrow.Registry) -> None:
     _ = lifecycle.bootstrap(kit, prompt=_refuse, only='recovery', registry=registry)
     before = kit.get(escrow.RECOVERY_ENTRY)
 
@@ -163,7 +162,7 @@ def test_bootstrap_resumes_rather_than_repeating(kit: KdbxStore, registry: escro
 
 
 def test_a_console_only_seed_is_stored_from_what_the_operator_pastes(
-    kit: KdbxStore, monkeypatch: pytest.MonkeyPatch
+    kit: kdbx.KdbxStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # A row of §2's shape rather than one of its members: the generic
     # console-only path -- an identifier typed, a secret pasted hidden, no key
@@ -214,27 +213,27 @@ def test_every_seed_that_needs_a_root_has_one_registered() -> None:
         assert member in masters.ROOTS
 
 
-def test_an_unknown_member_is_refused(kit: KdbxStore) -> None:
-    with pytest.raises(KdbxError):
+def test_an_unknown_member_is_refused(kit: kdbx.KdbxStore) -> None:
+    with pytest.raises(kdbx.KdbxError):
         _ = lifecycle.bootstrap(kit, prompt=_refuse, only='nonesuch')
 
 
-def _never(_path: Path) -> KdbxStore:
+def _never(_path: Path) -> kdbx.KdbxStore:
     raise AssertionError('the run touched its successor kit when it should have refused first')
 
 
-def test_an_unknown_member_is_refused_before_the_successor_is_written(kit: KdbxStore, tmp_path: Path) -> None:
+def test_an_unknown_member_is_refused_before_the_successor_is_written(kit: kdbx.KdbxStore, tmp_path: Path) -> None:
     # A rotation that matches no row would otherwise report an empty list as a
     # finished run, leaving a successor kit with nothing in it.
     untouched = lifecycle.Successor(path=tmp_path / 'successor.kdbx', open=_never, create=_never)
 
-    with pytest.raises(KdbxError):
+    with pytest.raises(kdbx.KdbxError):
         _ = lifecycle.rotate(kit, untouched, prompt=_refuse, only='nonesuch')
 
 
 @needs_age
 def test_rotating_the_recovery_key_re_wraps_rather_than_re_generating(
-    kit: KdbxStore, registry: escrow.Registry, tmp_path: Path
+    kit: kdbx.KdbxStore, registry: escrow.Registry, tmp_path: Path
 ) -> None:
     _ = lifecycle.bootstrap(kit, prompt=_refuse, only='recovery', registry=registry)
     passphrase = escrow.generate(escrow.Vault.open(kit, registry), escrow.PASSPHRASE)
@@ -278,7 +277,7 @@ class WholeKit:
 
 
 def whole_kit(
-    kit: KdbxStore, registry: escrow.Registry, monkeypatch: pytest.MonkeyPatch, fake_aws: AwsAccount
+    kit: kdbx.KdbxStore, registry: escrow.Registry, monkeypatch: pytest.MonkeyPatch, fake_aws: AwsAccount
 ) -> WholeKit:
     _ = lifecycle.bootstrap(kit, prompt=_refuse, only='recovery', registry=registry)
     tenancy = Tenancy()
@@ -331,7 +330,7 @@ def whole_kit(
 
 @needs_age
 def test_the_whole_kit_rotates_row_by_row_into_the_successor(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     registry: escrow.Registry,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -357,7 +356,7 @@ def test_the_whole_kit_rotates_row_by_row_into_the_successor(
 
 @needs_age
 def test_a_refusal_knowable_in_advance_rotates_nothing(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     registry: escrow.Registry,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -380,7 +379,7 @@ def test_a_refusal_knowable_in_advance_rotates_nothing(
     )
     successor = tmp_path / 'successor.kdbx'
 
-    with pytest.raises(CredentialRejected, match=f'{B2_ACCOUNT}.*some-other-account'):
+    with pytest.raises(masters.CredentialRejected, match=f'{B2_ACCOUNT}.*some-other-account'):
         _ = lifecycle.rotate(kit, _successor(successor), prompt=_refuse, registry=registry)
 
     # The OCI row is un-rotated: its old key is the one key on the user, and
@@ -399,7 +398,7 @@ def _wrong_template(dashboard: CloudflareApi) -> str:
 
 @needs_age
 def test_a_refused_paste_at_the_console_row_is_asked_again(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     registry: escrow.Registry,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -433,7 +432,7 @@ def test_a_refused_paste_at_the_console_row_is_asked_again(
 
 @needs_age
 def test_the_re_ask_at_the_console_row_names_no_command_but_the_paste(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     registry: escrow.Registry,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -493,13 +492,13 @@ def _dashboard_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @needs_age
 def test_a_transport_failure_at_the_console_row_is_raised_not_asked_again(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     registry: escrow.Registry,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     fake_aws: AwsAccount,
 ) -> None:
-    """The re-ask boundary is `CredentialRejected` and nothing wider: no dashboard page fixes the network."""
+    """The re-ask boundary is `masters.CredentialRejected` and nothing wider: no dashboard page fixes the network."""
     whole = whole_kit(kit, registry, monkeypatch, fake_aws)
     monkeypatch.setattr('getpass.getpass', _answers(console_seed(whole.dashboard)))
     _dashboard_unreachable(monkeypatch)
@@ -513,7 +512,7 @@ def test_a_transport_failure_at_the_console_row_is_raised_not_asked_again(
 @needs_age
 @pytest.mark.parametrize('stop', [EOFError, KeyboardInterrupt], ids=['end-of-input', 'ctrl-c'])
 def test_stopping_at_the_paste_says_what_each_kit_holds(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     registry: escrow.Registry,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -532,7 +531,7 @@ def test_stopping_at_the_paste_says_what_each_kit_holds(
     whole = whole_kit(kit, registry, monkeypatch, fake_aws)
     monkeypatch.setattr('getpass.getpass', _pastes(_wrong_template(whole.dashboard), '', stop))
 
-    with pytest.raises(KdbxError) as caught:
+    with pytest.raises(kdbx.KdbxError) as caught:
         _ = lifecycle.rotate(kit, _successor(tmp_path / 'successor.kdbx'), prompt=_refuse, registry=registry)
 
     successor = _unlocked(tmp_path / 'successor.kdbx')
@@ -564,7 +563,7 @@ class Interrupted(Exception):
     """The run died here: a crash, not a refusal, so nothing catches it."""
 
 
-def _rows(store: KdbxStore) -> dict[str, tuple[str, str]]:
+def _rows(store: kdbx.KdbxStore) -> dict[str, tuple[str, str]]:
     """Every seed row the store holds, by entry: its identifier and its secret (the OCI row's is its key file)."""
     rows: dict[str, tuple[str, str]] = {}
     for seed in entries.SEEDS.values():
@@ -578,7 +577,7 @@ def _rows(store: KdbxStore) -> dict[str, tuple[str, str]]:
     return rows
 
 
-def _oci_key(store: KdbxStore) -> str:
+def _oci_key(store: kdbx.KdbxStore) -> str:
     return oci_iam.fingerprint(oci_iam.load_seed(store, entries.SEEDS['oci'].entry).private_key)
 
 
@@ -656,7 +655,7 @@ INTERRUPTIONS: dict[str, Interruption] = {
 @needs_age
 @pytest.mark.parametrize('interruption', list(INTERRUPTIONS), ids=list(INTERRUPTIONS))
 def test_a_rotation_interrupted_at_any_row_resumes_into_the_same_successor(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     registry: escrow.Registry,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -707,7 +706,7 @@ def test_a_rotation_interrupted_at_any_row_resumes_into_the_same_successor(
 
 @needs_age
 def test_a_completed_rotation_re_run_is_a_no_op_at_every_platform(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     registry: escrow.Registry,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -735,7 +734,7 @@ def test_a_completed_rotation_re_run_is_a_no_op_at_every_platform(
 
 @needs_age
 def test_the_pre_flight_reads_a_rotated_row_from_the_successor(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     registry: escrow.Registry,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -759,7 +758,7 @@ def test_the_pre_flight_reads_a_rotated_row_from_the_successor(
     assert _unlocked(successor.path).get(entries.SEEDS['b2'].entry, attribute='UserName') == b2_key
 
 
-def _not_this_kits_successor(which: str, kit: KdbxStore, tmp_path: Path) -> Path:
+def _not_this_kits_successor(which: str, kit: kdbx.KdbxStore, tmp_path: Path) -> Path:
     """An existing file that is not the successor `kit` was writing."""
     path = tmp_path / f'{which}.kdbx'
     match which:
@@ -769,13 +768,13 @@ def _not_this_kits_successor(which: str, kit: KdbxStore, tmp_path: Path) -> Path
             _ = shutil.copy(kit.path, path)
         case 'a-bootstrapped-kit':
             _ = lifecycle.bootstrap(
-                KdbxStore.create(path, PASSWORD),
+                kdbx.KdbxStore.create(path, PASSWORD),
                 prompt=_refuse,
                 only='recovery',
                 registry=escrow.Registry.open(tmp_path / 'another-escrow'),
             )
         case 'another-kits-successor':
-            KdbxStore.create(path, PASSWORD).mark_successor_of(str(uuid4()))
+            kdbx.KdbxStore.create(path, PASSWORD).mark_successor_of(str(uuid4()))
         case _:  # pragma: no cover - the parametrization names each case
             raise AssertionError(which)
     return path
@@ -784,7 +783,7 @@ def _not_this_kits_successor(which: str, kit: KdbxStore, tmp_path: Path) -> Path
 @needs_age
 @pytest.mark.parametrize('which', ['the-kit-itself', 'a-copy', 'a-bootstrapped-kit', 'another-kits-successor'])
 def test_an_existing_into_that_is_not_this_kits_successor_is_refused_before_anything(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     registry: escrow.Registry,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -803,7 +802,7 @@ def test_an_existing_into_that_is_not_this_kits_successor_is_refused_before_anyt
     path = _not_this_kits_successor(which, kit, tmp_path)
     before = path.read_bytes()
 
-    with pytest.raises(KdbxError):
+    with pytest.raises(kdbx.KdbxError):
         _ = lifecycle.rotate(kit, _successor(path), prompt=_refuse, registry=registry)
 
     assert path.read_bytes() == before
@@ -815,7 +814,7 @@ def test_an_existing_into_that_is_not_this_kits_successor_is_refused_before_anyt
 
 @needs_age
 def test_a_successor_that_died_before_its_first_row_is_resumed_from_that_row(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     registry: escrow.Registry,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -845,7 +844,7 @@ def test_a_successor_that_died_before_its_first_row_is_resumed_from_that_row(
 
 @needs_age
 def test_a_successor_whose_marker_was_never_written_is_refused_naming_kit_ls(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     registry: escrow.Registry,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -856,9 +855,9 @@ def test_a_successor_whose_marker_was_never_written_is_refused_naming_kit_ls(
     # kit that is simply not this one's successor (rows).
     whole = whole_kit(kit, registry, monkeypatch, fake_aws)
     path = tmp_path / 'successor.kdbx'
-    _ = KdbxStore.create(path, PASSWORD)
+    _ = kdbx.KdbxStore.create(path, PASSWORD)
 
-    with pytest.raises(KdbxError) as refused:
+    with pytest.raises(kdbx.KdbxError) as refused:
         _ = lifecycle.rotate(kit, _successor(path), prompt=_refuse, registry=registry)
 
     ((leaf, args),) = named_commands(str(refused.value))
@@ -867,7 +866,7 @@ def test_a_successor_whose_marker_was_never_written_is_refused_naming_kit_ls(
     assert whole.console_visits == []
 
 
-def test_a_self_reproducing_family_with_no_account_check_is_refused_before_the_walk(kit: KdbxStore) -> None:
+def test_a_self_reproducing_family_with_no_account_check_is_refused_before_the_walk(kit: kdbx.KdbxStore) -> None:
     # A row of §2's shape whose platform can mint its successor, and whose
     # account check nobody has added to the pre-flight: refused by name, where
     # walking past it would let its rotation retire behind a refusal that
@@ -891,14 +890,14 @@ def test_a_self_reproducing_family_with_no_account_check_is_refused_before_the_w
         console='the provider console → API tokens → New token.',
     )
 
-    with pytest.raises(KdbxError):
+    with pytest.raises(kdbx.KdbxError):
         lifecycle.prove_account(kit, minting)
     lifecycle.prove_account(kit, console_made)
 
 
 @needs_age
 def test_the_environment_recovers_the_passphrase_and_reads_the_url(
-    kit: KdbxStore, registry: escrow.Registry, tmp_path: Path
+    kit: kdbx.KdbxStore, registry: escrow.Registry, tmp_path: Path
 ) -> None:
     _ = lifecycle.bootstrap(kit, prompt=_refuse, only='recovery', registry=registry)
     passphrase = escrow.generate(escrow.Vault.open(kit, registry), escrow.PASSPHRASE)
@@ -916,7 +915,7 @@ def test_the_environment_recovers_the_passphrase_and_reads_the_url(
 
 @needs_age
 def test_a_missing_bundle_still_yields_the_passphrase(
-    kit: KdbxStore, registry: escrow.Registry, tmp_path: Path
+    kit: kdbx.KdbxStore, registry: escrow.Registry, tmp_path: Path
 ) -> None:
     _ = lifecycle.bootstrap(kit, prompt=_refuse, only='recovery', registry=registry)
     _ = escrow.generate(escrow.Vault.open(kit, registry), escrow.PASSPHRASE)
@@ -930,7 +929,7 @@ def test_a_missing_bundle_still_yields_the_passphrase(
 
 @needs_age
 def test_the_environment_unlocks_the_kit_at_the_first_stack_under_the_stack_passphrase_and_not_before(
-    kit: KdbxStore, registry: escrow.Registry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    kit: kdbx.KdbxStore, registry: escrow.Registry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Building it reads nothing; the first stack under the stack passphrase unlocks the kit, and only once."""
     _ = lifecycle.bootstrap(kit, prompt=_refuse, only='recovery', registry=registry)
@@ -943,7 +942,7 @@ def test_the_environment_unlocks_the_kit_at_the_first_stack_under_the_stack_pass
 
     monkeypatch.setattr('getpass.getpass', getpass)
 
-    found = lifecycle.environment(KdbxStore(path=kit.path), tmp_path / 'absent', registry)
+    found = lifecycle.environment(kdbx.KdbxStore(path=kit.path), tmp_path / 'absent', registry)
 
     assert asked == []
     for name in pulumi_config.ON_STACK_PASSPHRASE:
@@ -965,7 +964,7 @@ def slots(credential_files: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[P
 
 @needs_age
 def test_an_operator_stack_is_given_the_passphrase_the_chain_finds(
-    kit: KdbxStore, registry: escrow.Registry, tmp_path: Path, slots: Path
+    kit: kdbx.KdbxStore, registry: escrow.Registry, tmp_path: Path, slots: Path
 ) -> None:
     """The `credentials` commands find the operator passphrase as the driver does, not by opening the escrow.
 
@@ -992,7 +991,7 @@ def test_an_operator_stack_is_given_the_passphrase_the_chain_finds(
 
 @needs_age
 def test_an_operator_stack_the_chain_does_not_answer_for_is_refused_naming_recover(
-    kit: KdbxStore, registry: escrow.Registry, tmp_path: Path, slots: Path
+    kit: kdbx.KdbxStore, registry: escrow.Registry, tmp_path: Path, slots: Path
 ) -> None:
     """The escrow is the recovery path the refusal names, not a place a run reads from on its own.
 
@@ -1016,7 +1015,7 @@ def test_an_operator_stack_the_chain_does_not_answer_for_is_refused_naming_recov
 
 @needs_age
 def test_with_no_bundle_every_stack_in_the_backend_is_refused_and_no_committed_one(
-    kit: KdbxStore, registry: escrow.Registry, tmp_path: Path, slots: Path
+    kit: kdbx.KdbxStore, registry: escrow.Registry, tmp_path: Path, slots: Path
 ) -> None:
     """Which stacks need the bundle is the census's to say: those whose state is in the backend, an operator stack's too.
 
@@ -1052,7 +1051,7 @@ def test_with_no_bundle_every_stack_in_the_backend_is_refused_and_no_committed_o
 
 
 @needs_age
-def test_an_empty_backend_url_is_no_backend(kit: KdbxStore, registry: escrow.Registry, tmp_path: Path) -> None:
+def test_an_empty_backend_url_is_no_backend(kit: kdbx.KdbxStore, registry: escrow.Registry, tmp_path: Path) -> None:
     """A bundle whose URL file is empty names no backend, so it is refused as no bundle is, naming the file."""
     _ = lifecycle.bootstrap(kit, prompt=_refuse, only='recovery', registry=registry)
     _ = escrow.generate(escrow.Vault.open(kit, registry), escrow.PASSPHRASE)
@@ -1081,7 +1080,7 @@ class _Terminal(io.StringIO):
 
 @needs_age
 def test_a_command_asks_for_the_operator_passphrase_at_most_once(
-    kit: KdbxStore, registry: escrow.Registry, tmp_path: Path, slots: Path, monkeypatch: pytest.MonkeyPatch
+    kit: kdbx.KdbxStore, registry: escrow.Registry, tmp_path: Path, slots: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Every `pulumi` call a command makes builds its environment again; the chain is walked for the first alone.
 
@@ -1111,7 +1110,7 @@ def test_a_command_asks_for_the_operator_passphrase_at_most_once(
 
 
 def test_a_kit_with_no_recovery_key_is_refused_the_same_way_for_every_stack_that_needs_it(
-    kit: KdbxStore, registry: escrow.Registry, tmp_path: Path
+    kit: kdbx.KdbxStore, registry: escrow.Registry, tmp_path: Path
 ) -> None:
     """`physical` and a stack under the stack passphrase meet one refusal, which `derived sync` treats as one."""
     found = lifecycle.environment(kit, tmp_path / 'absent', registry)
@@ -1123,7 +1122,7 @@ def test_a_kit_with_no_recovery_key_is_refused_the_same_way_for_every_stack_that
 
 @needs_age
 def test_physical_is_given_its_own_passphrase_recovered_with_the_kit(
-    kit: KdbxStore, registry: escrow.Registry, tmp_path: Path
+    kit: kdbx.KdbxStore, registry: escrow.Registry, tmp_path: Path
 ) -> None:
     """`physical` opens under the newest generation of its own label, and no other stack does.
 
@@ -1146,7 +1145,7 @@ def test_physical_is_given_its_own_passphrase_recovered_with_the_kit(
 
 @needs_age
 def test_physical_with_nothing_escrowed_is_refused_naming_the_command_that_files_it(
-    kit: KdbxStore, registry: escrow.Registry, tmp_path: Path
+    kit: kdbx.KdbxStore, registry: escrow.Registry, tmp_path: Path
 ) -> None:
     """A kit with no generation of `physical`'s passphrase refuses that stack and only that stack.
 
@@ -1203,7 +1202,7 @@ class Slotted:
     #: A stack whose runs are given it, its state in the backend.
     stack: str
     #: The command that moves the stacks under it onto its newest generation.
-    re_encrypt: Callable[[KdbxStore, Path, escrow.Registry], object]
+    re_encrypt: Callable[[kdbx.KdbxStore, Path, escrow.Registry], object]
 
 
 SLOTTED = [
@@ -1218,7 +1217,7 @@ SLOTTED = [
 SLOTTED_IDS = [escrow.row_name(slotted.label) for slotted in SLOTTED]
 
 
-def _file_every_passphrase(kit: KdbxStore, registry: escrow.Registry, label: str) -> tuple[str, str]:
+def _file_every_passphrase(kit: kdbx.KdbxStore, registry: escrow.Registry, label: str) -> tuple[str, str]:
     """The recovery key, a generation of every slotted label, and a second of `label`: its earlier and newest."""
     _ = lifecycle.bootstrap(kit, prompt=_refuse, only='recovery', registry=registry)
     vault = escrow.Vault.open(kit, registry)
@@ -1230,7 +1229,7 @@ def _file_every_passphrase(kit: KdbxStore, registry: escrow.Registry, label: str
 
 @needs_age
 def test_physical_is_read_under_its_workstation_slot_and_the_kit_is_never_unlocked(
-    kit: KdbxStore, registry: escrow.Registry, tmp_path: Path, slots: Path, monkeypatch: pytest.MonkeyPatch
+    kit: kdbx.KdbxStore, registry: escrow.Registry, tmp_path: Path, slots: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A step that reaches `physical` alone: reading the cluster's kubeconfig out of its state.
 
@@ -1244,7 +1243,7 @@ def test_physical_is_read_under_its_workstation_slot_and_the_kit_is_never_unlock
     _write_slot(slots, workstation.PHYSICAL_PASSPHRASE, 'from-the-slot\n')
     _unasked(monkeypatch)
     given: list[str] = []
-    found = lifecycle.environment(KdbxStore(path=kit.path), _with_a_bundle(tmp_path), registry)
+    found = lifecycle.environment(kdbx.KdbxStore(path=kit.path), _with_a_bundle(tmp_path), registry)
     physical = pulumi_config.Stack(
         name=pulumi_config.PHYSICAL, directory=tmp_path, environment=found, run=_physical_state(given)
     )
@@ -1256,7 +1255,7 @@ def test_physical_is_read_under_its_workstation_slot_and_the_kit_is_never_unlock
 
 @needs_age
 def test_every_stack_under_the_stack_passphrase_is_given_its_workstation_slot_and_the_kit_is_never_unlocked(
-    kit: KdbxStore, registry: escrow.Registry, tmp_path: Path, slots: Path, monkeypatch: pytest.MonkeyPatch
+    kit: kdbx.KdbxStore, registry: escrow.Registry, tmp_path: Path, slots: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The stack passphrase from its slot, as `physical`'s is: the kit handed in locked, and every prompt failing the case.
 
@@ -1267,7 +1266,7 @@ def test_every_stack_under_the_stack_passphrase_is_given_its_workstation_slot_an
     _write_slot(slots, workstation.PASSPHRASE, 'from-the-slot\n')
     _unasked(monkeypatch)
 
-    found = lifecycle.environment(KdbxStore(path=kit.path), tmp_path / 'absent', registry)
+    found = lifecycle.environment(kdbx.KdbxStore(path=kit.path), tmp_path / 'absent', registry)
 
     for name in pulumi_config.ON_STACK_PASSPHRASE:
         assert found.variables(name)[pulumi_config.PASSPHRASE_ENV] == 'from-the-slot', name
@@ -1278,7 +1277,7 @@ def test_every_stack_under_the_stack_passphrase_is_given_its_workstation_slot_an
 @pytest.mark.parametrize('slotted', SLOTTED, ids=SLOTTED_IDS)
 @pytest.mark.parametrize('slot', [None, '', ' \n'], ids=['absent', 'empty', 'blank'])
 def test_a_slot_holding_no_passphrase_gives_way_to_the_newest_generation_recovered_with_the_kit(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     registry: escrow.Registry,
     tmp_path: Path,
     slots: Path,
@@ -1297,7 +1296,7 @@ def test_a_slot_holding_no_passphrase_gives_way_to_the_newest_generation_recover
 
     monkeypatch.setattr('getpass.getpass', getpass)
 
-    found = lifecycle.environment(KdbxStore(path=kit.path), tmp_path / 'absent', registry)
+    found = lifecycle.environment(kdbx.KdbxStore(path=kit.path), tmp_path / 'absent', registry)
 
     assert [found.variables(slotted.stack)[pulumi_config.PASSPHRASE_ENV] for _ in range(2)] == [newest] * 2
     assert len(asked) == 1
@@ -1305,7 +1304,7 @@ def test_a_slot_holding_no_passphrase_gives_way_to_the_newest_generation_recover
 
 @pytest.mark.parametrize('slotted', SLOTTED, ids=SLOTTED_IDS)
 def test_a_slot_that_cannot_be_read_is_refused_rather_than_passed_over_for_the_kit(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     registry: escrow.Registry,
     tmp_path: Path,
     slots: Path,
@@ -1317,7 +1316,7 @@ def test_a_slot_that_cannot_be_read_is_refused_rather_than_passed_over_for_the_k
     unreadable.mkdir(parents=True)
     _unasked(monkeypatch)
 
-    found = lifecycle.environment(KdbxStore(path=kit.path), tmp_path / 'absent', registry)
+    found = lifecycle.environment(kdbx.KdbxStore(path=kit.path), tmp_path / 'absent', registry)
 
     with pytest.raises(pulumi_config.MachineRefused) as refused:
         _ = found.variables(slotted.stack)
@@ -1327,7 +1326,7 @@ def test_a_slot_that_cannot_be_read_is_refused_rather_than_passed_over_for_the_k
 @needs_age
 @pytest.mark.parametrize('slot_holds_newest', [False, True], ids=['no-slot', 'slot'])
 def test_physical_is_moved_from_the_stack_passphrase_or_an_earlier_generation_of_its_own(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     registry: escrow.Registry,
     tmp_path: Path,
     slots: Path,
@@ -1361,7 +1360,7 @@ def test_physical_is_moved_from_the_stack_passphrase_or_an_earlier_generation_of
 @needs_age
 @pytest.mark.parametrize('slotted', SLOTTED, ids=SLOTTED_IDS)
 def test_re_encrypting_under_a_slot_behind_the_escrow_is_refused_naming_recover(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     registry: escrow.Registry,
     tmp_path: Path,
     slots: Path,
@@ -1392,7 +1391,7 @@ def _incorrect_passphrase(args: Sequence[str], *, cwd: Path, env: Mapping[str, s
 
 @pytest.mark.parametrize('slotted', SLOTTED, ids=SLOTTED_IDS)
 def test_a_passphrase_from_a_slot_that_pulumi_refuses_names_the_command_that_writes_the_newest(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     registry: escrow.Registry,
     tmp_path: Path,
     slots: Path,
@@ -1403,7 +1402,7 @@ def test_a_passphrase_from_a_slot_that_pulumi_refuses_names_the_command_that_wri
     for other in SLOTTED:
         _write_slot(slots, other.slot, f'{other.slot}-held-here\n')
     _unasked(monkeypatch)
-    found = lifecycle.environment(KdbxStore(path=kit.path), _with_a_bundle(tmp_path), registry)
+    found = lifecycle.environment(kdbx.KdbxStore(path=kit.path), _with_a_bundle(tmp_path), registry)
     stack = pulumi_config.Stack(name=slotted.stack, directory=tmp_path, environment=found, run=_incorrect_passphrase)
 
     with pytest.raises(pulumi_config.MachineRefused) as refused:
@@ -1417,7 +1416,7 @@ def test_a_passphrase_from_a_slot_that_pulumi_refuses_names_the_command_that_wri
 @needs_age
 @pytest.mark.parametrize('slotted', SLOTTED, ids=SLOTTED_IDS)
 def test_a_passphrase_recovered_with_the_kit_that_pulumi_refuses_is_refused_as_pulumi_said(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     registry: escrow.Registry,
     tmp_path: Path,
     slots: Path,
@@ -1439,7 +1438,7 @@ def test_a_passphrase_recovered_with_the_kit_that_pulumi_refuses_is_refused_as_p
 @needs_age
 @pytest.mark.parametrize('slot_holds_newest', [False, True], ids=['no-slot', 'slot'])
 def test_the_stacks_under_the_stack_passphrase_are_moved_from_its_earlier_generations(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     registry: escrow.Registry,
     tmp_path: Path,
     slots: Path,
@@ -1510,7 +1509,7 @@ class NoBundle:
 
 @pytest.fixture
 def no_bundle(
-    kit: KdbxStore, registry: escrow.Registry, tmp_path: Path, slots: Path, monkeypatch: pytest.MonkeyPatch
+    kit: kdbx.KdbxStore, registry: escrow.Registry, tmp_path: Path, slots: Path, monkeypatch: pytest.MonkeyPatch
 ) -> NoBundle:
     """The escrow holds the stack passphrase and `physical`'s, the chain the operator passphrase, and there is no bundle.
 
@@ -1527,7 +1526,7 @@ def no_bundle(
     )
 
 
-def _escrow_the_stack_passphrases(kit: KdbxStore, registry: escrow.Registry) -> None:
+def _escrow_the_stack_passphrases(kit: kdbx.KdbxStore, registry: escrow.Registry) -> None:
     """The kit's recovery key, and the stack passphrase and `physical`'s escrowed under it: every passphrase but the operator's."""
     _ = lifecycle.bootstrap(kit, prompt=_refuse, only='recovery', registry=registry)
     vault = escrow.Vault.open(kit, registry)
@@ -1575,7 +1574,7 @@ def _unprinted(device: devices.Device | devices.SealedRecord, caplog: pytest.Log
         assert step not in caplog.text
 
 
-def _sync_context(machine: NoBundle, kit: KdbxStore, registry: escrow.Registry) -> slot_map.Context:
+def _sync_context(machine: NoBundle, kit: kdbx.KdbxStore, registry: escrow.Registry) -> slot_map.Context:
     """What `derived sync` may reach for, opened by the command's own `cli._sync_context`.
 
     The forge among it: its admin token is read out of the `github` stack the
@@ -1591,10 +1590,10 @@ def _sync_context(machine: NoBundle, kit: KdbxStore, registry: escrow.Registry) 
 
 def test_derived_sync_with_no_kit_named_is_refused_before_its_walk_starts(monkeypatch: pytest.MonkeyPatch) -> None:
     """The refusal is raised where the walk's context is made, so it comes once, ahead of any row."""
-    monkeypatch.delenv(PATH_ENV, raising=False)
+    monkeypatch.delenv(kdbx.PATH_ENV, raising=False)
     command = cli._Context(argparse.Namespace(kdbx=None))  # pyright: ignore[reportPrivateUsage]
 
-    with pytest.raises(KdbxError, match='no kit named'):
+    with pytest.raises(kdbx.KdbxError, match='no kit named'):
         _ = cli._sync_context(command)  # pyright: ignore[reportPrivateUsage]
 
 
@@ -1612,7 +1611,7 @@ REACHING_A_STACK = tuple(
 @needs_age
 @pytest.mark.parametrize('only', REACHING_A_STACK)
 def test_derived_sync_of_a_row_on_a_machine_with_no_bundle_starts_no_pulumi(
-    no_bundle: NoBundle, kit: KdbxStore, registry: escrow.Registry, only: str
+    no_bundle: NoBundle, kit: kdbx.KdbxStore, registry: escrow.Registry, only: str
 ) -> None:
     with pytest.raises(pulumi_config.MachineRefused) as refused:
         _ = slot_map.sync(_sync_context(no_bundle, kit, registry), only=only)
@@ -1622,7 +1621,7 @@ def test_derived_sync_of_a_row_on_a_machine_with_no_bundle_starts_no_pulumi(
 
 @needs_age
 def test_derived_sync_of_the_whole_map_on_a_machine_with_no_bundle_starts_no_pulumi(
-    no_bundle: NoBundle, kit: KdbxStore, registry: escrow.Registry
+    no_bundle: NoBundle, kit: kdbx.KdbxStore, registry: escrow.Registry
 ) -> None:
     """The bare form: refused at the first stack a row reaches, the `github` stack's admin token among them."""
     with pytest.raises(pulumi_config.MachineRefused) as refused:
@@ -1687,7 +1686,7 @@ def test_sealing_a_recorded_row_on_a_machine_with_no_bundle_starts_no_pulumi(no_
 
 @needs_age
 def test_re_encrypting_physical_on_a_machine_with_no_bundle_starts_no_pulumi(
-    no_bundle: NoBundle, kit: KdbxStore, registry: escrow.Registry
+    no_bundle: NoBundle, kit: kdbx.KdbxStore, registry: escrow.Registry
 ) -> None:
     """`derived physical-passphrase re-encrypt`, which would otherwise move whatever `physical` the caller's backend holds."""
     with pytest.raises(pulumi_config.MachineRefused) as refused:
@@ -1698,7 +1697,7 @@ def test_re_encrypting_physical_on_a_machine_with_no_bundle_starts_no_pulumi(
 
 @needs_age
 def test_re_encrypting_the_stacks_on_the_stack_passphrase_on_a_machine_with_no_bundle_starts_no_pulumi(
-    no_bundle: NoBundle, kit: KdbxStore, registry: escrow.Registry
+    no_bundle: NoBundle, kit: kdbx.KdbxStore, registry: escrow.Registry
 ) -> None:
     """`derived pulumi-passphrase re-encrypt`, refused at the first stack it would move."""
     with pytest.raises(pulumi_config.MachineRefused) as refused:
@@ -1717,7 +1716,7 @@ def test_re_encrypting_the_stacks_on_the_stack_passphrase_on_a_machine_with_no_b
 
 @needs_age
 def test_recording_the_admin_token_with_no_operator_passphrase_is_refused_before_its_console_steps(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     registry: escrow.Registry,
     tmp_path: Path,
     slots: Path,
@@ -1763,7 +1762,7 @@ def test_recording_the_admin_token_with_no_operator_passphrase_is_refused_before
     ],
 )
 def test_recording_a_row_into_a_stack_that_cannot_take_it_is_refused_before_its_console_steps(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     registry: escrow.Registry,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1852,7 +1851,7 @@ def _with_a_bundle(tmp_path: Path) -> Path:
 @needs_age
 @pytest.mark.parametrize('member', SEALED_ROWS)
 def test_recording_a_sealed_row_whose_declaring_stack_has_no_passphrase_is_refused_before_its_console_steps(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     registry: escrow.Registry,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1887,7 +1886,7 @@ def test_recording_a_sealed_row_whose_declaring_stack_has_no_passphrase_is_refus
 @needs_age
 @pytest.mark.parametrize('member', SEALED_ROWS)
 def test_recording_a_sealed_row_before_its_declaring_stack_exists_is_refused_before_its_console_steps(
-    kit: KdbxStore,
+    kit: kdbx.KdbxStore,
     registry: escrow.Registry,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

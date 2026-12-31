@@ -68,11 +68,10 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Backend, declared_constraints, expose, issuer_aliases
+from kluster.components.apps import Backend, declared_constraints, expose, issuer_aliases, storage
 from kluster.components.apps.exposure import PORTAL
-from kluster.components.apps.memhub.store import DEADLINE
+from kluster.components.apps.memhub import store
 from kluster.components.apps.pod import pod
-from kluster.components.apps.storage import NasClaim, nas_claim
 from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions.routes import Exposure
 from kluster.lib import templates
@@ -159,11 +158,11 @@ _KEEP_ALIVE = conventions.GATEWAY_UPSTREAM_IDLE_TIMEOUT + dt.timedelta(seconds=1
 #: How long a health answer may take, in seconds, before the kubelet counts it
 #: as a failure: past the deadline the server gives the directory, so the
 #: server's own answer arrives.
-_HEALTH_TIMEOUT = DEADLINE + 5
+_HEALTH_TIMEOUT = store.DEADLINE + 5
 
 #: How long a stop may take, in seconds, before the pod is killed: the 25 the
 #: server waits for the calls in hand (`server.GRACE`), and room for its exit.
-GRACE_PERIOD = 2 * DEADLINE + 15
+GRACE_PERIOD = 2 * store.DEADLINE + 15
 
 #: The service's resources, an estimate until it has run here.
 _RESOURCES = Resources(
@@ -276,7 +275,7 @@ class Memhub(Component, pulumi_type='kluster:apps:Memhub'):
     """
 
     namespace: ApplicationNamespace
-    notes: NasClaim
+    notes: storage.NasClaim
     program: k8s.core.v1.ConfigMap
     deployment: k8s.apps.v1.Deployment
     service: k8s.core.v1.Service
@@ -306,7 +305,7 @@ class Memhub(Component, pulumi_type='kluster:apps:Memhub'):
         # takes the plain name, and waits for the namespace through opts.
         namespace = self.namespace.namespace.metadata.name
 
-        self.notes = nas_claim(
+        self.notes = storage.nas_claim(
             f'{name}-notes',
             'notes',
             NOTES,

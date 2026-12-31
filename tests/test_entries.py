@@ -17,9 +17,8 @@ from pathlib import Path
 
 import pytest
 
-from kluster.scripts.credentials import cloudflare, entries, escrow, masters
+from kluster.scripts.credentials import cloudflare, entries, escrow, kdbx, masters
 from kluster.scripts.credentials.cli import main
-from kluster.scripts.credentials.kdbx import KdbxStore
 
 
 def test_every_seed_lives_one_group_deep() -> None:
@@ -117,7 +116,7 @@ def test_a_row_no_api_can_create_stops_rather_than_inventing_one(
     # No API can create the Cloudflare seed, so the tree still carries the
     # command and the command still stops -- with the console steps, not with a
     # stack trace.
-    kit = KdbxStore.create(tmp_path / 'kit.kdbx', 'pw')
+    kit = kdbx.KdbxStore.create(tmp_path / 'kit.kdbx', 'pw')
 
     def no_token(prompt: str = '') -> str:
         return 'pw' if kit.path.name in prompt else ''

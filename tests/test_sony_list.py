@@ -31,8 +31,8 @@ from gateway_services import caddy
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, EMULATOR, EMULATOR_ARM64, pinned, pulled, require_podman
 from pod_containers import ALONE, attached, joining, lay_in, podman
 
+import kluster.components.gateway.container as container
 from kluster import conventions
-from kluster.components.gateway import container
 
 pytestmark = pytest.mark.images(pinned('static-site'), pinned('gateway-caddy'), EMULATOR)
 

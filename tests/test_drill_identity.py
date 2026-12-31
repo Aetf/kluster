@@ -18,9 +18,7 @@ import pytest
 from fake_gh import RecordedGh
 
 from kluster import conventions
-from kluster.scripts.credentials import age, derived
-from kluster.scripts.credentials.github_secrets import Forge
-from kluster.scripts.credentials.pulumi_config import SlotRefused
+from kluster.scripts.credentials import age, derived, github_secrets, pulumi_config
 from kluster.scripts.state_backend import config
 
 SLOT = derived.DRILL_AGE_IDENTITY_SLOT
@@ -42,8 +40,8 @@ def gh() -> RecordedGh:
 
 
 @pytest.fixture
-def forge(gh: RecordedGh) -> Forge:
-    return Forge(token='admin-token', run=gh)
+def forge(gh: RecordedGh) -> github_secrets.Forge:
+    return github_secrets.Forge(token='admin-token', run=gh)
 
 
 @pytest.fixture
@@ -58,7 +56,7 @@ def _pushed(gh: RecordedGh) -> str:
 
 
 def test_the_pushed_secret_and_the_written_recipient_are_one_pair(
-    forge: Forge, gh: RecordedGh, recipient_file: Path
+    forge: github_secrets.Forge, gh: RecordedGh, recipient_file: Path
 ) -> None:
     written = derived.drill_age_identity(forge, recipient_file=recipient_file, rotate=False)
 
@@ -69,7 +67,7 @@ def test_the_pushed_secret_and_the_written_recipient_are_one_pair(
 
 
 def test_the_private_half_lands_in_the_ops_repo_drill_environment_under_its_name(
-    forge: Forge, gh: RecordedGh, recipient_file: Path
+    forge: github_secrets.Forge, gh: RecordedGh, recipient_file: Path
 ) -> None:
     # The address is the one the slot map advertises for the row, and it is
     # the ops repository's Environment rather than the deployment repository's
@@ -86,7 +84,9 @@ def test_the_private_half_lands_in_the_ops_repo_drill_environment_under_its_name
     assert holders == [SLOT.repository]
 
 
-def test_the_pushed_value_is_the_secret_line_alone(forge: Forge, gh: RecordedGh, recipient_file: Path) -> None:
+def test_the_pushed_value_is_the_secret_line_alone(
+    forge: github_secrets.Forge, gh: RecordedGh, recipient_file: Path
+) -> None:
     # No `age-keygen` comment lines and no trailing newline, which `gh` would
     # trim in any case (`github_secrets.Forge.put`): the drill writes it to
     # the identity file `state-backend restore --identity-file` reads.
@@ -99,13 +99,13 @@ def test_the_pushed_value_is_the_secret_line_alone(forge: Forge, gh: RecordedGh,
 
 
 def test_a_second_generation_is_refused_by_the_recipient_on_file(
-    forge: Forge, gh: RecordedGh, recipient_file: Path
+    forge: github_secrets.Forge, gh: RecordedGh, recipient_file: Path
 ) -> None:
     # The row is no escrow label, so nothing counts its generations: the
     # committed public half is the one durable trace of a key in service.
     first = derived.drill_age_identity(forge, recipient_file=recipient_file, rotate=False)
 
-    with pytest.raises(SlotRefused, match='--rotate'):
+    with pytest.raises(pulumi_config.SlotRefused, match='--rotate'):
         _ = derived.drill_age_identity(forge, recipient_file=recipient_file, rotate=False)
 
     # Nothing moved on either side: one push, the first recipient still on file.
@@ -114,7 +114,7 @@ def test_a_second_generation_is_refused_by_the_recipient_on_file(
     assert config.drill_recipient(recipient_file) == first
 
 
-def test_rotate_replaces_both_halves(forge: Forge, gh: RecordedGh, recipient_file: Path) -> None:
+def test_rotate_replaces_both_halves(forge: github_secrets.Forge, gh: RecordedGh, recipient_file: Path) -> None:
     first = derived.drill_age_identity(forge, recipient_file=recipient_file, rotate=False)
 
     second = derived.drill_age_identity(forge, recipient_file=recipient_file, rotate=True)
@@ -126,10 +126,12 @@ def test_rotate_replaces_both_halves(forge: Forge, gh: RecordedGh, recipient_fil
     assert config.drill_recipient(recipient_file) == second
 
 
-def test_rotate_with_nothing_on_file_is_refused(forge: Forge, gh: RecordedGh, recipient_file: Path) -> None:
+def test_rotate_with_nothing_on_file_is_refused(
+    forge: github_secrets.Forge, gh: RecordedGh, recipient_file: Path
+) -> None:
     # An operator who believes a key is in service where none is would skip
     # the converge that installs the recipient.
-    with pytest.raises(SlotRefused, match='names no drill recipient'):
+    with pytest.raises(pulumi_config.SlotRefused, match='names no drill recipient'):
         _ = derived.drill_age_identity(forge, recipient_file=recipient_file, rotate=True)
 
     assert gh.values == {}
@@ -151,7 +153,7 @@ def _refused_files() -> list[str]:
 
 @pytest.mark.parametrize('shape', range(2), ids=['bad-checksum', 'two-recipients'])
 def test_rotate_draws_a_successor_over_a_file_the_reader_refuses(
-    shape: int, forge: Forge, gh: RecordedGh, recipient_file: Path
+    shape: int, forge: github_secrets.Forge, gh: RecordedGh, recipient_file: Path
 ) -> None:
     # The only repair there is: the public half cannot be recomputed from an
     # Environment secret nobody can read back, so `--rotate` asks whether the
@@ -166,7 +168,7 @@ def test_rotate_draws_a_successor_over_a_file_the_reader_refuses(
 
 @pytest.mark.parametrize('shape', range(2), ids=['bad-checksum', 'two-recipients'])
 def test_a_file_the_reader_refuses_names_rotate_as_its_repair(
-    shape: int, forge: Forge, gh: RecordedGh, recipient_file: Path
+    shape: int, forge: github_secrets.Forge, gh: RecordedGh, recipient_file: Path
 ) -> None:
     # Without `--rotate` the file is read, and a refusal that stopped at "not
     # an age recipient" would leave deleting the file as the only way out that
@@ -174,7 +176,7 @@ def test_a_file_the_reader_refuses_names_rotate_as_its_repair(
     content = _refused_files()[shape]
     _ = recipient_file.write_text(content)
 
-    with pytest.raises(SlotRefused, match='`--rotate` draws a successor') as refused:
+    with pytest.raises(pulumi_config.SlotRefused, match='`--rotate` draws a successor') as refused:
         _ = derived.drill_age_identity(forge, recipient_file=recipient_file, rotate=False)
 
     assert gh.values == {}
@@ -190,14 +192,16 @@ def test_a_push_that_does_not_land_leaves_the_file_untouched(gh: RecordedGh, rec
     # secret with no recipient on file costs a re-run.
     gh.forgets = True
 
-    with pytest.raises(SlotRefused, match='listing does not show it'):
-        _ = derived.drill_age_identity(Forge(token='admin-token', run=gh), recipient_file=recipient_file, rotate=False)
+    with pytest.raises(pulumi_config.SlotRefused, match='listing does not show it'):
+        _ = derived.drill_age_identity(
+            github_secrets.Forge(token='admin-token', run=gh), recipient_file=recipient_file, rotate=False
+        )
 
     assert not recipient_file.exists()
 
 
 def test_the_private_half_reaches_no_file_and_no_log_line(
-    forge: Forge, gh: RecordedGh, recipient_file: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    forge: github_secrets.Forge, gh: RecordedGh, recipient_file: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Process, `gh` standard input, Environment -- and nowhere else.
 
@@ -218,7 +222,9 @@ def test_the_private_half_reaches_no_file_and_no_log_line(
     assert SLOT.name in caplog.text
 
 
-def test_the_written_file_is_one_recipient_with_the_rest_comments(forge: Forge, recipient_file: Path) -> None:
+def test_the_written_file_is_one_recipient_with_the_rest_comments(
+    forge: github_secrets.Forge, recipient_file: Path
+) -> None:
     # The reader that every line-per-value file here goes through treats `#`
     # lines as the author's, so what the file says about itself costs the
     # recipient list nothing.

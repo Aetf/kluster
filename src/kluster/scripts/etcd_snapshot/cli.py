@@ -35,8 +35,7 @@ from kluster.lib import Refused
 from kluster.lib.command_line import CommandParser
 from kluster.lib.state_backend import state, table
 from kluster.scripts.backup_bucket import rclone
-from kluster.scripts.credentials import escrow, oci_recovery, workstation
-from kluster.scripts.credentials.kdbx import KdbxStore
+from kluster.scripts.credentials import escrow, kdbx, oci_recovery, workstation
 from kluster.scripts.state_backend import config as appliance
 
 from . import fetch
@@ -98,7 +97,7 @@ def identities(args: argparse.Namespace) -> Sequence[str]:
         log.info('reading the age identities in the file --identity-file names')
         return state.identity_file(args.identity_file, named_by='--identity-file')
     log.info("opening the escrow with the kit, for the identities of the backup window's generations")
-    vault = escrow.Vault.open(KdbxStore.from_env(args.kdbx), escrow.Registry.open(args.escrow))
+    vault = escrow.Vault.open(kdbx.KdbxStore.from_env(args.kdbx), escrow.Registry.open(args.escrow))
     return appliance.backup_identities(vault)
 
 

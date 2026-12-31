@@ -11,8 +11,7 @@ import pytest_asyncio
 from mock_monitor import Recorder, declaring, run_with
 
 from kluster.components.dns import resolver_settings
-from kluster.providers.adguard import AdGuardConfiguration
-from kluster.providers.adguard.configuration import AdGuardConfigurationProvider
+from kluster.providers.adguard import AdGuardConfiguration, configuration
 
 INSTANCE = 'adguard-test'
 
@@ -46,6 +45,6 @@ async def test_an_adguard_configuration_carries_a_provider_that_pickles_to_an_em
     pickled = str(declared.inputs['__provider']['value'])
     revived = pickle.loads(base64.b64decode(pickled))
 
-    assert type(revived) is AdGuardConfigurationProvider
+    assert type(revived) is configuration.AdGuardConfigurationProvider
     assert vars(revived) == {}
     assert len(pickled) < 256

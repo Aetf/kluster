@@ -21,9 +21,8 @@ from memory_kit import MemoryKit
 
 from kluster import conventions
 from kluster.lib import Refused
-from kluster.scripts.credentials import aws, derived, entries, pulumi_config, sealing
+from kluster.scripts.credentials import aws, derived, entries, masters, pulumi_config, sealing
 from kluster.scripts.credentials.delivery import Delivery
-from kluster.scripts.credentials.masters import CredentialRejected
 
 SEED_ENTRY = entries.SEEDS['aws'].entry
 BUCKET = conventions.BUCKET_ARCHIVE
@@ -84,7 +83,7 @@ def test_a_user_of_the_seeds_name_that_is_somebody_elses_is_left_alone(fake_aws:
     """Under another path the seed could not reach its own user, and a policy on it would be a stranger's grant."""
     fake_aws.stranger(aws.WRITER.name)
 
-    with pytest.raises(CredentialRejected):
+    with pytest.raises(masters.CredentialRejected):
         _ = _mint(kit, aws.WRITER)
 
     assert fake_aws.keys(aws.WRITER.name) == []
@@ -95,7 +94,7 @@ def test_a_seeds_user_that_is_somebody_elses_is_given_no_key_and_loses_none(fake
     fake_aws.stranger(aws.SEED_NAME)
     theirs = fake_aws.add_key(aws.SEED_NAME)
 
-    with pytest.raises(CredentialRejected):
+    with pytest.raises(masters.CredentialRejected):
         _ = aws.create_seed(root=fake_aws.root(), seeds=MemoryKit(), seed_entry=SEED_ENTRY)
 
     assert fake_aws.keys(aws.SEED_NAME) == [theirs.key_id]
@@ -328,7 +327,7 @@ def test_a_key_aws_never_takes_ends_the_mint_with_the_live_one_standing(fake_aws
     live = _mint(kit, aws.WRITER)
     fake_aws.lag = 1_000_000
 
-    with pytest.raises(CredentialRejected):
+    with pytest.raises(masters.CredentialRejected):
         _ = _mint(kit, aws.WRITER)
 
     assert fake_aws.keys(aws.WRITER.name)[0] == live.key_id
@@ -350,7 +349,7 @@ def test_no_key_is_made_in_an_account_that_is_not_the_recorded_one(
         lambda: aws.rotate_seed(kit, seed_entry=SEED_ENTRY),
         lambda: _mint(kit, aws.WRITER).key_id,
     ):
-        with pytest.raises(CredentialRejected, match=ACCOUNT_ID):
+        with pytest.raises(masters.CredentialRejected, match=ACCOUNT_ID):
             _ = run()
 
     assert fake_aws.asked == []

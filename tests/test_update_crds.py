@@ -63,11 +63,6 @@ from kluster.lib.versions import (
     read_versions,
 )
 from kluster.scripts.update_crds import cli, pins, record, sources, values
-from kluster.scripts.update_crds.values import (
-    CustomResourceSpec,
-    ValuePaths,
-    read_chart,
-)
 
 ROOT = Path(__file__).parent.parent
 
@@ -428,14 +423,14 @@ def test_the_value_record_lists_the_paths_in_order_and_reads_back_as_what_the_ru
     """Sorted, so the file is a function of the paths and not of the order a chart declared them in."""
     files = project_versions()
     read = {
-        name: ValuePaths(paths=frozenset({f'{name}.b', f'{name}.a'}), free_form=frozenset({f'{name}.a'}))
+        name: values.ValuePaths(paths=frozenset({f'{name}.b', f'{name}.a'}), free_form=frozenset({f'{name}.a'}))
         for name in files.names(CHART)
     }
 
     cilium = cast('Mapping[str, object]', record.chart_values(files, read)[f'versions:{CHART}-cilium'])
 
     assert cilium['paths'] == ['cilium.a', 'cilium.b']
-    assert ValuePaths.from_entry(cilium) == read['cilium']
+    assert values.ValuePaths.from_entry(cilium) == read['cilium']
 
 
 def chart(directory: Path, *, name: str, values: str, schema: object = None, dependencies: str = '') -> Path:
@@ -456,7 +451,7 @@ def test_the_value_paths_of_a_chart_are_every_key_its_values_set(tmp_path: Path)
         values='image:\n  repository: example\n  tag: v1\nreplicas: 1\ntolerations:\n  - key: a\n',
     )
 
-    read = read_chart(directory)
+    read = values.read_chart(directory)
 
     assert read.paths == {'image', 'image.repository', 'image.tag', 'replicas', 'tolerations'}
     assert read.free_form == set()
@@ -470,7 +465,7 @@ def test_an_empty_map_and_a_null_default_are_free_form(tmp_path: Path) -> None:
         values='podAnnotations: {}\nmanager:\n  devices:\n    # gpu: true\n  image: x\n',
     )
 
-    read = read_chart(directory)
+    read = values.read_chart(directory)
 
     assert read.free_form == {'podAnnotations', 'manager.devices'}
     assert read.accepts(('manager', 'devices', 'gpu'))
@@ -499,7 +494,7 @@ def test_the_schema_adds_the_properties_it_declares_through_its_references(tmp_p
     }
     directory = chart(tmp_path / 'c', name='c', values='crds:\n  enabled: false\n', schema=schema)
 
-    read = read_chart(directory)
+    read = values.read_chart(directory)
 
     assert read.paths == {'crds', 'crds.enabled', 'crds.keep', 'labels', 'tree', 'webhook'}
     assert read.free_form == {'labels'}
@@ -516,7 +511,7 @@ def test_a_subcharts_paths_are_below_the_key_the_parent_passes_its_values_under(
     _ = chart(parent / 'charts' / 'cluster', name='cluster', values='dashboard:\n  create: false\nlabels: {}\n')
     _ = chart(parent / 'charts' / 'plain', name='plain', values='size: 1\n')
 
-    read = read_chart(parent)
+    read = values.read_chart(parent)
 
     assert read.paths == {
         'enabled',
@@ -563,7 +558,7 @@ spec:
                       type: string
 """
 
-PASSED_THROUGH = CustomResourceSpec('operator.example.invalid', 'v1beta1', 'VMThing')
+PASSED_THROUGH = values.CustomResourceSpec('operator.example.invalid', 'v1beta1', 'VMThing')
 
 
 def test_a_spec_the_chart_passes_through_has_the_paths_of_its_definition(
@@ -585,7 +580,7 @@ def test_a_spec_the_chart_passes_through_has_the_paths_of_its_definition(
     (operator / 'crds').mkdir()
     _ = (operator / 'crds' / 'crd.yaml').write_text(PASSED_THROUGH_DEFINITION)
 
-    read = read_chart(parent)
+    read = values.read_chart(parent)
 
     assert read.accepts(('thing', 'spec', 'port'))
     assert read.accepts(('thing', 'spec', 'storage', 'storageClassName'))
@@ -613,7 +608,7 @@ def test_a_free_form_default_below_a_pass_through_map_opens_nothing_its_definiti
     (directory / 'crds').mkdir()
     _ = (directory / 'crds' / 'crd.yaml').write_text(PASSED_THROUGH_DEFINITION)
 
-    read = read_chart(directory)
+    read = values.read_chart(directory)
 
     assert read.accepts(('thing', 'spec', 'storage', 'storageClassName'))
     assert not read.accepts(('thing', 'spec', 'storage', 'storageClasName'))
@@ -633,7 +628,7 @@ def test_a_pass_through_is_matched_at_the_pinned_charts_root_alone(
     )
     _ = chart(parent / 'charts' / 'stack', name='stack', values='thing:\n  spec: {}\n')
 
-    read = read_chart(parent)
+    read = values.read_chart(parent)
 
     assert read.accepts(('stack', 'thing', 'spec', 'anything'))
 
@@ -645,14 +640,14 @@ def test_a_declared_pass_through_whose_definition_the_chart_does_not_ship_stops_
     monkeypatch.setattr(
         values,
         'SPEC_PASS_THROUGH',
-        {'stack': {('thing', 'spec'): CustomResourceSpec('operator.example.invalid', 'v1', 'VMThing')}},
+        {'stack': {('thing', 'spec'): values.CustomResourceSpec('operator.example.invalid', 'v1', 'VMThing')}},
     )
     directory = chart(tmp_path / 'stack', name='stack', values='thing:\n  spec: {}\n')
     (directory / 'crds').mkdir()
     _ = (directory / 'crds' / 'crd.yaml').write_text(PASSED_THROUGH_DEFINITION)
 
     with pytest.raises(Refused):
-        read_chart(directory)
+        values.read_chart(directory)
 
 
 #: A chart whose `resources` sets `requests` and comments `limits`, and whose
@@ -672,13 +667,13 @@ def test_a_key_values_only_comments_is_refused_until_its_template_read_is_declar
 ) -> None:
     """A commented key is no path; declared, it is one, free-form where it is a map, and its neighbours stay refused."""
     monkeypatch.setattr(values, 'TEMPLATE_READ', {})
-    undeclared = read_chart(_commented_chart(tmp_path / 'undeclared'))
+    undeclared = values.read_chart(_commented_chart(tmp_path / 'undeclared'))
     monkeypatch.setattr(
         values,
         'TEMPLATE_READ',
         {'stack': {('resources', 'limits'): True, ('exporter', 'priorityClassName'): False}},
     )
-    declared = read_chart(_commented_chart(tmp_path / 'declared'))
+    declared = values.read_chart(_commented_chart(tmp_path / 'declared'))
 
     assert not undeclared.accepts(('resources', 'limits', 'cpu'))
     assert not undeclared.accepts(('exporter', 'priorityClassName'))
@@ -695,7 +690,7 @@ def test_a_declared_template_read_below_a_key_the_chart_lacks_stops_the_read(
     monkeypatch.setattr(values, 'TEMPLATE_READ', {'stack': {('resource', 'limits'): True}})
 
     with pytest.raises(Refused):
-        read_chart(_commented_chart(tmp_path / 'stack'))
+        values.read_chart(_commented_chart(tmp_path / 'stack'))
 
 
 def test_kubeseal_is_the_release_of_the_controller_the_sealed_secrets_chart_installs() -> None:
@@ -950,9 +945,9 @@ def test_a_run_reads_every_source_from_the_pins(tmp_path: Path, monkeypatch: pyt
         calls.append(f'render {pin.name} {pin.version} for {kube_version}')
         return ''
 
-    def value_paths(_: Path, pin: ChartPin, *, workdir: Path) -> ValuePaths:
+    def value_paths(_: Path, pin: ChartPin, *, workdir: Path) -> values.ValuePaths:
         calls.append(f'values {pin.name} {pin.version}')
-        return ValuePaths(paths=frozenset({pin.name}), free_form=frozenset())
+        return values.ValuePaths(paths=frozenset({pin.name}), free_form=frozenset())
 
     def find_helm() -> Path:
         return helm
@@ -998,7 +993,7 @@ def test_a_run_reads_every_source_from_the_pins(tmp_path: Path, monkeypatch: pyt
         f'values {chart.name} {chart.version}' for chart in charts
     ]
     assert read_values == {
-        chart.name: ValuePaths(paths=frozenset({chart.name}), free_form=frozenset()) for chart in charts
+        chart.name: values.ValuePaths(paths=frozenset({chart.name}), free_form=frozenset()) for chart in charts
     }
 
 

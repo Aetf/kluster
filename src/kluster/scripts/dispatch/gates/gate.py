@@ -14,11 +14,9 @@ from pathlib import Path
 
 from ..forge import CODE
 from ..paths import OwnedPath, section_lines
-from . import calibration
-from .ask import harness
+from . import ask, calibration, examples
 from .cases import Case
 from .cases import load as load_cases
-from .examples import selection
 
 #: The model a gate is asked on unless it names another. A gate stays on the
 #: cheapest model that meets its calibration bar (rfc-009 §8; the bar is
@@ -158,7 +156,10 @@ def hashes_of(measured: calibration.Measured) -> calibration.Hashes:
     only the code of its time could ask again (`calibrate`).
     """
     return calibration.Hashes.of(
-        prompt=f'{measured.prompt}\n{harness()}', canon=measured.canon, model=measured.model, examples=selection()
+        prompt=f'{measured.prompt}\n{ask.harness()}',
+        canon=measured.canon,
+        model=measured.model,
+        examples=examples.selection(),
     )
 
 

@@ -58,22 +58,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, Response
 
-from .store import (
-    DEADLINE,
-    MAX_DESCRIPTION,
-    MAX_NAME,
-    Deleted,
-    Document,
-    Found,
-    Left,
-    Listed,
-    Refused,
-    Store,
-    Unavailable,
-    Written,
-    note_segments,
-    weight,
-)
+from . import store as memhub_store
 
 __all__ = ('HEALTH_PATH', 'Bootstrap', 'Edited', 'Tokens', 'application', 'main')
 
@@ -102,7 +87,7 @@ MAX_ANSWER = 140_000
 #: How long a server told to stop waits for the calls in hand, in seconds:
 #: `bootstrap` makes two calls of the store, each with its deadline, and the
 #: rest is for its answer.
-GRACE = 2 * DEADLINE + 5
+GRACE = 2 * memhub_store.DEADLINE + 5
 
 #: What a surface is told about the server as it connects.
 INSTRUCTIONS = (
@@ -145,10 +130,10 @@ class Bootstrap:
 
     rules: str
     files: list[str]
-    left: list[Left]
+    left: list[memhub_store.Left]
     index: str
     conflicts: list[str]
-    notes: list[Listed]
+    notes: list[memhub_store.Listed]
     omitted: int
 
 
@@ -194,7 +179,7 @@ def _told() -> Generator[None]:
     """What the store refuses, or cannot answer, told to the caller. Any other failure is told as a failure and no more."""
     try:
         yield
-    except (Refused, Unavailable) as error:
+    except (memhub_store.Refused, memhub_store.Unavailable) as error:
         raise ToolError(str(error)) from error
 
 
@@ -206,31 +191,31 @@ def _connector() -> str:
     return access.client_id
 
 
-def _bootstrap(store: Store) -> Bootstrap:
+def _bootstrap(store: memhub_store.Store) -> Bootstrap:
     """The rules, the index and the notes it does not lead to, in at most `MAX_ANSWER` characters."""
-    room = MAX_ANSWER - weight(Bootstrap('', [], [], '', [], [], 10**9))
+    room = MAX_ANSWER - memhub_store.weight(Bootstrap('', [], [], '', [], [], 10**9))
     omitted = 0
 
     def fitting[T](entries: list[T]) -> list[T]:
         nonlocal room, omitted
         for count, entry in enumerate(entries):
-            room -= weight(entry) + len(', ')
+            room -= memhub_store.weight(entry) + len(', ')
             if room < 0:
                 omitted += len(entries) - count
                 return entries[:count]
         return entries
 
     rules = store.rules(room)
-    room -= weight(rules.text)
+    room -= memhub_store.weight(rules.text)
     files, left = fitting(rules.files), fitting(rules.left)
     index = store.index(room)
-    room -= weight(index.text)
+    room -= memhub_store.weight(index.text)
     conflicts = fitting(index.conflicts)
     notes = fitting([note for note in index.notes if note.path not in rules.files])
     return Bootstrap(rules.text, files, left, index.text, conflicts, notes, omitted)
 
 
-def application(store: Store, *, issuer: str, audience: str) -> Starlette:
+def application(store: memhub_store.Store, *, issuer: str, audience: str) -> Starlette:
     """The server over `store`, answering at `audience` and at `HEALTH_PATH`.
 
     `issuer` is the issuer as its tokens name it. `ValueError` where
@@ -268,7 +253,7 @@ def application(store: Store, *, issuer: str, audience: str) -> Starlette:
         query: Annotated[
             str, Field(description='Words, separated by spaces. A note is found where it holds every one.')
         ],
-    ) -> Found:
+    ) -> memhub_store.Found:
         """Find the notes that hold every word of a query in their name, description or body, best first, each with a line of its body."""
         with _told():
             return store.search(query)
@@ -276,7 +261,7 @@ def application(store: Store, *, issuer: str, audience: str) -> Starlette:
     @mcp.tool(annotations=_READS)
     def read(
         path: Annotated[str, Field(description='The path of a note from the top, as `search` gives it.')],
-    ) -> Document:
+    ) -> memhub_store.Document:
         """Read one note whole, with the hash that `write` asks for to replace it, and `delete` to take it away."""
         with _told():
             return store.read(path)
@@ -290,8 +275,8 @@ def application(store: Store, *, issuer: str, audience: str) -> Starlette:
             str,
             Field(
                 description=(
-                    f'The whole note: YAML front matter between two lines of ---, with a `name` of at most {MAX_NAME} '
-                    f'characters and a `description` of at most {MAX_DESCRIPTION}, each on one line, then markdown. '
+                    f'The whole note: YAML front matter between two lines of ---, with a `name` of at most {memhub_store.MAX_NAME} '
+                    f'characters and a `description` of at most {memhub_store.MAX_DESCRIPTION}, each on one line, then markdown. '
                     'The server sets `source` in the front matter itself. '
                     'A file that has no front matter may be replaced without any.'
                 )
@@ -306,7 +291,7 @@ def application(store: Store, *, issuer: str, audience: str) -> Starlette:
                 )
             ),
         ] = None,
-    ) -> Written:
+    ) -> memhub_store.Written:
         """Create a note, or replace one whole. To change a passage of a note, use `edit`. A replacement is refused where the note has changed since it was read: read it again, and merge. Where the answer has a `todo`, do it."""
         source = _connector()
         with _told():
@@ -347,7 +332,7 @@ def application(store: Store, *, issuer: str, audience: str) -> Starlette:
                 )
             ),
         ],
-    ) -> Deleted:
+    ) -> memhub_store.Deleted:
         """Delete a note for good: nothing keeps a copy. Refused where the note has changed since it was read: read it again, and see that it should still go. Refused for the index, and for the first of the `files` of the rules: edit those instead. Read a conflict copy first: it may be the only text left. `linked_from` in the answer names the files that still link to the note: edit each, but leave a wiki link that another note of the same name answers."""
         source = _connector()
         with _told():
@@ -359,7 +344,7 @@ def application(store: Store, *, issuer: str, audience: str) -> Starlette:
     async def health(_request: Request) -> Response:
         try:
             await run_in_threadpool(store.check)
-        except Unavailable:
+        except memhub_store.Unavailable:
             return PlainTextResponse('down\n', status_code=503)
         return PlainTextResponse('up\n')
 
@@ -387,11 +372,13 @@ def main(argv: Sequence[str] | None = None) -> None:
     arguments = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s: %(message)s')
     try:
-        note_segments(arguments.rules)
+        memhub_store.note_segments(arguments.rules)
         app = application(
-            Store(arguments.directory, rules=arguments.rules), issuer=arguments.issuer, audience=arguments.audience
+            memhub_store.Store(arguments.directory, rules=arguments.rules),
+            issuer=arguments.issuer,
+            audience=arguments.audience,
         )
-    except (Refused, ValueError) as error:
+    except (memhub_store.Refused, ValueError) as error:
         parser.error(str(error))
     uvicorn.run(
         app,

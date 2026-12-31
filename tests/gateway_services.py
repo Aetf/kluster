@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import re
 
+import kluster.components.gateway.container as container
 from kluster import conventions
-from kluster.components.gateway import container
 from kluster.lib.versions import ImagePin
 
 ACME_TOKEN = 'a-zone-scoped-token'

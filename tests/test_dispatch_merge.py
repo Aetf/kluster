@@ -31,16 +31,13 @@ from kluster.scripts.dispatch import (
     ledger,
     merge,
     prcheck,
+    products,
     ready,
     record,
     signs,
     train,
 )
-from kluster.scripts.dispatch.claim import Precondition, Refused
 from kluster.scripts.dispatch.forge import Comment, PullRequest
-from kluster.scripts.dispatch.merge import Asked, Jj, NoWord
-from kluster.scripts.dispatch.products import NameRefused, NotRemoved, Products
-from kluster.scripts.dispatch.train import Stopped
 
 ISSUE = 917
 PULL = 4917
@@ -74,7 +71,7 @@ class World:
     checkout: Path
     forge: RemoteForge
     reviewed: str
-    built: Products
+    built: products.Products
 
     def review(self, head: str, heading: str = '## Review (combined)') -> None:
         held = self.forge.requests[PULL]
@@ -84,14 +81,14 @@ class World:
     def merge(
         self,
         remains: str | None = None,
-        repository: Jj | None = None,
+        repository: merge.Jj | None = None,
         word: str | None = None,
         past: Sequence[str] = (),
         session: str = SESSION,
     ) -> PullRequest:
         """Queue the pull request and land the queue, as `dispatch merge <pr> <head> --land` does."""
-        asked = Asked.of(PULL, self.reviewed, remains=remains, operator_word=word, past=past)
-        repository = repository or Jj(self.checkout)
+        asked = merge.Asked.of(PULL, self.reviewed, remains=remains, operator_word=word, past=past)
+        repository = repository or merge.Jj(self.checkout)
         merge.queue(self.forge, repository, asked, session)
         wait = self.forge.clock.wait()
         out = train.land(self.forge, repository, session, pull=PULL, wait=wait, built=self.built, rules={})
@@ -196,7 +193,7 @@ def _world(
     forge.requests[PULL] = PullRequest(PULL, 'dispatch: the merge', BODY.format(line=line), 'OPEN', BRANCH, '', '', ())
     reviewing = _brief(tmp_path, f'---\n{front}role: review\nowned: []\npr: {PULL}\n---\n')
     _ = claim.claim(forge, claim.Dispatch(reviewing, SESSION), ISSUE)
-    built = Products(tmp_path / 'dispatch')
+    built = products.Products(tmp_path / 'dispatch')
     return World(remote, checkout, forge, reviewed, built)
 
 
@@ -248,9 +245,9 @@ def test_a_merge_goes_on_past_a_directory_it_cannot_remove(
 ) -> None:
     """The directory is left with a warning that carries the reason, and the workspace goes all the same."""
 
-    class Refusing(Products):
+    class Refusing(products.Products):
         def remove(self, workspace: str) -> None:
-            raise NotRemoved(f'{self.of(workspace)} is left')
+            raise products.NotRemoved(f'{self.of(workspace)} is left')
 
     world = _world(tmp_path, monkeypatch)
     directory = _build(world, WORKSPACE)
@@ -265,8 +262,8 @@ def test_a_merge_goes_on_past_a_directory_it_cannot_remove(
 
 @pytest.mark.parametrize('name', ['', '.', '..', 'a/b', '../outside', '/absolute'])
 def test_a_name_that_is_not_one_path_segment_names_no_directory(name: str) -> None:
-    with pytest.raises(NameRefused):
-        _ = Products(Path('/root-of-the-case')).of(name)
+    with pytest.raises(products.NameRefused):
+        _ = products.Products(Path('/root-of-the-case')).of(name)
 
 
 @pytest.mark.parametrize(('closes', 'remains'), [(True, None), (False, 'the live drill')], ids=['closes', 'refs'])
@@ -301,7 +298,7 @@ def test_a_designs_pull_request_merges_and_its_dispatch_ends_as_a_builders_does(
     world.review(world.reviewed)
     world.forge.fail = {'relabel'}
 
-    with pytest.raises(Stopped, match='close-out stopped'):
+    with pytest.raises(train.Stopped, match='close-out stopped'):
         _ = world.merge()
     assert not world.dispatches()
     _ = world.merge()
@@ -336,7 +333,7 @@ def test_a_rerun_leaves_open_the_issue_a_refs_design_left_open(
     world.review(world.reviewed)
     world.forge.fail = {failing}
 
-    with pytest.raises(Stopped, match='close-out stopped'):
+    with pytest.raises(train.Stopped, match='close-out stopped'):
         _ = world.merge(remains='the rest')
     assert world.forge.issue(ISSUE).open
     _ = world.merge()
@@ -369,9 +366,9 @@ def test_a_pull_request_merged_by_hand_is_closed_out_on_what_its_holder_says_rem
     world = _world(tmp_path, monkeypatch, closes=False)
     world.forge.merge_by_hand(PULL)
 
-    with pytest.raises(Refused) as refused:
+    with pytest.raises(claim.Refused) as refused:
         _ = world.merge()
-    assert [r.precondition for r in refused.value.refusals] == [Precondition.REMAINS]
+    assert [r.precondition for r in refused.value.refusals] == [claim.Precondition.REMAINS]
     _ = world.merge(remains='the rest')
 
     assert not world.dispatches()
@@ -404,7 +401,7 @@ def test_the_session_that_merged_finishes_its_close_out_beside_another_sessions_
     world.review(world.reviewed)
     world.forge.fail = {failing}
 
-    with pytest.raises(Stopped, match='close-out stopped'):
+    with pytest.raises(train.Stopped, match='close-out stopped'):
         _ = world.merge()
     _ = world.merge()
 
@@ -425,10 +422,10 @@ def test_a_merged_pull_request_with_no_ready_record_of_its_holders_is_closed_out
         world.forge.comment(ISSUE, ready.Ready(SESSION, PULL, world.reviewed).render())
     world.forge.merge_by_hand(PULL)
 
-    with pytest.raises(Refused) as refused:
+    with pytest.raises(claim.Refused) as refused:
         _ = world.merge()
 
-    assert [r.precondition for r in refused.value.refusals] == [Precondition.NOT_HELD]
+    assert [r.precondition for r in refused.value.refusals] == [claim.Precondition.NOT_HELD]
     assert world.dispatches()
 
 
@@ -514,21 +511,21 @@ def _closing_beside_a_sibling(world: World) -> None:
 @pytest.mark.parametrize(
     ('arrange', 'precondition'),
     [
-        (_moved, Precondition.HEAD),
+        (_moved, claim.Precondition.HEAD),
         # The same change to `git patch-id`, which ignores whitespace: a
         # space taken out, and the line indented, which in Python moves a
         # statement into or out of a block.
-        (_moved_and_fetched('thework\n'), Precondition.HEAD),
-        (_moved_and_fetched('    the work\n'), Precondition.HEAD),
-        (_its_first_commit_amended, Precondition.HEAD),
-        (_a_draft, Precondition.CLOSED),
-        (_into_another_branch, Precondition.CLOSED),
-        (_reviewed_earlier, Precondition.REVIEW),
-        (_moved_under_a_colon_heading, Precondition.HEAD),
-        (_reviewed_under_another_heading, Precondition.REVIEW),
-        (_named_out_of_the_store, Precondition.HEAD),
-        (_closing_beside_a_sibling, Precondition.OTHERS_LIVE),
-        (_closing_under_records_that_do_not_read, Precondition.RECORD_UNREADABLE),
+        (_moved_and_fetched('thework\n'), claim.Precondition.HEAD),
+        (_moved_and_fetched('    the work\n'), claim.Precondition.HEAD),
+        (_its_first_commit_amended, claim.Precondition.HEAD),
+        (_a_draft, claim.Precondition.CLOSED),
+        (_into_another_branch, claim.Precondition.CLOSED),
+        (_reviewed_earlier, claim.Precondition.REVIEW),
+        (_moved_under_a_colon_heading, claim.Precondition.HEAD),
+        (_reviewed_under_another_heading, claim.Precondition.REVIEW),
+        (_named_out_of_the_store, claim.Precondition.HEAD),
+        (_closing_beside_a_sibling, claim.Precondition.OTHERS_LIVE),
+        (_closing_under_records_that_do_not_read, claim.Precondition.RECORD_UNREADABLE),
     ],
     ids=[
         'moved-head',
@@ -546,13 +543,13 @@ def _closing_beside_a_sibling(world: World) -> None:
     ],
 )
 def test_a_merge_is_refused_before_it_changes_anything(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arrange: Callable[[World], None], precondition: Precondition
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arrange: Callable[[World], None], precondition: claim.Precondition
 ) -> None:
     world = _world(tmp_path, monkeypatch)
     arrange(world)
     branch, main = world.remote.ref(BRANCH), world.remote.ref('main')
 
-    with pytest.raises(Refused) as refused:
+    with pytest.raises(claim.Refused) as refused:
         _ = world.merge()
 
     assert [r.precondition for r in refused.value.refusals] == [precondition]
@@ -606,10 +603,10 @@ def test_a_merge_does_not_close_another_issue_under_its_live_dispatch(
     world.review(world.reviewed)
     main = world.remote.ref('main')
 
-    with pytest.raises(Refused) as refused:
+    with pytest.raises(claim.Refused) as refused:
         _ = world.merge()
 
-    assert [r.precondition for r in refused.value.refusals] == [Precondition.OTHERS_LIVE]
+    assert [r.precondition for r in refused.value.refusals] == [claim.Precondition.OTHERS_LIVE]
     assert f'#{OTHER}' in refused.value.refusals[0].detail
     assert world.remote.ref('main') == main
     assert world.forge.issue(OTHER).open
@@ -698,7 +695,7 @@ def test_what_lands_in_the_wait_on_an_issue_the_merge_closes_leaves_it_unmerged(
     world.review(world.reviewed)
     world.forge.clock.in_pause = [lambda: lands(world)]
 
-    with pytest.raises((LeftOut, Stopped)):
+    with pytest.raises((LeftOut, train.Stopped)):
         _ = world.merge()
 
     assert not world.moves()
@@ -833,7 +830,7 @@ def test_a_record_posted_while_the_merge_runs_that_does_not_read_stops_the_close
     else:
         world.forge.before_merge = lambda: _unreadable_record(world)
 
-    with pytest.raises(Stopped, match='close-out stopped'):
+    with pytest.raises(train.Stopped, match='close-out stopped'):
         _ = world.merge()
 
     assert world.forge.requests[PULL].state == 'MERGED'
@@ -867,10 +864,10 @@ def test_a_record_that_leaves_its_issue_open_needs_what_remains(
     world = _world(tmp_path, monkeypatch, closes=False)
     world.review(world.reviewed)
 
-    with pytest.raises(Refused) as refused:
+    with pytest.raises(claim.Refused) as refused:
         _ = world.merge()
 
-    assert [r.precondition for r in refused.value.refusals] == [Precondition.REMAINS]
+    assert [r.precondition for r in refused.value.refusals] == [claim.Precondition.REMAINS]
 
 
 def test_a_change_whose_hunk_main_already_carries_lands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -898,10 +895,10 @@ def test_a_fold_lands_once_a_review_names_its_head(tmp_path: Path, monkeypatch: 
     _ = run(world.checkout, 'jj', 'squash', '--from', BRANCH, '--into', f'{BRANCH}-', '-m', 'the work')
     _ = run(world.checkout, 'jj', 'git', 'push', '--bookmark', BRANCH)
 
-    with pytest.raises(Refused) as refused:
+    with pytest.raises(claim.Refused) as refused:
         _ = world.merge()
 
-    assert [r.precondition for r in refused.value.refusals] == [Precondition.HEAD]
+    assert [r.precondition for r in refused.value.refusals] == [claim.Precondition.HEAD]
     world.unmerged()
 
     world.reviewed = world.head()
@@ -923,7 +920,7 @@ def test_a_commit_is_rebuilt_the_same_whatever_the_machine_sets_of_a_merge(
     _ = run(other, 'git', 'commit', '-q', '-m', 'the move')
     _ = run(other, 'git', 'push', '-q', 'origin', 'HEAD:moves')
     _ = run(world.checkout, 'jj', 'git', 'fetch')
-    repository, moves = Jj(world.checkout), [world.remote.ref('moves')]
+    repository, moves = merge.Jj(world.checkout), [world.remote.ref('moves')]
 
     built = repository.rebuild(moves, onto)
     for setting, value in (('merge.renames', 'false'), ('diff.renames', 'false'), ('merge.renameLimit', '1')):
@@ -943,7 +940,7 @@ def test_a_signed_commit_is_rebuilt_with_all_but_its_signature(tmp_path: Path, m
     _ = signed.write_text(f'{headers}\n{signature}\n{message}')
     commit = run(world.checkout, 'git', 'hash-object', '-t', 'commit', '-w', str(signed)).strip()
     _ = run(world.checkout, 'jj', 'git', 'fetch')
-    repository = Jj(world.checkout)
+    repository = merge.Jj(world.checkout)
 
     rebuilt = repository.rebuild([commit], repository.main())
 
@@ -965,7 +962,7 @@ def test_a_close_out_that_stopped_is_finished_by_merging_again(
     world.forge.fail = {failing}
     remains = None if closes else 'the live drill'
 
-    with pytest.raises(Stopped, match='close-out stopped'):
+    with pytest.raises(train.Stopped, match='close-out stopped'):
         _ = world.merge(remains=remains)
     assert world.forge.requests[PULL].state == 'MERGED'
     _ = world.merge(remains=remains)
@@ -1039,7 +1036,7 @@ def test_a_word_naming_another_preview_leaves_it_out_naming_the_red_one(
 
 
 @pytest.mark.parametrize(
-    ('word', 'refusal'), [('  ', claim.WordRefused), (None, NoWord)], ids=['blank-word', 'past-without-a-word']
+    ('word', 'refusal'), [('  ', claim.WordRefused), (None, merge.NoWord)], ids=['blank-word', 'past-without-a-word']
 )
 def test_a_word_that_licenses_nothing_is_refused_before_anything_changes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, word: str | None, refusal: type[Exception]
@@ -1097,7 +1094,7 @@ def test_a_close_out_that_dies_after_any_write_is_finished_by_another_session_wi
     world.forge.keywords = keywords
     world.forge.fails = _red_preview
     word = 'The k8s-base preview is red on the provider outage; merge it.'
-    elsewhere = Jj(cloned(world.remote, 'elsewhere'))
+    elsewhere = merge.Jj(cloned(world.remote, 'elsewhere'))
     built = _build(world, WORKSPACE)
     made: list[str] = []
 
@@ -1109,7 +1106,7 @@ def test_a_close_out_that_dies_after_any_write_is_finished_by_another_session_wi
     world.forge.after_write = dies
     with pytest.raises(Died):
         _ = world.merge(remains=None if closes else 'the live drill', word=word, past=[RED_PREVIEW])
-    built_there = Products(tmp_path / 'dispatch-elsewhere')
+    built_there = products.Products(tmp_path / 'dispatch-elsewhere')
     for _ in range(20):
         found = audit.audit(world.forge, _workspaces(world), world.built)
         owed = [f for f in found if f.anomaly is audit.Anomaly.CLOSE_OUT_OWED]
@@ -1164,7 +1161,7 @@ def test_a_reviewed_pull_request_is_handed_over_and_landed_from_the_forge_alone(
 
     taken = claim.Dispatch(brief.read(claimed.encode()), ELSEWHERE)
     _ = claim.claim(world.forge, taken, ISSUE)
-    _ = world.merge(repository=Jj(cloned(world.remote, 'elsewhere')), session=ELSEWHERE)
+    _ = world.merge(repository=merge.Jj(cloned(world.remote, 'elsewhere')), session=ELSEWHERE)
 
     assert 'reviewed, and not queued' in _ended_by(world, SESSION)
     assert world.forge.requests[PULL].state == 'MERGED'
@@ -1203,9 +1200,9 @@ def test_work_goes_on_under_another_branch_from_a_copy_while_the_old_one_stands(
     old = world.forge.requests[PULL]
     world.forge.requests[PULL + 1] = replace(old, number=PULL + 1, state='OPEN', branch=branch, comments=(review,))
 
-    merge.queue(world.forge, Jj(there), Asked.of(PULL + 1, head), ELSEWHERE)
+    merge.queue(world.forge, merge.Jj(there), merge.Asked.of(PULL + 1, head), ELSEWHERE)
     wait = world.forge.clock.wait()
-    assert not train.land(world.forge, Jj(there), ELSEWHERE, wait=wait, built=world.built, rules={})
+    assert not train.land(world.forge, merge.Jj(there), ELSEWHERE, wait=wait, built=world.built, rules={})
 
     main = world.remote.ref('main')
     assert run(world.remote.bare, 'git', 'show', f'{main}:work.txt') == 'the work\n'

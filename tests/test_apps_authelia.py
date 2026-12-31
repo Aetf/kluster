@@ -76,7 +76,7 @@ from pulumi import runtime
 from shared_container import cleared
 
 from kluster import conventions
-from kluster.components.apps import Backend
+from kluster.components.apps import Backend, storage
 from kluster.components.apps.authelia import (
     AUTH_CANARY,
     CANARY_NAMESPACE,
@@ -99,7 +99,6 @@ from kluster.components.apps.exim import HOST as SMTP_HOST
 from kluster.components.apps.exim import PORT as SMTP_PORT
 from kluster.components.apps.exposure import PORTAL, Portal, route
 from kluster.components.apps.memhub import server
-from kluster.components.apps.storage import claim_name
 from kluster.components.monitoring.operator_objects import type_token
 from kluster.conventions.routes import PROXIED, REWRITE, Direct, Exposure, Gate, Proxied, Route
 from kluster.conventions.sso import Factor
@@ -453,7 +452,7 @@ def test_one_server_holds_the_database_at_a_time(portal: Recorder) -> None:
 
 
 def test_the_users_and_the_database_are_on_the_claim_backed_up_as_precious_and_protected(portal: Recorder) -> None:
-    name = claim_name('storage', 1)
+    name = storage.claim_name('storage', 1)
     (logical,) = [it.name for it in portal.of_type(CLAIM) if it.inputs['metadata']['name'] == name]
     config = configuration(portal)
     pod, container = pod_of(portal), container_of(portal)

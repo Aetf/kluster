@@ -326,8 +326,7 @@ import pytest
 
 from kluster.lib import stack_environment
 from kluster.lib import workstation as lib_workstation
-from kluster.scripts.credentials import masters, workstation
-from kluster.scripts.credentials.kdbx import KdbxError, KdbxStore
+from kluster.scripts.credentials import kdbx, masters, workstation
 
 CHECKOUT = Path(os.environ['DECOY_CHECKOUT']).resolve()
 DECOYS = CHECKOUT / '.credentials'
@@ -360,8 +359,8 @@ def test_a_module_fixture_finds_no_root(held_from_a_module_fixture: dict[str, di
 
 def test_the_roots_the_kit_and_the_operator_passphrase_are_absent() -> None:
     assert all(layer is None for fields in _held().values() for layer in fields.values())
-    with pytest.raises(KdbxError):
-        KdbxStore.from_env()
+    with pytest.raises(kdbx.KdbxError):
+        kdbx.KdbxStore.from_env()
     with pytest.raises(stack_environment.EnvironmentRefused):
         stack_environment.operator_passphrase(lib_workstation.repo_root(), ask=lambda _question: None)
 

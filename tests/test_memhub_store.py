@@ -22,7 +22,6 @@ import pytest
 from file_system_clock import FileSystemClock
 
 from kluster.components.apps.memhub import store
-from kluster.components.apps.memhub.store import INDEX_FILE, Document, Refused, Store, Unavailable
 
 SOURCE = 'a-connector'
 
@@ -30,9 +29,9 @@ SOURCE = 'a-connector'
 ROOM = 100_000
 
 
-def store_of(root: Path, rules: str = 'rules.md') -> Store:
+def store_of(root: Path, rules: str = 'rules.md') -> store.Store:
     """A store whose deadline no stall reaches before the case's own bound does."""
-    return Store(root, rules=rules, deadline=3600)
+    return store.Store(root, rules=rules, deadline=3600)
 
 
 def note(name: str = 'a note', description: str = 'what it says', body: str = 'The body.', extra: str = '') -> str:
@@ -56,7 +55,7 @@ def root(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def notes(root: Path) -> Store:
+def notes(root: Path) -> store.Store:
     return store_of(root)
 
 
@@ -83,25 +82,25 @@ def notes(root: Path) -> Store:
         'a' * 253 + '.md',
     ],
 )
-def test_a_path_that_names_no_note_is_neither_read_nor_changed(root: Path, notes: Store, path: str) -> None:
+def test_a_path_that_names_no_note_is_neither_read_nor_changed(root: Path, notes: store.Store, path: str) -> None:
     (root / 'below').mkdir()
     (root.parent / 'outside.md').write_text(note())
     before = tree(root.parent)
 
-    with pytest.raises(Refused):
+    with pytest.raises(store.Refused):
         notes.read(path)
-    with pytest.raises(Refused):
+    with pytest.raises(store.Refused):
         notes.write(path, note(body='Another.'), source=SOURCE)
-    with pytest.raises(Refused):
+    with pytest.raises(store.Refused):
         notes.edit(path, 'body', 'text', source=SOURCE)
-    with pytest.raises(Refused):
+    with pytest.raises(store.Refused):
         notes.delete(path, digest(root.parent / 'outside.md'))
 
     assert tree(root.parent) == before
 
 
 @pytest.mark.parametrize('path', ['link.md', 'linked/outside.md', 'below/linked/outside.md'])
-def test_a_link_is_followed_at_no_depth(root: Path, notes: Store, path: str) -> None:
+def test_a_link_is_followed_at_no_depth(root: Path, notes: store.Store, path: str) -> None:
     outside = root.parent / 'outside'
     outside.mkdir()
     (outside / 'outside.md').write_text(note())
@@ -111,15 +110,15 @@ def test_a_link_is_followed_at_no_depth(root: Path, notes: Store, path: str) -> 
     (root / 'below' / 'linked').symlink_to(outside)
     before = tree(outside)
 
-    with pytest.raises(Refused):
+    with pytest.raises(store.Refused):
         notes.read(path)
-    with pytest.raises(Refused):
+    with pytest.raises(store.Refused):
         notes.write(path, note(body='Another.'), source=SOURCE, expected_hash=digest(outside / 'outside.md'))
-    with pytest.raises(Refused):
+    with pytest.raises(store.Refused):
         notes.write(path, note(body='Another.'), source=SOURCE)
-    with pytest.raises(Refused):
+    with pytest.raises(store.Refused):
         notes.edit(path, 'body', 'text', source=SOURCE)
-    with pytest.raises(Refused):
+    with pytest.raises(store.Refused):
         notes.delete(path, digest(outside / 'outside.md'))
 
     assert (root / 'link.md').is_symlink()
@@ -127,12 +126,12 @@ def test_a_link_is_followed_at_no_depth(root: Path, notes: Store, path: str) -> 
     assert notes.index(ROOM).notes == []
 
 
-def test_what_is_no_file_is_not_read(root: Path, notes: Store) -> None:
+def test_what_is_no_file_is_not_read(root: Path, notes: store.Store) -> None:
     (root / 'directory.md').mkdir()
     os.mkfifo(root / 'pipe.md')
 
     for path in ('directory.md', 'pipe.md'):
-        with pytest.raises(Refused):
+        with pytest.raises(store.Refused):
             notes.read(path)
     assert notes.index(ROOM).notes == []
 
@@ -140,7 +139,7 @@ def test_what_is_no_file_is_not_read(root: Path, notes: Store) -> None:
 # Writes
 
 
-def test_a_note_written_is_the_note_read(root: Path, notes: Store) -> None:
+def test_a_note_written_is_the_note_read(root: Path, notes: store.Store) -> None:
     (root / 'below').mkdir()
     created = notes.write('below/a.md', note(), source=SOURCE).hash
     first = notes.read('below/a.md')
@@ -149,12 +148,12 @@ def test_a_note_written_is_the_note_read(root: Path, notes: Store) -> None:
 
     assert first.hash == created == hashlib.sha256(first.content.encode()).hexdigest()
     assert replaced.hash == hashlib.sha256(first.content.replace('body', 'text').encode()).hexdigest()
-    assert notes.read('below/a.md') == Document(
+    assert notes.read('below/a.md') == store.Document(
         'below/a.md', first.content.replace('The body.', 'Edited.'), edited.hash
     )
 
 
-def test_a_new_note_is_readable_by_all_and_a_replaced_one_keeps_its_mode(root: Path, notes: Store) -> None:
+def test_a_new_note_is_readable_by_all_and_a_replaced_one_keeps_its_mode(root: Path, notes: store.Store) -> None:
     previous = os.umask(0o077)
     try:
         created = notes.write('a.md', note(), source=SOURCE).hash
@@ -169,14 +168,14 @@ def test_a_new_note_is_readable_by_all_and_a_replaced_one_keeps_its_mode(root: P
         os.umask(previous)
 
 
-def test_a_stale_hash_is_refused_and_the_current_one_is_not_told(root: Path, notes: Store) -> None:
+def test_a_stale_hash_is_refused_and_the_current_one_is_not_told(root: Path, notes: store.Store) -> None:
     stale = notes.write('a.md', note(), source=SOURCE).hash
     (root / 'a.md').write_text(note(body='Written by another machine.'))
     before = tree(root)
 
-    with pytest.raises(Refused) as written:
+    with pytest.raises(store.Refused) as written:
         notes.write('a.md', note(body='Another.'), source=SOURCE, expected_hash=stale)
-    with pytest.raises(Refused) as deleted:
+    with pytest.raises(store.Refused) as deleted:
         notes.delete('a.md', stale)
 
     # A caller that had it could send it back and pass for one that read the note.
@@ -184,31 +183,31 @@ def test_a_stale_hash_is_refused_and_the_current_one_is_not_told(root: Path, not
     assert tree(root) == before
 
 
-def test_a_note_that_exists_is_not_created_again(root: Path, notes: Store) -> None:
+def test_a_note_that_exists_is_not_created_again(root: Path, notes: store.Store) -> None:
     (root / 'a.md').write_text(note())
     before = tree(root)
 
-    with pytest.raises(Refused):
+    with pytest.raises(store.Refused):
         notes.write('a.md', note(body='Another.'), source=SOURCE)
 
     assert tree(root) == before
 
 
-def test_a_note_that_is_gone_is_not_changed(root: Path, notes: Store) -> None:
+def test_a_note_that_is_gone_is_not_changed(root: Path, notes: store.Store) -> None:
     known = notes.write('a.md', note(), source=SOURCE).hash
     (root / 'a.md').unlink()
 
-    with pytest.raises(Refused):
+    with pytest.raises(store.Refused):
         notes.write('a.md', note(), source=SOURCE, expected_hash=known)
-    with pytest.raises(Refused):
+    with pytest.raises(store.Refused):
         notes.edit('a.md', 'body', 'text', source=SOURCE)
-    with pytest.raises(Refused):
+    with pytest.raises(store.Refused):
         notes.delete('a.md', known)
 
     assert tree(root) == {}
 
 
-def test_of_many_creators_of_one_name_one_wins(root: Path, notes: Store) -> None:
+def test_of_many_creators_of_one_name_one_wins(root: Path, notes: store.Store) -> None:
     writers = 8
     together = threading.Barrier(writers)
 
@@ -216,7 +215,7 @@ def test_of_many_creators_of_one_name_one_wins(root: Path, notes: Store) -> None
         together.wait()
         try:
             return notes.write('a.md', note(body=f'Writer {writer}.'), source=SOURCE).hash
-        except Refused:
+        except store.Refused:
             return None
 
     with ThreadPoolExecutor(writers) as threads:
@@ -227,8 +226,8 @@ def test_of_many_creators_of_one_name_one_wins(root: Path, notes: Store) -> None
 
 
 @pytest.mark.parametrize('name', ['a?.md', 'a:b.md', 'a\\b.md', 'con.md', 'Lpt1.x.md'])
-def test_a_name_another_machine_cannot_hold_is_given_to_no_new_note(root: Path, notes: Store, name: str) -> None:
-    with pytest.raises(Refused):
+def test_a_name_another_machine_cannot_hold_is_given_to_no_new_note(root: Path, notes: store.Store, name: str) -> None:
+    with pytest.raises(store.Refused):
         notes.write(name, note(), source=SOURCE)
     assert tree(root) == {}
 
@@ -241,39 +240,39 @@ def test_a_name_another_machine_cannot_hold_is_given_to_no_new_note(root: Path, 
 
 @pytest.mark.parametrize(('there', 'new'), [('Notes.md', 'notes.md'), ('caf\u00e9.md', 'cafe\u0301.md')])
 def test_a_new_note_that_is_one_file_with_another_on_some_machines_is_refused(
-    root: Path, notes: Store, there: str, new: str
+    root: Path, notes: store.Store, there: str, new: str
 ) -> None:
     (root / there).write_text(note())
 
-    with pytest.raises(Refused):
+    with pytest.raises(store.Refused):
         notes.write(new, note(body='Another.'), source=SOURCE)
 
     assert set(tree(root)) == {there}
 
 
 def test_a_full_directory_takes_no_new_note_and_still_replaces_one(
-    root: Path, notes: Store, monkeypatch: pytest.MonkeyPatch
+    root: Path, notes: store.Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(store, 'MAX_NOTES', 2)
     (root / 'below').mkdir()
     notes.write('below/a.md', note(), source=SOURCE)
     known = notes.write('b.md', note(), source=SOURCE).hash
 
-    with pytest.raises(Refused):
+    with pytest.raises(store.Refused):
         notes.write('c.md', note(), source=SOURCE)
     notes.write('b.md', note(body='Another.'), source=SOURCE, expected_hash=known)
 
     assert set(tree(root)) == {'below/a.md', 'b.md'}
 
 
-def test_a_conflict_copy_is_deleted_and_never_written(root: Path, notes: Store) -> None:
+def test_a_conflict_copy_is_deleted_and_never_written(root: Path, notes: store.Store) -> None:
     copy = 'a.sync-conflict-20261224-101010-ABCDEFG.md'
     (root / copy).write_text(note())
     before = tree(root)
 
-    with pytest.raises(Refused):
+    with pytest.raises(store.Refused):
         notes.write(copy, note(body='Another.'), source=SOURCE, expected_hash=digest(root / copy))
-    with pytest.raises(Refused):
+    with pytest.raises(store.Refused):
         notes.edit(copy, 'body', 'text', source=SOURCE)
     assert tree(root) == before
 
@@ -281,13 +280,13 @@ def test_a_conflict_copy_is_deleted_and_never_written(root: Path, notes: Store) 
     assert tree(root) == {}
 
 
-def test_a_note_over_the_size_bound_is_not_written(root: Path, notes: Store) -> None:
+def test_a_note_over_the_size_bound_is_not_written(root: Path, notes: store.Store) -> None:
     notes.write('a.md', note(body='a' * (store.MAX_BYTES - 200)), source=SOURCE)
 
-    with pytest.raises(Refused):
+    with pytest.raises(store.Refused):
         notes.write('b.md', note(body='a' * store.MAX_BYTES), source=SOURCE)
     before = tree(root)
-    with pytest.raises(Refused):
+    with pytest.raises(store.Refused):
         notes.edit('a.md', 'what it says', 'b' * 300, source=SOURCE)
     assert tree(root) == before
 
@@ -297,7 +296,7 @@ def test_a_note_over_the_size_bound_is_not_written(root: Path, notes: Store) -> 
 # Edits and deletions
 
 
-def test_edits_of_different_passages_made_at_once_all_land(root: Path, notes: Store) -> None:
+def test_edits_of_different_passages_made_at_once_all_land(root: Path, notes: store.Store) -> None:
     editors = 8
     notes.write('a.md', note(body='\n'.join(f'Passage {editor}.' for editor in range(editors))), source=SOURCE)
     together = threading.Barrier(editors)
@@ -318,11 +317,11 @@ def test_edits_of_different_passages_made_at_once_all_land(root: Path, notes: St
     ['', 'The body', 'Twice.', 'aa'],
     ids=['empty', 'changed since it was read', 'there twice', 'there twice over itself'],
 )
-def test_a_passage_that_is_not_in_one_place_is_not_edited(root: Path, notes: Store, old_text: str) -> None:
+def test_a_passage_that_is_not_in_one_place_is_not_edited(root: Path, notes: store.Store, old_text: str) -> None:
     (root / 'a.md').write_text(note(body='Changed by another machine. Twice. Twice. aaa'))
     before = tree(root)
 
-    with pytest.raises(Refused):
+    with pytest.raises(store.Refused):
         notes.edit('a.md', old_text, 'Mine.', source=SOURCE)
 
     assert tree(root) == before
@@ -333,17 +332,19 @@ def test_a_passage_that_is_not_in_one_place_is_not_edited(root: Path, notes: Sto
     [('---\nname', 'name'), ('name: a note\n', ''), ('name: a note', 'name: ['), ('body', '\ud800')],
     ids=['no front matter', 'no name', 'no YAML', 'no text'],
 )
-def test_an_edit_that_leaves_no_note_is_not_written(root: Path, notes: Store, old_text: str, new_text: str) -> None:
+def test_an_edit_that_leaves_no_note_is_not_written(
+    root: Path, notes: store.Store, old_text: str, new_text: str
+) -> None:
     (root / 'a.md').write_text(note())
     before = tree(root)
 
-    with pytest.raises(Refused):
+    with pytest.raises(store.Refused):
         notes.edit('a.md', old_text, new_text, source=SOURCE)
 
     assert tree(root) == before
 
 
-def test_an_edit_signs_a_note_and_leaves_a_file_without_front_matter_as_it_is(root: Path, notes: Store) -> None:
+def test_an_edit_signs_a_note_and_leaves_a_file_without_front_matter_as_it_is(root: Path, notes: store.Store) -> None:
     (root / 'a.md').write_text(note(extra='source: another\n'))
     (root / 'bare.md').write_text('One.\r\nTwo.\r\n')
 
@@ -355,13 +356,13 @@ def test_an_edit_signs_a_note_and_leaves_a_file_without_front_matter_as_it_is(ro
     assert (root / 'bare.md').read_bytes() == b'Two.\r\n'
 
 
-def test_the_index_and_the_rules_are_edited_and_never_deleted(root: Path, notes: Store) -> None:
+def test_the_index_and_the_rules_are_edited_and_never_deleted(root: Path, notes: store.Store) -> None:
     (root / 'memory').mkdir()
-    for path in (INDEX_FILE, 'rules.md'):
+    for path in (store.INDEX_FILE, 'rules.md'):
         (root / path).write_text('One.\n')
         notes.edit(path, 'One.', 'Two.', source=SOURCE)
 
-        with pytest.raises(Refused):
+        with pytest.raises(store.Refused):
             notes.delete(path, digest(root / path))
 
         assert (root / path).read_text() == 'Two.\n'
@@ -385,7 +386,7 @@ def test_the_index_and_the_rules_are_edited_and_never_deleted(root: Path, notes:
     ],
 )
 def test_a_deletion_names_the_files_that_still_link_to_the_note(
-    root: Path, notes: Store, link: str, names_it: bool
+    root: Path, notes: store.Store, link: str, names_it: bool
 ) -> None:
     (root / 'memory').mkdir()
     (root / 'memory' / '网关 笔记.md').write_text(note(body='[[网关 笔记]]'))
@@ -397,7 +398,7 @@ def test_a_deletion_names_the_files_that_still_link_to_the_note(
     assert set(tree(root)) == {'memory/a.md'}
 
 
-def test_a_deletion_names_the_file_that_imports_the_note(root: Path, notes: Store) -> None:
+def test_a_deletion_names_the_file_that_imports_the_note(root: Path, notes: store.Store) -> None:
     (root / 'global').mkdir()
     (root / 'global' / 'rules.md').write_text('# Rules\n@../a.md\n')
     (root / 'a.md').write_text(note())
@@ -441,14 +442,16 @@ def test_a_deletion_names_the_file_that_imports_the_note(root: Path, notes: Stor
         note(body='\ud800'),
     ],
 )
-def test_a_note_without_the_front_matter_a_note_has_is_not_written(root: Path, notes: Store, content: str) -> None:
-    with pytest.raises(Refused):
+def test_a_note_without_the_front_matter_a_note_has_is_not_written(
+    root: Path, notes: store.Store, content: str
+) -> None:
+    with pytest.raises(store.Refused):
         notes.write('a.md', content, source=SOURCE)
 
     assert tree(root) == {}
 
 
-def test_the_other_keys_of_a_note_are_taken_as_they_are_typed(notes: Store) -> None:
+def test_the_other_keys_of_a_note_are_taken_as_they_are_typed(notes: store.Store) -> None:
     content = note(
         extra='status: active\nvalid_until: 2027-01-31\nrequires: [a, b]\nmachine: any\n' + f'source: "{SOURCE}"\n'
     )
@@ -457,7 +460,7 @@ def test_the_other_keys_of_a_note_are_taken_as_they_are_typed(notes: Store) -> N
     assert notes.read('a.md').content == content
 
 
-def test_a_file_without_front_matter_is_replaced_without_or_given_some(root: Path, notes: Store) -> None:
+def test_a_file_without_front_matter_is_replaced_without_or_given_some(root: Path, notes: store.Store) -> None:
     (root / 'a.md').write_text('Bare.\n')
 
     known = notes.write('a.md', 'Still bare.\n', source=SOURCE, expected_hash=digest(root / 'a.md')).hash
@@ -468,7 +471,7 @@ def test_a_file_without_front_matter_is_replaced_without_or_given_some(root: Pat
     signed = (root / 'a.md').read_text()
     assert SOURCE in signed
 
-    with pytest.raises(Refused):
+    with pytest.raises(store.Refused):
         notes.write('a.md', 'Bare again.\n', source=SOURCE, expected_hash=known)
     assert tree(root) == {'a.md': signed.encode()}
 
@@ -486,15 +489,17 @@ def test_a_file_without_front_matter_is_replaced_without_or_given_some(root: Pat
         ('# kept\nstatus:   "active"\n', '# kept\nstatus:   "active"\nsource: "a-connector"\n'),
     ],
 )
-def test_the_source_of_a_note_is_the_writer_s_whatever_it_was_sent_as(notes: Store, sent: str, written: str) -> None:
+def test_the_source_of_a_note_is_the_writer_s_whatever_it_was_sent_as(
+    notes: store.Store, sent: str, written: str
+) -> None:
     notes.write('a.md', note(extra=sent), source=SOURCE)
 
     assert notes.read('a.md').content == note(extra=written)
 
 
 @pytest.mark.parametrize('extra', ['? source\n: another\n', 'source: another\nsource: again\n', 'kept: 1\n...\n'])
-def test_a_note_whose_source_cannot_be_set_is_not_written(root: Path, notes: Store, extra: str) -> None:
-    with pytest.raises(Refused):
+def test_a_note_whose_source_cannot_be_set_is_not_written(root: Path, notes: store.Store, extra: str) -> None:
+    with pytest.raises(store.Refused):
         notes.write('a.md', note(extra=extra), source=SOURCE)
 
     assert tree(root) == {}
@@ -503,7 +508,9 @@ def test_a_note_whose_source_cannot_be_set_is_not_written(root: Path, notes: Sto
 # The index and the search
 
 
-def test_where_there_is_no_index_every_note_is_listed_beside_every_conflict_copy(root: Path, notes: Store) -> None:
+def test_where_there_is_no_index_every_note_is_listed_beside_every_conflict_copy(
+    root: Path, notes: store.Store
+) -> None:
     (root / 'below').mkdir()
     (root / 'below' / 'b.md').write_text(note('b', 'the second'))
     (root / 'a.md').write_text(note('a', 'the first'))
@@ -532,7 +539,7 @@ def test_where_there_is_no_index_every_note_is_listed_beside_every_conflict_copy
     assert index.conflicts == ['a.sync-conflict-20261224-101010-ABCDEFG.md']
 
 
-def test_the_index_is_handed_over_with_the_notes_it_does_not_lead_to(root: Path, notes: Store) -> None:
+def test_the_index_is_handed_over_with_the_notes_it_does_not_lead_to(root: Path, notes: store.Store) -> None:
     (root / 'memory').mkdir()
     (root / 'agents').mkdir()
     index = (
@@ -540,7 +547,7 @@ def test_the_index_is_handed_over_with_the_notes_it_does_not_lead_to(root: Path,
         '- [Linked](linked.md) and [above](../above.md)\n'
         '- [An entry](entry.md) 【入口, a machine】 [[agent]]\n'
     )
-    (root / INDEX_FILE).write_text(index)
+    (root / store.INDEX_FILE).write_text(index)
     for path, body in {
         'above.md': '',
         'agents/agent.md': '[below](below.md)',
@@ -561,11 +568,11 @@ def test_the_index_is_handed_over_with_the_notes_it_does_not_lead_to(root: Path,
     assert [each.path for each in handed.notes] == ['linked.md', 'lone.md', 'memory/loose.md']
 
 
-def test_an_index_over_its_room_is_cut_and_what_only_its_end_led_to_is_listed(root: Path, notes: Store) -> None:
+def test_an_index_over_its_room_is_cut_and_what_only_its_end_led_to_is_listed(root: Path, notes: store.Store) -> None:
     (root / 'memory').mkdir()
     for name in ('first', 'last'):
         (root / 'memory' / f'{name}.md').write_text(note())
-    (root / INDEX_FILE).write_text(f'- [First](first.md)\n{"a" * 1000}\n- [Last](last.md)\n')
+    (root / store.INDEX_FILE).write_text(f'- [First](first.md)\n{"a" * 1000}\n- [Last](last.md)\n')
 
     handed = notes.index(500)
 
@@ -577,16 +584,16 @@ def test_an_index_over_its_room_is_cut_and_what_only_its_end_led_to_is_listed(ro
 
 @pytest.mark.parametrize('room', [0, 6])
 def test_with_room_for_no_index_every_note_is_listed_and_the_index_among_them(
-    root: Path, notes: Store, room: int
+    root: Path, notes: store.Store, room: int
 ) -> None:
     (root / 'memory').mkdir()
     (root / 'memory' / 'a.md').write_text(note())
-    (root / INDEX_FILE).write_text('- [A](a.md)\n' * 100)
+    (root / store.INDEX_FILE).write_text('- [A](a.md)\n' * 100)
 
     handed = notes.index(room)
 
     assert handed.text == ''
-    assert [each.path for each in handed.notes] == [INDEX_FILE, 'memory/a.md']
+    assert [each.path for each in handed.notes] == [store.INDEX_FILE, 'memory/a.md']
 
 
 def test_a_write_says_what_it_leaves_to_do_until_something_leads_to_the_note(root: Path) -> None:
@@ -594,22 +601,22 @@ def test_a_write_says_what_it_leaves_to_do_until_something_leads_to_the_note(roo
     for directory in ('global', 'memory'):
         (root / directory).mkdir()
     (root / 'global' / 'rules.md').write_text('@rule.md\n')
-    (root / INDEX_FILE).write_text('# Index\n')
+    (root / store.INDEX_FILE).write_text('# Index\n')
 
     new = notes.write('memory/a.md', note(), source=SOURCE)
-    index = notes.edit(INDEX_FILE, '# Index\n', '# Index\n- [A](a.md)\n', source=SOURCE)
+    index = notes.edit(store.INDEX_FILE, '# Index\n', '# Index\n- [A](a.md)\n', source=SOURCE)
     known = notes.edit('memory/a.md', 'body', 'text', source=SOURCE)
     beside = notes.write('global/new.md', note(), source=SOURCE)
     rule = notes.write('global/rule.md', note(), source=SOURCE)
     rules = notes.edit('global/rules.md', '@rule.md', 'First.\n@rule.md', source=SOURCE)
 
     assert new.todo is not None
-    assert INDEX_FILE in new.todo
+    assert store.INDEX_FILE in new.todo
     assert 'global/rules.md' not in new.todo
     assert beside.todo is not None
     assert 'global/rules.md' in beside.todo
     assert index.todo is not None
-    assert f'2 lines and {(root / INDEX_FILE).stat().st_size} bytes' in index.todo
+    assert f'2 lines and {(root / store.INDEX_FILE).stat().st_size} bytes' in index.todo
     assert (known.todo, rule.todo, rules.todo) == (None, None, None)
 
 
@@ -624,19 +631,19 @@ def test_a_write_says_what_it_leaves_to_do_until_something_leads_to_the_note(roo
     ids=['every line loaded', 'a line over', 'every byte loaded', 'bytes over'],
 )
 def test_a_write_of_the_index_says_to_shorten_it_only_where_a_session_would_not_load_it_whole(
-    root: Path, notes: Store, text: str, over: bool
+    root: Path, notes: store.Store, text: str, over: bool
 ) -> None:
     (root / 'memory').mkdir()
-    (root / INDEX_FILE).write_text('# Index\n')
+    (root / store.INDEX_FILE).write_text('# Index\n')
 
-    todo = notes.write(INDEX_FILE, text, source=SOURCE, expected_hash=digest(root / INDEX_FILE)).todo
+    todo = notes.write(store.INDEX_FILE, text, source=SOURCE, expected_hash=digest(root / store.INDEX_FILE)).todo
 
     assert todo is not None
     assert f'{len(text.encode())} bytes' in todo
     assert (store.ENTRY in todo) is over
 
 
-def test_a_long_name_and_description_are_cut_in_a_listing_and_searched_whole(root: Path, notes: Store) -> None:
+def test_a_long_name_and_description_are_cut_in_a_listing_and_searched_whole(root: Path, notes: store.Store) -> None:
     (root / 'a.md').write_text(note('n' * store.MAX_NAME + 'eedle', 'd' * store.MAX_DESCRIPTION + 'needle'))
 
     (listed,) = notes.index(ROOM).notes
@@ -646,7 +653,9 @@ def test_a_long_name_and_description_are_cut_in_a_listing_and_searched_whole(roo
     assert listed.description == hit.description == 'd' * store.MAX_DESCRIPTION + store.CUT
 
 
-def test_what_cannot_be_opened_hides_nothing_else(root: Path, notes: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_what_cannot_be_opened_hides_nothing_else(
+    root: Path, notes: store.Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
     (root / 'a.md').write_text(note())
     (root / 'closed.md').write_text(note())
     (root / 'shut').mkdir()
@@ -664,7 +673,9 @@ def test_what_cannot_be_opened_hides_nothing_else(root: Path, notes: Store, monk
     assert [(each.path, each.name) for each in notes.index(ROOM).notes] == [('a.md', 'a note'), ('closed.md', None)]
 
 
-def test_a_root_that_cannot_be_opened_is_unavailable(root: Path, notes: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_root_that_cannot_be_opened_is_unavailable(
+    root: Path, notes: store.Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
     real = os.open
 
     def refuse(path: str | Path, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
@@ -674,22 +685,22 @@ def test_a_root_that_cannot_be_opened_is_unavailable(root: Path, notes: Store, m
 
     monkeypatch.setattr(os, 'open', refuse)
 
-    with pytest.raises(Unavailable):
+    with pytest.raises(store.Unavailable):
         notes.index(ROOM)
 
 
-def test_a_note_without_front_matter_and_a_conflict_copy_are_read(root: Path, notes: Store) -> None:
+def test_a_note_without_front_matter_and_a_conflict_copy_are_read(root: Path, notes: store.Store) -> None:
     for path in ('bare.md', 'a.sync-conflict-20261224-101010-ABCDEFG.md'):
         (root / path).write_text('No front matter.\n')
         assert notes.read(path).content == 'No front matter.\n'
 
 
-def test_a_note_that_cannot_be_handed_over_as_it_is_is_not_read(root: Path, notes: Store) -> None:
+def test_a_note_that_cannot_be_handed_over_as_it_is_is_not_read(root: Path, notes: store.Store) -> None:
     (root / 'latin.md').write_bytes(b'caf\xe9\n')
     (root / 'large.md').write_text('a' * (store.MAX_BYTES + 1))
 
     for path in ('latin.md', 'large.md', 'missing.md', 'missing/a.md'):
-        with pytest.raises(Refused):
+        with pytest.raises(store.Refused):
             notes.read(path)
 
 
@@ -757,12 +768,12 @@ def test_an_import_that_cannot_be_taken_is_named_and_the_rest_is_loaded(
     assert [each.path for each in rules.left] == [written]
 
 
-def test_rules_that_are_not_there_are_refused(notes: Store) -> None:
-    with pytest.raises(Refused):
+def test_rules_that_are_not_there_are_refused(notes: store.Store) -> None:
+    with pytest.raises(store.Refused):
         notes.rules(10_000)
 
 
-def test_the_rules_take_the_imports_there_is_room_for(root: Path, notes: Store) -> None:
+def test_the_rules_take_the_imports_there_is_room_for(root: Path, notes: store.Store) -> None:
     (root / 'rules.md').write_text('@large.md\n@small.md\n')
     (root / 'large.md').write_text('a' * 1000)
     (root / 'small.md').write_text('Small.\n')
@@ -773,7 +784,7 @@ def test_the_rules_take_the_imports_there_is_room_for(root: Path, notes: Store) 
     assert [each.path for each in rules.left] == ['large.md']
 
 
-def test_a_rules_file_that_is_over_the_room_by_itself_is_cut(root: Path, notes: Store) -> None:
+def test_a_rules_file_that_is_over_the_room_by_itself_is_cut(root: Path, notes: store.Store) -> None:
     (root / 'rules.md').write_text('a' * 1000 + '"' * 1000)
 
     text = notes.rules(1500).text
@@ -783,7 +794,7 @@ def test_a_rules_file_that_is_over_the_room_by_itself_is_cut(root: Path, notes: 
     assert text.endswith(store.CUT)
 
 
-def test_a_search_answers_the_notes_that_hold_every_word_best_first(root: Path, notes: Store) -> None:
+def test_a_search_answers_the_notes_that_hold_every_word_best_first(root: Path, notes: store.Store) -> None:
     (root / 'body.md').write_text(note('one', 'about', 'Nothing here.\nThe Tunnel to the gateway.\n'))
     (root / 'description.md').write_text(note('two', 'the tunnel', 'A gateway.'))
     (root / 'name.md').write_text(note('TUNNEL of the gateway', 'about'))
@@ -801,13 +812,13 @@ def test_a_search_answers_the_notes_that_hold_every_word_best_first(root: Path, 
     assert found.omitted == 0
 
 
-def test_a_search_finds_a_word_written_without_spaces_around_it(root: Path, notes: Store) -> None:
+def test_a_search_finds_a_word_written_without_spaces_around_it(root: Path, notes: store.Store) -> None:
     (root / 'a.md').write_text(note('a', 'b', '隧道通向网关。'))
 
     assert [hit.line for hit in notes.search('网关').hits] == ['隧道通向网关。']
 
 
-def test_a_line_longer_than_a_search_shows_is_cut_around_the_word(root: Path, notes: Store) -> None:
+def test_a_line_longer_than_a_search_shows_is_cut_around_the_word(root: Path, notes: store.Store) -> None:
     (root / 'a.md').write_text(note('a', 'b', f'{"x" * 5000} needle {"y" * 5000}'))
 
     (hit,) = notes.search('needle').hits
@@ -817,7 +828,7 @@ def test_a_line_longer_than_a_search_shows_is_cut_around_the_word(root: Path, no
     assert len(hit.line) < 500
 
 
-def test_a_search_says_how_many_notes_it_leaves_out(root: Path, notes: Store) -> None:
+def test_a_search_says_how_many_notes_it_leaves_out(root: Path, notes: store.Store) -> None:
     for number in range(store.MAX_HITS + 3):
         (root / f'{number}.md').write_text(note(body='needle'))
 
@@ -827,12 +838,14 @@ def test_a_search_says_how_many_notes_it_leaves_out(root: Path, notes: Store) ->
 
 
 @pytest.mark.parametrize('query', ['', ' \n', 'a ' * store.MAX_QUERY], ids=['empty', 'of space', 'too long'])
-def test_a_search_without_a_word_or_too_long_is_refused(notes: Store, query: str) -> None:
-    with pytest.raises(Refused):
+def test_a_search_without_a_word_or_too_long_is_refused(notes: store.Store, query: str) -> None:
+    with pytest.raises(store.Refused):
         notes.search(query)
 
 
-def test_a_note_replaced_or_taken_away_by_another_program_is_seen_at_the_next_call(root: Path, notes: Store) -> None:
+def test_a_note_replaced_or_taken_away_by_another_program_is_seen_at_the_next_call(
+    root: Path, notes: store.Store
+) -> None:
     """The replacement is Syncthing's: a file renamed into place, here of the same size and modification time."""
     (root / 'a.md').write_text(note(body='needle'))
     (root / 'b.md').write_text(note(body='needle'))
@@ -849,7 +862,7 @@ def test_a_note_replaced_or_taken_away_by_another_program_is_seen_at_the_next_ca
 
 
 def test_a_note_written_in_place_is_seen_by_its_change_time_alone(
-    root: Path, notes: Store, monkeypatch: pytest.MonkeyPatch
+    root: Path, notes: store.Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The write falls in a later tick of the filesystem's clock than the reading before it, which the case moves itself."""
     clock = FileSystemClock()
@@ -909,7 +922,7 @@ def stopped(monkeypatch: pytest.MonkeyPatch, call: str, *, first_only: bool = Fa
 
 @pytest.mark.parametrize('replacing', [True, False], ids=['of a note', 'of a new note'])
 def test_a_write_that_fails_before_its_rename_leaves_nothing_behind(
-    root: Path, notes: Store, monkeypatch: pytest.MonkeyPatch, replacing: bool
+    root: Path, notes: store.Store, monkeypatch: pytest.MonkeyPatch, replacing: bool
 ) -> None:
     known = notes.write('a.md', note(), source=SOURCE).hash if replacing else None
     before = tree(root)
@@ -918,14 +931,14 @@ def test_a_write_that_fails_before_its_rename_leaves_nothing_behind(
         raise OSError(28, 'No space left on device')
 
     monkeypatch.setattr(os, 'fsync', fail)
-    with pytest.raises(Unavailable):
+    with pytest.raises(store.Unavailable):
         notes.write('a.md', note(body='Another.'), source=SOURCE, expected_hash=known)
 
     assert tree(root) == before
 
 
 def test_a_write_in_progress_shows_in_no_index_and_no_search(
-    root: Path, notes: Store, monkeypatch: pytest.MonkeyPatch
+    root: Path, notes: store.Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     known = notes.write('a.md', note(), source=SOURCE).hash
     before = digest(root / 'a.md')
@@ -943,7 +956,7 @@ def test_a_write_in_progress_shows_in_no_index_and_no_search(
 
 
 #: Every change of the note `a.md`, given the store and the hash of the note as its caller read it.
-CHANGES: dict[str, Callable[[Store, str], object]] = {
+CHANGES: dict[str, Callable[[store.Store, str], object]] = {
     'write': lambda notes, known: notes.write('a.md', note(body='Mine.'), source=SOURCE, expected_hash=known),
     'edit': lambda notes, _known: notes.edit('a.md', 'First.', 'Mine.', source=SOURCE),
     'delete': lambda notes, known: notes.delete('a.md', known),
@@ -954,7 +967,7 @@ CHANGES: dict[str, Callable[[Store, str], object]] = {
     ('change', 'call'), [('write', 'fsync'), ('edit', 'fsync'), ('delete', 'scandir'), ('create', 'fsync')]
 )
 def test_a_change_whose_deadline_passes_before_it_is_made_is_never_made(
-    root: Path, notes: Store, monkeypatch: pytest.MonkeyPatch, change: str, call: str
+    root: Path, notes: store.Store, monkeypatch: pytest.MonkeyPatch, change: str, call: str
 ) -> None:
     known = notes.write('a.md', note(body='First.'), source=SOURCE).hash
     before = tree(root)
@@ -969,7 +982,7 @@ def test_a_change_whose_deadline_passes_before_it_is_made_is_never_made(
                 changing = threads.submit(CHANGES[change], notes, known)
             entered.wait()
             clock.now = notes.deadline
-        with pytest.raises(Unavailable):
+        with pytest.raises(store.Unavailable):
             changing.result()
 
     assert tree(root) == before
@@ -977,7 +990,7 @@ def test_a_change_whose_deadline_passes_before_it_is_made_is_never_made(
 
 @pytest.mark.parametrize('change', list(CHANGES))
 def test_a_change_that_compared_holds_off_every_other(
-    root: Path, notes: Store, monkeypatch: pytest.MonkeyPatch, change: str
+    root: Path, notes: store.Store, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
     known = notes.write('a.md', note(body='First. Second.'), source=SOURCE).hash
     clock = Clock()
@@ -994,7 +1007,7 @@ def test_a_change_that_compared_holds_off_every_other(
         entered.wait()
         # The first change has compared and not renamed.
         monkeypatch.setattr(os, 'scandir', last_moment)
-        with pytest.raises(Unavailable):
+        with pytest.raises(store.Unavailable):
             CHANGES[change](notes, known)
 
     assert first.result().hash == digest(root / 'a.md')
@@ -1012,7 +1025,7 @@ def changed_by_another_program(root: Path, body: str) -> None:
     + [('delete', 'scandir')],
 )
 def test_what_another_program_puts_in_place_while_a_change_is_prepared_is_kept(
-    root: Path, notes: Store, monkeypatch: pytest.MonkeyPatch, change: str, call: str
+    root: Path, notes: store.Store, monkeypatch: pytest.MonkeyPatch, change: str, call: str
 ) -> None:
     """Only a read of the note and its rename or removal are left for another program to fall between."""
     (root / 'a.md').write_text(note(body='First.'))
@@ -1033,7 +1046,7 @@ def test_what_another_program_puts_in_place_while_a_change_is_prepared_is_kept(
         if change == 'edit':
             CHANGES[change](notes, known)
         else:
-            with pytest.raises(Refused):
+            with pytest.raises(store.Refused):
                 CHANGES[change](notes, known)
 
     assert changed.is_set()
@@ -1042,7 +1055,7 @@ def test_what_another_program_puts_in_place_while_a_change_is_prepared_is_kept(
 
 
 def test_an_edit_of_a_note_that_never_stops_changing_ends_at_its_deadline(
-    root: Path, notes: Store, monkeypatch: pytest.MonkeyPatch
+    root: Path, notes: store.Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     changed_by_another_program(root, 'First.')
     clock = Clock()
@@ -1056,34 +1069,34 @@ def test_an_edit_of_a_note_that_never_stops_changing_ends_at_its_deadline(
 
     monkeypatch.setattr(os, 'fsync', meanwhile)
 
-    with pytest.raises(Unavailable):
+    with pytest.raises(store.Unavailable):
         notes.edit('a.md', 'First.', 'Mine.', source=SOURCE)
 
     assert tree(root) == {'a.md': note(body=f'First. {clock.now}').encode()}
 
 
 def test_a_directory_that_does_not_answer_is_unavailable_and_available_again_when_it_does(
-    notes: Store, monkeypatch: pytest.MonkeyPatch
+    notes: store.Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with stopped(monkeypatch, 'statvfs'):
         notes.deadline = 0.1
-        with pytest.raises(Unavailable):
+        with pytest.raises(store.Unavailable):
             notes.check()
 
     notes.deadline = 3600
     notes.check()
 
 
-def test_a_call_past_those_in_hand_is_answered_at_once(notes: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_call_past_those_in_hand_is_answered_at_once(notes: store.Store, monkeypatch: pytest.MonkeyPatch) -> None:
     with stopped(monkeypatch, 'statvfs'):
         notes.deadline = 0.05
         for _ in range(store.MAX_CALLS):
-            with pytest.raises(Unavailable):
+            with pytest.raises(store.Unavailable):
                 notes.check()
 
         # One that waited in line would wait past the case's own bound.
         notes.deadline = 3600
-        with pytest.raises(Unavailable):
+        with pytest.raises(store.Unavailable):
             notes.check()
 
 
@@ -1091,7 +1104,7 @@ def test_a_directory_that_is_not_there_is_unavailable(tmp_path: Path) -> None:
     missing = store_of(tmp_path / 'missing')
 
     for call in (missing.check, lambda: missing.index(ROOM)):
-        with pytest.raises(Unavailable):
+        with pytest.raises(store.Unavailable):
             call()
 
 

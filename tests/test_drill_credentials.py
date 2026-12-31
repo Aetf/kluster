@@ -37,11 +37,7 @@ from oci_tenancy import ROOT_USER, TENANCY, Tenancy
 
 from kluster import conventions
 from kluster.lib.state_backend import settings as appliance_settings
-from kluster.scripts.credentials import b2, derived, masters, oci_iam
-from kluster.scripts.credentials.github_secrets import Forge, Slot
-from kluster.scripts.credentials.kdbx import KdbxStore
-from kluster.scripts.credentials.masters import CredentialRejected
-from kluster.scripts.credentials.pulumi_config import SlotRefused
+from kluster.scripts.credentials import b2, derived, github_secrets, kdbx, masters, oci_iam, pulumi_config
 
 OPS_REPOSITORY = conventions.forge.OPS.full_name
 DRILL_ENVIRONMENT = conventions.forge.DRILL.name
@@ -93,11 +89,11 @@ class TimedGh:
 
     def __call__(self, args: Sequence[str], *, token: str, stdin: str | None) -> str:
         if self.shut and list(args[:2]) == ['secret', 'list']:
-            raise SlotRefused('`gh secret list` failed: HTTP 401')
+            raise pulumi_config.SlotRefused('`gh secret list` failed: HTTP 401')
         if list(args[:2]) == ['secret', 'set']:
             self.timeline.append(('gh', args[2]))
             if args[2] in self.refuses:
-                raise SlotRefused(f'`gh secret set {args[2]}` failed: HTTP 403')
+                raise pulumi_config.SlotRefused(f'`gh secret set {args[2]}` failed: HTTP 403')
         return self.gh(args, token=token, stdin=stdin)
 
 
@@ -112,8 +108,8 @@ def sink(gh: RecordedGh, timeline: Timeline) -> TimedGh:
 
 
 @pytest.fixture
-def forge(sink: TimedGh) -> Forge:
-    return Forge(token='admin-token', run=sink)
+def forge(sink: TimedGh) -> github_secrets.Forge:
+    return github_secrets.Forge(token='admin-token', run=sink)
 
 
 @pytest.fixture
@@ -148,7 +144,7 @@ def api(monkeypatch: pytest.MonkeyPatch, timeline: Timeline) -> B2Api:
     return fake
 
 
-def _hold_oci_seed(store: KdbxStore, tenancy: Tenancy, entry: str) -> None:
+def _hold_oci_seed(store: kdbx.KdbxStore, tenancy: Tenancy, entry: str) -> None:
     root = masters.Credential(
         root=masters.ROOTS['oci'],
         values={'tenancy': TENANCY, 'user': ROOT_USER, 'private-key': oci_iam.generate_key().private_pem},
@@ -156,7 +152,7 @@ def _hold_oci_seed(store: KdbxStore, tenancy: Tenancy, entry: str) -> None:
     _ = oci_iam.create_seed(root=root, seeds=store, seed_entry=entry, connect=tenancy)
 
 
-def _hold_b2_seed(store: KdbxStore, api: B2Api, entry: str) -> None:
+def _hold_b2_seed(store: kdbx.KdbxStore, api: B2Api, entry: str) -> None:
     root = masters.Credential(
         root=masters.ROOTS['b2'], values={'account-id': api.master.key_id, 'key': api.master.secret}
     )
@@ -164,7 +160,7 @@ def _hold_b2_seed(store: KdbxStore, api: B2Api, entry: str) -> None:
 
 
 @pytest.fixture
-def kit(tenancy: Tenancy, api: B2Api) -> KdbxStore:
+def kit(tenancy: Tenancy, api: B2Api) -> kdbx.KdbxStore:
     """A kit holding both seeds, created the way a bring-up creates them."""
     store = MemoryKit()
     _hold_oci_seed(store, tenancy, derived.OCI_SEED_ENTRY)
@@ -191,7 +187,9 @@ def bucket_id(api: B2Api) -> str:
     return bucket_id
 
 
-def _mint(kit: KdbxStore, forge: Forge, tenancy: Tenancy, *, only: str | None = None) -> dict[str, str]:
+def _mint(
+    kit: kdbx.KdbxStore, forge: github_secrets.Forge, tenancy: Tenancy, *, only: str | None = None
+) -> dict[str, str]:
     return derived.drill_credentials(kit, forge, only=only, connect=tenancy)
 
 
@@ -204,7 +202,7 @@ def _drill_user(tenancy: Tenancy) -> str:
 
 
 def test_the_five_carriers_land_in_the_drill_environment_and_nothing_else_does(
-    kit: KdbxStore, forge: Forge, gh: RecordedGh, tenancy: Tenancy, bucket_id: str
+    kit: kdbx.KdbxStore, forge: github_secrets.Forge, gh: RecordedGh, tenancy: Tenancy, bucket_id: str
 ) -> None:
     _ = _mint(kit, forge, tenancy)
 
@@ -221,7 +219,7 @@ def test_the_five_carriers_land_in_the_drill_environment_and_nothing_else_does(
 
 
 def test_the_oci_carriers_are_one_signing_configuration(
-    kit: KdbxStore, forge: Forge, gh: RecordedGh, tenancy: Tenancy, bucket_id: str
+    kit: kdbx.KdbxStore, forge: github_secrets.Forge, gh: RecordedGh, tenancy: Tenancy, bucket_id: str
 ) -> None:
     delivered = _mint(kit, forge, tenancy)
 
@@ -238,7 +236,7 @@ def test_the_oci_carriers_are_one_signing_configuration(
 
 
 def test_the_oci_key_is_confined_to_the_drill_compartment_and_is_its_own_principal(
-    kit: KdbxStore, forge: Forge, tenancy: Tenancy, bucket_id: str
+    kit: kdbx.KdbxStore, forge: github_secrets.Forge, tenancy: Tenancy, bucket_id: str
 ) -> None:
     _ = _mint(kit, forge, tenancy)
 
@@ -254,7 +252,7 @@ def test_the_oci_key_is_confined_to_the_drill_compartment_and_is_its_own_princip
 
 
 def test_the_b2_carriers_are_the_read_only_key_on_the_dump_prefix(
-    kit: KdbxStore, forge: Forge, gh: RecordedGh, tenancy: Tenancy, api: B2Api, bucket_id: str
+    kit: kdbx.KdbxStore, forge: github_secrets.Forge, gh: RecordedGh, tenancy: Tenancy, api: B2Api, bucket_id: str
 ) -> None:
     delivered = _mint(kit, forge, tenancy)
 
@@ -276,8 +274,8 @@ def test_the_b2_carriers_are_the_read_only_key_on_the_dump_prefix(
 
 
 def test_each_half_retires_only_after_its_carriers_are_in_the_listing(
-    kit: KdbxStore,
-    forge: Forge,
+    kit: kdbx.KdbxStore,
+    forge: github_secrets.Forge,
     gh: RecordedGh,
     tenancy: Tenancy,
     api: B2Api,
@@ -306,11 +304,17 @@ def test_each_half_retires_only_after_its_carriers_are_in_the_listing(
 
 @pytest.mark.parametrize('only', [None, derived.DRILL_B2_HALF], ids=['both-halves', 'b2-only'])
 def test_an_environment_that_cannot_be_listed_is_refused_before_either_half_is_minted(
-    kit: KdbxStore, forge: Forge, sink: TimedGh, tenancy: Tenancy, api: B2Api, bucket_id: str, only: str | None
+    kit: kdbx.KdbxStore,
+    forge: github_secrets.Forge,
+    sink: TimedGh,
+    tenancy: Tenancy,
+    api: B2Api,
+    bucket_id: str,
+    only: str | None,
 ) -> None:
     sink.shut = True
 
-    with pytest.raises(SlotRefused):
+    with pytest.raises(pulumi_config.SlotRefused):
         _ = _mint(kit, forge, tenancy, only=only)
 
     # The Environment is the only place either key would be held, so neither
@@ -320,7 +324,13 @@ def test_an_environment_that_cannot_be_listed_is_refused_before_either_half_is_m
 
 
 def test_a_push_that_fails_leaves_the_predecessors_live_and_the_other_half_unminted(
-    kit: KdbxStore, forge: Forge, gh: RecordedGh, sink: TimedGh, tenancy: Tenancy, api: B2Api, bucket_id: str
+    kit: kdbx.KdbxStore,
+    forge: github_secrets.Forge,
+    gh: RecordedGh,
+    sink: TimedGh,
+    tenancy: Tenancy,
+    api: B2Api,
+    bucket_id: str,
 ) -> None:
     _ = _mint(kit, forge, tenancy)
     user = _drill_user(tenancy)
@@ -328,7 +338,7 @@ def test_a_push_that_fails_leaves_the_predecessors_live_and_the_other_half_unmin
     delivered_b2 = _pushed(gh, 'DRILL_B2_KEY_ID')
     sink.refuses = {'DRILL_OCI_USER_OCID'}
 
-    with pytest.raises(SlotRefused, match='failed'):
+    with pytest.raises(pulumi_config.SlotRefused, match='failed'):
         _ = _mint(kit, forge, tenancy)
 
     # The OCI push failed first, so its successor stands beside the key the
@@ -348,7 +358,13 @@ def test_a_push_that_fails_leaves_the_predecessors_live_and_the_other_half_unmin
 
 
 def test_a_b2_push_that_fails_leaves_the_reader_the_environment_holds_live(
-    kit: KdbxStore, forge: Forge, gh: RecordedGh, sink: TimedGh, tenancy: Tenancy, api: B2Api, bucket_id: str
+    kit: kdbx.KdbxStore,
+    forge: github_secrets.Forge,
+    gh: RecordedGh,
+    sink: TimedGh,
+    tenancy: Tenancy,
+    api: B2Api,
+    bucket_id: str,
 ) -> None:
     _ = _mint(kit, forge, tenancy, only=derived.DRILL_B2_HALF)
     delivered = _pushed(gh, 'DRILL_B2_KEY_ID')
@@ -356,7 +372,7 @@ def test_a_b2_push_that_fails_leaves_the_reader_the_environment_holds_live(
     # half-delivered pair the order below exists for.
     sink.refuses = {'DRILL_B2_KEY'}
 
-    with pytest.raises(SlotRefused, match='failed'):
+    with pytest.raises(pulumi_config.SlotRefused, match='failed'):
         _ = _mint(kit, forge, tenancy, only=derived.DRILL_B2_HALF)
 
     # B2 discloses the secret once, so between the mint and the push the
@@ -370,11 +386,11 @@ def test_a_b2_push_that_fails_leaves_the_reader_the_environment_holds_live(
 
 
 def test_a_push_the_listing_does_not_show_ends_the_run_before_the_next_carrier(
-    kit: KdbxStore, forge: Forge, gh: RecordedGh, tenancy: Tenancy, api: B2Api, bucket_id: str
+    kit: kdbx.KdbxStore, forge: github_secrets.Forge, gh: RecordedGh, tenancy: Tenancy, api: B2Api, bucket_id: str
 ) -> None:
     gh.forgets = True
 
-    with pytest.raises(SlotRefused, match='listing does not show it'):
+    with pytest.raises(pulumi_config.SlotRefused, match='listing does not show it'):
         _ = _mint(kit, forge, tenancy)
 
     # Verified carrier by carrier: the first push not showing in the listing
@@ -386,7 +402,7 @@ def test_a_push_the_listing_does_not_show_ends_the_run_before_the_next_carrier(
 
 
 def test_only_mints_one_half_and_leaves_the_other_untouched(
-    kit: KdbxStore, forge: Forge, gh: RecordedGh, tenancy: Tenancy, api: B2Api, bucket_id: str
+    kit: kdbx.KdbxStore, forge: github_secrets.Forge, gh: RecordedGh, tenancy: Tenancy, api: B2Api, bucket_id: str
 ) -> None:
     oci_only = _mint(kit, forge, tenancy, only=derived.DRILL_OCI_HALF)
 
@@ -413,7 +429,7 @@ ELSEWHERE_ENTRY = 'seeds/elsewhere'
 
 @pytest.mark.parametrize('half', derived.DRILL_HALVES)
 def test_each_half_mints_from_the_seed_entry_it_is_handed(
-    half: str, forge: Forge, tenancy: Tenancy, api: B2Api, bucket_id: str
+    half: str, forge: github_secrets.Forge, tenancy: Tenancy, api: B2Api, bucket_id: str
 ) -> None:
     kit = MemoryKit()
     if half == derived.DRILL_OCI_HALF:
@@ -433,9 +449,9 @@ def test_each_half_mints_from_the_seed_entry_it_is_handed(
 
 
 def test_a_half_the_drill_does_not_have_is_refused_before_anything_is_minted(
-    kit: KdbxStore, forge: Forge, gh: RecordedGh, tenancy: Tenancy, api: B2Api, bucket_id: str
+    kit: kdbx.KdbxStore, forge: github_secrets.Forge, gh: RecordedGh, tenancy: Tenancy, api: B2Api, bucket_id: str
 ) -> None:
-    with pytest.raises(SlotRefused, match='no half of the drill credentials'):
+    with pytest.raises(pulumi_config.SlotRefused, match='no half of the drill credentials'):
         _ = _mint(kit, forge, tenancy, only='cloudflare')
 
     assert gh.values == {}
@@ -445,7 +461,7 @@ def test_a_half_the_drill_does_not_have_is_refused_before_anything_is_minted(
 
 @pytest.mark.parametrize('only', [None, derived.DRILL_B2_HALF], ids=['both-halves', 'b2-only'])
 def test_no_dump_bucket_is_refused_before_a_key_is_minted(
-    kit: KdbxStore, forge: Forge, gh: RecordedGh, tenancy: Tenancy, api: B2Api, only: str | None
+    kit: kdbx.KdbxStore, forge: github_secrets.Forge, gh: RecordedGh, tenancy: Tenancy, api: B2Api, only: str | None
 ) -> None:
     mints = api.calls.count('b2_create_key')
     users, keys = dict(tenancy.identity.users), {user: list(held) for user, held in tenancy.identity.keys.items()}
@@ -459,7 +475,7 @@ def test_no_dump_bucket_is_refused_before_a_key_is_minted(
     # minting is checked before anything is minted, so nothing is created on
     # either platform and nothing is rotated behind a refusal that says
     # nothing about it.
-    with pytest.raises(SlotRefused, match='the state-backend stack declares it'):
+    with pytest.raises(pulumi_config.SlotRefused, match='the state-backend stack declares it'):
         _ = _mint(kit, forge, tenancy, only=only)
 
     assert api.calls.count('b2_create_key') == mints
@@ -470,8 +486,8 @@ def test_no_dump_bucket_is_refused_before_a_key_is_minted(
 
 
 def test_a_seed_from_another_tenancy_is_refused_before_anything_is_created(
-    kit: KdbxStore,
-    forge: Forge,
+    kit: kdbx.KdbxStore,
+    forge: github_secrets.Forge,
     gh: RecordedGh,
     tenancy: Tenancy,
     api: B2Api,
@@ -489,7 +505,7 @@ def test_a_seed_from_another_tenancy_is_refused_before_anything_is_created(
     # There is no `--compartment` to drop this check with: the drill
     # compartment is a recorded name in the recorded tenancy, and a seed for
     # any other account is refused while the refusal still costs nothing.
-    with pytest.raises(CredentialRejected, match=f'{TENANCY}.*{ELSEWHERE}'):
+    with pytest.raises(masters.CredentialRejected, match=f'{TENANCY}.*{ELSEWHERE}'):
         _ = _mint(kit, forge, tenancy)
 
     assert tenancy.identity.users == before
@@ -499,7 +515,12 @@ def test_a_seed_from_another_tenancy_is_refused_before_anything_is_created(
 
 
 def test_the_secrets_reach_no_log_line(
-    kit: KdbxStore, forge: Forge, gh: RecordedGh, tenancy: Tenancy, bucket_id: str, caplog: pytest.LogCaptureFixture
+    kit: kdbx.KdbxStore,
+    forge: github_secrets.Forge,
+    gh: RecordedGh,
+    tenancy: Tenancy,
+    bucket_id: str,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(logging.INFO)
 
@@ -522,6 +543,6 @@ def test_the_carriers_are_the_map_row_s_sinks() -> None:
 
     assert slots.ROWS[derived.DRILL_CREDENTIALS_ROW].sinks == (*derived.DRILL_OCI_SLOTS, *derived.DRILL_B2_SLOTS)
     assert all(
-        isinstance(slot, Slot) and slot.name.startswith(f'{DRILL_ENVIRONMENT.upper()}_')
+        isinstance(slot, github_secrets.Slot) and slot.name.startswith(f'{DRILL_ENVIRONMENT.upper()}_')
         for slot in derived.DRILL_OCI_SLOTS + derived.DRILL_B2_SLOTS
     )

@@ -237,11 +237,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
+import kluster.conventions.schedule as schedule
 from kluster import conventions
 from kluster.components.backup import etcd
 from kluster.components.cilium import worker_gua_sync
 from kluster.components.monitoring import backup_size_reader, homelab_host, issues, logs, stores
-from kluster.conventions import schedule
 from kluster.conventions.alert import Citation, Tier
 from kluster.conventions.schedule import ScheduledJob
 from kluster.lib.monitoring import readings

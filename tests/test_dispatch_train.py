@@ -32,11 +32,8 @@ import pytest
 from memory_forge import BODY, SESSION, TAKES, Clock, Member, World, run
 
 from kluster.lib import workstation
-from kluster.scripts.dispatch import cli, ledger, merge, prcheck, ready, record, train
-from kluster.scripts.dispatch.claim import Precondition, Refused
+from kluster.scripts.dispatch import claim, cli, ledger, merge, prcheck, ready, record, train
 from kluster.scripts.dispatch.forge import ACTIONS, GITHUB, QUEUE, Bucket, Comment, ForgeError, Issue, PullRequest, Wait
-from kluster.scripts.dispatch.merge import Jj
-from kluster.scripts.dispatch.train import Stopped
 
 #: A session that holds nothing here.
 ELSEWHERE = 'session-of-another-machine'
@@ -64,7 +61,7 @@ class Killed(BaseException):
 
 
 @dataclass(frozen=True)
-class Hooked(Jj):
+class Hooked(merge.Jj):
     """A checkout that calls `pushed` after a push, and the next of its list before each fetch and push and after `main`."""
 
     pushed: Callable[[str], object] = lambda what: None
@@ -91,7 +88,7 @@ class Hooked(Jj):
 
 
 @dataclass(frozen=True)
-class Otherwise(Jj):
+class Otherwise(merge.Jj):
     """A checkout whose git writes a rebuilt commit otherwise: the same tree and message under another id."""
 
     def rebuild(self, commits: Collection[str], onto: str) -> str | None:
@@ -144,7 +141,7 @@ def test_a_train_lands_in_one_move_of_main_whoever_queued_it(world: World) -> No
     world.queue(A, B, C)
     reviewed = [world.members[name].reviewed for name in (A, B, C)]
 
-    assert not world.land(Jj(world.elsewhere()), ELSEWHERE)
+    assert not world.land(merge.Jj(world.elsewhere()), ELSEWHERE)
 
     world.ended(A, B, C, elsewhere=True)
     assert (world.main(), world.moves()) == ([A, B, C], 1)
@@ -306,7 +303,7 @@ def test_a_second_lander_watches_the_run_of_the_train_it_finds(world: World, unr
     _moves(world)()
     world.queue(A, B)
     world.forge.unreported = unreported
-    world.forge.clock.in_pause = [lambda: world.land(Jj(world.elsewhere()), ELSEWHERE)]
+    world.forge.clock.in_pause = [lambda: world.land(merge.Jj(world.elsewhere()), ELSEWHERE)]
 
     assert not world.land()
 
@@ -318,7 +315,7 @@ def test_a_second_lander_watches_the_run_of_the_train_it_finds(world: World, unr
 
 def _land_by(world: World, rules: Mapping[str, str]) -> dict[int, str]:
     """Land the queue by `rules`, as a process that loaded them does."""
-    checkout, wait = Jj(world.checkout), world.forge.clock.wait()
+    checkout, wait = merge.Jj(world.checkout), world.forge.clock.wait()
     return train.land(world.forge, checkout, SESSION, wait=wait, built=world.built, rules=rules)
 
 
@@ -329,7 +326,7 @@ def _rule(world: World, text: str) -> dict[str, str]:
     path = f'{merge.PACKAGE}/train.py'
     (remote.other / path).parent.mkdir(parents=True, exist_ok=True)
     moved = remote.commit('main', path, text)
-    checkout = Jj(world.checkout)
+    checkout = merge.Jj(world.checkout)
     checkout.fetch()
     return checkout.rules(moved)
 
@@ -348,7 +345,7 @@ def test_a_lander_that_landed_another_lander_judges_nothing_more_by_its_own_rule
     world.queue(A)
     world.forge.before_merge = lambda: world.queue(B)
 
-    with pytest.raises(Stopped, match=r'train\.py'):
+    with pytest.raises(train.Stopped, match=r'train\.py'):
         _ = _land_by(world, rules)
 
     world.ended(A)
@@ -368,7 +365,7 @@ def test_a_lander_judges_nothing_once_main_has_other_rules_by_the_end_of_a_wait(
 
     world.forge.clock.in_pause = [another_lands]
 
-    with pytest.raises(Stopped):
+    with pytest.raises(train.Stopped):
         _ = _land_by(world, rules)
 
     assert (world.main(), world.queued(), world.answers(A)) == ([], [A], [])
@@ -448,10 +445,10 @@ def test_a_push_refused_for_one_branch_of_a_train_moves_none(world: World) -> No
     world.ended(A, B, C)
 
 
-@pytest.mark.parametrize('first', [Jj, Otherwise])
-def test_landers_that_build_the_same_queue_otherwise_land_it_once(world: World, first: type[Jj]) -> None:
+@pytest.mark.parametrize('first', [merge.Jj, Otherwise])
+def test_landers_that_build_the_same_queue_otherwise_land_it_once(world: World, first: type[merge.Jj]) -> None:
     """Neither takes the other's train for its own build, and each moves `main` to nothing it did not build."""
-    second = Otherwise if first is Jj else Jj
+    second = Otherwise if first is merge.Jj else merge.Jj
     world.add(A)
     world.add(B)
     _ran(world)
@@ -599,7 +596,7 @@ def test_the_wait_for_a_run_counts_from_the_push_and_not_from_when_a_lander_star
     wait = world.forge.clock.wait()
     world.forge.clock.now += timedelta(seconds=wait.round - 2 * wait.poll)
 
-    with pytest.raises(Stopped, match='run them again on the forge'):
+    with pytest.raises(train.Stopped, match='run them again on the forge'):
         _ = world.land()
 
     assert world.forge.clock.now - pushed <= timedelta(seconds=wait.round + wait.poll)
@@ -671,7 +668,7 @@ def test_a_ready_record_that_does_not_read_keeps_its_member_waiting_and_no_other
     issue = world.members[A].issue
     world.forge.comment(issue, f'{ready.HEADING}\n\nno block')
 
-    with pytest.raises(Stopped, match=f'#{issue}'):
+    with pytest.raises(train.Stopped, match=f'#{issue}'):
         _ = world.land()
     world.ended(B)
     assert world.queued() == [A]
@@ -689,7 +686,7 @@ def test_a_dispatch_record_that_does_not_read_keeps_its_member_waiting_and_no_ot
     world.queue(A, B)
     world.forge.comment(world.members[A].issue, f'{record.HEADING}\n\nno block')
 
-    with pytest.raises(Stopped, match=f'#{world.members[A].number}'):
+    with pytest.raises(train.Stopped, match=f'#{world.members[A].number}'):
         _ = world.land()
 
     assert (world.main(), world.queued()) == ([B], [A])
@@ -779,7 +776,7 @@ def test_a_member_a_call_goes_on_failing_for_keeps_its_place_and_no_other_waits_
     world.forge.clock.poll = SELDOM
     fails(world, monkeypatch)
 
-    with pytest.raises(Stopped, match=f'^#{world.members[A].number}: '):
+    with pytest.raises(train.Stopped, match=f'^#{world.members[A].number}: '):
         _ = world.land()
 
     assert [name for name in world.main() if name != A] == [B, C]
@@ -793,7 +790,7 @@ def test_a_train_that_leaves_out_what_a_member_is_built_on_is_not_taken_up(world
     world.add(C, on='the-b')
     _ran(world)
     world.queue(C, A)
-    repository = Jj(world.checkout)
+    repository = merge.Jj(world.checkout)
     a, b, c = (world.members[name] for name in (A, B, C))
     alone = repository.rebuild(repository.own(c.reviewed, b.reviewed), repository.main())
     assert alone is not None
@@ -851,7 +848,7 @@ def test_a_member_queued_again_as_the_one_below_it_lands_is_judged_by_the_main_t
     world.add(C, on='the-b')
     _ran(world)
     world.queue(C)
-    repository, c = Jj(world.checkout), world.members[C]
+    repository, c = merge.Jj(world.checkout), world.members[C]
     alone = repository.rebuild(repository.own(c.reviewed, world.members[B].reviewed), repository.main())
     assert alone is not None
     repository.push({c.branch: (c.reviewed, alone)})
@@ -886,10 +883,10 @@ def test_a_member_whose_lower_one_came_to_something_else_goes_back(world: World,
     _ran(world)
     goes(world)
 
-    with pytest.raises(Refused) as refused:
+    with pytest.raises(claim.Refused) as refused:
         world.queue(C)
 
-    assert [r.precondition for r in refused.value.refusals] == [Precondition.HEAD]
+    assert [r.precondition for r in refused.value.refusals] == [claim.Precondition.HEAD]
     assert not world.queued()
 
 
@@ -927,10 +924,10 @@ def test_a_member_built_on_a_head_no_review_read_is_refused(world: World) -> Non
     world.push(B)
     world.add(C, on='the-b')
 
-    with pytest.raises(Refused) as refused:
+    with pytest.raises(claim.Refused) as refused:
         world.queue(C)
 
-    assert [r.precondition for r in refused.value.refusals] == [Precondition.HEAD]
+    assert [r.precondition for r in refused.value.refusals] == [claim.Precondition.HEAD]
     assert 'the-b' in str(refused.value.refusals[0])
 
 
@@ -1121,7 +1118,7 @@ def test_a_forge_that_goes_on_failing_stops_the_landing_with_the_queue_as_it_is(
     world.forge.clock.poll = SELDOM
     world.forge.blocked = True
 
-    with pytest.raises(Stopped, match='Branch is protected'):
+    with pytest.raises(train.Stopped, match='Branch is protected'):
         _ = world.land()
 
     assert (world.main(), world.queued()) == ([], [A])
@@ -1138,7 +1135,7 @@ def test_two_landers_that_close_out_one_landing_both_end_well(world: World, at: 
     def another(what: str) -> None:
         if at in what:
             world.forge.after_write = None
-            assert not world.land(Jj(there), ELSEWHERE)
+            assert not world.land(merge.Jj(there), ELSEWHERE)
 
     world.forge.after_write = another
 
@@ -1158,7 +1155,7 @@ def test_a_close_out_owed_for_a_landing_on_another_machine_is_done_with_nothing_
 
     world.forge.after_write = dies
     with pytest.raises(Killed):
-        _ = world.land(Jj(world.elsewhere()), ELSEWHERE)
+        _ = world.land(merge.Jj(world.elsewhere()), ELSEWHERE)
     world.forge.after_write = None
     assert (world.main(), world.queued()) == ([A], [A])
 
@@ -1294,7 +1291,7 @@ def test_a_bump_lands_in_a_train_with_its_own_message_and_nothing_of_it_on_the_l
     _moves(world)()
     world.queue(A, B)
 
-    assert not world.land(Jj(world.elsewhere()), ELSEWHERE)
+    assert not world.land(merge.Jj(world.elsewhere()), ELSEWHERE)
 
     assert (world.main(), world.moves(), world.queued()) == ([A, B], 1, [])
     assert world.git('log', '-2', '--reverse', '--format=%an|%cn|%s', 'main').splitlines() == [
@@ -1344,12 +1341,12 @@ def _newer_and_unread(world: World) -> None:
 @pytest.mark.parametrize(
     ('made', 'asked', 'why'),
     [
-        (_with_a_commit, {}, Precondition.BUMP),
-        (_amended, {}, Precondition.BUMP),
-        (_reviewed, {'word': 'Go past it.', 'past': [RED_PREVIEW]}, Precondition.BUMP),
-        (_by_another, {}, Precondition.REVIEW),
-        (_newer, {}, Precondition.HEAD),
-        (_newer_and_unread, {}, Precondition.REVIEW),
+        (_with_a_commit, {}, claim.Precondition.BUMP),
+        (_amended, {}, claim.Precondition.BUMP),
+        (_reviewed, {'word': 'Go past it.', 'past': [RED_PREVIEW]}, claim.Precondition.BUMP),
+        (_by_another, {}, claim.Precondition.REVIEW),
+        (_newer, {}, claim.Precondition.HEAD),
+        (_newer_and_unread, {}, claim.Precondition.REVIEW),
     ],
     ids=[
         'a-commit-of-somebody',
@@ -1361,11 +1358,11 @@ def _newer_and_unread(world: World) -> None:
     ],
 )
 def test_what_is_no_reviewed_bump_is_not_queued_as_one(
-    world: World, made: Callable[[World], None], asked: dict[str, Any], why: Precondition
+    world: World, made: Callable[[World], None], asked: dict[str, Any], why: claim.Precondition
 ) -> None:
     made(world)
 
-    with pytest.raises(Refused) as refused:
+    with pytest.raises(claim.Refused) as refused:
         world.queue(A, **asked)
 
     assert [r.precondition for r in refused.value.refusals] == [why]
@@ -1460,7 +1457,7 @@ def _git_root(world: World) -> Path:
 def test_a_waiting_landing_logs_the_lock_holders_status_when_it_changes_and_removes_it_on_release(
     world: World, caplog: pytest.LogCaptureFixture
 ) -> None:
-    checkout = Jj(world.checkout)
+    checkout = merge.Jj(world.checkout)
     holder_path = _git_root(world) / merge.HOLDER
     first = ExitStack()
     holder_after_first_release: list[bool] = []
@@ -1540,7 +1537,7 @@ def test_a_killed_lock_holders_dead_pid_is_not_reported_and_its_status_file_is_r
         clock = Clock(in_pause=[reheld.close])
         with (
             caplog.at_level(logging.INFO),
-            Jj(world.checkout).alone('session-fresh', pull=None, wait=clock.wait()) as note,
+            merge.Jj(world.checkout).alone('session-fresh', pull=None, wait=clock.wait()) as note,
         ):
             assert note is not None
             written = json.loads(holder_path.read_text(encoding='utf-8'))
@@ -1579,7 +1576,7 @@ def test_a_queue_wide_landing_exits_immediately_when_another_live_queue_wide_lan
     monkeypatch.setattr(train.Chain, 'follow', no_follow)
 
     with ExitStack() as held:
-        _ = held.enter_context(Jj(world.checkout).alone('session-holder', pull=None))
+        _ = held.enter_context(merge.Jj(world.checkout).alone('session-holder', pull=None))
         with caplog.at_level(logging.INFO):
             out = world.land(session=ELSEWHERE)
 
@@ -1599,7 +1596,7 @@ def test_a_queue_wide_landing_waits_for_a_named_lock_holder_and_drains_the_queue
     world.queue(A)
     held = ExitStack()
     try:
-        _ = held.enter_context(Jj(world.checkout).alone('session-named', pull=4901))
+        _ = held.enter_context(merge.Jj(world.checkout).alone('session-named', pull=4901))
         world.forge.clock.in_pause = [held.close]
 
         out = world.land(session=ELSEWHERE)
@@ -1652,7 +1649,7 @@ def test_a_named_landing_leaves_the_lock_wait_and_follows_its_deploy_once_merged
         assert world.forge.chain[-1].began is not None, 'still waiting on the lock after pull request closed out'
 
     with ExitStack() as held:
-        _ = held.enter_context(Jj(world.checkout).alone('session-holder'))
+        _ = held.enter_context(merge.Jj(world.checkout).alone('session-holder'))
         world.forge.clock.in_pause = [merge_and_close, assert_following]
 
         out = world.land(asked=A)
@@ -1687,7 +1684,7 @@ def test_a_named_landing_stays_waiting_for_the_lock_while_its_merged_pull_reques
         held.close()
 
     try:
-        _ = held.enter_context(Jj(world.checkout).alone('session-holder'))
+        _ = held.enter_context(merge.Jj(world.checkout).alone('session-holder'))
         world.forge.clock.in_pause = [keep_holding, release]
 
         out = world.land(asked=A)
@@ -1715,7 +1712,7 @@ def test_a_named_landing_leaves_the_lock_wait_when_its_pull_request_leaves_the_q
             world.becomes(A, state='CLOSED')
 
     with ExitStack() as held:
-        _ = held.enter_context(Jj(world.checkout).alone('session-holder'))
+        _ = held.enter_context(merge.Jj(world.checkout).alone('session-holder'))
         world.forge.clock.in_pause = [
             leave_queue,
             lambda: pytest.fail('still waiting on the lock after pull request left the queue'),
@@ -1736,7 +1733,7 @@ def test_a_transient_forge_error_during_the_lock_wait_warns_and_keeps_waiting(
     holder_path = _git_root(world) / merge.HOLDER
 
     with ExitStack() as held:
-        _ = held.enter_context(Jj(world.checkout).alone('session-holder'))
+        _ = held.enter_context(merge.Jj(world.checkout).alone('session-holder'))
         world.forge.fail.add('pull-request')
         world.forge.clock.in_pause = [
             lambda: None,
@@ -1945,7 +1942,7 @@ def test_a_named_landing_clears_a_stale_hold_when_its_pull_request_merges_or_lea
     world.forge.deploying = TAKES
     held = ExitStack()
     calls = 0
-    real_alone = Jj.alone
+    real_alone = merge.Jj.alone
 
     def settle() -> None:
         if outcome == 'merged-on-lock-wait':
@@ -1956,7 +1953,7 @@ def test_a_named_landing_clears_a_stale_hold_when_its_pull_request_merges_or_lea
 
     @contextmanager
     def contend(
-        self: Jj,
+        self: merge.Jj,
         session: str,
         *,
         pull: int | None = None,
@@ -1971,7 +1968,7 @@ def test_a_named_landing_clears_a_stale_hold_when_its_pull_request_merges_or_lea
         with real_alone(self, session, pull=pull, wait=wait, stop=stop) as note:
             yield note
 
-    monkeypatch.setattr(Jj, 'alone', contend)
+    monkeypatch.setattr(merge.Jj, 'alone', contend)
     try:
         out = world.land(asked=A)
     finally:

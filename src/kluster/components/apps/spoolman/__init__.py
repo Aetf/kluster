@@ -28,9 +28,8 @@ import pulumi
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Backend, declared_constraints, expose
+from kluster.components.apps import Backend, declared_constraints, expose, storage
 from kluster.components.apps.pod import pod
-from kluster.components.apps.storage import Claim, backed, claim
 from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions.routes import Exposure
 from kluster.lib.k8s import (
@@ -137,7 +136,7 @@ class Spoolman(Component, pulumi_type='kluster:apps:Spoolman'):
     """
 
     namespace: ApplicationNamespace
-    data: Claim
+    data: storage.Claim
     deployment: k8s.apps.v1.Deployment
     service: k8s.core.v1.Service
 
@@ -159,11 +158,11 @@ class Spoolman(Component, pulumi_type='kluster:apps:Spoolman'):
         # takes the plain name, and waits for the namespace through opts.
         namespace = self.namespace.namespace.metadata.name
 
-        self.data = claim(
+        self.data = storage.claim(
             f'{name}-data',
             'data',
             _DATA_SIZE,
-            backed(conventions.STANDARD, writer_key),
+            storage.backed(conventions.STANDARD, writer_key),
             namespace=NAME,
             uid=USER,
             generation=1,

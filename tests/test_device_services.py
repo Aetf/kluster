@@ -21,12 +21,12 @@ from device_places import DEVICE_ARTIFACT, DEVICE_FILE
 from gateway_services import ACME_TOKEN, DIGEST, TAG, caddy, pin, served
 from mock_monitor import Recorder, declaring, run_with
 
+import kluster.components.gateway.container as container
+import kluster.components.gateway.nspawn as nspawn
+import kluster.components.gateway.persistence as persistence
 from kluster import conventions
-from kluster.components.gateway import container, nspawn, persistence
 from kluster.components.gateway.container import Container
-from kluster.components.gateway.nspawn import NspawnRuntime
-from kluster.components.gateway.persistence import DevicePersistence
-from kluster.providers.device_files.provider import Connection
+from kluster.providers.device_files import provider
 
 NAME = 'kluster'
 HOST = str(conventions.overlay.UDM)
@@ -77,12 +77,12 @@ async def monitor() -> Recorder:
 @pytest_asyncio.fixture(scope='module', loop_scope='module', autouse=True)
 async def containers(monitor: Recorder) -> tuple[Container, ...]:
     """The four services on a runtime, the way `Gateway` declares them."""
-    connection = Connection(host=HOST, host_key=HOST_KEY, username=conventions.gateway.SSH_USER)
+    connection = provider.Connection(host=HOST, host_key=HOST_KEY, username=conventions.gateway.SSH_USER)
     async with declaring():
-        mechanism = DevicePersistence(
-            f'{NAME}-persistence', connection=connection, packages=NspawnRuntime.REQUIRED_PACKAGES
+        mechanism = persistence.DevicePersistence(
+            f'{NAME}-persistence', connection=connection, packages=nspawn.NspawnRuntime.REQUIRED_PACKAGES
         )
-        runtime = NspawnRuntime(f'{NAME}-nspawn', mechanism=mechanism)
+        runtime = nspawn.NspawnRuntime(f'{NAME}-nspawn', mechanism=mechanism)
         built = tuple(
             Container(
                 f'{NAME}-{declaration.service.name}',

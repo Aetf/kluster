@@ -33,14 +33,10 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 
 from ..prcheck import Git
-from . import comment, view
-from .ask import Asked, judge, log_clean, log_dropped
-from .calibration import Status, standing
+from . import ask, calibration, comment, examples, view
+from . import gate as model_gate
 from .change import Change, change
-from .comment import Evidence, Ran
-from .examples import Library
 from .forge import GateForge, PullComment
-from .gate import Gate, GateUnreadable
 from .model import KeyMissing, Messages, Model, key
 from .tree import Tree, TreeGit
 
@@ -51,7 +47,7 @@ log = logging.getLogger(__name__)
 class Posted:
     """What a run left on the pull request."""
 
-    evidence: Evidence
+    evidence: comment.Evidence
     #: Whether it edited a comment the head already had, rather than posting one.
     edited: bool
 
@@ -76,25 +72,25 @@ def messages() -> Model:
 class Prepared:
     """A gate ready to ask: the gate, the link to its rule, its status and why, and what it asks."""
 
-    gate: Gate
+    gate: model_gate.Gate
     rule: str
-    status: Status
+    status: calibration.Status
     why: str
-    asked: Asked
+    asked: ask.Asked
 
 
-def _unasked(g: Gate, status: Status, why: str, rule: str = '') -> Ran:
-    return Ran(g.name, g.spec.model, status, why, rule, (), asked=False)
+def _unasked(g: model_gate.Gate, status: calibration.Status, why: str, rule: str = '') -> comment.Ran:
+    return comment.Ran(g.name, g.spec.model, status, why, rule, (), asked=False)
 
 
 def prepare(
-    g: Gate,
+    g: model_gate.Gate,
     canon: Callable[[str], str | None],
     changed: Change,
     tree: Tree,
     at: str | None = None,
-    examples: Library | None = None,
-) -> Prepared | Ran:
+    examples: examples.Library | None = None,
+) -> Prepared | comment.Ran:
     """`g` ready to ask about `changed`, its tools reading `tree`, its canonical section read through `canon`; where it cannot ask, why.
 
     Its status is what its calibration record earns against the gate as it
@@ -107,20 +103,22 @@ def prepare(
     """
     try:
         section = g.canon(canon)
-    except GateUnreadable as exc:
+    except model_gate.GateUnreadable as exc:
         record = g.record()
-        status = Status.BLOCKING if record is not None and not record.shortfalls() else Status.SHADOW
+        status = (
+            calibration.Status.BLOCKING if record is not None and not record.shortfalls() else calibration.Status.SHADOW
+        )
         log.error('%s asks nothing: %s', g.name, exc)
         return _unasked(g, status, f'its canonical section does not read: {exc}')
-    status, why = standing(g.record(), g.hashes(section.text))
+    status, why = calibration.standing(g.record(), g.hashes(section.text))
     rule = g.rule(at, section) if at is not None else ''
     parts = view.parts(changed, g.spec.trigger)
     shown = '' if examples is None else examples.prompt(g.name, g.cases(), [p.path for p in parts])
-    asking = Asked(system=g.system(section.text), model=g.spec.model, parts=parts, tree=tree, examples=shown)
+    asking = ask.Asked(system=g.system(section.text), model=g.spec.model, parts=parts, tree=tree, examples=shown)
     return Prepared(g, rule, status, why, asking)
 
 
-def asked(prepared: Sequence[Prepared], model: Callable[[], Model]) -> list[Ran]:
+def asked(prepared: Sequence[Prepared], model: Callable[[], Model]) -> list[comment.Ran]:
     """Each prepared gate, asked; each recorded as asking nothing where no model can be asked.
 
     How many items each gate's samples judged clean, which were set aside,
@@ -128,15 +126,15 @@ def asked(prepared: Sequence[Prepared], model: Callable[[], Model]) -> list[Ran]
     change writes are logged, by path, and dropped (`ask.written`).
     """
     try:
-        judged = judge([p.asked for p in prepared], model)
+        judged = ask.judge([p.asked for p in prepared], model)
     except KeyMissing as exc:
         log.error('the gates ask nothing: %s', exc)
         return [_unasked(p.gate, p.status, f'no model could be asked: {exc}', p.rule) for p in prepared]
     for p, found in zip(prepared, judged, strict=True):
-        log_clean(p.gate.name, found.clean)
-        log_dropped(p.gate.name, found.dropped)
+        ask.log_clean(p.gate.name, found.clean)
+        ask.log_dropped(p.gate.name, found.dropped)
     return [
-        Ran(
+        comment.Ran(
             gate=p.gate.name,
             model=p.gate.spec.model,
             status=p.status,
@@ -148,7 +146,9 @@ def asked(prepared: Sequence[Prepared], model: Callable[[], Model]) -> list[Ran]
     ]
 
 
-def review(forge: GateForge, git: Git, number: int, gates: Sequence[Gate], model: Callable[[], Model]) -> Posted | None:
+def review(
+    forge: GateForge, git: Git, number: int, gates: Sequence[model_gate.Gate], model: Callable[[], Model]
+) -> Posted | None:
     """Run every gate pull request `number` triggers and post or edit its findings comment; None where none ran."""
     pull = forge.pull_request(number)
     base = git.merge_base(pull.base, pull.head)
@@ -159,8 +159,8 @@ def review(forge: GateForge, git: Git, number: int, gates: Sequence[Gate], model
         return None
     log.info('#%d: running %s', number, ', '.join(g.name for g in triggered))
     prepared: list[Prepared] = []
-    unread: list[Ran] = []
-    library = Library(git, forge)
+    unread: list[comment.Ran] = []
+    library = examples.Library(git, forge)
     tree = Tree(TreeGit(git.root), pull.head, base)
     for g in triggered:
         ready = prepare(g, lambda path: git.text(pull.head, path), changed, tree, pull.head, library)
@@ -169,7 +169,7 @@ def review(forge: GateForge, git: Git, number: int, gates: Sequence[Gate], model
         else:
             unread.append(ready)
     ran = asked(prepared, model)
-    if not comment.fits(Evidence(pull.head, tuple(ran + unread))):
+    if not comment.fits(comment.Evidence(pull.head, tuple(ran + unread))):
         log.error('#%d: the gates answered more than one findings comment holds; their answers are dropped', number)
         ran = [
             replace(
@@ -182,7 +182,7 @@ def review(forge: GateForge, git: Git, number: int, gates: Sequence[Gate], model
             for r in ran
         ]
     held = findings_comment(forge.pull_comments(number), pull.head)
-    evidence = Evidence(pull.head, tuple(ran + unread)).appealed(comment.parse(held.body) if held else None)
+    evidence = comment.Evidence(pull.head, tuple(ran + unread)).appealed(comment.parse(held.body) if held else None)
     body = comment.render(evidence)
     if held is not None:
         log.info('#%d: editing the findings comment of %s', number, pull.head[:12])
@@ -211,5 +211,5 @@ def refuses(deterministic: int, posted: Posted | None) -> bool:
     return (
         posted.unasked
         or bool(evidence.unanswered)
-        or any(r.status is Status.BLOCKING and r.unheard for r in evidence.gates)
+        or any(r.status is calibration.Status.BLOCKING and r.unheard for r in evidence.gates)
     )

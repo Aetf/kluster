@@ -49,8 +49,8 @@ from mock_monitor import declaring, run_with
 from scratch_projects import PASSPHRASE, PYPROJECT, SETUP_TIMEOUT, cli_directories, scrubbed
 from unifi_controller import Controller, zone_id
 
+import kluster.components.gateway.unifi as unifi
 from kluster import conventions
-from kluster.components.gateway import unifi
 
 RUNBOOK = Path(__file__).parent.parent / 'docs' / 'physical' / 'gateway-cutover.md'
 TRIPWIRE = Path(__file__).parent.parent / 'docs' / 'declarative' / 'physical.md'

@@ -45,9 +45,8 @@ from oci_tenancy import (
 
 from kluster import conventions
 from kluster.components.monitoring import oci_pull
-from kluster.scripts.credentials import derived, entries, masters, oci_iam
+from kluster.scripts.credentials import derived, entries, kdbx, masters, oci_iam
 from kluster.scripts.credentials.delivery import Delivery
-from kluster.scripts.credentials.kdbx import KdbxStore
 
 PASSWORD = 'kit-password'
 #: An account that is not the one the fake tenancy is, for the checks that
@@ -121,8 +120,8 @@ DOMAIN_OPERATIONS = (
 
 
 @pytest.fixture
-def kit(tmp_path: Path) -> KdbxStore:
-    return KdbxStore.create(tmp_path / 'kit.kdbx', PASSWORD)
+def kit(tmp_path: Path) -> kdbx.KdbxStore:
+    return kdbx.KdbxStore.create(tmp_path / 'kit.kdbx', PASSWORD)
 
 
 @pytest.fixture
@@ -250,7 +249,7 @@ def test_the_fingerprint_is_the_one_oci_computes() -> None:
 
 
 def test_creating_the_seed_builds_the_user_group_and_policy(
-    kit: KdbxStore, tenancy: Tenancy, root: masters.Credential
+    kit: kdbx.KdbxStore, tenancy: Tenancy, root: masters.Credential
 ) -> None:
     user_id = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
 
@@ -264,7 +263,7 @@ def test_creating_the_seed_builds_the_user_group_and_policy(
 
 
 def test_the_row_is_the_shape_the_register_specifies(
-    kit: KdbxStore, tenancy: Tenancy, root: masters.Credential
+    kit: kdbx.KdbxStore, tenancy: Tenancy, root: masters.Credential
 ) -> None:
     user_id = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
 
@@ -282,7 +281,7 @@ def test_the_row_is_the_shape_the_register_specifies(
 
 
 def test_the_stored_row_is_what_the_minter_reads_back(
-    kit: KdbxStore, tenancy: Tenancy, root: masters.Credential
+    kit: kdbx.KdbxStore, tenancy: Tenancy, root: masters.Credential
 ) -> None:
     user_id = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
 
@@ -293,7 +292,7 @@ def test_the_stored_row_is_what_the_minter_reads_back(
     assert oci_iam.fingerprint(private_pem) in tenancy.identity.keys[user_id]
 
 
-def test_the_minted_key_is_verified_by_being_used(kit: KdbxStore, root: masters.Credential) -> None:
+def test_the_minted_key_is_verified_by_being_used(kit: kdbx.KdbxStore, root: masters.Credential) -> None:
     # A key that the control plane accepted but the signing path refuses: the
     # account root's upload is taken, and every call signed as the seed is
     # answered 401 for good.
@@ -311,7 +310,9 @@ def test_the_minted_key_is_verified_by_being_used(kit: KdbxStore, root: masters.
     assert [call for call in tenancy.made(KEY_LISTINGS) if (call.user, call.fingerprint) == (user_id, minted)]
 
 
-def test_a_rotated_key_is_verified_by_being_used(kit: KdbxStore, tenancy: Tenancy, root: masters.Credential) -> None:
+def test_a_rotated_key_is_verified_by_being_used(
+    kit: kdbx.KdbxStore, tenancy: Tenancy, root: masters.Credential
+) -> None:
     _ = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
     before = oci_iam.load_seed(kit, SEED_ENTRY).private_key
     # The predecessor still signs and its successor never will. A rotation is
@@ -329,10 +330,10 @@ def test_a_rotated_key_is_verified_by_being_used(kit: KdbxStore, tenancy: Tenanc
 
 
 def test_creating_twice_reuses_the_iam_objects(
-    kit: KdbxStore, tenancy: Tenancy, root: masters.Credential, tmp_path: Path
+    kit: kdbx.KdbxStore, tenancy: Tenancy, root: masters.Credential, tmp_path: Path
 ) -> None:
     _ = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
-    second = KdbxStore.create(tmp_path / 'second.kdbx', PASSWORD)
+    second = kdbx.KdbxStore.create(tmp_path / 'second.kdbx', PASSWORD)
 
     _ = oci_iam.create_seed(root=root, seeds=second, seed_entry=SEED_ENTRY, connect=tenancy)
 
@@ -343,7 +344,7 @@ def test_creating_twice_reuses_the_iam_objects(
     assert len(tenancy.identity.policies) == 1
 
 
-def test_a_drifted_policy_is_put_back(kit: KdbxStore, tenancy: Tenancy, root: masters.Credential) -> None:
+def test_a_drifted_policy_is_put_back(kit: kdbx.KdbxStore, tenancy: Tenancy, root: masters.Credential) -> None:
     _ = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
     policy = next(iter(tenancy.identity.policies.values()))
     policy.statements = ['Allow group kluster-seed to manage all-resources in tenancy']
@@ -355,7 +356,7 @@ def test_a_drifted_policy_is_put_back(kit: KdbxStore, tenancy: Tenancy, root: ma
 
 
 def test_a_policy_the_first_page_does_not_show_is_still_found(
-    kit: KdbxStore, tenancy: Tenancy, root: masters.Credential
+    kit: kdbx.KdbxStore, tenancy: Tenancy, root: masters.Credential
 ) -> None:
     # A tenancy holds more policies than one listing returns, and the seed's
     # need not be among the first of them. Walking the listing rather than
@@ -403,11 +404,11 @@ def test_a_policy_put_back_comes_back_as_it_now_stands(tenancy: Tenancy, root: m
 
 
 def test_rotation_replaces_the_key_and_retires_the_predecessor(
-    kit: KdbxStore, tenancy: Tenancy, root: masters.Credential, tmp_path: Path
+    kit: kdbx.KdbxStore, tenancy: Tenancy, root: masters.Credential, tmp_path: Path
 ) -> None:
     user_id = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
     before = oci_iam.load_seed(kit, SEED_ENTRY).private_key
-    successor = KdbxStore.create(tmp_path / 'successor.kdbx', PASSWORD)
+    successor = kdbx.KdbxStore.create(tmp_path / 'successor.kdbx', PASSWORD)
 
     current = oci_iam.rotate_seed(kit, seed_entry=SEED_ENTRY, into=successor, connect=tenancy)
 
@@ -421,14 +422,14 @@ def test_rotation_replaces_the_key_and_retires_the_predecessor(
 
 
 def test_creating_the_seed_in_an_unrecorded_tenancy_builds_nothing_at_all(
-    kit: KdbxStore, tenancy: Tenancy, root: masters.Credential, monkeypatch: pytest.MonkeyPatch
+    kit: kdbx.KdbxStore, tenancy: Tenancy, root: masters.Credential, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with_tenancy_ocid(monkeypatch, ELSEWHERE)
 
     # Both accounts are named, because which of the two is stale -- a root
     # typed for another tenancy, or an OCID recorded wrong -- is the operator's
     # question and neither one alone answers it.
-    with pytest.raises(oci_iam.CredentialRejected) as refused:
+    with pytest.raises(masters.CredentialRejected) as refused:
         _ = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
     assert TENANCY in str(refused.value)
     assert ELSEWHERE in str(refused.value)
@@ -447,13 +448,13 @@ def test_creating_the_seed_in_an_unrecorded_tenancy_builds_nothing_at_all(
 
 
 def test_rotating_a_seed_from_an_unrecorded_tenancy_retires_nothing(
-    kit: KdbxStore, tenancy: Tenancy, root: masters.Credential, monkeypatch: pytest.MonkeyPatch
+    kit: kdbx.KdbxStore, tenancy: Tenancy, root: masters.Credential, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     user_id = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
     before = oci_iam.load_seed(kit, SEED_ENTRY).private_key
     with_tenancy_ocid(monkeypatch, ELSEWHERE)
 
-    with pytest.raises(oci_iam.CredentialRejected):
+    with pytest.raises(masters.CredentialRejected):
         _ = oci_iam.rotate_seed(kit, seed_entry=SEED_ENTRY, connect=tenancy)
 
     # This path's first write is a sweep, which deletes: creating no principals
@@ -464,7 +465,9 @@ def test_rotating_a_seed_from_an_unrecorded_tenancy_retires_nothing(
     assert oci_iam.load_seed(kit, SEED_ENTRY).private_key == before
 
 
-def test_rotation_defaults_to_the_database_it_read(kit: KdbxStore, tenancy: Tenancy, root: masters.Credential) -> None:
+def test_rotation_defaults_to_the_database_it_read(
+    kit: kdbx.KdbxStore, tenancy: Tenancy, root: masters.Credential
+) -> None:
     _ = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
     before = oci_iam.load_seed(kit, SEED_ENTRY).private_key
 
@@ -477,7 +480,7 @@ def test_rotation_defaults_to_the_database_it_read(kit: KdbxStore, tenancy: Tena
     assert oci_iam.fingerprint(after) == current
 
 
-def _stored(kit: KdbxStore, *, user_id: str, private_pem: str) -> None:
+def _stored(kit: kdbx.KdbxStore, *, user_id: str, private_pem: str) -> None:
     """The seed row as `_store` writes it (§2): the three saves, and the domain."""
     kit.put(SEED_ENTRY, user_id, '')
     kit.attach(SEED_ENTRY, entries.OCI_KEY_ATTACHMENT, private_pem.encode())
@@ -493,14 +496,14 @@ def _registered(tenancy: Tenancy, user_id: str) -> oci_iam.KeyPair:
 
 
 def test_rotation_into_a_kit_already_holding_the_successor_mints_nothing(
-    kit: KdbxStore, tenancy: Tenancy, root: masters.Credential, tmp_path: Path
+    kit: kdbx.KdbxStore, tenancy: Tenancy, root: masters.Credential, tmp_path: Path
 ) -> None:
     user_id = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
     before = oci_iam.load_seed(kit, SEED_ENTRY).private_key
     # A rotation that stored its successor and died before its sweep: the
     # successor kit holds a complete row, and the user holds the predecessor,
     # the successor's key, and a stray the predecessor's sweep did not reach.
-    successor = KdbxStore.create(tmp_path / 'successor.kdbx', PASSWORD)
+    successor = kdbx.KdbxStore.create(tmp_path / 'successor.kdbx', PASSWORD)
     stored = _registered(tenancy, user_id)
     _stored(successor, user_id=user_id, private_pem=stored.private_pem)
     _ = _registered(tenancy, user_id)
@@ -525,19 +528,19 @@ def test_rotation_into_a_kit_already_holding_the_successor_mints_nothing(
 
 
 def test_resuming_into_a_successor_from_an_unrecorded_tenancy_retires_nothing(
-    kit: KdbxStore, tenancy: Tenancy, root: masters.Credential, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    kit: kdbx.KdbxStore, tenancy: Tenancy, root: masters.Credential, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     user_id = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
     # A rotation that stored its successor and died before its sweep, as in
     # the case above, resumed in an account `conventions` does not record.
-    successor = KdbxStore.create(tmp_path / 'successor.kdbx', PASSWORD)
+    successor = kdbx.KdbxStore.create(tmp_path / 'successor.kdbx', PASSWORD)
     stored = _registered(tenancy, user_id)
     _stored(successor, user_id=user_id, private_pem=stored.private_pem)
     held = list(tenancy.identity.keys[user_id])
     tenancy.calls.clear()
     with_tenancy_ocid(monkeypatch, ELSEWHERE)
 
-    with pytest.raises(oci_iam.CredentialRejected):
+    with pytest.raises(masters.CredentialRejected):
         _ = oci_iam.rotate_seed(kit, seed_entry=SEED_ENTRY, into=successor, connect=tenancy)
 
     # The resume's first act is the sweep of every key but the successor's,
@@ -549,10 +552,10 @@ def test_resuming_into_a_successor_from_an_unrecorded_tenancy_retires_nothing(
 
 
 def test_a_successor_row_without_its_key_is_written_over(
-    kit: KdbxStore, tenancy: Tenancy, root: masters.Credential, tmp_path: Path
+    kit: kdbx.KdbxStore, tenancy: Tenancy, root: masters.Credential, tmp_path: Path
 ) -> None:
     user_id = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
-    successor = KdbxStore.create(tmp_path / 'successor.kdbx', PASSWORD)
+    successor = kdbx.KdbxStore.create(tmp_path / 'successor.kdbx', PASSWORD)
     # `_store`'s first save and nothing after it: the row exists, and the
     # reader would raise on it.
     successor.put(SEED_ENTRY, user_id, '')
@@ -564,7 +567,7 @@ def test_a_successor_row_without_its_key_is_written_over(
 
 
 @pytest.mark.parametrize('missing', ['UserName', entries.OCI_TENANCY_ATTRIBUTE, entries.OCI_KEY_ATTACHMENT])
-def test_a_row_missing_any_part_the_reader_reads_is_not_held(memory_kit: KdbxStore, missing: str) -> None:
+def test_a_row_missing_any_part_the_reader_reads_is_not_held(memory_kit: kdbx.KdbxStore, missing: str) -> None:
     private_pem = oci_iam.generate_key().private_pem
     memory_kit.put(SEED_ENTRY, '' if missing == 'UserName' else 'ocid1.user.oc1..seed', '')
     if missing != entries.OCI_TENANCY_ATTRIBUTE:
@@ -575,7 +578,7 @@ def test_a_row_missing_any_part_the_reader_reads_is_not_held(memory_kit: KdbxSto
     assert not oci_iam.holds_seed(memory_kit, SEED_ENTRY)
 
 
-def test_a_complete_row_is_held(memory_kit: KdbxStore) -> None:
+def test_a_complete_row_is_held(memory_kit: kdbx.KdbxStore) -> None:
     _stored(memory_kit, user_id='ocid1.user.oc1..seed', private_pem=oci_iam.generate_key().private_pem)
 
     assert oci_iam.holds_seed(memory_kit, SEED_ENTRY)
@@ -585,7 +588,7 @@ def test_a_complete_row_is_held(memory_kit: KdbxStore) -> None:
 
 
 @pytest.fixture
-def seeded(kit: KdbxStore, tenancy: Tenancy, root: masters.Credential) -> KdbxStore:
+def seeded(kit: kdbx.KdbxStore, tenancy: Tenancy, root: masters.Credential) -> kdbx.KdbxStore:
     """A kit holding the OCI seed, which is what a mint reads."""
     _ = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
     return kit
@@ -620,7 +623,7 @@ def _compartment_grants(tenancy: Tenancy, name: str) -> list[str]:
 
 
 def test_a_mint_creates_the_compartment_conventions_names_for_the_consumer(
-    seeded: KdbxStore, tenancy: Tenancy, unrecorded: None
+    seeded: kdbx.KdbxStore, tenancy: Tenancy, unrecorded: None
 ) -> None:
     intended = conventions.OCI_TENANCY.compartments[conventions.PHYSICAL]
 
@@ -637,7 +640,7 @@ def test_a_mint_creates_the_compartment_conventions_names_for_the_consumer(
 
 
 def test_converging_the_policy_corrects_its_statements_and_rotates_no_key(
-    seeded: KdbxStore, tenancy: Tenancy, monkeypatch: pytest.MonkeyPatch
+    seeded: kdbx.KdbxStore, tenancy: Tenancy, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     recorded = named('compartment', conventions.OCI_TENANCY.compartments[conventions.PHYSICAL].name)
     tenancy.identity.compartments[recorded.id] = recorded
@@ -658,7 +661,7 @@ def test_converging_the_policy_corrects_its_statements_and_rotates_no_key(
 
 
 def test_the_ocid_of_a_new_compartment_is_announced_as_the_line_to_commit(
-    seeded: KdbxStore, tenancy: Tenancy, caplog: pytest.LogCaptureFixture, unrecorded: None
+    seeded: kdbx.KdbxStore, tenancy: Tenancy, caplog: pytest.LogCaptureFixture, unrecorded: None
 ) -> None:
     with caplog.at_level(logging.WARNING):
         _ = oci_iam.mint_api_key(seeded, consumer=conventions.PHYSICAL, seed_entry=SEED_ENTRY, connect=tenancy)
@@ -671,7 +674,7 @@ def test_the_ocid_of_a_new_compartment_is_announced_as_the_line_to_commit(
 
 
 def test_a_compartment_that_is_already_there_is_adopted_by_name(
-    seeded: KdbxStore, tenancy: Tenancy, unrecorded: None
+    seeded: kdbx.KdbxStore, tenancy: Tenancy, unrecorded: None
 ) -> None:
     _ = oci_iam.mint_api_key(seeded, consumer=conventions.PHYSICAL, seed_entry=SEED_ENTRY, connect=tenancy)
     first = next(iter(tenancy.identity.compartments.values())).id
@@ -686,7 +689,7 @@ def test_a_compartment_that_is_already_there_is_adopted_by_name(
     assert next(iter(tenancy.identity.compartments.values())).id == first
 
 
-def test_a_compartment_being_deleted_is_not_adopted(seeded: KdbxStore, tenancy: Tenancy, unrecorded: None) -> None:
+def test_a_compartment_being_deleted_is_not_adopted(seeded: kdbx.KdbxStore, tenancy: Tenancy, unrecorded: None) -> None:
     intended = conventions.OCI_TENANCY.compartments[conventions.PHYSICAL]
     going = named('compartment', intended.name)
     going.lifecycle_state = 'DELETED'
@@ -701,7 +704,7 @@ def test_a_compartment_being_deleted_is_not_adopted(seeded: KdbxStore, tenancy: 
 
 
 def test_a_recorded_compartment_is_used_rather_than_re_created(
-    seeded: KdbxStore, tenancy: Tenancy, monkeypatch: pytest.MonkeyPatch
+    seeded: kdbx.KdbxStore, tenancy: Tenancy, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     recorded = named('compartment', 'kluster')
     tenancy.identity.compartments[recorded.id] = recorded
@@ -720,7 +723,7 @@ def test_a_recorded_compartment_is_used_rather_than_re_created(
 
 
 def test_a_recorded_compartment_the_tenancy_does_not_have_is_refused(
-    seeded: KdbxStore, tenancy: Tenancy, monkeypatch: pytest.MonkeyPatch
+    seeded: kdbx.KdbxStore, tenancy: Tenancy, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with_compartment(
         monkeypatch,
@@ -730,13 +733,13 @@ def test_a_recorded_compartment_the_tenancy_does_not_have_is_refused(
     # Refused rather than created: a recorded OCID that answers to nothing is a
     # fact gone stale, and making a second compartment beside it would hide
     # that behind a key confined to somewhere the stack does not act.
-    with pytest.raises(oci_iam.CredentialRejected):
+    with pytest.raises(masters.CredentialRejected):
         _ = oci_iam.mint_api_key(seeded, consumer=conventions.STATE_BACKEND, seed_entry=SEED_ENTRY, connect=tenancy)
     assert tenancy.identity.compartments == {}
 
 
 def test_a_compartment_whose_ocid_disagrees_with_the_mapping_is_refused(
-    seeded: KdbxStore, tenancy: Tenancy, monkeypatch: pytest.MonkeyPatch
+    seeded: kdbx.KdbxStore, tenancy: Tenancy, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     live = named('compartment', 'kluster')
     tenancy.identity.compartments[live.id] = live
@@ -745,7 +748,7 @@ def test_a_compartment_whose_ocid_disagrees_with_the_mapping_is_refused(
         conventions.Compartment(consumer=conventions.STATE_BACKEND, name=live.name, ocid='ocid1.compartment.oc1..old'),
     )
 
-    with pytest.raises(oci_iam.CredentialRejected):
+    with pytest.raises(masters.CredentialRejected):
         _ = oci_iam.mint_api_key(seeded, consumer=conventions.STATE_BACKEND, seed_entry=SEED_ENTRY, connect=tenancy)
 
 
@@ -786,7 +789,7 @@ def test_the_drill_identity_administers_its_compartment_and_reaches_nothing_outs
 
 
 def test_a_drill_mint_creates_the_drill_compartment_and_confines_the_key_to_it(
-    seeded: KdbxStore, tenancy: Tenancy, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+    seeded: kdbx.KdbxStore, tenancy: Tenancy, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     intended = with_unrecorded_compartment(monkeypatch, conventions.DRILL)
 
@@ -805,7 +808,7 @@ def test_a_drill_mint_creates_the_drill_compartment_and_confines_the_key_to_it(
 
 
 def test_a_drill_mint_confines_the_key_to_the_recorded_drill_compartment_and_creates_nothing(
-    seeded: KdbxStore, tenancy: Tenancy, monkeypatch: pytest.MonkeyPatch
+    seeded: kdbx.KdbxStore, tenancy: Tenancy, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     recorded = with_recorded_compartment(monkeypatch, conventions.DRILL, 'ocid1.compartment.oc1..drill-recorded')
     tenancy.identity.hold(recorded)
@@ -843,7 +846,7 @@ def physical_recorded(tenancy: Tenancy, monkeypatch: pytest.MonkeyPatch) -> conv
 
 
 def test_the_metrics_reader_reads_the_volumes_and_vnics_of_physicals_compartment(
-    seeded: KdbxStore, tenancy: Tenancy, physical_recorded: conventions.Compartment
+    seeded: kdbx.KdbxStore, tenancy: Tenancy, physical_recorded: conventions.Compartment
 ) -> None:
     minted = _delivered(oci_iam.mint_metrics_reader(seeded, seed_entry=SEED_ENTRY, connect=tenancy))
 
@@ -865,7 +868,7 @@ def _user(tenancy: Tenancy, name: str) -> str:
 
 
 def test_the_metrics_reader_is_refused_before_physicals_compartment_is_recorded(
-    seeded: KdbxStore, tenancy: Tenancy, unrecorded: None
+    seeded: kdbx.KdbxStore, tenancy: Tenancy, unrecorded: None
 ) -> None:
     users = dict(tenancy.identity.users)
 
@@ -880,32 +883,35 @@ def test_the_metrics_reader_is_refused_before_physicals_compartment_is_recorded(
 
 
 def test_the_metrics_reader_is_refused_when_physicals_recorded_compartment_is_gone(
-    seeded: KdbxStore, tenancy: Tenancy, monkeypatch: pytest.MonkeyPatch
+    seeded: kdbx.KdbxStore, tenancy: Tenancy, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _ = with_recorded_compartment(monkeypatch, conventions.PHYSICAL, 'ocid1.compartment.oc1..gone')
     users = dict(tenancy.identity.users)
 
-    with pytest.raises(oci_iam.CredentialRejected):
+    with pytest.raises(masters.CredentialRejected):
         _ = oci_iam.mint_metrics_reader(seeded, seed_entry=SEED_ENTRY, connect=tenancy)
     assert tenancy.identity.compartments == {}
     assert tenancy.identity.users == users
 
 
 def test_the_metrics_reader_from_a_seed_of_another_tenancy_creates_nothing(
-    seeded: KdbxStore, tenancy: Tenancy, monkeypatch: pytest.MonkeyPatch, physical_recorded: conventions.Compartment
+    seeded: kdbx.KdbxStore,
+    tenancy: Tenancy,
+    monkeypatch: pytest.MonkeyPatch,
+    physical_recorded: conventions.Compartment,
 ) -> None:
     with_tenancy_ocid(monkeypatch, ELSEWHERE)
     users = dict(tenancy.identity.users)
     policies = sorted(policy.name for policy in tenancy.identity.policies.values())
 
-    with pytest.raises(oci_iam.CredentialRejected):
+    with pytest.raises(masters.CredentialRejected):
         _ = oci_iam.mint_metrics_reader(seeded, seed_entry=SEED_ENTRY, connect=tenancy)
     assert tenancy.identity.users == users
     assert sorted(policy.name for policy in tenancy.identity.policies.values()) == policies
 
 
 def test_rotating_the_metrics_reader_retires_its_own_key_and_no_other_principals(
-    seeded: KdbxStore, tenancy: Tenancy, physical_recorded: conventions.Compartment
+    seeded: kdbx.KdbxStore, tenancy: Tenancy, physical_recorded: conventions.Compartment
 ) -> None:
     physical = _delivered(
         oci_iam.mint_api_key(seeded, consumer=conventions.PHYSICAL, seed_entry=SEED_ENTRY, connect=tenancy)
@@ -979,7 +985,7 @@ def state_backend_recorded(tenancy: Tenancy, monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_the_address_reader_reads_the_state_backends_compartment_beside_the_metrics_reader(
-    seeded: KdbxStore,
+    seeded: kdbx.KdbxStore,
     tenancy: Tenancy,
     physical_recorded: conventions.Compartment,
     state_backend_recorded: conventions.Compartment,
@@ -1001,7 +1007,7 @@ def test_the_address_reader_reads_the_state_backends_compartment_beside_the_metr
     assert tenancy.identity.keys[metrics.user] == [metrics.fingerprint]
 
 
-def test_a_compartment_named_on_the_command_line_is_taken_as_given(seeded: KdbxStore, tenancy: Tenancy) -> None:
+def test_a_compartment_named_on_the_command_line_is_taken_as_given(seeded: kdbx.KdbxStore, tenancy: Tenancy) -> None:
     drill = 'ocid1.compartment.oc1..drill'
 
     _ = oci_iam.mint_api_key(
@@ -1019,7 +1025,7 @@ def test_a_compartment_named_on_the_command_line_is_taken_as_given(seeded: KdbxS
 
 
 def test_a_seed_from_another_tenancy_creates_nothing(
-    seeded: KdbxStore, tenancy: Tenancy, monkeypatch: pytest.MonkeyPatch, unrecorded: None
+    seeded: kdbx.KdbxStore, tenancy: Tenancy, monkeypatch: pytest.MonkeyPatch, unrecorded: None
 ) -> None:
     with_tenancy_ocid(monkeypatch, ELSEWHERE)
     before = dict(tenancy.identity.users)
@@ -1027,7 +1033,7 @@ def test_a_seed_from_another_tenancy_creates_nothing(
     # Both accounts are named, because which of the two is stale -- a kit
     # re-seeded from another tenancy, or an OCID recorded wrong -- is the
     # operator's question and neither one alone answers it.
-    with pytest.raises(oci_iam.CredentialRejected) as refused:
+    with pytest.raises(masters.CredentialRejected) as refused:
         _ = oci_iam.mint_api_key(seeded, consumer=conventions.PHYSICAL, seed_entry=SEED_ENTRY, connect=tenancy)
     assert TENANCY in str(refused.value)
     assert ELSEWHERE in str(refused.value)
@@ -1044,7 +1050,7 @@ def test_a_seed_from_another_tenancy_creates_nothing(
 
 
 def test_a_seed_from_another_tenancy_does_not_converge_its_own_policy_there(
-    seeded: KdbxStore, tenancy: Tenancy, monkeypatch: pytest.MonkeyPatch
+    seeded: kdbx.KdbxStore, tenancy: Tenancy, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with_tenancy_ocid(monkeypatch, ELSEWHERE)
     # A tenancy this installation does not own holds no `kluster-seed` policy,
@@ -1055,14 +1061,14 @@ def test_a_seed_from_another_tenancy_does_not_converge_its_own_policy_there(
     # account, which is the orphan class in its earliest form.
     tenancy.identity.policies.clear()
 
-    with pytest.raises(oci_iam.CredentialRejected):
+    with pytest.raises(masters.CredentialRejected):
         _ = oci_iam.mint_api_key(seeded, consumer=conventions.PHYSICAL, seed_entry=SEED_ENTRY, connect=tenancy)
 
     assert tenancy.identity.policies == {}
 
 
 def test_a_drill_tenancy_is_not_held_against_the_recorded_account(
-    seeded: KdbxStore, tenancy: Tenancy, monkeypatch: pytest.MonkeyPatch
+    seeded: kdbx.KdbxStore, tenancy: Tenancy, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with_tenancy_ocid(monkeypatch, ELSEWHERE)
 
@@ -1083,7 +1089,7 @@ def test_a_drill_tenancy_is_not_held_against_the_recorded_account(
     assert minted.tenancy == TENANCY
 
 
-def test_a_mint_sweeps_nothing_until_the_key_has_been_delivered(seeded: KdbxStore, tenancy: Tenancy) -> None:
+def test_a_mint_sweeps_nothing_until_the_key_has_been_delivered(seeded: kdbx.KdbxStore, tenancy: Tenancy) -> None:
     drill = 'ocid1.compartment.oc1..drill'
     previous = _delivered(
         oci_iam.mint_api_key(
@@ -1110,7 +1116,7 @@ def test_a_mint_sweeps_nothing_until_the_key_has_been_delivered(seeded: KdbxStor
     assert tenancy.identity.keys[current.user] == [current.fingerprint]
 
 
-def test_a_minted_key_is_used_before_it_is_handed_over(seeded: KdbxStore, tenancy: Tenancy) -> None:
+def test_a_minted_key_is_used_before_it_is_handed_over(seeded: kdbx.KdbxStore, tenancy: Tenancy) -> None:
     tenancy.calls.clear()
 
     _ = oci_iam.mint_api_key(
@@ -1133,7 +1139,7 @@ def test_a_minted_key_is_used_before_it_is_handed_over(seeded: KdbxStore, tenanc
     assert set(signed) <= KEY_LISTINGS
 
 
-def test_a_mint_sweeps_as_the_key_it_minted(seeded: KdbxStore, tenancy: Tenancy) -> None:
+def test_a_mint_sweeps_as_the_key_it_minted(seeded: kdbx.KdbxStore, tenancy: Tenancy) -> None:
     drill = 'ocid1.compartment.oc1..drill'
     previous = _delivered(
         oci_iam.mint_api_key(
@@ -1157,7 +1163,7 @@ def test_a_mint_sweeps_as_the_key_it_minted(seeded: KdbxStore, tenancy: Tenancy)
 
 
 def test_a_mint_converges_the_seeds_own_policy_before_it_acts(
-    seeded: KdbxStore, tenancy: Tenancy, unrecorded: None
+    seeded: kdbx.KdbxStore, tenancy: Tenancy, unrecorded: None
 ) -> None:
     seed_policy = next(policy for policy in tenancy.identity.policies.values() if policy.name == oci_iam.SEED_NAME)
     # A seed whose policy predates the compartment statement: it can still
@@ -1203,7 +1209,7 @@ class LaggingIdentity(FakeIdentity):
 
 
 def test_verification_outwaits_key_propagation(
-    kit: KdbxStore, root: masters.Credential, monkeypatch: pytest.MonkeyPatch
+    kit: kdbx.KdbxStore, root: masters.Credential, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # One poll consults the domain and then the legacy fallback, so one
     # interval of patience clears two denials.
@@ -1220,7 +1226,7 @@ def test_verification_outwaits_key_propagation(
 
 
 def test_a_persistent_401_is_raised_when_the_deadline_passes(
-    kit: KdbxStore, root: masters.Credential, monkeypatch: pytest.MonkeyPatch
+    kit: kdbx.KdbxStore, root: masters.Credential, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     tenancy = Tenancy(identity=LaggingIdentity(lag=10_000))
     clock = iter(float(tick) for tick in range(0, 10_000, 60))
@@ -1236,12 +1242,12 @@ def test_a_persistent_401_is_raised_when_the_deadline_passes(
 
 
 def test_an_orphaned_key_is_swept_when_the_seed_is_recreated(
-    kit: KdbxStore, tenancy: Tenancy, root: masters.Credential, tmp_path: Path
+    kit: kdbx.KdbxStore, tenancy: Tenancy, root: masters.Credential, tmp_path: Path
 ) -> None:
     # A run that died between upload and store: the key exists at OCI, its
     # private half exists nowhere.
     _ = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
-    second = KdbxStore.create(tmp_path / 'second.kdbx', PASSWORD)
+    second = kdbx.KdbxStore.create(tmp_path / 'second.kdbx', PASSWORD)
 
     user_id = oci_iam.create_seed(root=root, seeds=second, seed_entry=SEED_ENTRY, connect=tenancy)
 
@@ -1377,7 +1383,7 @@ def _same_tenancy(identity: FakeIdentity) -> FakeIdentity:
     )
 
 
-def test_the_row_records_the_identity_domain(kit: KdbxStore, tenancy: Tenancy, root: masters.Credential) -> None:
+def test_the_row_records_the_identity_domain(kit: kdbx.KdbxStore, tenancy: Tenancy, root: masters.Credential) -> None:
     _ = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
 
     # Discovered with the account root, at the one moment it is in hand, and
@@ -1388,11 +1394,11 @@ def test_the_row_records_the_identity_domain(kit: KdbxStore, tenancy: Tenancy, r
 
 
 def test_keys_are_retired_through_the_domain_not_the_legacy_call(
-    kit: KdbxStore, root: masters.Credential, tmp_path: Path
+    kit: kdbx.KdbxStore, root: masters.Credential, tmp_path: Path
 ) -> None:
     tenancy = Tenancy(identity=RefusingIdentity())
     _ = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
-    second = KdbxStore.create(tmp_path / 'second.kdbx', PASSWORD)
+    second = kdbx.KdbxStore.create(tmp_path / 'second.kdbx', PASSWORD)
 
     user_id = oci_iam.create_seed(root=root, seeds=second, seed_entry=SEED_ENTRY, connect=tenancy)
 
@@ -1406,11 +1412,11 @@ def test_keys_are_retired_through_the_domain_not_the_legacy_call(
 
 
 def test_rotation_retires_through_the_domain_the_row_names(
-    kit: KdbxStore, root: masters.Credential, tmp_path: Path
+    kit: kdbx.KdbxStore, root: masters.Credential, tmp_path: Path
 ) -> None:
     tenancy = Tenancy(identity=RefusingIdentity())
     user_id = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
-    successor = KdbxStore.create(tmp_path / 'successor.kdbx', PASSWORD)
+    successor = kdbx.KdbxStore.create(tmp_path / 'successor.kdbx', PASSWORD)
 
     current = oci_iam.rotate_seed(kit, seed_entry=SEED_ENTRY, into=successor, connect=tenancy)
 
@@ -1421,7 +1427,7 @@ def test_rotation_retires_through_the_domain_the_row_names(
 
 
 def test_a_re_mint_retires_its_predecessor_through_the_domain_the_seed_row_names(
-    kit: KdbxStore, root: masters.Credential
+    kit: kdbx.KdbxStore, root: masters.Credential
 ) -> None:
     tenancy = Tenancy(identity=RefusingIdentity())
     _ = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
@@ -1447,7 +1453,7 @@ def test_a_re_mint_retires_its_predecessor_through_the_domain_the_seed_row_names
     assert tenancy.identity.keys[current.user] == [current.fingerprint]
 
 
-def test_a_row_written_before_the_domain_finds_it_at_rotation(kit: KdbxStore, root: masters.Credential) -> None:
+def test_a_row_written_before_the_domain_finds_it_at_rotation(kit: kdbx.KdbxStore, root: masters.Credential) -> None:
     hidden = HiddenDomains()
     user_id = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=Tenancy(identity=hidden))
     assert entries.OCI_DOMAIN_ATTRIBUTE not in kit.attributes(SEED_ENTRY)
@@ -1462,7 +1468,7 @@ def test_a_row_written_before_the_domain_finds_it_at_rotation(kit: KdbxStore, ro
 
 
 def test_a_domain_that_cannot_be_discovered_names_the_repair(
-    kit: KdbxStore, root: masters.Credential, caplog: pytest.LogCaptureFixture
+    kit: kdbx.KdbxStore, root: masters.Credential, caplog: pytest.LogCaptureFixture
 ) -> None:
     tenancy = Tenancy(identity=SealedIdentity())
     _ = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
@@ -1477,7 +1483,7 @@ def test_a_domain_that_cannot_be_discovered_names_the_repair(
     assert entries.OCI_DOMAIN_ATTRIBUTE not in kit.attributes(SEED_ENTRY)
 
 
-def test_the_repair_reads_the_domain_with_the_account_root(kit: KdbxStore, root: masters.Credential) -> None:
+def test_the_repair_reads_the_domain_with_the_account_root(kit: kdbx.KdbxStore, root: masters.Credential) -> None:
     sealed = SealedIdentity()
     _ = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=Tenancy(identity=sealed))
 
@@ -1490,7 +1496,7 @@ def test_the_repair_reads_the_domain_with_the_account_root(kit: KdbxStore, root:
 
 
 def test_adopting_a_domain_from_an_unrecorded_tenancy_records_nothing(
-    kit: KdbxStore, root: masters.Credential, monkeypatch: pytest.MonkeyPatch
+    kit: kdbx.KdbxStore, root: masters.Credential, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     sealed = SealedIdentity()
     _ = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=Tenancy(identity=sealed))
@@ -1500,7 +1506,7 @@ def test_adopting_a_domain_from_an_unrecorded_tenancy_records_nothing(
     # Both accounts are named, because which of the two is stale -- a root
     # typed for another tenancy, or an OCID recorded wrong -- is the operator's
     # question and neither one alone answers it.
-    with pytest.raises(oci_iam.CredentialRejected) as refused:
+    with pytest.raises(masters.CredentialRejected) as refused:
         _ = oci_iam.adopt_domain(kit, seed_entry=SEED_ENTRY, root=root, connect=tenancy)
     assert TENANCY in str(refused.value)
     assert ELSEWHERE in str(refused.value)
@@ -1583,10 +1589,12 @@ def test_a_key_signs_only_while_it_is_on_its_user(tenancy: Tenancy) -> None:
         _ = oci_iam.Iam.authorize(TENANCY, user, pair.private_pem, connect=tenancy).key_fingerprints(user)
 
 
-def test_a_refused_sweep_does_not_fail_the_bring_up(kit: KdbxStore, root: masters.Credential, tmp_path: Path) -> None:
+def test_a_refused_sweep_does_not_fail_the_bring_up(
+    kit: kdbx.KdbxStore, root: masters.Credential, tmp_path: Path
+) -> None:
     tenancy = Tenancy(identity=SealedIdentity())
     _ = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
-    second = KdbxStore.create(tmp_path / 'second.kdbx', PASSWORD)
+    second = kdbx.KdbxStore.create(tmp_path / 'second.kdbx', PASSWORD)
 
     # The seed is stored and returned; the orphan stays behind as a console
     # errand rather than a crash.
@@ -1597,10 +1605,10 @@ def test_a_refused_sweep_does_not_fail_the_bring_up(kit: KdbxStore, root: master
     assert len(tenancy.identity.keys[user_id]) == 2
 
 
-def test_the_sweep_runs_as_the_seed_itself(kit: KdbxStore, root: masters.Credential, tmp_path: Path) -> None:
+def test_the_sweep_runs_as_the_seed_itself(kit: kdbx.KdbxStore, root: masters.Credential, tmp_path: Path) -> None:
     tenancy = Tenancy()
     _ = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
-    second = KdbxStore.create(tmp_path / 'second.kdbx', PASSWORD)
+    second = kdbx.KdbxStore.create(tmp_path / 'second.kdbx', PASSWORD)
 
     user_id = oci_iam.create_seed(root=root, seeds=second, seed_entry=SEED_ENTRY, connect=tenancy)
 
@@ -1616,7 +1624,7 @@ def test_the_sweep_runs_as_the_seed_itself(kit: KdbxStore, root: masters.Credent
 
 
 def test_a_refused_sweep_does_not_fail_rotation_either(
-    kit: KdbxStore, root: masters.Credential, tmp_path: Path
+    kit: kdbx.KdbxStore, root: masters.Credential, tmp_path: Path
 ) -> None:
     tenancy = Tenancy(identity=SealedIdentity())
     _ = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
@@ -1630,7 +1638,7 @@ def test_a_refused_sweep_does_not_fail_rotation_either(
 
 
 def test_a_transient_refusal_is_outwaited_instead_of_becoming_an_errand(
-    kit: KdbxStore, root: masters.Credential, caplog: pytest.LogCaptureFixture
+    kit: kdbx.KdbxStore, root: masters.Credential, caplog: pytest.LogCaptureFixture
 ) -> None:
     flaky = FlakyDeletes()
     tenancy = Tenancy(identity=flaky)
@@ -1650,7 +1658,7 @@ def test_a_transient_refusal_is_outwaited_instead_of_becoming_an_errand(
 
 
 def test_a_refusal_that_outlives_the_deadline_is_logged_with_what_it_said(
-    kit: KdbxStore, root: masters.Credential, caplog: pytest.LogCaptureFixture
+    kit: kdbx.KdbxStore, root: masters.Credential, caplog: pytest.LogCaptureFixture
 ) -> None:
     tenancy = Tenancy(identity=SealedIdentity())
     user_id = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
@@ -1667,7 +1675,7 @@ def test_a_refusal_that_outlives_the_deadline_is_logged_with_what_it_said(
 
 
 def test_rotation_sweeps_as_the_successor_not_the_predecessor(
-    kit: KdbxStore, tenancy: Tenancy, root: masters.Credential
+    kit: kdbx.KdbxStore, tenancy: Tenancy, root: masters.Credential
 ) -> None:
     user_id = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
     tenancy.calls.clear()
@@ -1681,7 +1689,7 @@ def test_rotation_sweeps_as_the_successor_not_the_predecessor(
     assert tenancy.identity.keys[user_id] == [current]
 
 
-def test_rotation_makes_room_before_minting(kit: KdbxStore, tenancy: Tenancy, root: masters.Credential) -> None:
+def test_rotation_makes_room_before_minting(kit: kdbx.KdbxStore, tenancy: Tenancy, root: masters.Credential) -> None:
     user_id = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
     # Fill the quota with orphans behind the stored key's back.
     for _ in range(oci_iam.KEY_QUOTA - 1):
@@ -1695,7 +1703,7 @@ def test_rotation_makes_room_before_minting(kit: KdbxStore, tenancy: Tenancy, ro
     assert tenancy.identity.keys[user_id] == [current]
 
 
-def test_a_full_consumer_user_says_its_live_key_cannot_be_told_apart(seeded: KdbxStore, tenancy: Tenancy) -> None:
+def test_a_full_consumer_user_says_its_live_key_cannot_be_told_apart(seeded: kdbx.KdbxStore, tenancy: Tenancy) -> None:
     drill = 'ocid1.compartment.oc1..drill'
     minted = _delivered(
         oci_iam.mint_api_key(
@@ -1706,7 +1714,7 @@ def test_a_full_consumer_user_says_its_live_key_cannot_be_told_apart(seeded: Kdb
         public_pem = oci_iam.generate_key().public_pem
         _ = tenancy.identity.upload_api_key(minted.user, oci.identity.models.CreateApiKeyDetails(key=public_pem))
 
-    with pytest.raises(oci_iam.CredentialRejected) as refusal:
+    with pytest.raises(masters.CredentialRejected) as refusal:
         _ = oci_iam.mint_api_key(
             seeded, consumer=conventions.PHYSICAL, compartment_id=drill, seed_entry=SEED_ENTRY, connect=tenancy
         )
@@ -1720,7 +1728,7 @@ def test_a_full_consumer_user_says_its_live_key_cannot_be_told_apart(seeded: Kdb
 
 
 def test_a_full_user_no_key_of_which_can_go_names_the_errand(
-    kit: KdbxStore, root: masters.Credential, tmp_path: Path
+    kit: kdbx.KdbxStore, root: masters.Credential, tmp_path: Path
 ) -> None:
     tenancy = Tenancy(identity=SealedIdentity())
     user_id = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
@@ -1730,7 +1738,7 @@ def test_a_full_user_no_key_of_which_can_go_names_the_errand(
 
     # The sweep is refused wholesale, so rotation must refuse to mint -- with
     # the fingerprints in hand, not a bare quota 400.
-    with pytest.raises(oci_iam.CredentialRejected) as refusal:
+    with pytest.raises(masters.CredentialRejected) as refusal:
         _ = oci_iam.rotate_seed(kit, seed_entry=SEED_ENTRY, connect=tenancy)
 
     # Every held key is named.
@@ -1832,7 +1840,7 @@ class FaultyTenancy:
         return len(self.ledger.calls)
 
 
-def _kit_never_lies(kit: KdbxStore, identity: FakeIdentity) -> None:
+def _kit_never_lies(kit: kdbx.KdbxStore, identity: FakeIdentity) -> None:
     """Whatever the kit holds must be a key the tenancy would accept.
 
     The invariant an interrupted run is most likely to break: a row written
@@ -1864,15 +1872,15 @@ def _fresh_root() -> masters.Credential:
     )
 
 
-def _create(tenancy: FaultyTenancy, kit: KdbxStore) -> None:
+def _create(tenancy: FaultyTenancy, kit: kdbx.KdbxStore) -> None:
     _ = oci_iam.create_seed(root=_fresh_root(), seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
 
 
-def _rotate(tenancy: FaultyTenancy, kit: KdbxStore) -> None:
+def _rotate(tenancy: FaultyTenancy, kit: kdbx.KdbxStore) -> None:
     _ = oci_iam.rotate_seed(kit, seed_entry=SEED_ENTRY, connect=tenancy)
 
 
-def _calls_made(operation: Callable[[FaultyTenancy, KdbxStore], None], *, prepared: bool) -> int:
+def _calls_made(operation: Callable[[FaultyTenancy, kdbx.KdbxStore], None], *, prepared: bool) -> int:
     """How many remote calls one uninterrupted run of `operation` makes.
 
     Measured rather than written down, so the sweep below covers exactly the
@@ -1902,7 +1910,7 @@ ROTATE_CALLS = _calls_made(_rotate, prepared=True)
 CRASH_POINTS = 'before', 'after'
 
 
-def _survived(tenancy: FaultyTenancy, kit: KdbxStore) -> None:
+def _survived(tenancy: FaultyTenancy, kit: kdbx.KdbxStore) -> None:
     """The invariants an interrupted run has to leave standing.
 
     Checked after the crash and again after the re-run, because a kit that
@@ -1961,11 +1969,11 @@ def test_rotating_the_seed_heals_from_a_failure_at_any_call(failing_call: int, w
     assert identity.keys[user_id] == [oci_iam.fingerprint(private_pem)]
 
 
-def _rotate_into(tenancy: FaultyTenancy, kit: KdbxStore, successor: KdbxStore) -> None:
+def _rotate_into(tenancy: FaultyTenancy, kit: kdbx.KdbxStore, successor: kdbx.KdbxStore) -> None:
     _ = oci_iam.rotate_seed(kit, seed_entry=SEED_ENTRY, into=successor, connect=tenancy)
 
 
-def _rotate_into_a_fresh_kit(tenancy: FaultyTenancy, kit: KdbxStore) -> None:
+def _rotate_into_a_fresh_kit(tenancy: FaultyTenancy, kit: kdbx.KdbxStore) -> None:
     _rotate_into(tenancy, kit, MemoryKit())
 
 
@@ -2035,7 +2043,7 @@ class ShimlessIdentity(ShimRefusals):
     refuses: frozenset[str] = frozenset(SHIMMED_ENDPOINTS)
 
 
-def test_the_seed_is_built_in_the_identity_domain(kit: KdbxStore, root: masters.Credential) -> None:
+def test_the_seed_is_built_in_the_identity_domain(kit: kdbx.KdbxStore, root: masters.Credential) -> None:
     tenancy = Tenancy(identity=ShimlessIdentity())
 
     user_id = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
@@ -2056,7 +2064,7 @@ def test_the_seed_is_built_in_the_identity_domain(kit: KdbxStore, root: masters.
     assert [policy.statements for policy in tenancy.identity.policies.values()] == [list(oci_iam.STATEMENTS)]
 
 
-def test_the_seed_is_reused_rather_than_remade_in_the_domain(kit: KdbxStore, root: masters.Credential) -> None:
+def test_the_seed_is_reused_rather_than_remade_in_the_domain(kit: kdbx.KdbxStore, root: masters.Credential) -> None:
     tenancy = Tenancy(identity=ShimlessIdentity())
     _ = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
 
@@ -2069,7 +2077,7 @@ def test_the_seed_is_reused_rather_than_remade_in_the_domain(kit: KdbxStore, roo
     assert len(tenancy.identity.users) == len(tenancy.identity.groups) == 1
 
 
-def test_rotation_registers_the_successor_as_the_seed_itself(kit: KdbxStore, root: masters.Credential) -> None:
+def test_rotation_registers_the_successor_as_the_seed_itself(kit: kdbx.KdbxStore, root: masters.Credential) -> None:
     tenancy = Tenancy(identity=ShimlessIdentity())
     user_id = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
 
@@ -2087,14 +2095,14 @@ def test_rotation_registers_the_successor_as_the_seed_itself(kit: KdbxStore, roo
 
 
 def test_a_tenancy_without_identity_domains_uses_the_legacy_calls(
-    kit: KdbxStore, root: masters.Credential, tmp_path: Path
+    kit: kdbx.KdbxStore, root: masters.Credential, tmp_path: Path
 ) -> None:
     # `HiddenDomains` answers no domain to anyone, which is also what a
     # tenancy that simply has none looks like from here.
     tenancy = Tenancy(identity=HiddenDomains())
 
     user_id = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
-    successor = KdbxStore.create(tmp_path / 'successor.kdbx', PASSWORD)
+    successor = kdbx.KdbxStore.create(tmp_path / 'successor.kdbx', PASSWORD)
     current = oci_iam.rotate_seed(kit, seed_entry=SEED_ENTRY, into=successor, connect=tenancy)
 
     # Every call fell back to the legacy service and the whole flow still
@@ -2109,7 +2117,9 @@ def test_a_tenancy_without_identity_domains_uses_the_legacy_calls(
     assert entries.OCI_DOMAIN_ATTRIBUTE not in successor.attributes(SEED_ENTRY)
 
 
-def test_a_domain_that_refuses_a_call_falls_back_to_the_legacy_one(kit: KdbxStore, root: masters.Credential) -> None:
+def test_a_domain_that_refuses_a_call_falls_back_to_the_legacy_one(
+    kit: kdbx.KdbxStore, root: masters.Credential
+) -> None:
     # The refusal seen live runs both ways: the domain has answered 401 to a
     # call the legacy shim then took. Refusing user creation is the sharpest
     # case, because everything downstream is then named the legacy way.
@@ -2127,7 +2137,7 @@ def test_a_domain_that_refuses_a_call_falls_back_to_the_legacy_one(kit: KdbxStor
 
 
 def test_a_domain_that_refuses_once_is_not_given_up_on(
-    kit: KdbxStore, root: masters.Credential, tmp_path: Path
+    kit: kdbx.KdbxStore, root: masters.Credential, tmp_path: Path
 ) -> None:
     # The refusal that is not an answer: the identical call, same credential
     # and same subject, taken moments later. A run that treated the first 401
@@ -2135,7 +2145,7 @@ def test_a_domain_that_refuses_once_is_not_given_up_on(
     tenancy = Tenancy(policy=DomainPolicy(once={'create_group', 'create_api_key'}))
 
     _ = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
-    second = KdbxStore.create(tmp_path / 'second.kdbx', PASSWORD)
+    second = kdbx.KdbxStore.create(tmp_path / 'second.kdbx', PASSWORD)
     user_id = oci_iam.create_seed(root=root, seeds=second, seed_entry=SEED_ENTRY, connect=tenancy)
 
     # Both refusals really happened and the legacy call carried the first run;
@@ -2165,7 +2175,9 @@ def test_the_self_service_listing_is_not_used_for_another_users_keys(tenancy: Te
     assert tenancy.identity.shim_calls == []
 
 
-def test_another_users_keys_are_read_through_the_domain_not_the_shim(kit: KdbxStore, root: masters.Credential) -> None:
+def test_another_users_keys_are_read_through_the_domain_not_the_shim(
+    kit: kdbx.KdbxStore, root: masters.Credential
+) -> None:
     # The live rotation drill failed here, on a read: the legacy listing
     # answered 401 IdcsConversionError minutes after serving the identical
     # call. Both halves of the domains API can list keys, so the subject
@@ -2178,7 +2190,9 @@ def test_another_users_keys_are_read_through_the_domain_not_the_shim(kit: KdbxSt
     assert iam.key_fingerprints(user_id) == [oci_iam.fingerprint(private_pem)]
 
 
-def test_another_users_key_is_retired_through_the_domain_not_the_shim(kit: KdbxStore, root: masters.Credential) -> None:
+def test_another_users_key_is_retired_through_the_domain_not_the_shim(
+    kit: kdbx.KdbxStore, root: masters.Credential
+) -> None:
     # The administrative delete names the key by the id the administrative
     # listing gave it, so the two are one operation; the legacy delete is
     # refused to everyone in a tenancy with domains.
@@ -2197,16 +2211,16 @@ def test_a_domain_resource_without_an_ocid_is_refused() -> None:
     # The OCID goes into the row and into every signing configuration that
     # follows; a SCIM id in its place would be stored, would look like an
     # answer, and would fail at the next authentication.
-    with pytest.raises(oci_iam.CredentialRejected):
+    with pytest.raises(masters.CredentialRejected):
         _ = oci_iam.Principal.domain(DomainResource(id='user-scim-id', ocid=''), kind='user')
 
 
 def test_rotation_survives_a_legacy_layer_that_refuses_even_reads(
-    kit: KdbxStore, root: masters.Credential, tmp_path: Path
+    kit: kdbx.KdbxStore, root: masters.Credential, tmp_path: Path
 ) -> None:
     tenancy = Tenancy(identity=UnreadableIdentity())
     user_id = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
-    successor = KdbxStore.create(tmp_path / 'successor.kdbx', PASSWORD)
+    successor = kdbx.KdbxStore.create(tmp_path / 'successor.kdbx', PASSWORD)
 
     current = oci_iam.rotate_seed(kit, seed_entry=SEED_ENTRY, into=successor, connect=tenancy)
 
@@ -2218,10 +2232,10 @@ def test_rotation_survives_a_legacy_layer_that_refuses_even_reads(
 
 
 def test_a_healthy_domain_is_never_asked_through_the_shim(
-    kit: KdbxStore, tenancy: Tenancy, root: masters.Credential, tmp_path: Path
+    kit: kdbx.KdbxStore, tenancy: Tenancy, root: masters.Credential, tmp_path: Path
 ) -> None:
     user_id = oci_iam.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY, connect=tenancy)
-    successor = KdbxStore.create(tmp_path / 'successor.kdbx', PASSWORD)
+    successor = kdbx.KdbxStore.create(tmp_path / 'successor.kdbx', PASSWORD)
     current = oci_iam.rotate_seed(kit, seed_entry=SEED_ENTRY, into=successor, connect=tenancy)
 
     # A bring-up and two rotations' worth of reads and writes, and not one of

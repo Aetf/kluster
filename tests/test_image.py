@@ -36,7 +36,7 @@ from file_system_clock import FileSystemClock
 from mock_monitor import Recorder, declaring, decline_every_invoke, run_with, the_run_failed_with
 from pulumi.runtime import rpc
 
-from kluster.components.talos import image
+import kluster.components.talos.image as image
 from kluster.providers import oci_objects, talos_factory
 
 CLUSTER = 'kluster'

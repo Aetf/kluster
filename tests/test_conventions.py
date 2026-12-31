@@ -62,6 +62,8 @@ from workflow_files import (
     workflows_and_actions,
 )
 
+import kluster.components.gateway.container as container
+import kluster.conventions.backup as backup  # noqa: TID251 -- the census reads the module's namespace, not a name it declares
 from kluster import conventions
 from kluster.components.apps.exposure import published_once
 from kluster.components.dns import base as dns_base
@@ -69,12 +71,6 @@ from kluster.components.dns import legacy as dns_legacy
 from kluster.components.dns import record as dns_record
 from kluster.components.dns.record import Block, zone_records
 from kluster.components.dns.rewrites import gateway_rewrites, host_rewrites, legacy_vhost_rewrites
-from kluster.components.gateway import container
-from kluster.conventions import (
-    backup,  # noqa: TID251 -- the census reads the module's namespace, not a name it declares
-    routes,
-    sso,
-)
 from kluster.lib import k8s as lib_k8s
 from kluster.scripts import noop_automerge
 from kluster.scripts.credentials import cli, slots
@@ -628,72 +624,89 @@ DNS_LABEL = re.compile(r'[a-z0-9]([a-z0-9-]*[a-z0-9])?\Z')
 DNS_LABEL_MAX_OCTETS = 63
 
 #: A reason for a row published direct, whose wording no case here reads.
-REASON = routes.Direct('a reason')
+REASON = conventions.routes.Direct('a reason')
 
 
-def _census(exposures: Mapping[str, routes.Exposure] | None = None) -> tuple[routes.Exposure, ...]:
+def _census(
+    exposures: Mapping[str, conventions.routes.Exposure] | None = None,
+) -> tuple[conventions.routes.Exposure, ...]:
     return tuple((conventions.routes.EXPOSURES if exposures is None else exposures).values())
 
 
-def _of(*rows: routes.RouteRow | routes.Port) -> dict[str, routes.Exposure]:
+def _of(*rows: conventions.routes.RouteRow | conventions.routes.Port) -> dict[str, conventions.routes.Exposure]:
     """A census of one application per row, named after the row."""
-    census: dict[str, routes.Exposure] = {}
+    census: dict[str, conventions.routes.Exposure] = {}
     for index, row in enumerate(rows):
-        exposure = routes.Exposure(ports=(row,)) if isinstance(row, routes.Port) else routes.Exposure(routes=(row,))
+        exposure = (
+            conventions.routes.Exposure(ports=(row,))
+            if isinstance(row, conventions.routes.Port)
+            else conventions.routes.Exposure(routes=(row,))
+        )
         census[f'app-{index}'] = exposure
     return census
 
 
 def _route_rows(
-    exposures: Iterable[routes.Exposure],
-) -> list[tuple[routes.Route | routes.Passthrough | routes.PortRedirect | routes.Apex, bool]]:
+    exposures: Iterable[conventions.routes.Exposure],
+) -> list[
+    tuple[
+        conventions.routes.Route
+        | conventions.routes.Passthrough
+        | conventions.routes.PortRedirect
+        | conventions.routes.Apex,
+        bool,
+    ]
+]:
     """Every row by name or apex, and whether the legacy VPS holds it."""
     return [
-        (row.row, True) if isinstance(row, routes.Held) else (row, False)
+        (row.row, True) if isinstance(row, conventions.routes.Held) else (row, False)
         for exposure in exposures
         for row in exposure.routes
     ]
 
 
-def _hosts(exposures: Iterable[routes.Exposure]) -> list[tuple[routes.Host, bool]]:
+def _hosts(exposures: Iterable[conventions.routes.Exposure]) -> list[tuple[conventions.routes.Host, bool]]:
     """Every name a raw port is dialed at from outside, and whether the legacy VPS holds it."""
     return [
-        (host.row, True) if isinstance(host, routes.Held) else (host, False)
+        (host.row, True) if isinstance(host, conventions.routes.Held) else (host, False)
         for exposure in exposures
         for port in exposure.ports
-        if isinstance(port.internet, routes.Balancer)
+        if isinstance(port.internet, conventions.routes.Balancer)
         for host in port.internet.hosts
     ]
 
 
-def _names(exposures: Iterable[routes.Exposure]) -> set[str]:
+def _names(exposures: Iterable[conventions.routes.Exposure]) -> set[str]:
     """Every label a row puts under a zone: a host by name, a raw port's host and its VIP host."""
     census = tuple(exposures)
-    names = {row.host for row, _ in _route_rows(census) if not isinstance(row, routes.Apex)}
+    names = {row.host for row, _ in _route_rows(census) if not isinstance(row, conventions.routes.Apex)}
     names |= {host.label for host, _ in _hosts(census)}
     names |= {
         side.host
         for exposure in census
         for port in exposure.ports
         for side in (port.lan, port.media)
-        if isinstance(side, routes.Vip)
+        if isinstance(side, conventions.routes.Vip)
     }
     return names
 
 
-def _unknown_zones(exposures: Iterable[routes.Exposure]) -> set[str]:
+def _unknown_zones(exposures: Iterable[conventions.routes.Exposure]) -> set[str]:
     return {
-        zone for row, _ in _route_rows(exposures) if isinstance(row, routes.Route | routes.Apex) for zone in row.zones
+        zone
+        for row, _ in _route_rows(exposures)
+        if isinstance(row, conventions.routes.Route | conventions.routes.Apex)
+        for zone in row.zones
     } - set(conventions.ALL_ZONES)
 
 
 def test_every_zone_a_row_names_is_one_the_installation_declares() -> None:
     """A misspelled zone is silent in `dns`, which writes rewrites for a domain nobody serves."""
     assert _unknown_zones(_census()) == set()
-    assert _unknown_zones(_census(_of(routes.Route('photos', internet=routes.PROXIED, zones=('ucw.pdh',))))) == {
-        'ucw.pdh'
-    }
-    assert _unknown_zones(_census(_of(routes.Apex(('ucw.pdh',))))) == {'ucw.pdh'}
+    assert _unknown_zones(
+        _census(_of(conventions.routes.Route('photos', internet=conventions.routes.PROXIED, zones=('ucw.pdh',))))
+    ) == {'ucw.pdh'}
+    assert _unknown_zones(_census(_of(conventions.routes.Apex(('ucw.pdh',))))) == {'ucw.pdh'}
 
 
 def test_a_name_a_row_publishes_is_one_dns_label_that_fits() -> None:
@@ -706,7 +719,7 @@ def test_a_name_a_row_publishes_is_one_dns_label_that_fits() -> None:
     """
     too_long = 'a' * 64
 
-    def misshapen(exposures: Iterable[routes.Exposure]) -> set[str]:
+    def misshapen(exposures: Iterable[conventions.routes.Exposure]) -> set[str]:
         return {
             name
             for name in _names(exposures)
@@ -714,10 +727,12 @@ def test_a_name_a_row_publishes_is_one_dns_label_that_fits() -> None:
         }
 
     assert misshapen(_census()) == set()
-    assert misshapen(_census(_of(routes.Route('photos.ucw.phd', internet=routes.PROXIED)))) == {'photos.ucw.phd'}
-    assert misshapen(_census(_of(routes.Port('p', 1, conventions.Transports.TCP, lan=routes.Vip(too_long))))) == {
-        too_long
+    assert misshapen(_census(_of(conventions.routes.Route('photos.ucw.phd', internet=conventions.routes.PROXIED)))) == {
+        'photos.ucw.phd'
     }
+    assert misshapen(
+        _census(_of(conventions.routes.Port('p', 1, conventions.Transports.TCP, lan=conventions.routes.Vip(too_long))))
+    ) == {too_long}
 
 
 def test_a_row_is_published_in_the_primary_zone_alone_unless_it_says_otherwise() -> None:
@@ -727,256 +742,306 @@ def test_a_row_is_published_in_the_primary_zone_alone_unless_it_says_otherwise()
     the value the default *is*: that comparison agrees with any default the
     census is given, every zone included.
     """
-    assert routes.Route('photos', internet=routes.PROXIED).zones == (conventions.ZONE_PRIMARY,)
+    assert conventions.routes.Route('photos', internet=conventions.routes.PROXIED).zones == (conventions.ZONE_PRIMARY,)
 
 
 #: A redirect on `internet` and `lan`, and the port it sends a client to:
 #: TCP on 8443, at the balancer and at the LAN VIP under the redirect's host.
-_REDIRECT = routes.PortRedirect('find', 8443, internet=REASON, lan=routes.REWRITE)
-_BALANCER = routes.Balancer()
-_HOME = routes.Vip('find')
-_TARGET = routes.Port('find', 8443, conventions.Transports.TCP, internet=_BALANCER, lan=_HOME)
+_REDIRECT = conventions.routes.PortRedirect('find', 8443, internet=REASON, lan=conventions.routes.REWRITE)
+_BALANCER = conventions.routes.Balancer()
+_HOME = conventions.routes.Vip('find')
+_TARGET = conventions.routes.Port('find', 8443, conventions.Transports.TCP, internet=_BALANCER, lan=_HOME)
 
 
 def _redirected(
     *,
     port: int = _TARGET.port,
     transports: conventions.Transports = _TARGET.transports,
-    internet: routes.Balancer | routes.Dedicated | None = _BALANCER,
-    lan: routes.Vip | None = _HOME,
-    media: routes.Vip | None = None,
-) -> routes.Exposure:
+    internet: conventions.routes.Balancer | conventions.routes.Dedicated | None = _BALANCER,
+    lan: conventions.routes.Vip | None = _HOME,
+    media: conventions.routes.Vip | None = None,
+) -> conventions.routes.Exposure:
     """`_REDIRECT` beside a port that differs from `_TARGET` in what is given."""
-    return routes.Exposure(
+    return conventions.routes.Exposure(
         routes=(_REDIRECT,),
-        ports=(routes.Port('find', port, transports, internet=internet, lan=lan, media=media),),
+        ports=(conventions.routes.Port('find', port, transports, internet=internet, lan=lan, media=media),),
     )
 
 
 #: What a type cannot say, each built the way a census would write it, and a
 #: row beside it that differs in the one respect and is accepted.
 REFUSED: dict[str, tuple[Callable[[], object], Callable[[], object]]] = {
-    'a route on no Gateway': (lambda: routes.Route('photos'), lambda: routes.Route('photos', lan=routes.REWRITE)),
+    'a route on no Gateway': (
+        lambda: conventions.routes.Route('photos'),
+        lambda: conventions.routes.Route('photos', lan=conventions.routes.REWRITE),
+    ),
     'a passthrough on no Gateway': (
-        lambda: routes.Passthrough('syncapi'),
-        lambda: routes.Passthrough('syncapi', lan=routes.REWRITE),
+        lambda: conventions.routes.Passthrough('syncapi'),
+        lambda: conventions.routes.Passthrough('syncapi', lan=conventions.routes.REWRITE),
     ),
     'a redirect on no Gateway': (
-        lambda: routes.PortRedirect('syncapi', 8443),
-        lambda: routes.PortRedirect('syncapi', 8443, lan=routes.REWRITE),
+        lambda: conventions.routes.PortRedirect('syncapi', 8443),
+        lambda: conventions.routes.PortRedirect('syncapi', 8443, lan=conventions.routes.REWRITE),
     ),
     'a redirect to port 0': (
-        lambda: routes.PortRedirect('syncapi', 0, lan=routes.REWRITE),
-        lambda: routes.PortRedirect('syncapi', 8443, lan=routes.REWRITE),
+        lambda: conventions.routes.PortRedirect('syncapi', 0, lan=conventions.routes.REWRITE),
+        lambda: conventions.routes.PortRedirect('syncapi', 8443, lan=conventions.routes.REWRITE),
     ),
     'a redirect on lan and media': (
-        lambda: routes.PortRedirect('syncapi', 8443, lan=routes.REWRITE, media=routes.REWRITE),
-        lambda: routes.PortRedirect('syncapi', 8443, media=routes.REWRITE),
+        lambda: conventions.routes.PortRedirect(
+            'syncapi', 8443, lan=conventions.routes.REWRITE, media=conventions.routes.REWRITE
+        ),
+        lambda: conventions.routes.PortRedirect('syncapi', 8443, media=conventions.routes.REWRITE),
     ),
     'an empty redirect host': (
-        lambda: routes.PortRedirect('', 8443, internet=REASON),
-        lambda: routes.PortRedirect('syncapi', 8443, internet=REASON),
+        lambda: conventions.routes.PortRedirect('', 8443, internet=REASON),
+        lambda: conventions.routes.PortRedirect('syncapi', 8443, internet=REASON),
     ),
     'a raw port on no Gateway': (
-        lambda: routes.Port('imap', 1993, conventions.Transports.TCP),
-        lambda: routes.Port('imap', 1993, conventions.Transports.TCP, lan=routes.Vip('imap')),
+        lambda: conventions.routes.Port('imap', 1993, conventions.Transports.TCP),
+        lambda: conventions.routes.Port('imap', 1993, conventions.Transports.TCP, lan=conventions.routes.Vip('imap')),
     ),
     'an exposure with nothing in it': (
-        lambda: routes.Exposure(),
-        lambda: routes.Exposure(routes=(routes.Apex(conventions.WEB_ZONES),)),
+        lambda: conventions.routes.Exposure(),
+        lambda: conventions.routes.Exposure(routes=(conventions.routes.Apex(conventions.WEB_ZONES),)),
     ),
     'a route on lan and media': (
-        lambda: routes.Route('tube', lan=routes.REWRITE, media=routes.REWRITE),
-        lambda: routes.Route('tube', media=routes.REWRITE),
+        lambda: conventions.routes.Route('tube', lan=conventions.routes.REWRITE, media=conventions.routes.REWRITE),
+        lambda: conventions.routes.Route('tube', media=conventions.routes.REWRITE),
     ),
     'a passthrough on lan and media': (
-        lambda: routes.Passthrough('syncapi', lan=routes.REWRITE, media=routes.REWRITE),
-        lambda: routes.Passthrough('syncapi', media=routes.REWRITE),
+        lambda: conventions.routes.Passthrough(
+            'syncapi', lan=conventions.routes.REWRITE, media=conventions.routes.REWRITE
+        ),
+        lambda: conventions.routes.Passthrough('syncapi', media=conventions.routes.REWRITE),
     ),
     'a raw port on lan and media': (
-        lambda: routes.Port('cast', 8009, conventions.Transports.TCP, lan=routes.Vip('cast'), media=routes.Vip('cast')),
-        lambda: routes.Port('cast', 8009, conventions.Transports.TCP, media=routes.Vip('cast')),
+        lambda: conventions.routes.Port(
+            'cast',
+            8009,
+            conventions.Transports.TCP,
+            lan=conventions.routes.Vip('cast'),
+            media=conventions.routes.Vip('cast'),
+        ),
+        lambda: conventions.routes.Port('cast', 8009, conventions.Transports.TCP, media=conventions.routes.Vip('cast')),
     ),
     'an ungated home side with no gate to leave off': (
-        lambda: routes.Route('photos', internet=REASON, lan=routes.Ungated('a printer')),
-        lambda: routes.Route('photos', internet=REASON, lan=routes.Ungated('a printer'), gate=routes.Gate.SESSION),
+        lambda: conventions.routes.Route('photos', internet=REASON, lan=conventions.routes.Ungated('a printer')),
+        lambda: conventions.routes.Route(
+            'photos', internet=REASON, lan=conventions.routes.Ungated('a printer'), gate=conventions.routes.Gate.SESSION
+        ),
     ),
     'a gate that stands on no side': (
-        lambda: routes.Route('photos', media=routes.Ungated('a printer'), gate=routes.Gate.SESSION),
-        lambda: routes.Route('photos', media=routes.REWRITE, gate=routes.Gate.SESSION),
+        lambda: conventions.routes.Route(
+            'photos', media=conventions.routes.Ungated('a printer'), gate=conventions.routes.Gate.SESSION
+        ),
+        lambda: conventions.routes.Route(
+            'photos', media=conventions.routes.REWRITE, gate=conventions.routes.Gate.SESSION
+        ),
     ),
-    'an empty reason': (lambda: routes.Direct(''), lambda: routes.Direct('a reason')),
-    'an ungated side with an empty reason': (lambda: routes.Ungated(''), lambda: routes.Ungated('a reason')),
+    'an empty reason': (lambda: conventions.routes.Direct(''), lambda: conventions.routes.Direct('a reason')),
+    'an ungated side with an empty reason': (
+        lambda: conventions.routes.Ungated(''),
+        lambda: conventions.routes.Ungated('a reason'),
+    ),
     'a route in no zone': (
-        lambda: routes.Route('photos', internet=routes.PROXIED, zones=()),
-        lambda: routes.Route('photos', internet=routes.PROXIED, zones=conventions.PRIMARY_ONLY),
+        lambda: conventions.routes.Route('photos', internet=conventions.routes.PROXIED, zones=()),
+        lambda: conventions.routes.Route('photos', internet=conventions.routes.PROXIED, zones=conventions.PRIMARY_ONLY),
     ),
-    'an apex of no zone': (lambda: routes.Apex(()), lambda: routes.Apex(conventions.PRIMARY_ONLY)),
+    'an apex of no zone': (
+        lambda: conventions.routes.Apex(()),
+        lambda: conventions.routes.Apex(conventions.PRIMARY_ONLY),
+    ),
     'an empty host': (
-        lambda: routes.Route('', internet=routes.PROXIED),
-        lambda: routes.Route('www', internet=routes.PROXIED),
+        lambda: conventions.routes.Route('', internet=conventions.routes.PROXIED),
+        lambda: conventions.routes.Route('www', internet=conventions.routes.PROXIED),
     ),
     'a route at a path with no slash': (
-        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('api',)),
-        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/api',)),
+        lambda: conventions.routes.Route('photos', internet=conventions.routes.PROXIED, paths=('api',)),
+        lambda: conventions.routes.Route('photos', internet=conventions.routes.PROXIED, paths=('/api',)),
     ),
     'a route at a path with an empty segment': (
-        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/api//v1',)),
-        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/api/v1',)),
+        lambda: conventions.routes.Route('photos', internet=conventions.routes.PROXIED, paths=('/api//v1',)),
+        lambda: conventions.routes.Route('photos', internet=conventions.routes.PROXIED, paths=('/api/v1',)),
     ),
     'a route at a path that ends in a dot segment': (
-        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/api/..',)),
-        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/api/.well-known',)),
+        lambda: conventions.routes.Route('photos', internet=conventions.routes.PROXIED, paths=('/api/..',)),
+        lambda: conventions.routes.Route('photos', internet=conventions.routes.PROXIED, paths=('/api/.well-known',)),
     ),
     'a route at a path with an encoded slash': (
-        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/api%2fv1',)),
-        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/api%20v1',)),
+        lambda: conventions.routes.Route('photos', internet=conventions.routes.PROXIED, paths=('/api%2fv1',)),
+        lambda: conventions.routes.Route('photos', internet=conventions.routes.PROXIED, paths=('/api%20v1',)),
     ),
     'a route at a path with a fragment': (
-        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/api#v1',)),
-        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/api',)),
+        lambda: conventions.routes.Route('photos', internet=conventions.routes.PROXIED, paths=('/api#v1',)),
+        lambda: conventions.routes.Route('photos', internet=conventions.routes.PROXIED, paths=('/api',)),
     ),
     'a route at a path longer than a match takes': (
-        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/' + 'a' * 1024,)),
-        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/' + 'a' * 1023,)),
+        lambda: conventions.routes.Route('photos', internet=conventions.routes.PROXIED, paths=('/' + 'a' * 1024,)),
+        lambda: conventions.routes.Route('photos', internet=conventions.routes.PROXIED, paths=('/' + 'a' * 1023,)),
     ),
     'a route at a path twice': (
-        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/api', '/api')),
-        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/api', '/api/')),
+        lambda: conventions.routes.Route('photos', internet=conventions.routes.PROXIED, paths=('/api', '/api')),
+        lambda: conventions.routes.Route('photos', internet=conventions.routes.PROXIED, paths=('/api', '/api/')),
     ),
     'a part at a path with no slash': (
-        lambda: routes.Route('photos', internet=routes.PROXIED, parts=('api',)),
-        lambda: routes.Route('photos', internet=routes.PROXIED, parts=('/api',)),
+        lambda: conventions.routes.Route('photos', internet=conventions.routes.PROXIED, parts=('api',)),
+        lambda: conventions.routes.Route('photos', internet=conventions.routes.PROXIED, parts=('/api',)),
     ),
     'a part at a path that ends in a slash': (
-        lambda: routes.Route('photos', internet=routes.PROXIED, parts=('/api/',)),
-        lambda: routes.Route('photos', internet=routes.PROXIED, parts=('/api',)),
+        lambda: conventions.routes.Route('photos', internet=conventions.routes.PROXIED, parts=('/api/',)),
+        lambda: conventions.routes.Route('photos', internet=conventions.routes.PROXIED, parts=('/api',)),
     ),
     'a part twice': (
-        lambda: routes.Route('photos', internet=routes.PROXIED, parts=('/api', '/api')),
-        lambda: routes.Route('photos', internet=routes.PROXIED, parts=('/api', '/apis')),
+        lambda: conventions.routes.Route('photos', internet=conventions.routes.PROXIED, parts=('/api', '/api')),
+        lambda: conventions.routes.Route('photos', internet=conventions.routes.PROXIED, parts=('/api', '/apis')),
     ),
     'a part under another': (
-        lambda: routes.Route('photos', internet=routes.PROXIED, parts=('/api/v1', '/api')),
-        lambda: routes.Route('photos', internet=routes.PROXIED, parts=('/api/v1', '/api/v2')),
+        lambda: conventions.routes.Route('photos', internet=conventions.routes.PROXIED, parts=('/api/v1', '/api')),
+        lambda: conventions.routes.Route('photos', internet=conventions.routes.PROXIED, parts=('/api/v1', '/api/v2')),
     ),
     'a path of a route under its part': (
-        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/api/v1',), parts=('/api',)),
-        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/apis',), parts=('/api',)),
+        lambda: conventions.routes.Route(
+            'photos', internet=conventions.routes.PROXIED, paths=('/api/v1',), parts=('/api',)
+        ),
+        lambda: conventions.routes.Route(
+            'photos', internet=conventions.routes.PROXIED, paths=('/apis',), parts=('/api',)
+        ),
     ),
     'the apex as a host': (
-        lambda: routes.Route('@', internet=routes.PROXIED),
-        lambda: routes.Route('www', internet=routes.PROXIED),
+        lambda: conventions.routes.Route('@', internet=conventions.routes.PROXIED),
+        lambda: conventions.routes.Route('www', internet=conventions.routes.PROXIED),
     ),
     'an empty passthrough host': (
-        lambda: routes.Passthrough('', internet=REASON),
-        lambda: routes.Passthrough('syncapi', internet=REASON),
+        lambda: conventions.routes.Passthrough('', internet=REASON),
+        lambda: conventions.routes.Passthrough('syncapi', internet=REASON),
     ),
-    'an empty raw host': (lambda: routes.Host(''), lambda: routes.Host('syncapi')),
-    'the apex as a raw host': (lambda: routes.Host('@'), lambda: routes.Host('syncapi')),
-    'an empty VIP host': (lambda: routes.Vip(''), lambda: routes.Vip('imap')),
+    'an empty raw host': (lambda: conventions.routes.Host(''), lambda: conventions.routes.Host('syncapi')),
+    'the apex as a raw host': (lambda: conventions.routes.Host('@'), lambda: conventions.routes.Host('syncapi')),
+    'an empty VIP host': (lambda: conventions.routes.Vip(''), lambda: conventions.routes.Vip('imap')),
     'one service under two names': (
-        lambda: routes.Exposure(
-            routes=(routes.Route('photos', internet=REASON), routes.Route('photos-home', lan=routes.REWRITE))
-        ),
-        lambda: routes.Exposure(routes=(routes.Route('photos', internet=REASON, lan=routes.REWRITE),)),
-    ),
-    'one service under two names, one of them held': (
-        lambda: routes.Exposure(
+        lambda: conventions.routes.Exposure(
             routes=(
-                routes.Held(routes.Route('photos', internet=REASON)),
-                routes.Route('photos-home', lan=routes.REWRITE),
+                conventions.routes.Route('photos', internet=REASON),
+                conventions.routes.Route('photos-home', lan=conventions.routes.REWRITE),
             )
         ),
-        lambda: routes.Exposure(
-            routes=(routes.Held(routes.Route('photos', internet=REASON)), routes.Route('photos-www', internet=REASON))
+        lambda: conventions.routes.Exposure(
+            routes=(conventions.routes.Route('photos', internet=REASON, lan=conventions.routes.REWRITE),)
+        ),
+    ),
+    'one service under two names, one of them held': (
+        lambda: conventions.routes.Exposure(
+            routes=(
+                conventions.routes.Held(conventions.routes.Route('photos', internet=REASON)),
+                conventions.routes.Route('photos-home', lan=conventions.routes.REWRITE),
+            )
+        ),
+        lambda: conventions.routes.Exposure(
+            routes=(
+                conventions.routes.Held(conventions.routes.Route('photos', internet=REASON)),
+                conventions.routes.Route('photos-www', internet=REASON),
+            )
         ),
     ),
     'a device beside a raw port': (
-        lambda: routes.Exposure(
-            routes=(routes.Route('haos', internet=routes.PROXIED),),
-            ports=(routes.Port('p', 1, conventions.Transports.TCP, lan=routes.Vip('p')),),
-            device=routes.Device(conventions.HOME_ASSISTANT.v4, 8123),
+        lambda: conventions.routes.Exposure(
+            routes=(conventions.routes.Route('haos', internet=conventions.routes.PROXIED),),
+            ports=(conventions.routes.Port('p', 1, conventions.Transports.TCP, lan=conventions.routes.Vip('p')),),
+            device=conventions.routes.Device(conventions.HOME_ASSISTANT.v4, 8123),
         ),
-        lambda: routes.Exposure(
-            routes=(routes.Route('haos', internet=routes.PROXIED),),
-            device=routes.Device(conventions.HOME_ASSISTANT.v4, 8123),
+        lambda: conventions.routes.Exposure(
+            routes=(conventions.routes.Route('haos', internet=conventions.routes.PROXIED),),
+            device=conventions.routes.Device(conventions.HOME_ASSISTANT.v4, 8123),
         ),
     ),
     'a device beside a passthrough': (
-        lambda: routes.Exposure(
-            routes=(routes.Passthrough('haos', internet=REASON),),
-            device=routes.Device(conventions.HOME_ASSISTANT.v4, 8123),
+        lambda: conventions.routes.Exposure(
+            routes=(conventions.routes.Passthrough('haos', internet=REASON),),
+            device=conventions.routes.Device(conventions.HOME_ASSISTANT.v4, 8123),
         ),
-        lambda: routes.Exposure(
-            routes=(routes.Route('haos', internet=REASON),),
-            device=routes.Device(conventions.HOME_ASSISTANT.v4, 8123),
+        lambda: conventions.routes.Exposure(
+            routes=(conventions.routes.Route('haos', internet=REASON),),
+            device=conventions.routes.Device(conventions.HOME_ASSISTANT.v4, 8123),
         ),
     ),
     'a device beside an apex': (
-        lambda: routes.Exposure(
-            routes=(routes.Apex(conventions.WEB_ZONES), routes.Route('www', internet=routes.PROXIED)),
-            device=routes.Device(conventions.HOME_ASSISTANT.v4, 8123),
+        lambda: conventions.routes.Exposure(
+            routes=(
+                conventions.routes.Apex(conventions.WEB_ZONES),
+                conventions.routes.Route('www', internet=conventions.routes.PROXIED),
+            ),
+            device=conventions.routes.Device(conventions.HOME_ASSISTANT.v4, 8123),
         ),
-        lambda: routes.Exposure(
-            routes=(routes.Route('www', internet=routes.PROXIED),),
-            device=routes.Device(conventions.HOME_ASSISTANT.v4, 8123),
+        lambda: conventions.routes.Exposure(
+            routes=(conventions.routes.Route('www', internet=conventions.routes.PROXIED),),
+            device=conventions.routes.Device(conventions.HOME_ASSISTANT.v4, 8123),
         ),
     ),
     'a raw port with no name': (
-        lambda: routes.Port('', 1993, conventions.Transports.TCP, lan=routes.Vip('imap')),
-        lambda: routes.Port('imap', 1993, conventions.Transports.TCP, lan=routes.Vip('imap')),
+        lambda: conventions.routes.Port('', 1993, conventions.Transports.TCP, lan=conventions.routes.Vip('imap')),
+        lambda: conventions.routes.Port('imap', 1993, conventions.Transports.TCP, lan=conventions.routes.Vip('imap')),
     ),
     'a raw port on port 0': (
-        lambda: routes.Port('imap', 0, conventions.Transports.TCP, lan=routes.Vip('imap')),
-        lambda: routes.Port('imap', 65535, conventions.Transports.TCP, lan=routes.Vip('imap')),
+        lambda: conventions.routes.Port('imap', 0, conventions.Transports.TCP, lan=conventions.routes.Vip('imap')),
+        lambda: conventions.routes.Port('imap', 65535, conventions.Transports.TCP, lan=conventions.routes.Vip('imap')),
     ),
     'a raw port past the sixteen bits': (
-        lambda: routes.Port('imap', 65536, conventions.Transports.TCP, lan=routes.Vip('imap')),
-        lambda: routes.Port('imap', 1, conventions.Transports.TCP, lan=routes.Vip('imap')),
+        lambda: conventions.routes.Port('imap', 65536, conventions.Transports.TCP, lan=conventions.routes.Vip('imap')),
+        lambda: conventions.routes.Port('imap', 1, conventions.Transports.TCP, lan=conventions.routes.Vip('imap')),
     ),
     'a device on port 0': (
-        lambda: routes.Device(conventions.HOME_ASSISTANT.v4, 0),
-        lambda: routes.Device(conventions.HOME_ASSISTANT.v4, 8123),
+        lambda: conventions.routes.Device(conventions.HOME_ASSISTANT.v4, 0),
+        lambda: conventions.routes.Device(conventions.HOME_ASSISTANT.v4, 8123),
     ),
     'a balancer naming one host twice': (
-        lambda: routes.Balancer((routes.Host('syncapi'), routes.Held(routes.Host('syncapi')))),
-        lambda: routes.Balancer((routes.Host('syncapi'), routes.Held(routes.Host('btsync')))),
+        lambda: conventions.routes.Balancer(
+            (conventions.routes.Host('syncapi'), conventions.routes.Held(conventions.routes.Host('syncapi')))
+        ),
+        lambda: conventions.routes.Balancer(
+            (conventions.routes.Host('syncapi'), conventions.routes.Held(conventions.routes.Host('btsync')))
+        ),
     ),
     'a heard side in no multicast group': (
-        lambda: routes.Heard(ipaddress.IPv4Address('192.168.1.1')),
-        lambda: routes.Heard(ipaddress.IPv4Address('239.255.255.250')),
+        lambda: conventions.routes.Heard(ipaddress.IPv4Address('192.168.1.1')),
+        lambda: conventions.routes.Heard(ipaddress.IPv4Address('239.255.255.250')),
     ),
     'a heard side on a port served on TCP': (
-        lambda: routes.Port('discovery', 7359, conventions.Transports.TCP_AND_UDP, media=routes.Heard()),
-        lambda: routes.Port('discovery', 7359, conventions.Transports.UDP, media=routes.Heard()),
+        lambda: conventions.routes.Port(
+            'discovery', 7359, conventions.Transports.TCP_AND_UDP, media=conventions.routes.Heard()
+        ),
+        lambda: conventions.routes.Port(
+            'discovery', 7359, conventions.Transports.UDP, media=conventions.routes.Heard()
+        ),
     ),
     'a redirect to a port its exposure lacks': (
         lambda: _redirected(port=8444),
         lambda: _redirected(),
     ),
     'a redirect to a port of another exposure': (
-        lambda: routes.Exposure(routes=(routes.Held(_REDIRECT),)),
-        lambda: routes.Exposure(routes=(routes.Held(_REDIRECT),), ports=(_TARGET,)),
+        lambda: conventions.routes.Exposure(routes=(conventions.routes.Held(_REDIRECT),)),
+        lambda: conventions.routes.Exposure(routes=(conventions.routes.Held(_REDIRECT),), ports=(_TARGET,)),
     ),
     'a redirect on internet to a port off the balancer': (
-        lambda: _redirected(internet=routes.Dedicated()),
-        lambda: _redirected(internet=routes.Balancer((routes.Host('find'),))),
+        lambda: _redirected(internet=conventions.routes.Dedicated()),
+        lambda: _redirected(internet=conventions.routes.Balancer((conventions.routes.Host('find'),))),
     ),
     'a redirect on internet to a port only at home': (
         lambda: _redirected(internet=None),
-        lambda: routes.Exposure(
-            routes=(routes.PortRedirect('find', 8443, lan=routes.REWRITE),),
-            ports=(routes.Port('find', 8443, conventions.Transports.TCP, lan=routes.Vip('find')),),
+        lambda: conventions.routes.Exposure(
+            routes=(conventions.routes.PortRedirect('find', 8443, lan=conventions.routes.REWRITE),),
+            ports=(
+                conventions.routes.Port('find', 8443, conventions.Transports.TCP, lan=conventions.routes.Vip('find')),
+            ),
         ),
     ),
     'a redirect home to a port at the other VIP': (
-        lambda: _redirected(lan=None, media=routes.Vip('find')),
+        lambda: _redirected(lan=None, media=conventions.routes.Vip('find')),
         lambda: _redirected(),
     ),
     'a redirect home to a port at its VIP under another name': (
-        lambda: _redirected(lan=routes.Vip('other')),
-        lambda: _redirected(lan=routes.Vip('find')),
+        lambda: _redirected(lan=conventions.routes.Vip('other')),
+        lambda: _redirected(lan=conventions.routes.Vip('find')),
     ),
     'a redirect to a port on UDP alone': (
         lambda: _redirected(transports=conventions.Transports.UDP),
@@ -997,9 +1062,13 @@ def test_what_a_type_cannot_say_is_refused_where_the_row_is_built(case: str) -> 
 
 def test_a_device_backs_a_held_route() -> None:
     """A device's relay serves its name while the legacy VPS still publishes it, which is how its land is verified."""
-    exposure = routes.Exposure(
-        routes=(routes.Held(routes.Route('haos', internet=routes.PROXIED, media=routes.REWRITE)),),
-        device=routes.Device(conventions.HOME_ASSISTANT.v4, 8123),
+    exposure = conventions.routes.Exposure(
+        routes=(
+            conventions.routes.Held(
+                conventions.routes.Route('haos', internet=conventions.routes.PROXIED, media=conventions.routes.REWRITE)
+            ),
+        ),
+        device=conventions.routes.Device(conventions.HOME_ASSISTANT.v4, 8123),
     )
 
     assert exposure.device is not None
@@ -1015,42 +1084,52 @@ def test_each_shape_publishes_the_records_its_internet_side_states() -> None:
     side publish none, and rows that share a host publish one record.
     """
     census = _of(
-        routes.Route('www', internet=routes.PROXIED, zones=conventions.WEB_ZONES),
-        routes.Route('photos', internet=routes.Direct('uploads'), lan=routes.REWRITE),
-        routes.Route('files', internet=routes.SiteForward(), lan=routes.REWRITE),
-        routes.Route('go', lan=routes.BARE),
-        routes.Apex(conventions.WEB_ZONES),
-        routes.Held(routes.Route('auth', internet=routes.PROXIED)),
-        routes.Passthrough('syncapi', internet=routes.Direct('client certificates'), lan=routes.REWRITE),
-        routes.Port(
+        conventions.routes.Route('www', internet=conventions.routes.PROXIED, zones=conventions.WEB_ZONES),
+        conventions.routes.Route(
+            'photos', internet=conventions.routes.Direct('uploads'), lan=conventions.routes.REWRITE
+        ),
+        conventions.routes.Route('files', internet=conventions.routes.SiteForward(), lan=conventions.routes.REWRITE),
+        conventions.routes.Route('go', lan=conventions.routes.BARE),
+        conventions.routes.Apex(conventions.WEB_ZONES),
+        conventions.routes.Held(conventions.routes.Route('auth', internet=conventions.routes.PROXIED)),
+        conventions.routes.Passthrough(
+            'syncapi', internet=conventions.routes.Direct('client certificates'), lan=conventions.routes.REWRITE
+        ),
+        conventions.routes.Port(
             'syncthing',
             22000,
             conventions.Transports.TCP_AND_UDP,
-            internet=routes.Balancer((routes.Host('syncapi'), routes.Held(routes.Host('btsync')))),
-            lan=routes.Vip('syncapi'),
+            internet=conventions.routes.Balancer(
+                (conventions.routes.Host('syncapi'), conventions.routes.Held(conventions.routes.Host('btsync')))
+            ),
+            lan=conventions.routes.Vip('syncapi'),
         ),
-        routes.Port('hath', 60011, conventions.Transports.TCP, internet=routes.Dedicated()),
-        routes.Port('discovery', 7359, conventions.Transports.UDP, media=routes.Heard()),
+        conventions.routes.Port('hath', 60011, conventions.Transports.TCP, internet=conventions.routes.Dedicated()),
+        conventions.routes.Port('discovery', 7359, conventions.Transports.UDP, media=conventions.routes.Heard()),
     )
 
-    assert routes.public_names(_census(census)) == (
-        routes.PublicName('www', 'unlimited-code.works', conventions.FRONT_CLUSTER, ''),
-        routes.PublicName('www', 'unlimitedcodeworks.xyz', conventions.FRONT_CLUSTER, ''),
-        routes.PublicName('photos', 'unlimited-code.works', conventions.FRONT_CLUSTER, 'uploads'),
-        routes.PublicName('files', 'unlimited-code.works', conventions.FRONT_HOME, routes.SITE_FORWARD),
-        routes.PublicName('syncapi', 'unlimited-code.works', conventions.FRONT_CLUSTER, 'client certificates'),
+    assert conventions.routes.public_names(_census(census)) == (
+        conventions.routes.PublicName('www', 'unlimited-code.works', conventions.FRONT_CLUSTER, ''),
+        conventions.routes.PublicName('www', 'unlimitedcodeworks.xyz', conventions.FRONT_CLUSTER, ''),
+        conventions.routes.PublicName('photos', 'unlimited-code.works', conventions.FRONT_CLUSTER, 'uploads'),
+        conventions.routes.PublicName(
+            'files', 'unlimited-code.works', conventions.FRONT_HOME, conventions.routes.SITE_FORWARD
+        ),
+        conventions.routes.PublicName(
+            'syncapi', 'unlimited-code.works', conventions.FRONT_CLUSTER, 'client certificates'
+        ),
     )
 
 
 def test_a_redirect_publishes_its_host_direct_in_the_primary_and_a_held_one_nothing() -> None:
     """The name it answers is the name its port is dialed at, which a raw port cannot reach through the proxy."""
-    published = routes.Exposure(routes=(_REDIRECT,), ports=(_TARGET,))
-    held = routes.Exposure(routes=(routes.Held(_REDIRECT),), ports=(_TARGET,))
+    published = conventions.routes.Exposure(routes=(_REDIRECT,), ports=(_TARGET,))
+    held = conventions.routes.Exposure(routes=(conventions.routes.Held(_REDIRECT),), ports=(_TARGET,))
 
-    assert routes.public_names((published,)) == (
-        routes.PublicName('find', conventions.ZONE_PRIMARY, conventions.FRONT_CLUSTER, 'a reason'),
+    assert conventions.routes.public_names((published,)) == (
+        conventions.routes.PublicName('find', conventions.ZONE_PRIMARY, conventions.FRONT_CLUSTER, 'a reason'),
     )
-    assert routes.public_names((held,)) == ()
+    assert conventions.routes.public_names((held,)) == ()
 
 
 def test_the_served_zones_are_the_primary_and_every_zone_a_row_takes_a_certificate_in() -> None:
@@ -1063,27 +1142,30 @@ def test_the_served_zones_are_the_primary_and_every_zone_a_row_takes_a_certifica
     """
     cohost = 'unlimitedcodeworks.xyz'
     census = _of(
-        routes.Held(routes.Route('game', internet=routes.PROXIED, zones=(cohost,))),
-        routes.Apex(('jiahui.love',)),
-        routes.Passthrough('syncapi', internet=REASON),
-        routes.Port(
-            'syncthing', 22000, conventions.Transports.TCP, internet=routes.Balancer((routes.Host('syncapi'),))
+        conventions.routes.Held(conventions.routes.Route('game', internet=conventions.routes.PROXIED, zones=(cohost,))),
+        conventions.routes.Apex(('jiahui.love',)),
+        conventions.routes.Passthrough('syncapi', internet=REASON),
+        conventions.routes.Port(
+            'syncthing',
+            22000,
+            conventions.Transports.TCP,
+            internet=conventions.routes.Balancer((conventions.routes.Host('syncapi'),)),
         ),
     )
 
-    assert routes.served_zones(()) == (conventions.ZONE_PRIMARY,)
-    assert routes.served_zones(_census(census)) == (conventions.ZONE_PRIMARY, cohost, 'jiahui.love')
+    assert conventions.routes.served_zones(()) == (conventions.ZONE_PRIMARY,)
+    assert conventions.routes.served_zones(_census(census)) == (conventions.ZONE_PRIMARY, cohost, 'jiahui.love')
 
 
 def test_the_apex_zones_are_each_zone_an_apex_names_once_in_census_order() -> None:
     """One resource per zone is declared from this, in this order, so a zone two rows name is one, where it came first."""
     census = _of(
-        routes.Apex(('b.example', 'a.example')),
-        routes.Route('www', internet=routes.PROXIED, zones=('d.example',)),
-        routes.Apex(('a.example', 'c.example')),
+        conventions.routes.Apex(('b.example', 'a.example')),
+        conventions.routes.Route('www', internet=conventions.routes.PROXIED, zones=('d.example',)),
+        conventions.routes.Apex(('a.example', 'c.example')),
     )
 
-    assert routes.apex_zones(_census(census)) == ('b.example', 'a.example', 'c.example')
+    assert conventions.routes.apex_zones(_census(census)) == ('b.example', 'a.example', 'c.example')
 
 
 # A front is an address a port is claimed at: the balancer, the dedicated
@@ -1093,20 +1175,20 @@ def test_the_apex_zones_are_each_zone_an_apex_names_once_in_census_order() -> No
 type Claim = tuple[str, int, str]
 
 
-def _claims(exposures: Iterable[routes.Exposure]) -> list[Claim]:
+def _claims(exposures: Iterable[conventions.routes.Exposure]) -> list[Claim]:
     """Every port claimed on a front, by front, port and protocol."""
     gateway = [(port, 'tcp') for port in conventions.GATEWAY_PORTS]
     claims: list[Claim] = [('balancer', port, 'tcp') for port in conventions.MANAGEMENT_PORTS]
     fronted = ('balancer', 'dedicated', 'site', 'lan', 'media')
     claims += [(front, port, protocol) for front in fronted for port, protocol in gateway]
-    for port in routes.ports(exposures):
+    for port in conventions.routes.ports(exposures):
         fronts: list[str] = []
         match port.internet:
-            case routes.Balancer():
+            case conventions.routes.Balancer():
                 fronts.append('balancer')
-            case routes.Dedicated():
+            case conventions.routes.Dedicated():
                 fronts.append('dedicated')
-            case routes.SiteForward():
+            case conventions.routes.SiteForward():
                 fronts.append('site')
             case None:
                 pass
@@ -1115,7 +1197,7 @@ def _claims(exposures: Iterable[routes.Exposure]) -> list[Claim]:
     return claims
 
 
-def _claimed_twice(exposures: Iterable[routes.Exposure]) -> list[Claim]:
+def _claimed_twice(exposures: Iterable[conventions.routes.Exposure]) -> list[Claim]:
     claims = _claims(exposures)
     return sorted({claim for claim in claims if claims.count(claim) > 1})
 
@@ -1131,22 +1213,31 @@ def test_a_port_is_claimed_once_on_each_front() -> None:
     assert _claimed_twice(
         _census(
             _of(
-                routes.Port('a', 4000, conventions.Transports.TCP, internet=routes.Balancer()),
-                routes.Port('b', 4000, conventions.Transports.TCP_AND_UDP, internet=routes.Balancer()),
+                conventions.routes.Port('a', 4000, conventions.Transports.TCP, internet=conventions.routes.Balancer()),
+                conventions.routes.Port(
+                    'b', 4000, conventions.Transports.TCP_AND_UDP, internet=conventions.routes.Balancer()
+                ),
             )
         )
     ) == [('balancer', 4000, 'tcp')]
     for front, raw in (
-        ('lan', routes.Port('raw', 443, conventions.Transports.TCP, lan=routes.Vip('raw'))),
-        ('site', routes.Port('raw', 443, conventions.Transports.TCP, internet=routes.SiteForward())),
+        ('lan', conventions.routes.Port('raw', 443, conventions.Transports.TCP, lan=conventions.routes.Vip('raw'))),
+        (
+            'site',
+            conventions.routes.Port('raw', 443, conventions.Transports.TCP, internet=conventions.routes.SiteForward()),
+        ),
     ):
         assert _claimed_twice(_census(_of(raw))) == [(front, 443, 'tcp')]
     assert (
         _claimed_twice(
             _census(
                 _of(
-                    routes.Port('a', 4000, conventions.Transports.TCP, internet=routes.Dedicated()),
-                    routes.Port('b', 4000, conventions.Transports.TCP, internet=routes.Balancer()),
+                    conventions.routes.Port(
+                        'a', 4000, conventions.Transports.TCP, internet=conventions.routes.Dedicated()
+                    ),
+                    conventions.routes.Port(
+                        'b', 4000, conventions.Transports.TCP, internet=conventions.routes.Balancer()
+                    ),
                 )
             )
         )
@@ -1154,8 +1245,8 @@ def test_a_port_is_claimed_once_on_each_front() -> None:
     )
 
 
-def _repeated_port_names(exposures: Iterable[routes.Exposure]) -> list[str]:
-    names = [row.name for row in routes.ports(exposures)]
+def _repeated_port_names(exposures: Iterable[conventions.routes.Exposure]) -> list[str]:
+    names = [row.name for row in conventions.routes.ports(exposures)]
     return sorted({name for name in names if names.count(name) > 1})
 
 
@@ -1170,15 +1261,19 @@ def test_no_two_raw_ports_share_a_name_whatever_their_fronts() -> None:
     assert _repeated_port_names(
         _census(
             _of(
-                routes.Port('peer', 4000, conventions.Transports.TCP, internet=routes.Dedicated()),
-                routes.Port('peer', 4001, conventions.Transports.TCP, lan=routes.Vip('peer')),
+                conventions.routes.Port(
+                    'peer', 4000, conventions.Transports.TCP, internet=conventions.routes.Dedicated()
+                ),
+                conventions.routes.Port('peer', 4001, conventions.Transports.TCP, lan=conventions.routes.Vip('peer')),
             )
         )
     ) == ['peer']
-    one_exposure = routes.Exposure(
+    one_exposure = conventions.routes.Exposure(
         ports=(
-            routes.Port('peer', 4000, conventions.Transports.TCP, internet=routes.SiteForward()),
-            routes.Port('peer', 4001, conventions.Transports.UDP, media=routes.Heard()),
+            conventions.routes.Port(
+                'peer', 4000, conventions.Transports.TCP, internet=conventions.routes.SiteForward()
+            ),
+            conventions.routes.Port('peer', 4001, conventions.Transports.UDP, media=conventions.routes.Heard()),
         )
     )
     assert _repeated_port_names((one_exposure,)) == ['peer']
@@ -1200,7 +1295,7 @@ def test_the_balancers_names_are_distinct_and_fit_its_limit() -> None:
     listener the cluster endpoint or the Gateways already hold; and the
     lists together, twice over, are what the balancer's limit counts.
     """
-    fronted = [row.name for row in routes.ports() if isinstance(row.internet, routes.Balancer)]
+    fronted = [row.name for row in conventions.routes.ports() if isinstance(row.internet, conventions.routes.Balancer)]
     fields = [*conventions.ManagementPorts._fields, *conventions.GatewayPorts._fields]
     names = [*fields, *fronted]
     on_the_balancer = [*names, *(f'{name}-ipv6' for name in names)]
@@ -1225,16 +1320,22 @@ NEUTRAL = 'neutral'
 type Side = str | tuple[str, bool] | ipaddress.IPv4Address | None
 
 
-def _sharing(exposures: Iterable[routes.Exposure]) -> dict[tuple[str, str], list[tuple[str, Side, Side]]]:
+def _sharing(exposures: Iterable[conventions.routes.Exposure]) -> dict[tuple[str, str], list[tuple[str, Side, Side]]]:
     """Every name, in each zone, with what each row on it says of its record and its rewrite."""
     pool = conventions.LAN_POOL
     claims: dict[tuple[str, str], list[tuple[str, Side, Side]]] = {}
     census = tuple(exposures)
     for row, _ in _route_rows(census):
-        if isinstance(row, routes.Apex):
+        if isinstance(row, conventions.routes.Apex):
             continue
-        front = conventions.FRONT_HOME if isinstance(row.internet, routes.SiteForward) else conventions.FRONT_CLUSTER
-        record: Side = None if row.internet is None else (front.name, isinstance(row.internet, routes.Proxied))
+        front = (
+            conventions.FRONT_HOME
+            if isinstance(row.internet, conventions.routes.SiteForward)
+            else conventions.FRONT_CLUSTER
+        )
+        record: Side = (
+            None if row.internet is None else (front.name, isinstance(row.internet, conventions.routes.Proxied))
+        )
         vip: Side = pool.default_vip.v4 if row.lan is not None else pool.media_vip.v4 if row.media is not None else None
         for zone in row.zones:
             claims.setdefault((row.host, zone), []).append(('by name', record, vip))
@@ -1242,14 +1343,14 @@ def _sharing(exposures: Iterable[routes.Exposure]) -> dict[tuple[str, str], list
         claims.setdefault((host.label, conventions.ZONE_PRIMARY), []).append(
             ('raw', (conventions.FRONT_CLUSTER.name, False), NEUTRAL)
         )
-    for port in routes.ports(census):
+    for port in conventions.routes.ports(census):
         for side, vip in ((port.lan, pool.default_vip.v4), (port.media, pool.media_vip.v4)):
-            if isinstance(side, routes.Vip):
+            if isinstance(side, conventions.routes.Vip):
                 claims.setdefault((side.host, conventions.ZONE_PRIMARY), []).append(('raw', NEUTRAL, vip))
     return claims
 
 
-def _two_answers(exposures: Iterable[routes.Exposure]) -> list[tuple[str, str]]:
+def _two_answers(exposures: Iterable[conventions.routes.Exposure]) -> list[tuple[str, str]]:
     """Every name whose rows disagree on its record or its rewrite, or that two rows by name claim."""
     found: list[tuple[str, str]] = []
     for name, claims in _sharing(exposures).items():
@@ -1270,67 +1371,79 @@ def test_rows_that_share_a_host_give_it_one_record_and_one_rewrite() -> None:
     name to two addresses. Anything else sharing a name, two routes on it
     included, is a second service on it.
     """
-    discovery = routes.Exposure(
-        routes=(routes.PortRedirect('syncapi', 8443, internet=REASON, lan=routes.REWRITE),),
+    discovery = conventions.routes.Exposure(
+        routes=(conventions.routes.PortRedirect('syncapi', 8443, internet=REASON, lan=conventions.routes.REWRITE),),
         ports=(
-            routes.Port(
-                'stdiscosrv', 8443, conventions.Transports.TCP, internet=routes.Balancer(), lan=routes.Vip('syncapi')
+            conventions.routes.Port(
+                'stdiscosrv',
+                8443,
+                conventions.Transports.TCP,
+                internet=conventions.routes.Balancer(),
+                lan=conventions.routes.Vip('syncapi'),
             ),
         ),
     )
-    peer = routes.Port(
+    peer = conventions.routes.Port(
         'syncthing',
         22000,
         conventions.Transports.TCP_AND_UDP,
-        internet=routes.Balancer((routes.Host('syncapi'),)),
-        lan=routes.Vip('syncapi'),
+        internet=conventions.routes.Balancer((conventions.routes.Host('syncapi'),)),
+        lan=conventions.routes.Vip('syncapi'),
     )
     primary = conventions.ZONE_PRIMARY
 
     assert _two_answers(_census()) == []
     assert _two_answers(_census({'stdiscosrv': discovery, **_of(peer)})) == []
-    assert _two_answers(_census({'stdiscosrv': discovery, **_of(routes.Route('syncapi', internet=REASON))})) == [
-        ('syncapi', primary)
-    ]
+    assert _two_answers(
+        _census({'stdiscosrv': discovery, **_of(conventions.routes.Route('syncapi', internet=REASON))})
+    ) == [('syncapi', primary)]
     assert _two_answers(
         _census(
             _of(
-                routes.Route('tube', internet=routes.PROXIED, media=routes.REWRITE),
-                routes.Port('tube', 8096, conventions.Transports.TCP, lan=routes.Vip('tube')),
+                conventions.routes.Route('tube', internet=conventions.routes.PROXIED, media=conventions.routes.REWRITE),
+                conventions.routes.Port('tube', 8096, conventions.Transports.TCP, lan=conventions.routes.Vip('tube')),
             )
         )
     ) == [('tube', primary)]
-    for internet in (routes.PROXIED, routes.SiteForward()):
+    for internet in (conventions.routes.PROXIED, conventions.routes.SiteForward()):
         assert _two_answers(
             _census(
                 _of(
-                    routes.Route('sync', internet=internet),
-                    routes.Port(
-                        'sync', 22000, conventions.Transports.TCP, internet=routes.Balancer((routes.Host('sync'),))
+                    conventions.routes.Route('sync', internet=internet),
+                    conventions.routes.Port(
+                        'sync',
+                        22000,
+                        conventions.Transports.TCP,
+                        internet=conventions.routes.Balancer((conventions.routes.Host('sync'),)),
                     ),
                 )
             )
         ) == [('sync', primary)], internet
     assert _two_answers(
-        _census(_of(routes.Route('auth', internet=routes.PROXIED), routes.Route('auth', internet=routes.PROXIED)))
+        _census(
+            _of(
+                conventions.routes.Route('auth', internet=conventions.routes.PROXIED),
+                conventions.routes.Route('auth', internet=conventions.routes.PROXIED),
+            )
+        )
     ) == [('auth', primary)]
 
 
-def _cut(exposure: routes.Exposure) -> routes.Exposure:
+def _cut(exposure: conventions.routes.Exposure) -> conventions.routes.Exposure:
     """The exposure once every cut has run: each row and each raw port's host with its `Held` taken off."""
     ports = tuple(
         dataclasses.replace(
             port,
-            internet=routes.Balancer(
-                tuple(host.row if isinstance(host, routes.Held) else host for host in port.internet.hosts)
+            internet=conventions.routes.Balancer(
+                tuple(host.row if isinstance(host, conventions.routes.Held) else host for host in port.internet.hosts)
             ),
         )
-        if isinstance(port.internet, routes.Balancer)
+        if isinstance(port.internet, conventions.routes.Balancer)
         else port
         for port in exposure.ports
     )
-    rows = tuple(row.row if isinstance(row, routes.Held) else row for row in exposure.routes)
-    return routes.Exposure(routes=rows, ports=ports, device=exposure.device)
+    rows = tuple(row.row if isinstance(row, conventions.routes.Held) else row for row in exposure.routes)
+    return conventions.routes.Exposure(routes=rows, ports=ports, device=exposure.device)
 
 
 def test_the_census_with_every_held_row_cut_publishes_each_name_once_with_one_answer() -> None:
@@ -1343,14 +1456,17 @@ def test_the_census_with_every_held_row_cut_publishes_each_name_once_with_one_an
     published by one exposure, since the `apps` program declares each
     exposure's records (`published_once`), and one answer per name.
     """
-    peer = routes.Port(
+    peer = conventions.routes.Port(
         'peer',
         22000,
         conventions.Transports.TCP,
-        internet=routes.Balancer((routes.Held(routes.Host('find')),)),
+        internet=conventions.routes.Balancer((conventions.routes.Held(conventions.routes.Host('find')),)),
         lan=_HOME,
     )
-    both = {'discovery': routes.Exposure(routes=(routes.Held(_REDIRECT),), ports=(_TARGET,)), **_of(peer)}
+    both = {
+        'discovery': conventions.routes.Exposure(routes=(conventions.routes.Held(_REDIRECT),), ports=(_TARGET,)),
+        **_of(peer),
+    }
 
     cut = tuple(map(_cut, _census()))
     published_once(cut)
@@ -1380,14 +1496,14 @@ def _points_at_the_vps(blocks: Iterable[Block]) -> set[tuple[str, str]]:
     }
 
 
-def _held_out_of_step(exposures: Iterable[routes.Exposure], blocks: Iterable[Block]) -> list[str]:
+def _held_out_of_step(exposures: Iterable[conventions.routes.Exposure], blocks: Iterable[Block]) -> list[str]:
     """Every row whose wrapper disagrees with the records: held without one, published beside one, or home-only and held."""
     pointed = _points_at_the_vps(blocks)
     census = tuple(exposures)
     rows: list[tuple[str, tuple[str, ...], bool, bool]] = [
         (row.host, row.zones, row.internet is not None, is_held)
         for row, is_held in _route_rows(census)
-        if not isinstance(row, routes.Apex)
+        if not isinstance(row, conventions.routes.Apex)
     ]
     rows += [(host.label, conventions.PRIMARY_ONLY, True, is_held) for host, is_held in _hosts(census)]
     return sorted(
@@ -1415,23 +1531,43 @@ def test_a_row_is_held_exactly_while_the_dns_stack_points_its_name_at_the_legacy
     vps = dns_record.Block(conventions.PRIMARY_ONLY, (dns_record.cname('spool', dns_legacy.ANCHOR_ARCHVPS),))
 
     assert _held_out_of_step(_census(), _dns_blocks()) == []
-    assert _held_out_of_step(_census(_of(routes.Held(routes.Route('spool', internet=routes.PROXIED)))), [vps]) == []
+    assert (
+        _held_out_of_step(
+            _census(
+                _of(conventions.routes.Held(conventions.routes.Route('spool', internet=conventions.routes.PROXIED)))
+            ),
+            [vps],
+        )
+        == []
+    )
     # A land that forgets the wrapper.
-    assert _held_out_of_step(_census(_of(routes.Route('spool', internet=routes.PROXIED))), [vps]) == ['spool']
+    assert _held_out_of_step(
+        _census(_of(conventions.routes.Route('spool', internet=conventions.routes.PROXIED))), [vps]
+    ) == ['spool']
     # A cut that deletes the record and keeps the wrapper.
-    assert _held_out_of_step(_census(_of(routes.Held(routes.Route('spool', internet=routes.PROXIED)))), []) == ['spool']
+    assert _held_out_of_step(
+        _census(_of(conventions.routes.Held(conventions.routes.Route('spool', internet=conventions.routes.PROXIED)))),
+        [],
+    ) == ['spool']
     # A raw port's host, both ways.
-    held_host = routes.Port(
-        'p', 1, conventions.Transports.TCP, internet=routes.Balancer((routes.Held(routes.Host('spool')),))
+    held_host = conventions.routes.Port(
+        'p',
+        1,
+        conventions.Transports.TCP,
+        internet=conventions.routes.Balancer((conventions.routes.Held(conventions.routes.Host('spool')),)),
     )
     assert _held_out_of_step(_census(_of(held_host)), [vps]) == []
     assert _held_out_of_step(_census(_of(held_host)), []) == ['spool']
     # A home-only row, whether or not the name still has a legacy record.
     for blocks in ([vps], []):
-        assert _held_out_of_step(_census(_of(routes.Held(routes.Route('spool', lan=routes.REWRITE)))), blocks) == [
-            'spool'
-        ]
-        assert _held_out_of_step(_census(_of(routes.Route('spool', lan=routes.REWRITE))), blocks) == []
+        assert _held_out_of_step(
+            _census(_of(conventions.routes.Held(conventions.routes.Route('spool', lan=conventions.routes.REWRITE)))),
+            blocks,
+        ) == ['spool']
+        assert (
+            _held_out_of_step(_census(_of(conventions.routes.Route('spool', lan=conventions.routes.REWRITE))), blocks)
+            == []
+        )
 
 
 # --------------------------------------------------------------------------
@@ -1445,24 +1581,28 @@ def test_a_row_is_held_exactly_while_the_dns_stack_points_its_name_at_the_legacy
 # exposure census's cases do.
 
 
-def _client(host: str = 'photos', *, name: str = 'immich', zone: str = conventions.ZONE_PRIMARY) -> sso.Client:
+def _client(
+    host: str = 'photos', *, name: str = 'immich', zone: str = conventions.ZONE_PRIMARY
+) -> conventions.sso.Client:
     """A client that builds, under the host and the name it is given."""
-    return sso.Client(
+    return conventions.sso.Client(
         name,
         host,
         ('/auth/login',),
-        policy=(sso.Grant('users', sso.Factor.TWO),),
-        token_endpoint_auth=sso.TokenEndpointAuth.POST,
-        scopes=(sso.Scope.OPENID,),
+        policy=(conventions.sso.Grant('users', conventions.sso.Factor.TWO),),
+        token_endpoint_auth=conventions.sso.TokenEndpointAuth.POST,
+        scopes=(conventions.sso.Scope.OPENID,),
         zone=zone,
     )
 
 
 def _unanswered_clients(
-    clients: Iterable[sso.Client], exposures: Iterable[routes.Exposure], blocks: Iterable[Block]
+    clients: Iterable[conventions.sso.Client], exposures: Iterable[conventions.routes.Exposure], blocks: Iterable[Block]
 ) -> list[str]:
     """Every client whose host, in its zone, no route row publishes and no record points at the legacy VPS."""
-    answered = {(name.host, name.zone) for name in routes.public_names(exposures)} | _points_at_the_vps(blocks)
+    answered = {(name.host, name.zone) for name in conventions.routes.public_names(exposures)} | _points_at_the_vps(
+        blocks
+    )
     return sorted(client.name for client in clients if (client.host, client.zone) not in answered)
 
 
@@ -1475,26 +1615,30 @@ def test_every_clients_host_is_a_name_a_row_publishes_or_the_dns_stack_points_at
     in is no better than a name nobody answers.
     """
     vps = dns_record.Block(conventions.PRIMARY_ONLY, (dns_record.cname('photos', dns_legacy.ANCHOR_ARCHVPS),))
-    published = _census(_of(routes.Route('photos', internet=routes.PROXIED)))
+    published = _census(_of(conventions.routes.Route('photos', internet=conventions.routes.PROXIED)))
 
-    assert _unanswered_clients(sso.CLIENTS, _census(), _dns_blocks()) == []
+    assert _unanswered_clients(conventions.sso.CLIENTS, _census(), _dns_blocks()) == []
     assert _unanswered_clients([_client()], (), [vps]) == []
     assert _unanswered_clients([_client()], published, []) == []
     # A client under a name nobody publishes.
     assert _unanswered_clients([_client('photo')], published, [vps]) == ['immich']
     # A row on a home Gateway alone publishes no name a browser outside reaches.
-    assert _unanswered_clients([_client()], _census(_of(routes.Route('photos', lan=routes.REWRITE))), []) == ['immich']
+    assert _unanswered_clients(
+        [_client()], _census(_of(conventions.routes.Route('photos', lan=conventions.routes.REWRITE))), []
+    ) == ['immich']
     # The name, answered in another zone than the client's.
     assert _unanswered_clients([_client(zone='unlimitedcodeworks.xyz')], published, [vps]) == ['immich']
 
 
 #: Each client's application, the key of its exposure, by the client's name
-#: (`sso.application`), as the programs pair them.
-PAIRED: Mapping[str, str] = {client.name: sso.application(client) for client in sso.CLIENTS}
+#: (`conventions.sso.application`), as the programs pair them.
+PAIRED: Mapping[str, str] = {client.name: conventions.sso.application(client) for client in conventions.sso.CLIENTS}
 
 
 def _clients_served_otherwise(
-    clients: Iterable[sso.Client], exposures: Mapping[str, routes.Exposure], paired: Mapping[str, str]
+    clients: Iterable[conventions.sso.Client],
+    exposures: Mapping[str, conventions.routes.Exposure],
+    paired: Mapping[str, str],
 ) -> list[str]:
     """Every client whose host its application's exposure does not serve as a sign-in needs it served.
 
@@ -1510,13 +1654,13 @@ def _clients_served_otherwise(
         rows = [
             (application, row)
             for application, exposure in exposures.items()
-            for row in map(routes.unwrapped, exposure.routes)
-            if not isinstance(row, routes.Apex) and row.host == client.host and client.zone in row.zones
+            for row in map(conventions.routes.unwrapped, exposure.routes)
+            if not isinstance(row, conventions.routes.Apex) and row.host == client.host and client.zone in row.zones
         ]
         if (own in exposures and all(application != own for application, _ in rows)) or any(
             application != own
             or row.internet is None
-            or (isinstance(row, routes.Route) and row.gate is not None)
+            or (isinstance(row, conventions.routes.Route) and row.gate is not None)
             or row.zones != (client.zone,)
             for application, row in rows
         ):
@@ -1529,54 +1673,69 @@ def test_every_clients_host_is_its_applications_ungated_route_on_internet_in_its
 
     A client is paired with its application's exposure, which is the one of
     its own name, as the exposure census keys each exposure, but for a client
-    whose application is keyed by another (`sso.application`, `PAIRED`).
+    whose application is keyed by another (`conventions.sso.application`, `PAIRED`).
     So the name is a row of that application's: another's would answer the
     return. It is on `internet`, where a browser anywhere
     returns. It carries no gate: the application signs its users in itself,
     through the portal, so a gate is a second sign-in in front of it, which
     what reaches it with no portal session -- a native app, a federated
     server -- never passes. And it is in the client's zone alone, since the
-    portal registers no other public name for the client (`sso.Client.zone`).
+    portal registers no other public name for the client (`conventions.sso.Client.zone`).
     """
-    served = routes.Route('photos', internet=routes.PROXIED)
+    served = conventions.routes.Route('photos', internet=conventions.routes.PROXIED)
 
-    assert _clients_served_otherwise(sso.CLIENTS, conventions.routes.EXPOSURES, PAIRED) == []
-    assert _clients_served_otherwise([_client()], {'immich': routes.Exposure(routes=(served,))}, {}) == []
-    assert _clients_served_otherwise([_client()], {'immich': routes.Exposure(routes=(routes.Held(served),))}, {}) == []
+    assert _clients_served_otherwise(conventions.sso.CLIENTS, conventions.routes.EXPOSURES, PAIRED) == []
+    assert _clients_served_otherwise([_client()], {'immich': conventions.routes.Exposure(routes=(served,))}, {}) == []
+    assert (
+        _clients_served_otherwise(
+            [_client()], {'immich': conventions.routes.Exposure(routes=(conventions.routes.Held(served),))}, {}
+        )
+        == []
+    )
     # An application the census does not hold yet asks nothing of its client.
     assert _clients_served_otherwise([_client()], {}, {}) == []
     # Its exposure, at another name.
     assert _clients_served_otherwise(
-        [_client()], {'immich': routes.Exposure(routes=(dataclasses.replace(served, host='photo'),))}, {}
+        [_client()], {'immich': conventions.routes.Exposure(routes=(dataclasses.replace(served, host='photo'),))}, {}
     ) == ['immich']
     # Another application's row at the name.
-    assert _clients_served_otherwise([_client()], {'other': routes.Exposure(routes=(served,))}, {}) == ['immich']
+    assert _clients_served_otherwise([_client()], {'other': conventions.routes.Exposure(routes=(served,))}, {}) == [
+        'immich'
+    ]
     # Paired with an exposure of another name: served by that one's row, and
     # by no row of the exposure of its own name.
     paired = {'immich': 'photos'}
-    assert _clients_served_otherwise([_client()], {'photos': routes.Exposure(routes=(served,))}, paired) == []
-    assert _clients_served_otherwise([_client()], {'immich': routes.Exposure(routes=(served,))}, paired) == ['immich']
+    assert (
+        _clients_served_otherwise([_client()], {'photos': conventions.routes.Exposure(routes=(served,))}, paired) == []
+    )
+    assert _clients_served_otherwise(
+        [_client()], {'immich': conventions.routes.Exposure(routes=(served,))}, paired
+    ) == ['immich']
     # Gated, on a home Gateway alone, and in a second zone beside.
     for row in (
-        routes.Route('photos', internet=routes.PROXIED, gate=routes.Gate.SESSION),
-        routes.Route('photos', lan=routes.REWRITE),
-        routes.Route('photos', internet=routes.PROXIED, zones=(conventions.ZONE_PRIMARY, 'unlimitedcodeworks.xyz')),
+        conventions.routes.Route('photos', internet=conventions.routes.PROXIED, gate=conventions.routes.Gate.SESSION),
+        conventions.routes.Route('photos', lan=conventions.routes.REWRITE),
+        conventions.routes.Route(
+            'photos', internet=conventions.routes.PROXIED, zones=(conventions.ZONE_PRIMARY, 'unlimitedcodeworks.xyz')
+        ),
     ):
-        assert _clients_served_otherwise([_client()], {'immich': routes.Exposure(routes=(row,))}, {}) == ['immich']
+        assert _clients_served_otherwise([_client()], {'immich': conventions.routes.Exposure(routes=(row,))}, {}) == [
+            'immich'
+        ]
 
 
-def _repeated_client_names(clients: Iterable[sso.Client | sso.Connector]) -> list[str]:
+def _repeated_client_names(clients: Iterable[conventions.sso.Client | conventions.sso.Connector]) -> list[str]:
     names = [client.name for client in clients]
     return sorted({name for name in names if names.count(name) > 1})
 
 
 def test_clients_are_unique_by_name() -> None:
     """The portal names a client's policy and its claims after the client, so two of one name share both."""
-    assert _repeated_client_names(sso.CLIENTS) == []
+    assert _repeated_client_names(conventions.sso.CLIENTS) == []
     assert _repeated_client_names([_client(), _client('photos-two')]) == ['immich']
     # A connector's policy is named after it as a client's is, so the two
     # censuses share the names.
-    assert _repeated_client_names([*sso.CLIENTS, *sso.CONNECTORS]) == []
+    assert _repeated_client_names([*conventions.sso.CLIENTS, *conventions.sso.CONNECTORS]) == []
     assert _repeated_client_names([_client(), _connector(name='immich')]) == ['immich']
 
 
@@ -1598,35 +1757,35 @@ def test_a_clients_redirect_addresses_are_its_paths_under_each_name_it_is_served
     proxy serves under the client's label is registered too, and a vhost of
     another label adds nothing.
     """
-    client = sso.Client(
+    client = conventions.sso.Client(
         'jellyfin',
         'tube',
         ('/sso/a', '/sso/b'),
-        policy=(sso.Grant('users', sso.Factor.ONE),),
-        token_endpoint_auth=sso.TokenEndpointAuth.POST,
-        scopes=(sso.Scope.OPENID,),
+        policy=(conventions.sso.Grant('users', conventions.sso.Factor.ONE),),
+        token_endpoint_auth=conventions.sso.TokenEndpointAuth.POST,
+        scopes=(conventions.sso.Scope.OPENID,),
         native=('app.jellyfin:///callback',),
     )
 
-    monkeypatch.setattr(sso, 'LEGACY_VHOSTS', (_vhost('bt'), _vhost('tube')))
-    assert sso.redirect_uris(client) == (
+    monkeypatch.setattr(conventions.gateway, 'LEGACY_VHOSTS', (_vhost('bt'), _vhost('tube')))
+    assert conventions.sso.redirect_uris(client) == (
         'https://tube.unlimited-code.works/sso/a',
         'https://tube.unlimited-code.works/sso/b',
         'https://tube.lan.ucw.phd/sso/a',
         'https://tube.lan.ucw.phd/sso/b',
         'app.jellyfin:///callback',
     )
-    monkeypatch.setattr(sso, 'LEGACY_VHOSTS', (_vhost('bt'),))
-    assert sso.redirect_uris(client) == (
+    monkeypatch.setattr(conventions.gateway, 'LEGACY_VHOSTS', (_vhost('bt'),))
+    assert conventions.sso.redirect_uris(client) == (
         'https://tube.unlimited-code.works/sso/a',
         'https://tube.unlimited-code.works/sso/b',
         'app.jellyfin:///callback',
     )
-    monkeypatch.setattr(sso, 'LEGACY_VHOSTS', ())
-    assert sso.redirect_uris(_client()) == ('https://photos.unlimited-code.works/auth/login',)
+    monkeypatch.setattr(conventions.gateway, 'LEGACY_VHOSTS', ())
+    assert conventions.sso.redirect_uris(_client()) == ('https://photos.unlimited-code.works/auth/login',)
 
 
-def _built(**fields: Any) -> Callable[[], sso.Client]:
+def _built(**fields: Any) -> Callable[[], conventions.sso.Client]:
     """`_client()` built again with the fields given replaced, which runs the checks a client is built under."""
     return lambda: dataclasses.replace(_client(), **fields)
 
@@ -1638,23 +1797,40 @@ SSO_REFUSED: dict[str, tuple[Callable[[], object], Callable[[], object]]] = {
     'a client with no host': (_built(host=''), _built(host='photos')),
     'a client with no redirect path': (_built(paths=()), _built(paths=('/',))),
     'a redirect path off the root': (_built(paths=('auth/login',)), _built(paths=('/auth/login',))),
-    'a client that grants no group': (_built(policy=()), _built(policy=(sso.Grant('users', sso.Factor.ONE),))),
+    'a client that grants no group': (
+        _built(policy=()),
+        _built(policy=(conventions.sso.Grant('users', conventions.sso.Factor.ONE),)),
+    ),
     'a grant to no group': (
-        lambda: sso.Grant('', sso.Factor.TWO),
-        lambda: sso.Grant('admins', sso.Factor.TWO),
+        lambda: conventions.sso.Grant('', conventions.sso.Factor.TWO),
+        lambda: conventions.sso.Grant('admins', conventions.sso.Factor.TWO),
     ),
     'a group granted twice': (
-        _built(policy=(sso.Grant('users', sso.Factor.TWO), sso.Grant('users', sso.Factor.ONE))),
-        _built(policy=(sso.Grant('users', sso.Factor.TWO), sso.Grant('admins', sso.Factor.ONE))),
+        _built(
+            policy=(
+                conventions.sso.Grant('users', conventions.sso.Factor.TWO),
+                conventions.sso.Grant('users', conventions.sso.Factor.ONE),
+            )
+        ),
+        _built(
+            policy=(
+                conventions.sso.Grant('users', conventions.sso.Factor.TWO),
+                conventions.sso.Grant('admins', conventions.sso.Factor.ONE),
+            )
+        ),
     ),
     'a client that does not ask for openid': (
-        _built(scopes=(sso.Scope.PROFILE,)),
-        _built(scopes=(sso.Scope.PROFILE, sso.Scope.OPENID)),
+        _built(scopes=(conventions.sso.Scope.PROFILE,)),
+        _built(scopes=(conventions.sso.Scope.PROFILE, conventions.sso.Scope.OPENID)),
     ),
     'a claim read under a scope not asked for': (
-        _built(scopes=(sso.Scope.OPENID, sso.Scope.PROFILE), id_token=(sso.Claim.NAME, sso.Claim.EMAIL)),
         _built(
-            scopes=(sso.Scope.OPENID, sso.Scope.PROFILE, sso.Scope.EMAIL), id_token=(sso.Claim.NAME, sso.Claim.EMAIL)
+            scopes=(conventions.sso.Scope.OPENID, conventions.sso.Scope.PROFILE),
+            id_token=(conventions.sso.Claim.NAME, conventions.sso.Claim.EMAIL),
+        ),
+        _built(
+            scopes=(conventions.sso.Scope.OPENID, conventions.sso.Scope.PROFILE, conventions.sso.Scope.EMAIL),
+            id_token=(conventions.sso.Claim.NAME, conventions.sso.Claim.EMAIL),
         ),
     ),
     'a native redirect under a web scheme': (
@@ -1668,24 +1844,24 @@ SSO_REFUSED: dict[str, tuple[Callable[[], object], Callable[[], object]]] = {
 }
 
 
-def _connector(**fields: Any) -> sso.Connector:
+def _connector(**fields: Any) -> conventions.sso.Connector:
     """A connector that builds, with the fields given replaced."""
-    connector = sso.Connector(
+    connector = conventions.sso.Connector(
         'claude',
         'memhub',
         redirects=('https://vendor.example/callback',),
-        policy=(sso.Grant('memory-users', sso.Factor.TWO),),
-        token_endpoint_auth=sso.TokenEndpointAuth.POST,
+        policy=(conventions.sso.Grant('memory-users', conventions.sso.Factor.TWO),),
+        token_endpoint_auth=conventions.sso.TokenEndpointAuth.POST,
     )
     return dataclasses.replace(connector, **fields)
 
 
-def _connected(**fields: Any) -> Callable[[], sso.Connector]:
+def _connected(**fields: Any) -> Callable[[], conventions.sso.Connector]:
     """`_connector` with the fields given, not built yet."""
     return lambda: _connector(**fields)
 
 
-def _sent_back_to(address: str) -> Callable[[], sso.Connector]:
+def _sent_back_to(address: str) -> Callable[[], conventions.sso.Connector]:
     return _connected(redirects=(address,))
 
 
@@ -1698,15 +1874,25 @@ CONNECTOR_REFUSED: dict[str, tuple[Callable[[], object], Callable[[], object]]] 
     'a name longer than a client identifier': (_connected(name='a' * 101), _connected(name='a' * 100)),
     "the name of the portal's refusing policy": (_connected(name='deny'), _connected(name='deny-one')),
     'no resource server': (_connected(resource=''), _connected(resource='memhub')),
-    'no redirect address': (_connected(redirects=()), _connected(redirects=sso.Redirects.SEALED)),
+    'no redirect address': (_connected(redirects=()), _connected(redirects=conventions.sso.Redirects.SEALED)),
     'a redirect address twice': (
         _connected(redirects=('https://vendor.example/callback',) * 2),
         _connected(redirects=('https://vendor.example/callback', 'https://vendor.example/other')),
     ),
     'no group': (_connected(policy=()), _connected()),
     'a group twice': (
-        _connected(policy=(sso.Grant('memory-users', sso.Factor.TWO), sso.Grant('memory-users', sso.Factor.ONE))),
-        _connected(policy=(sso.Grant('memory-users', sso.Factor.TWO), sso.Grant('admins', sso.Factor.ONE))),
+        _connected(
+            policy=(
+                conventions.sso.Grant('memory-users', conventions.sso.Factor.TWO),
+                conventions.sso.Grant('memory-users', conventions.sso.Factor.ONE),
+            )
+        ),
+        _connected(
+            policy=(
+                conventions.sso.Grant('memory-users', conventions.sso.Factor.TWO),
+                conventions.sso.Grant('admins', conventions.sso.Factor.ONE),
+            )
+        ),
     ),
     'a redirect in the clear': (_sent_back_to('http://vendor.example/callback'), _connected()),
     'a redirect that is a path': (_sent_back_to('/callback'), _connected()),
@@ -1738,15 +1924,15 @@ def test_what_a_connector_cannot_say_is_refused_where_it_is_built(case: str) -> 
 
 
 def _connectors_with_no_audience(
-    connectors: Iterable[sso.Connector], exposures: Mapping[str, routes.Exposure]
+    connectors: Iterable[conventions.sso.Connector], exposures: Mapping[str, conventions.routes.Exposure]
 ) -> list[str]:
-    """Every connector whose resource server is in the census at a route it cannot be called at (`sso.resource_row`)."""
+    """Every connector whose resource server is in the census at a route it cannot be called at (`conventions.sso.resource_row`)."""
     refused: list[str] = []
     for connector in connectors:
         if (exposure := exposures.get(connector.resource)) is None:
             continue
         try:
-            _ = sso.audience(exposure)
+            _ = conventions.sso.audience(exposure)
         except ValueError:
             refused.append(connector.name)
     return refused
@@ -1754,10 +1940,18 @@ def _connectors_with_no_audience(
 
 def test_every_connectors_resource_server_is_an_ungated_route_on_internet_in_the_primary_zone_alone() -> None:
     """A connector's caller holds a token and no portal session, so a gate in front of its resource server refuses every call."""
-    gated = routes.Exposure(routes=(routes.Route('memory', internet=routes.PROXIED, gate=routes.Gate.SESSION),))
-    served = routes.Exposure(routes=(routes.Route('memory', internet=routes.PROXIED),))
+    gated = conventions.routes.Exposure(
+        routes=(
+            conventions.routes.Route(
+                'memory', internet=conventions.routes.PROXIED, gate=conventions.routes.Gate.SESSION
+            ),
+        )
+    )
+    served = conventions.routes.Exposure(
+        routes=(conventions.routes.Route('memory', internet=conventions.routes.PROXIED),)
+    )
 
-    assert _connectors_with_no_audience(sso.CONNECTORS, conventions.routes.EXPOSURES) == []
+    assert _connectors_with_no_audience(conventions.sso.CONNECTORS, conventions.routes.EXPOSURES) == []
     assert _connectors_with_no_audience([_connector()], {'memhub': served}) == []
     # An application the census does not hold yet asks nothing of its callers.
     assert _connectors_with_no_audience([_connector()], {'other': gated}) == []
@@ -2953,8 +3147,7 @@ def test_the_secret_the_producer_is_handed_is_the_one_the_map_fills() -> None:
     to no stack and names no Environment, and an Environment secret is
     invisible to a job that does not.
     """
-    from kluster.scripts.credentials import slots
-    from kluster.scripts.credentials.github_secrets import Slot
+    from kluster.scripts.credentials import github_secrets, slots
 
     declared = set(mapping(_producer_call().get('secrets'), 'workflow_call secrets'))
     assert declared, 'the producer declares no secret'
@@ -2973,9 +3166,9 @@ def test_the_secret_the_producer_is_handed_is_the_one_the_map_fills() -> None:
         target
         for row in slots.ROWS.values()
         for target in row.targets
-        if isinstance(target, Slot) and target.name == slots.ALERTS_APP_KEY
+        if isinstance(target, github_secrets.Slot) and target.name == slots.ALERTS_APP_KEY
     ]
-    assert filled == [Slot(repository=conventions.forge.DEPLOYMENT.full_name, name=slots.ALERTS_APP_KEY)]
+    assert filled == [github_secrets.Slot(repository=conventions.forge.DEPLOYMENT.full_name, name=slots.ALERTS_APP_KEY)]
 
 
 def test_the_producer_mints_for_the_ops_repository_with_an_app_installed_there() -> None:
@@ -3804,7 +3997,7 @@ def test_a_sealed_values_path_refuses_a_key_it_does_not_carry() -> None:
 
 def test_a_connector_whose_redirects_the_census_spells_out_has_no_sealed_one() -> None:
     """Its key would be one the value does not carry, so a reader is stopped here rather than at a path that holds nothing."""
-    key = conventions.sealed.connector_redirect_key(_connector(redirects=sso.Redirects.SEALED))
+    key = conventions.sealed.connector_redirect_key(_connector(redirects=conventions.sso.Redirects.SEALED))
 
     assert key == 'claude-redirect'
     with pytest.raises(ValueError):

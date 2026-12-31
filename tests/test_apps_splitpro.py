@@ -52,8 +52,8 @@ from pod_containers import create, joining, podman
 from rendered_pods import SecretKey, container_of, environment, mounts, pod_of, the_one
 
 from kluster import conventions
+from kluster.components.apps import storage
 from kluster.components.apps.splitpro import AUTH, NAMESPACE, SplitPro
-from kluster.components.apps.storage import claim_name
 from kluster.conventions.routes import Exposure
 from kluster.lib.k8s import Ciphertext
 from kluster.lib.versions import set_pins
@@ -146,7 +146,7 @@ RECEIPTS = '/app/uploads'
 
 def test_the_receipts_are_on_a_claim_backed_up_as_precious_and_protected(declared: Recorder) -> None:
     """A receipt annotates an expense the database keeps as `PRECIOUS`, and is no more replaceable than the row."""
-    name = claim_name('uploads', 1)
+    name = storage.claim_name('uploads', 1)
     pod = pod_of(declared)
     (logical,) = [it.name for it in declared.of_type(CLAIM) if it.inputs['metadata']['name'] == name]
     source = the_one(declared, SOURCE)

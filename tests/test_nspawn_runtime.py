@@ -47,12 +47,10 @@ from device_places import DEVICE_DIRECTORY, DEVICE_FILE
 from fake_systemd import FakeSystemd
 from mock_monitor import Declaration, Recorder, declaring, run_with
 
+import kluster.components.gateway.nspawn as nspawn
+import kluster.components.gateway.persistence as persistence
 from kluster import conventions
-from kluster.components.gateway import nspawn, persistence
-from kluster.components.gateway.nspawn import NspawnRuntime
-from kluster.components.gateway.persistence import DevicePersistence
-from kluster.providers.device_files.provider import SUPERSEDED_SUFFIX, Connection, DeviceFile, marker_path
-from kluster.providers.device_files.ssh import STAGING_SUFFIX
+from kluster.providers.device_files import provider, ssh
 from putils import Component
 
 NAME = 'runtime'
@@ -78,9 +76,9 @@ class Workload(Component, pulumi_type='test:gateway:Workload'):
     bridge binding is the workload's, like every other file of that machine.
     """
 
-    def __init__(self, name: str, *, runtime: NspawnRuntime, opts: pulumi.ResourceOptions | None = None) -> None:
+    def __init__(self, name: str, *, runtime: nspawn.NspawnRuntime, opts: pulumi.ResourceOptions | None = None) -> None:
         super().__init__(name, opts=opts)
-        self.dropin: DeviceFile = runtime.dropin(MACHINE, bridge='br5', opts=self.child_opts())
+        self.dropin: provider.DeviceFile = runtime.dropin(MACHINE, bridge='br5', opts=self.child_opts())
         self.register_outputs({})
 
 
@@ -98,22 +96,22 @@ async def monitor() -> Recorder:
 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module', autouse=True)
-async def mechanism(monitor: Recorder) -> DevicePersistence:
+async def mechanism(monitor: Recorder) -> persistence.DevicePersistence:
     """The layer this one is built on, declared the way `Gateway` declares it."""
     async with declaring():
-        layer_one = DevicePersistence(
+        layer_one = persistence.DevicePersistence(
             MECHANISM,
-            connection=Connection(host=HOST, host_key=HOST_KEY, username=conventions.gateway.SSH_USER),
-            packages=NspawnRuntime.REQUIRED_PACKAGES,
+            connection=provider.Connection(host=HOST, host_key=HOST_KEY, username=conventions.gateway.SSH_USER),
+            packages=nspawn.NspawnRuntime.REQUIRED_PACKAGES,
         )
     return layer_one
 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module', autouse=True)
-async def runtime(mechanism: DevicePersistence) -> NspawnRuntime:
+async def runtime(mechanism: persistence.DevicePersistence) -> nspawn.NspawnRuntime:
     """The runtime on that mechanism, declared once."""
     async with declaring():
-        framework = NspawnRuntime(NAME, mechanism=mechanism)
+        framework = nspawn.NspawnRuntime(NAME, mechanism=mechanism)
     return framework
 
 
@@ -262,7 +260,7 @@ def test_an_interfaces_device_unit_is_its_escaped_sysfs_path() -> None:
 
 @pytest.mark.asyncio
 async def test_a_machines_drop_in_is_a_resource_of_the_component_that_has_the_machine(
-    monitor: Recorder, runtime: NspawnRuntime
+    monitor: Recorder, runtime: nspawn.NspawnRuntime
 ) -> None:
     """The runtime decides what the unit must say; the file belongs to the caller.
 
@@ -467,7 +465,7 @@ def test_a_machine_keeps_no_file_whose_name_the_runtime_already_uses() -> None:
         PurePosixPath(path).name
         for path in (
             nspawn.rootfs_path('plain'),
-            marker_path(nspawn.rootfs_path('plain')),
+            provider.marker_path(nspawn.rootfs_path('plain')),
             nspawn.state_path('plain'),
             nspawn.stamp_path('plain'),
             nspawn.nspawn_path('plain'),
@@ -940,7 +938,7 @@ def test_a_healthy_device_gives_the_boot_log_nothing_to_read(device: _Device) ->
     needs somebody.
     """
     _ = declare(device, 'alice', files={'Caddyfile': 'one\n'}, initial_state={'AdGuardHome.yaml': 'listen\n'})
-    (device.machines / 'alice' / f'{nspawn.ROOTFS}{SUPERSEDED_SUFFIX}').mkdir()
+    (device.machines / 'alice' / f'{nspawn.ROOTFS}{provider.SUPERSEDED_SUFFIX}').mkdir()
 
     status, _ = converge(device)
 
@@ -1006,7 +1004,7 @@ def test_a_stamp_ignores_a_write_a_push_has_in_flight_or_abandoned(device: _Devi
     directory = declare(device, 'alice', files={'Caddyfile': 'one\n'})
     _ = converge(device)
 
-    _ = (directory / f'Caddyfile{STAGING_SUFFIX}').write_text('half\n', encoding='utf-8')
+    _ = (directory / f'Caddyfile{ssh.STAGING_SUFFIX}').write_text('half\n', encoding='utf-8')
     status, commands = converge(device)
 
     assert status == 0
@@ -1267,7 +1265,7 @@ def test_a_rollback_swaps_the_trees_and_withdraws_the_claim_about_them(device: _
     """
     directory = declare(device, 'plain')
     live = directory / nspawn.ROOTFS
-    superseded = directory / f'{nspawn.ROOTFS}{SUPERSEDED_SUFFIX}'
+    superseded = directory / f'{nspawn.ROOTFS}{provider.SUPERSEDED_SUFFIX}'
     superseded.mkdir()
     _ = (live / 'release').write_text('pushed\n', encoding='utf-8')
     _ = (superseded / 'release').write_text('displaced\n', encoding='utf-8')
@@ -1281,7 +1279,7 @@ def test_a_rollback_swaps_the_trees_and_withdraws_the_claim_about_them(device: _
     assert status == 0, device.complaints.read_text(encoding='utf-8')
     assert (live / 'release').read_text(encoding='utf-8') == 'displaced\n'
     assert (superseded / 'release').read_text(encoding='utf-8') == 'pushed\n'
-    assert not Path(marker_path(str(live))).exists()
+    assert not Path(provider.marker_path(str(live))).exists()
     assert commands == [f'stop {unit}', f'start {unit}']
     started_on = device.systemd.started_on(unit)
     assert started_on is not None
@@ -1298,7 +1296,7 @@ def test_a_rename_that_fails_stops_the_rollback_where_it_is(device: _Device, rol
     and the marker still claiming the tree that is there.
     """
     directory = declare(device, 'plain')
-    (directory / f'{nspawn.ROOTFS}{SUPERSEDED_SUFFIX}').mkdir()
+    (directory / f'{nspawn.ROOTFS}{provider.SUPERSEDED_SUFFIX}').mkdir()
     unit = nspawn.machine_unit('plain')
     device.systemd.activate(unit)
     failing = tmp_path / 'failing'
@@ -1310,7 +1308,7 @@ def test_a_rename_that_fails_stops_the_rollback_where_it_is(device: _Device, rol
 
     assert status != 0
     assert commands == [f'stop {unit}']
-    assert Path(marker_path(str(directory / nspawn.ROOTFS))).exists()
+    assert Path(provider.marker_path(str(directory / nspawn.ROOTFS))).exists()
 
 
 def test_a_rollback_with_nothing_to_roll_back_to_refuses(device: _Device, rollback: Path) -> None:
@@ -1334,7 +1332,7 @@ def test_a_rollback_with_nothing_to_roll_back_to_refuses(device: _Device, rollba
 
 @pytest.mark.asyncio
 async def test_a_machines_file_waits_for_the_convergers_that_act_on_it(
-    runtime: NspawnRuntime, mechanism: DevicePersistence
+    runtime: nspawn.NspawnRuntime, mechanism: persistence.DevicePersistence
 ) -> None:
     """A hook that runs a script the device has not been given fails its apply.
 
@@ -1438,7 +1436,7 @@ def test_the_pieces_of_one_machine_are_all_under_its_own_directory() -> None:
         nspawn.rootfs_path('plain'),
         nspawn.state_path('plain'),
         nspawn.stamp_path('plain'),
-        marker_path(nspawn.rootfs_path('plain')),
+        provider.marker_path(nspawn.rootfs_path('plain')),
     )
 
     assert [PurePosixPath(piece).parent for piece in pieces] == [directory] * len(pieces)

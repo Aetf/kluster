@@ -35,8 +35,7 @@ from pulumiverse_talos import imagefactory
 
 from kluster import conventions
 from kluster.lib import templates
-from kluster.providers.oci_objects import ImageArchive
-from kluster.providers.talos_factory import FactoryImage
+from kluster.providers import oci_objects, talos_factory
 from putils import Component, async_output, resolve
 
 #: The package `importlib.resources` resolves this module's `templates/`
@@ -214,7 +213,7 @@ class TalosImage(TalosArtifact, pulumi_type='kluster:talos:TalosImage'):
         )
 
     def _declare_artifact(self, name: str) -> None:
-        self.artifact = FactoryImage(
+        self.artifact = talos_factory.FactoryImage(
             f'{name}-qcow2',
             url=async_output(self._disk_url),
             path=async_output(self._local_path),
@@ -229,7 +228,7 @@ class TalosImage(TalosArtifact, pulumi_type='kluster:talos:TalosImage'):
             opts=self.child_opts(protect=True),
         )
         image_metadata = image_metadata_document(self.talos_version)
-        self.archive = ImageArchive(
+        self.archive = oci_objects.ImageArchive(
             f'{name}-archive',
             path=self.artifact.path,
             # The artifact's own name, `oracle-arm64.qcow2`, which is the
@@ -321,7 +320,7 @@ class TalosNocloudImage(TalosArtifact, pulumi_type='kluster:talos:TalosNocloudIm
         )
 
     def _declare_artifact(self, name: str) -> None:
-        self.artifact = FactoryImage(
+        self.artifact = talos_factory.FactoryImage(
             f'{name}-nocloud',
             url=async_output(self._disk_url),
             path=async_output(self._local_path),

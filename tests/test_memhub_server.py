@@ -31,8 +31,7 @@ from jwt.algorithms import RSAAlgorithm
 from packaging.requirements import Requirement
 from starlette.testclient import TestClient
 
-from kluster.components.apps.memhub import server
-from kluster.components.apps.memhub.store import CUT, INDEX_FILE, Store
+from kluster.components.apps.memhub import server, store
 
 AUDIENCE = 'https://memory.example.org/notes'
 CONNECTOR = 'a-connector'
@@ -91,7 +90,9 @@ def root(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def service(root: Path, issuer: Issuer) -> Generator[TestClient]:
-    app = server.application(Store(root, rules='rules.md', deadline=3600), issuer=issuer.address, audience=AUDIENCE)
+    app = server.application(
+        store.Store(root, rules='rules.md', deadline=3600), issuer=issuer.address, audience=AUDIENCE
+    )
     with TestClient(app, base_url='https://memory.example.org') as client:
         yield client
 
@@ -218,23 +219,23 @@ def test_a_surface_gives_a_note_its_line_in_the_index_and_takes_both_away(
     root: Path, service: TestClient, issuer: Issuer
 ) -> None:
     (root / 'memory').mkdir()
-    (root / INDEX_FILE).write_text('# Index\n')
+    (root / store.INDEX_FILE).write_text('# Index\n')
     token = issuer.token()
 
     created = call(service, token, 'write', path='memory/a.md', content=NOTE)['structuredContent']
     loose = call(service, token, 'bootstrap')['structuredContent']
     line = '- [A note](a.md)\n'
-    lined = call(service, token, 'edit', path=INDEX_FILE, old_text='# Index\n', new_text=f'# Index\n{line}')
+    lined = call(service, token, 'edit', path=store.INDEX_FILE, old_text='# Index\n', new_text=f'# Index\n{line}')
     led = call(service, token, 'bootstrap')['structuredContent']
     deleted = call(service, token, 'delete', path='memory/a.md', expected_hash=created['hash'])['structuredContent']
-    call(service, token, 'edit', path=INDEX_FILE, old_text=line, new_text='')
+    call(service, token, 'edit', path=store.INDEX_FILE, old_text=line, new_text='')
 
     assert created['todo']
     assert [each['path'] for each in loose['notes']] == ['memory/a.md']
     assert lined['structuredContent']['source'] is None
     assert (led['index'], led['notes']) == (f'# Index\n{line}', [])
-    assert deleted == {'path': 'memory/a.md', 'linked_from': [INDEX_FILE]}
-    assert (root / INDEX_FILE).read_text() == '# Index\n'
+    assert deleted == {'path': 'memory/a.md', 'linked_from': [store.INDEX_FILE]}
+    assert (root / store.INDEX_FILE).read_text() == '# Index\n'
     assert not (root / 'memory' / 'a.md').exists()
 
 
@@ -247,7 +248,7 @@ def test_an_answer_over_its_bound_loses_the_notes_first_then_the_index_and_nothi
     (root / 'imported.md').write_text('"Quoted."\n' * 50)
     (root / 'memory').mkdir()
     index = 'A "line".\n' * lines
-    (root / INDEX_FILE).write_text(index)
+    (root / store.INDEX_FILE).write_text(index)
     paths = [f'{number}.md' for number in range(10, 60)]
     for path in paths:
         (root / path).write_text(NOTE)
@@ -258,8 +259,8 @@ def test_an_answer_over_its_bound_loses_the_notes_first_then_the_index_and_nothi
     assert len(answer['content'][0]['text']) <= 3000
     assert loaded['rules'] == RULES + '"Quoted."\n' * 50
     if cut:
-        assert loaded['index'].endswith(CUT)
-        assert index.startswith(loaded['index'].removesuffix(CUT))
+        assert loaded['index'].endswith(store.CUT)
+        assert index.startswith(loaded['index'].removesuffix(store.CUT))
     else:
         assert loaded['index'] == index
     kept = [each['path'] for each in loaded['notes']]
@@ -340,7 +341,7 @@ def test_health_says_whether_the_directory_answers_and_a_call_says_that_it_does_
 def test_an_audience_the_metadata_would_spell_otherwise_is_refused(root: Path, audience: str) -> None:
     with pytest.raises(ValueError, match=re.escape(repr(audience))):
         server.application(
-            Store(root, rules='rules.md', deadline=3600), issuer='https://auth.example.org', audience=audience
+            store.Store(root, rules='rules.md', deadline=3600), issuer='https://auth.example.org', audience=audience
         )
 
 

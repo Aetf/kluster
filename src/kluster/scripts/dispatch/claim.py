@@ -60,18 +60,16 @@ from functools import cache
 
 from kluster.lib import workstation
 
-from . import ledger, milestones, prcheck, record, signs
+from . import ledger, milestones, prcheck, products, record, signs
 from .brief import Brief, Role
 from .forge import BODY, Forge, Issue, Pull
+from .gates import comment, run
+from .gates import gate as model_gate
 from .gates.change import Change, Changed, asks_about_briefs, brief_path
-from .gates.comment import Evidence, Ran
-from .gates.gate import Gate, discover
 from .gates.model import Model
-from .gates.run import Prepared, asked, messages, prepare
 from .gates.tree import Tree, checkout
 from .gates.verdict import reason
 from .paths import OwnedPath, section_number, section_places
-from .products import Products
 from .record import Event, Record, RecordUnreadable, Waiver
 
 log = logging.getLogger(__name__)
@@ -188,7 +186,7 @@ class Verdict:
     #: each with what ends it: printed, never recorded or refused (§2.1).
     finished_designs: tuple[str, ...] = ()
     #: The model gates' run over the brief (`ask_about_brief`); None from `check`, or with no brief file.
-    brief_evidence: Evidence | None = None
+    brief_evidence: comment.Evidence | None = None
 
 
 class WordRefused(ValueError):
@@ -502,7 +500,7 @@ def _checkout_tree() -> Tree:
 class Asking:
     """What a brief is asked through: the gates, the tree their canonical sections are read from, the model, and the tree their tools read."""
 
-    gates: Sequence[Gate]
+    gates: Sequence[model_gate.Gate]
     #: The text of a path in the tree the canon is read from; None where it holds no such file.
     canon: Callable[[str], str | None]
     #: Made only where a gate is shown the brief.
@@ -514,10 +512,10 @@ class Asking:
 @cache
 def workstation_asking() -> Asking:
     """This checkout's gates, their canon as the checkout holds it, and the model the register's key asks."""
-    return Asking(tuple(discover()), _checkout, messages)
+    return Asking(tuple(model_gate.discover()), _checkout, run.messages)
 
 
-def ask_about_brief(name: str, brief: Brief, issue: Issue, asking: Asking) -> Evidence:
+def ask_about_brief(name: str, brief: Brief, issue: Issue, asking: Asking) -> comment.Evidence:
     """Every gate whose trigger names the brief, asked about it whole: the run, as evidence at the brief's hash.
 
     The brief, whose file is called `name`, is read as a change that writes
@@ -534,22 +532,22 @@ def ask_about_brief(name: str, brief: Brief, issue: Issue, asking: Asking) -> Ev
     path = brief_path(areas, name)
     written = Changed(path, 'A', ((1, brief.text.count('\n') + 1),))
     change = Change(head=brief.sha256, files=(written,), text=lambda asked: brief.text if asked == path else None)
-    prepared: list[Prepared] = []
-    unread: list[Ran] = []
+    prepared: list[run.Prepared] = []
+    unread: list[comment.Ran] = []
     asks = [g for g in asking.gates if asks_about_briefs(g.spec.trigger, path)]
     if asks:
         tree = asking.tree()
         for gate in asks:
-            ready = prepare(gate, asking.canon, change, tree)
-            if isinstance(ready, Prepared):
+            ready = run.prepare(gate, asking.canon, change, tree)
+            if isinstance(ready, run.Prepared):
                 prepared.append(ready)
             else:
                 unread.append(ready)
     log.info('asking %s about the brief', ', '.join(p.gate.name for p in prepared) or 'no gate')
-    return Evidence(brief.sha256, tuple(asked(prepared, asking.model) + unread))
+    return comment.Evidence(brief.sha256, tuple(run.asked(prepared, asking.model) + unread))
 
 
-def _logged(evidence: Evidence) -> None:
+def _logged(evidence: comment.Evidence) -> None:
     """Log every gate's run over the brief, each finding and each place left undecided, whatever its status."""
     for ran in evidence.gates:
         log.info('%s on the brief, %s: %s; %d places recorded', ran.gate, ran.status, ran.said, len(ran.entries))
@@ -590,7 +588,7 @@ def claim(
     dispatch: Dispatch,
     number: int,
     asking: Asking | None = None,
-    built: Products | None = None,
+    built: products.Products | None = None,
     text_of: Callable[[str], str | None] = _checkout,
     now: datetime | None = None,
 ) -> Verdict:

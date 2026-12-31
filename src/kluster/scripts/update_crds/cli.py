@@ -37,8 +37,7 @@ from tqdm.contrib.logging import logging_redirect_tqdm
 from kluster.lib import Refused, snapshot_definitions
 from kluster.lib.release_assets import fetch_manifest
 from kluster.lib.versions import CHART, MANIFEST, VersionFiles, Versions, read_versions
-from kluster.scripts.update_crds import pins, record, sources
-from kluster.scripts.update_crds.values import ValuePaths
+from kluster.scripts.update_crds import pins, record, sources, values
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -61,7 +60,7 @@ log = logging.getLogger(f'{LOG_NAME}.cli')
 
 def collect_documents(
     workdir: Path, files: VersionFiles
-) -> tuple[list[str], dict[str, sources.AppVersions], dict[str, ValuePaths]]:
+) -> tuple[list[str], dict[str, sources.AppVersions], dict[str, values.ValuePaths]]:
     """Every YAML document the pinned sources produce, unfiltered, the operator version each chart declares,
     and the value paths every pinned chart has.
 
@@ -291,7 +290,7 @@ def _run(argv: list[str] | None) -> int:
         # stand when the run ends a few minutes later.
         files: VersionFiles | None = None
         declared: dict[str, sources.AppVersions] = {}
-        value_paths: dict[str, ValuePaths] = {}
+        value_paths: dict[str, values.ValuePaths] = {}
         snapshots = ''
         if from_bundle is not None:
             log.info(f'Reading the rendered bundle from {from_bundle}')

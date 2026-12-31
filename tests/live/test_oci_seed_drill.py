@@ -32,8 +32,7 @@ import logging
 import oci
 import pytest
 
-from kluster.scripts.credentials import entries, oci_iam
-from kluster.scripts.credentials.kdbx import KdbxStore
+from kluster.scripts.credentials import entries, kdbx, oci_iam
 
 log = logging.getLogger(__name__)
 
@@ -61,7 +60,7 @@ WORST_CASE = ROUNDS * (2 * (oci_iam.KEY_QUOTA - 1) + 1) * (oci_iam.PROPAGATION_D
 # `operator_kit` is the conftest's, and the conftest holds the opt-in: a run
 # that did not load it stops here for want of the fixture, the kit unopened.
 @pytest.fixture(scope='module')
-def kit(operator_kit: None) -> KdbxStore:
+def kit(operator_kit: None) -> kdbx.KdbxStore:
     """The kit, opened exactly the way the `credentials` command opens it.
 
     `from_env` reads `$KLUSTER_KDBX`, and `unlock` asks for the master password:
@@ -69,12 +68,12 @@ def kit(operator_kit: None) -> KdbxStore:
     included (testing.md §1.1), so a drill runs under `pytest -s` to be able to
     ask.
     """
-    store = KdbxStore.from_env()
+    store = kdbx.KdbxStore.from_env()
     store.unlock()
     return store
 
 
-def _authorized(kit: KdbxStore) -> tuple[oci_iam.Iam, str, str]:
+def _authorized(kit: kdbx.KdbxStore) -> tuple[oci_iam.Iam, str, str]:
     """Connect to the tenancy as the key the kit currently holds.
 
     Returns the client, the seed's user OCID and the stored key's fingerprint.
@@ -120,7 +119,7 @@ def _one_usable_key(iam: oci_iam.Iam, user_id: str, current: str) -> list[str]:
     return refused
 
 
-def test_rotating_twice_leaves_exactly_one_usable_key(kit: KdbxStore) -> None:
+def test_rotating_twice_leaves_exactly_one_usable_key(kit: kdbx.KdbxStore) -> None:
     if not kit.has(SEED_ENTRY):
         pytest.skip(f'no {SEED_ENTRY} row in this kit; the drill rotates a seed, it does not create one')
 

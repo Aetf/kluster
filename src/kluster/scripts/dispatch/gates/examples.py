@@ -63,8 +63,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from ..prcheck import Commit
-from . import tags
-from .calibration import near
+from . import calibration, tags
 from .cases import Case
 from .change import COMMITS, is_message
 from .forge import PullComment
@@ -187,7 +186,7 @@ def _closeness(named: tags.Named, case: Case) -> tuple[int, int] | None:
     The case's own place first, then a place that opens on its first line,
     then any other within `calibration.MARGIN`, by how many lines lie between.
     """
-    if not _path(named, case) or not near(named.line, named.end_line, case.line, case.end_line):
+    if not _path(named, case) or not calibration.near(named.line, named.end_line, case.line, case.end_line):
         return None
     if (named.line, named.end_line) == (case.line, case.end_line):
         return (0, 0)

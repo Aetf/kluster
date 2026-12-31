@@ -66,9 +66,9 @@ from mock_monitor import declaring
 from renovate_config import looked_up, matchers, pins_off, reaches, renovate_config
 from ruamel.yaml import YAML
 
+import kluster.components.talos.image as image
 from kluster import conventions
 from kluster.components import talos
-from kluster.components.talos import image
 from kluster.lib import versions
 from kluster.stacks import physical
 

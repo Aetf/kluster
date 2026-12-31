@@ -17,8 +17,8 @@ from typing import Annotated, final
 
 import pulumi
 
+import kluster.components.gateway.persistence as persistence
 from kluster import conventions
-from kluster.components.gateway.persistence import TEMPLATE_PACKAGE
 from kluster.components.gateway.unifi import site_bgp
 from kluster.lib import templates
 from kluster.lib.secret import Secret
@@ -90,7 +90,7 @@ def frr_config(
     (physical/gateway.md §1.3).
     """
     return templates.render(
-        TEMPLATE_PACKAGE,
+        persistence.TEMPLATE_PACKAGE,
         'templates/frr.conf.j2',
         cluster=conventions.CLUSTER_NAME,
         peer=str(neighbor),

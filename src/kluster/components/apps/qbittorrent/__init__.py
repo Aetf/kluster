@@ -11,7 +11,7 @@ API, runs in the same namespace (`seedwatch`), from its own exposure.
 since every path out of a cloud node is metered, and its peer port, which the
 site's forward and pinhole land on the worker's own address
 (`kluster.components.apps.declared_constraints`); and the payloads on the NAS,
-which the home site alone reaches (`NasClaim.constraints`). Its rollout is
+which the home site alone reaches (`storage.NasClaim.constraints`). Its rollout is
 `Recreate`: the profile is one process's, which locks it.
 
 **What reaches the interface, and what it reaches.** The interface's "run
@@ -98,14 +98,13 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Backend, BulkEgress, declared_constraints, expose
+from kluster.components.apps import Backend, BulkEgress, declared_constraints, expose, storage
 from kluster.components.apps.pod import pod
 from kluster.components.apps.qbittorrent import board
 from kluster.components.apps.qbittorrent import seedwatch as seedwatch_app
 from kluster.components.apps.qbittorrent.seedwatch import Policy, Seedwatch
 from kluster.components.apps.qbittorrent.settings import FromEnvironment, OwnedSetting
 from kluster.components.apps.startup import Store
-from kluster.components.apps.storage import Claim, NasClaim, backed, claim, nas_claim
 from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions.routes import Exposure, Held, Port, Route, SiteForward
 from kluster.lib import templates
@@ -355,8 +354,8 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
 
     namespace: ApplicationNamespace
     api_key: crds.bitnami.v1alpha1.SealedSecret
-    profile: Claim
-    export: NasClaim
+    profile: storage.Claim
+    export: storage.NasClaim
     settings: k8s.core.v1.ConfigMap
     deployment: k8s.apps.v1.Deployment
     service: k8s.core.v1.Service
@@ -394,12 +393,14 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
         self.api_key = sealed_value(
             f'{name}-api-key', conventions.sealed.QBITTORRENT_API_KEY, ciphertext=api_key, opts=in_namespace
         )
-        self.export = nas_claim(f'{name}-export', 'export', '', namespace=NAME, read_only=False, opts=in_namespace)
-        self.profile = claim(
+        self.export = storage.nas_claim(
+            f'{name}-export', 'export', '', namespace=NAME, read_only=False, opts=in_namespace
+        )
+        self.profile = storage.claim(
             f'{name}-profile',
             'profile',
             _PROFILE_SIZE,
-            backed(conventions.STANDARD, writer_key),
+            storage.backed(conventions.STANDARD, writer_key),
             namespace=NAME,
             uid=USER,
             opts=in_namespace,

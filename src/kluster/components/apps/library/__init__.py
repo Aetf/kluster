@@ -2,7 +2,7 @@
 
 A WebDAV server over whole directories of the NAS, its roots (`ROOTS`), which
 a browser lists as well. It has no state and no claim but theirs, and it runs
-at the home site, which alone reaches the export (`nas_claim`).
+at the home site, which alone reaches the export (`storage.nas_claim`).
 
 **It shares everything under a root and nothing beside one.** Each root is a
 claim of its own, mounted whole under `SERVED`, and the server serves that
@@ -43,9 +43,8 @@ from types import MappingProxyType
 import pulumi
 import pulumi_kubernetes as k8s
 
-from kluster.components.apps import Backend, declared_constraints, expose
+from kluster.components.apps import Backend, declared_constraints, expose, storage
 from kluster.components.apps.pod import pod
-from kluster.components.apps.storage import NasClaim, nas_claim
 from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions.routes import Exposure
 from kluster.lib.k8s import (
@@ -115,7 +114,7 @@ class Library(Component, pulumi_type='kluster:apps:Library'):
     """
 
     namespace: ApplicationNamespace
-    roots: Mapping[str, NasClaim]
+    roots: Mapping[str, storage.NasClaim]
     deployment: k8s.apps.v1.Deployment
     service: k8s.core.v1.Service
 
@@ -141,7 +140,7 @@ class Library(Component, pulumi_type='kluster:apps:Library'):
 
         self.roots = MappingProxyType(
             {
-                root: nas_claim(f'{name}-{root}', root, path, namespace=NAME, read_only=True, opts=in_namespace)
+                root: storage.nas_claim(f'{name}-{root}', root, path, namespace=NAME, read_only=True, opts=in_namespace)
                 for root, path in ROOTS.items()
             }
         )

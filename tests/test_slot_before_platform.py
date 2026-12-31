@@ -28,7 +28,6 @@ from kluster import conventions
 from kluster.lib import pulumi_cli
 from kluster.lib import workstation as lib_workstation
 from kluster.scripts.credentials import cli, entries, kdbx, masters, oci_iam
-from kluster.scripts.credentials.kdbx import PATH_ENV, KdbxStore
 
 PASSWORD = 'kit-password'
 
@@ -47,7 +46,7 @@ def kit(tmp_path: Path) -> Iterator[Path]:
     """A kit holding every row whole, in a directory of its own, which is where the commands run."""
     directory = tmp_path / 'medium'
     path = directory / 'kit.kdbx'
-    store = KdbxStore.create(path, PASSWORD)
+    store = kdbx.KdbxStore.create(path, PASSWORD)
     oci = entries.SEEDS[entries.OCI].entry
     for seed in entries.SEEDS.values():
         store.put(seed.entry, ROOT_USER if seed.entry == oci else 'an-identifier', 'a-secret')
@@ -85,7 +84,7 @@ def reached(kit: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[
     monkeypatch.setattr(pulumi_cli, 'project_dir', lambda: checkout)
     monkeypatch.setattr(lib_workstation, 'repo_root', lambda: checkout)
     monkeypatch.chdir(kit.parent)
-    monkeypatch.setenv(PATH_ENV, str(kit))
+    monkeypatch.setenv(kdbx.PATH_ENV, str(kit))
     monkeypatch.setattr(kdbx, 'remembered', nothing_remembered)
     # Nobody answers a plain prompt, so `root <name> remember` keeps nothing
     # that a later command would find ahead of the environment's.

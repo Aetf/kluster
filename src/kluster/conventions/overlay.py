@@ -16,8 +16,8 @@ from enum import IntEnum
 from ipaddress import IPv4Address, IPv4Network
 from typing import final
 
+import kluster.conventions.gateway as gateway
 from kluster.conventions.dns import HOSTS_ZONE
-from kluster.conventions.gateway import RESOLVERS
 
 #: A copy of the id `physical` exports as `overlay_network_id`, for the two
 #: file names of the gateway's daemon that carry it (`OverlayDaemon` in
@@ -148,7 +148,7 @@ class ManagedDns:
 #: domain home DHCP leases hand out so bare names complete identically on the
 #: tunnel and at home (declarative/dns.md §4). What a client keeps of the list
 #: is bounded by the client's `ZT_MAX_DNS_SERVERS`, held in `test_conventions`.
-MANAGED_DNS = ManagedDns(domain=HOSTS_ZONE, servers=tuple(resolver.address for resolver in RESOLVERS))
+MANAGED_DNS = ManagedDns(domain=HOSTS_ZONE, servers=tuple(resolver.address for resolver in gateway.RESOLVERS))
 
 #: The gateway, as the roster names it. Its node id is minted by the overlay
 #: daemon's first run, and that daemon is a container this program delivers, so

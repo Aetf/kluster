@@ -77,7 +77,6 @@ from kluster.lib.secret import Secret
 
 from ... import conventions
 from . import pulumi_config
-from .pulumi_config import SlotRefused
 
 log = logging.getLogger(__name__)
 
@@ -139,7 +138,7 @@ class Kubectl(Protocol):
     def __call__(self, args: Sequence[str], *, stdin: str | None, timeout: float) -> str: ...
 
 
-class ToolRefused(SlotRefused):
+class ToolRefused(pulumi_config.SlotRefused):
     """A pinned tool that ran and exited non-zero, as against one that could not be run at all.
 
     Its own type because one question here is answered by the exit status
@@ -153,9 +152,11 @@ def _run(tool: str, args: Sequence[str], *, stdin: str | None, timeout: float, w
     try:
         proc = sp.run([tool, *args], input=stdin, capture_output=True, text=True, timeout=timeout, check=False)
     except FileNotFoundError as exc:
-        raise SlotRefused(f'{tool} is not on PATH; mise.toml pins it, so run under `mise x -- ...`') from exc
+        raise pulumi_config.SlotRefused(
+            f'{tool} is not on PATH; mise.toml pins it, so run under `mise x -- ...`'
+        ) from exc
     except sp.TimeoutExpired as exc:
-        raise SlotRefused(f'{tool} did not finish within {timeout:g} seconds') from exc
+        raise pulumi_config.SlotRefused(f'{tool} did not finish within {timeout:g} seconds') from exc
     if proc.returncode != 0:
         said = '' if withheld else proc.stderr.strip()
         raise ToolRefused(f'{tool} refused: {said or f"exit {proc.returncode}"}')
@@ -192,16 +193,16 @@ def cluster_kubeconfig(physical: pulumi_config.Stack) -> str:
     """
     output = conventions.PHYSICAL_OUTPUTS.kubeconfig
     if not physical.exists():
-        raise SlotRefused(f'the `{physical.name}` stack has no state, so there is no cluster yet')
+        raise pulumi_config.SlotRefused(f'the `{physical.name}` stack has no state, so there is no cluster yet')
     value = physical.outputs().get(output)
     if value is None:
-        raise SlotRefused(
+        raise pulumi_config.SlotRefused(
             f'the `{physical.name}` stack exports no `{output}`, so there is no cluster yet; its first `up` publishes one'
         )
     if not isinstance(value, str) or not value.strip():
-        raise SlotRefused(f'the `{physical.name}` stack output `{output}` is not a kubeconfig')
+        raise pulumi_config.SlotRefused(f'the `{physical.name}` stack output `{output}` is not a kubeconfig')
     if value == rpc.UNKNOWN:
-        raise SlotRefused(
+        raise pulumi_config.SlotRefused(
             f"the `{physical.name}` stack exports `{output}` as Pulumi's unknown sentinel, which an apply "
             f'restricted by `--target` leaves behind; apply `{physical.name}` again with no targets'
         )
@@ -242,7 +243,7 @@ def served_certificate(kubeconfig: Path, *, run: Kubeseal = run_kubeseal) -> str
         stdin=None,
     )
     if _PEM_BLOCK.format(kind='CERTIFICATE') not in certificate:
-        raise SlotRefused(f'{KUBESEAL} --fetch-cert printed no certificate')
+        raise pulumi_config.SlotRefused(f'{KUBESEAL} --fetch-cert printed no certificate')
     return certificate
 
 
@@ -251,7 +252,7 @@ def committed_certificate(path: Path) -> str:
     try:
         certificate = path.read_text()
     except FileNotFoundError:
-        raise SlotRefused(
+        raise pulumi_config.SlotRefused(
             f'no {path}, the certificate a value is sealed to: `credentials derived sealing-key generate` draws a '
             'sealing key and writes it, and `credentials derived sealing-key import` writes it for a key that '
             'exists; it is committed beside the generation it certifies'
@@ -279,7 +280,7 @@ class Sealer:
     def __post_init__(self) -> None:
         certificate = _certificate(committed_certificate(self.certificate), what=str(self.certificate))
         if (end := certificate.not_valid_after_utc) <= _now():
-            raise SlotRefused(
+            raise pulumi_config.SlotRefused(
                 f'{self.certificate}, the certificate a value is sealed to, expired at {end.isoformat()}: '
                 '`credentials derived sealing-key generate --rotate` draws the next sealing key and writes its '
                 'certificate there, and `credentials derived sealing-key restore` then gives a running cluster the key'
@@ -299,7 +300,7 @@ class Sealer:
         log.info('checking the state backend for the %s stack the sealed %s is written into', value.stack, value.name)
         stack = self.open_stack(value.stack)
         if not stack.exists():
-            raise SlotRefused(
+            raise pulumi_config.SlotRefused(
                 f'the `{value.stack}` stack does not exist in the state backend, so it has no configuration to '
                 f'write the sealed {value.name} into. {stack.restore_or_create}'
             )
@@ -313,7 +314,9 @@ class Sealer:
         Secret with a hole in it.
         """
         if set(data) != set(value.keys):
-            raise SlotRefused(f'{value.name} carries {", ".join(value.keys)}; this seal was given {", ".join(data)}')
+            raise pulumi_config.SlotRefused(
+                f'{value.name} carries {", ".join(value.keys)}; this seal was given {", ".join(data)}'
+            )
         sealed: dict[str, str] = {}
         for key in value.keys:
             log.info('sealing %s/%s %s, %s', value.namespace, value.name, key, value.scope.value)
@@ -333,7 +336,7 @@ class Sealer:
                 stdin=data[key],
             ).strip()
             if not ciphertext:
-                raise SlotRefused(f'{KUBESEAL} printed nothing for {value.name} {key}')
+                raise pulumi_config.SlotRefused(f'{KUBESEAL} printed nothing for {value.name} {key}')
             sealed[key] = ciphertext
         return sealed
 
@@ -369,7 +372,7 @@ def _certificate(pem: str, *, what: str) -> x509.Certificate:
     try:
         return x509.load_pem_x509_certificate(pem.encode())
     except ValueError:
-        raise SlotRefused(f'{what} is not a PEM certificate') from None
+        raise pulumi_config.SlotRefused(f'{what} is not a PEM certificate') from None
 
 
 def public_key(certificate: str) -> bytes:
@@ -412,11 +415,11 @@ class SealingKey:
         """
         blocks = [(found.group(1), found.group(0)) for found in _PEM.finditer(value)]
         if _PEM.sub('', value).strip():
-            raise SlotRefused('a sealing key is PEM blocks alone, and this holds something outside them')
+            raise pulumi_config.SlotRefused('a sealing key is PEM blocks alone, and this holds something outside them')
         certificates = [block for kind, block in blocks if kind == 'CERTIFICATE']
         keys = [block for kind, block in blocks if kind.endswith('PRIVATE KEY')]
         if len(certificates) != 1 or len(keys) != 1 or len(blocks) != 2:
-            raise SlotRefused(
+            raise pulumi_config.SlotRefused(
                 f'a sealing key is one certificate and one private key; this holds {len(certificates)} '
                 f'certificate(s), {len(keys)} private key(s) and {len(blocks) - len(certificates) - len(keys)} '
                 'other block(s)'
@@ -424,14 +427,20 @@ class SealingKey:
         try:
             private = serialization.load_pem_private_key(keys[0].encode(), password=None)
         except (ValueError, TypeError):
-            raise SlotRefused('the private key of this sealing key does not load as an unencrypted PEM key') from None
+            raise pulumi_config.SlotRefused(
+                'the private key of this sealing key does not load as an unencrypted PEM key'
+            ) from None
         if not isinstance(private, rsa.RSAPrivateKey):
-            raise SlotRefused('the private key of this sealing key is not RSA, the one kind the controller reads')
+            raise pulumi_config.SlotRefused(
+                'the private key of this sealing key is not RSA, the one kind the controller reads'
+            )
         held = private.public_key().public_bytes(
             serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
         )
         if public_key(certificates[0]) != held:
-            raise SlotRefused('the certificate of this sealing key certifies another key than the one beside it')
+            raise pulumi_config.SlotRefused(
+                'the certificate of this sealing key certifies another key than the one beside it'
+            )
         return cls(certificate=f'{certificates[0]}\n', key=f'{keys[0]}\n')
 
     @property
@@ -531,7 +540,7 @@ def restore_plan(generations: Mapping[int, str], cluster: Sequence[ClusterKey]) 
         number for key in cluster if (number := generation_of(key.name)) is not None and number not in generations
     )
     if ahead:
-        raise SlotRefused(
+        raise pulumi_config.SlotRefused(
             f'the cluster holds generation {", ".join(map(str, ahead))} of the sealing key, which this '
             "checkout's escrow lacks: the checkout is behind the escrow the cluster was restored from"
         )
@@ -594,8 +603,10 @@ class Cluster:
             try:
                 certificate = base64.b64decode(encoded, validate=True).decode()
                 _ = not_before(certificate)
-            except (ValueError, SlotRefused):
-                raise SlotRefused(f'the sealing key {name} carries no certificate this run can read') from None
+            except (ValueError, pulumi_config.SlotRefused):
+                raise pulumi_config.SlotRefused(
+                    f'the sealing key {name} carries no certificate this run can read'
+                ) from None
             found.append(ClusterKey(name=name, state=state, certificate=certificate))
         return found
 
@@ -616,7 +627,7 @@ class Cluster:
         try:
             _ = self._kubectl(*apply, stdin=json.dumps(manifest))
         except Refused as exc:
-            raise SlotRefused(
+            raise pulumi_config.SlotRefused(
                 f'writing {name} into {conventions.SEALING_NAMESPACE} failed: {exc}. Anything `{KUBECTL}` printed '
                 f'is withheld, since it may quote the key. `{KUBECTL} --kubeconfig {lib_workstation.kubeconfig()} '
                 f'--namespace {conventions.SEALING_NAMESPACE} get secrets` says whether the cluster answers; once it '
@@ -671,7 +682,7 @@ def committed_ciphertexts(directory: Path) -> list[Ciphertext]:
     project: object = yaml.load((directory / 'Pulumi.yaml').read_text())  # pyright: ignore[reportUnknownMemberType]
     name = cast('dict[str, object]', project).get('name') if isinstance(project, dict) else None
     if not isinstance(name, str) or not name:
-        raise SlotRefused(f'the Pulumi.yaml in {directory} names no project')
+        raise pulumi_config.SlotRefused(f'the Pulumi.yaml in {directory} names no project')
     found: list[Ciphertext] = []
     for path in sorted(directory.glob('Pulumi.*.yaml')):
         stack = path.name.removeprefix('Pulumi.').removesuffix('.yaml')
@@ -681,13 +692,19 @@ def committed_ciphertexts(directory: Path) -> list[Ciphertext]:
         if held is None:
             continue
         if not isinstance(held, dict):
-            raise SlotRefused(f'{path.name} holds {conventions.sealed.CONFIG_KEY} as something other than a mapping')
+            raise pulumi_config.SlotRefused(
+                f'{path.name} holds {conventions.sealed.CONFIG_KEY} as something other than a mapping'
+            )
         for value, keys in cast('dict[str, object]', held).items():
             if not isinstance(keys, dict):
-                raise SlotRefused(f'{path.name} holds {value} as something other than a mapping of data keys')
+                raise pulumi_config.SlotRefused(
+                    f'{path.name} holds {value} as something other than a mapping of data keys'
+                )
             for key, ciphertext in cast('dict[str, object]', keys).items():
                 if not isinstance(ciphertext, str):
-                    raise SlotRefused(f'{path.name} holds {value}.{key} as something other than a ciphertext')
+                    raise pulumi_config.SlotRefused(
+                        f'{path.name} holds {value}.{key} as something other than a ciphertext'
+                    )
                 found.append(Ciphertext(stack=stack, name=str(value), key=str(key), value=ciphertext))
     return found
 

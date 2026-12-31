@@ -24,12 +24,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Protocol
 
-from . import audit, claim, deploy, holds, ledger, merge, ready, record, signs
+from . import audit, claim, deploy, holds, ledger, merge, products, ready, record, signs
 from .brief import Role
 from .forge import CODE, LEDGER, MERGED, ForgeError, Gone, Issue, PullRequest, Wait, run_local
 from .holds import Holds, Waiting
 from .prcheck import PullUnreadable, dispatched
-from .products import Products
 from .record import Dispatch, RecordUnreadable
 
 log = logging.getLogger(__name__)
@@ -324,7 +323,7 @@ def _claims(forge: StatusForge, claims: ledger.Claims, session: str | None, now:
         yield f"{exc}: `dispatch abandon` ends that claim, on the operator's word"
 
 
-def _left(claims: ledger.Claims, workspaces: Callable[[], Sequence[str]], built: Products) -> Iterator[str]:
+def _left(claims: ledger.Claims, workspaces: Callable[[], Sequence[str]], built: products.Products) -> Iterator[str]:
     """What this machine has of no live dispatch; nothing while some claim leaves unknown what is live.
 
     Nor is anything said where `workspaces` fails, as in a checkout that is no `jj` repository: the rest of the answer
@@ -435,7 +434,7 @@ def status(
     session: str | None,
     now: datetime,
     workspaces: Callable[[], Sequence[str]],
-    built: Products,
+    built: products.Products,
     contains: Callable[[str], bool] | None = None,
     *,
     jj: bool = True,

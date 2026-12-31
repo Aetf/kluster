@@ -33,11 +33,13 @@ import pytest_asyncio
 from device_places import DEVICE_DIRECTORY, DEVICE_FILE
 from mock_monitor import Recorder, declaring, run_under_backstop
 
+import kluster.components.gateway.ddns as ddns
+import kluster.components.gateway.ddns_program as ddns_program
+import kluster.components.gateway.persistence as persistence
 from kluster import conventions
 from kluster.components import gateway
-from kluster.components.gateway import ddns, ddns_program, persistence
-from kluster.providers.device_files.provider import Connection
-from kluster.scripts.credentials.derived import GATEWAY_DYNDNS_ZONES
+from kluster.providers.device_files import provider
+from kluster.scripts.credentials import derived
 
 ZONE = conventions.ZONE_SHORT
 ZONE_ID = 'zone-id-short'
@@ -1023,7 +1025,7 @@ def test_token_is_never_leaked_in_repr_errors_or_logs(caplog: pytest.LogCaptureF
 
 
 def test_uplink_targets_stay_inside_the_gateway_dyndns_zone_and_validate_bridges() -> None:
-    """Every derived target comes from `ddns_entries()`, lies in `GATEWAY_DYNDNS_ZONES`, and missing bridges or out-of-zone hosts are refused."""
+    """Every derived target comes from `ddns_entries()`, lies in `derived.GATEWAY_DYNDNS_ZONES`, and missing bridges or out-of-zone hosts are refused."""
     with invented_hosts.standing_in():
         targets = ddns.uplink_targets(gateway.NETWORK_BRIDGES)
 
@@ -1038,7 +1040,7 @@ def test_uplink_targets_stay_inside_the_gateway_dyndns_zone_and_validate_bridges
     assert any(target.bridge == gateway.NETWORK_BRIDGES[conventions.CLUSTER_VLAN] for target in targets)
     assert any(target.bridge == gateway.NETWORK_BRIDGES[conventions.SERVER_LAN] for target in targets)
     for target in targets:
-        assert any(target.name.endswith(f'.{zone}') for zone in GATEWAY_DYNDNS_ZONES)
+        assert any(target.name.endswith(f'.{zone}') for zone in derived.GATEWAY_DYNDNS_ZONES)
         assert target.bridge in gateway.NETWORK_BRIDGES.values()
 
     # With no DDNS-backed hosts, uplink_targets() is empty.
@@ -1066,7 +1068,7 @@ async def monitor() -> Recorder:
 @pytest.mark.asyncio
 async def test_dynamic_dns_component_delivers_config_secret_token_executable_and_unit(monitor: Recorder) -> None:
     """`DynamicDns` delivers directory, executable, config, root-`0600` secret token, and unit in dependency order."""
-    conn = Connection(host='gateway.invalid', port=22, username='root', host_key='ssh-ed25519 AAAA')
+    conn = provider.Connection(host='gateway.invalid', port=22, username='root', host_key='ssh-ed25519 AAAA')
     with invented_hosts.standing_in():
         targets = ddns.uplink_targets(gateway.NETWORK_BRIDGES)
 

@@ -36,7 +36,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import final
 
-from kluster.conventions import identity
+import kluster.conventions.identity as identity
 
 
 @final

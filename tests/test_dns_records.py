@@ -32,7 +32,6 @@ from kluster.components.dns.base import (
 from kluster.components.dns.legacy import ANCHOR_ARCHVPS, LEGACY
 from kluster.components.dns.record import Block, Record, a, aaaa, caa, cname, mx, txt, zone_records
 from kluster.components.dns.zone import ManagedZone
-from kluster.conventions import routes
 
 RECORD = 'cloudflare:index/dnsRecord:DnsRecord'
 
@@ -412,11 +411,11 @@ def test_a_direct_name_resolves_through_no_proxied_record() -> None:
     assert _through_a_proxied_record(census, ('one.test',)) == ['direct.one.test', 'twohop.one.test']
 
 
-def _row_records(exposures: Iterable[routes.Exposure]) -> tuple[Block, ...]:
+def _row_records(exposures: Iterable[conventions.routes.Exposure]) -> tuple[Block, ...]:
     """The records the census's rows publish, as blocks: each public name a CNAME to its front, direct where it says why."""
     return tuple(
         Block((name.zone,), (cname(name.host, name.front.name, unproxied=name.unproxied),))
-        for name in routes.public_names(exposures)
+        for name in conventions.routes.public_names(exposures)
     )
 
 
@@ -432,9 +431,17 @@ def test_a_direct_row_resolves_through_no_proxied_record() -> None:
     primary = conventions.ZONE_PRIMARY
     zones = (primary, conventions.ZONE_SHORT)
     census = (
-        routes.Exposure(routes=(routes.Route('photos', internet=routes.Direct('uploads'), lan=routes.REWRITE),)),
-        routes.Exposure(routes=(routes.Route('files', internet=routes.SiteForward()),)),
-        routes.Exposure(routes=(routes.Route('auth', internet=routes.PROXIED),)),
+        conventions.routes.Exposure(
+            routes=(
+                conventions.routes.Route(
+                    'photos', internet=conventions.routes.Direct('uploads'), lan=conventions.routes.REWRITE
+                ),
+            )
+        ),
+        conventions.routes.Exposure(
+            routes=(conventions.routes.Route('files', internet=conventions.routes.SiteForward()),)
+        ),
+        conventions.routes.Exposure(routes=(conventions.routes.Route('auth', internet=conventions.routes.PROXIED),)),
     )
     proxied_fronts = tuple(
         Block((front.zone,), (a(front.label, '203.0.113.10'),))
@@ -444,7 +451,7 @@ def test_a_direct_row_resolves_through_no_proxied_record() -> None:
         Block((conventions.ZONE_SHORT,), (a(conventions.hosts.WORKER.public_zone_label, '203.0.113.10'),)),
     )
 
-    assert _through_a_proxied_record((*_blocks(), *_row_records(routes.EXPOSURES.values())), zones) == []
+    assert _through_a_proxied_record((*_blocks(), *_row_records(conventions.routes.EXPOSURES.values())), zones) == []
     assert _through_a_proxied_record((*_blocks(), *_row_records(census)), zones) == []
     assert _through_a_proxied_record((*proxied_fronts, *_row_records(census)), zones) == [
         f'files.{primary}',
@@ -638,25 +645,25 @@ def test_the_website_co_host_carries_no_name_of_the_primarys_applications() -> N
     route-side case holds it.
     """
     (cohost,) = (zone for zone in conventions.WEB_ZONES if zone != conventions.ZONE_PRIMARY)
-    applications = _primary_application_names(routes.EXPOSURES.values())
+    applications = _primary_application_names(conventions.routes.EXPOSURES.values())
 
     assert applications
     assert _labels(cohost)
     assert _labels(cohost) & applications == set()
 
 
-def _primary_application_names(exposures: Iterable[routes.Exposure]) -> set[str]:
+def _primary_application_names(exposures: Iterable[conventions.routes.Exposure]) -> set[str]:
     """Every application's name in the primary: a CNAME to the legacy VPS's anchor there, or a row's host published there."""
     primary = [block for block in _blocks() if conventions.ZONE_PRIMARY in block.zones]
     return {record.label for record in _vps_aliases(primary)} | {
         row.host
         for exposure in exposures
-        for row in map(routes.unwrapped, exposure.routes)
-        if not isinstance(row, routes.Apex) and conventions.ZONE_PRIMARY in row.zones
+        for row in map(conventions.routes.unwrapped, exposure.routes)
+        if not isinstance(row, conventions.routes.Apex) and conventions.ZONE_PRIMARY in row.zones
     }
 
 
-def _cohost_names_of_primary_applications(exposures: Iterable[routes.Exposure]) -> set[str]:
+def _cohost_names_of_primary_applications(exposures: Iterable[conventions.routes.Exposure]) -> set[str]:
     """Every name a row puts in the website co-host that is an application's name in the primary.
 
     The website's own names, the rows of the exposure that holds the co-host's
@@ -665,19 +672,19 @@ def _cohost_names_of_primary_applications(exposures: Iterable[routes.Exposure]) 
     (cohost,) = (zone for zone in conventions.WEB_ZONES if zone != conventions.ZONE_PRIMARY)
     census = tuple(exposures)
     rows = [
-        row.row if isinstance(row, routes.Held) else row
+        row.row if isinstance(row, conventions.routes.Held) else row
         for exposure in census
         for row in exposure.routes
-        if not isinstance(row, routes.Apex)
+        if not isinstance(row, conventions.routes.Apex)
     ]
     website = {
         row.host
         for exposure in census
-        if any(isinstance(row, routes.Apex) and cohost in row.zones for row in exposure.routes)
-        for row in map(routes.unwrapped, exposure.routes)
-        if not isinstance(row, routes.Apex)
+        if any(isinstance(row, conventions.routes.Apex) and cohost in row.zones for row in exposure.routes)
+        for row in map(conventions.routes.unwrapped, exposure.routes)
+        if not isinstance(row, conventions.routes.Apex)
     }
-    named = [row for row in rows if isinstance(row, routes.Route)]
+    named = [row for row in rows if isinstance(row, conventions.routes.Route)]
     return {row.host for row in named if cohost in row.zones} & (_primary_application_names(census) - website)
 
 
@@ -690,28 +697,52 @@ def test_a_row_in_the_website_co_host_carries_no_name_of_the_primarys_applicatio
     web = conventions.WEB_ZONES
     cohost = tuple(zone for zone in web if zone != conventions.ZONE_PRIMARY)
     census = (
-        routes.Exposure(routes=(routes.Apex(web), routes.Route('www', internet=routes.PROXIED, zones=web))),
-        routes.Exposure(routes=(routes.Route('game', internet=routes.PROXIED, zones=cohost),)),
+        conventions.routes.Exposure(
+            routes=(
+                conventions.routes.Apex(web),
+                conventions.routes.Route('www', internet=conventions.routes.PROXIED, zones=web),
+            )
+        ),
+        conventions.routes.Exposure(
+            routes=(conventions.routes.Route('game', internet=conventions.routes.PROXIED, zones=cohost),)
+        ),
     )
 
-    assert _cohost_names_of_primary_applications(routes.EXPOSURES.values()) == set()
+    assert _cohost_names_of_primary_applications(conventions.routes.EXPOSURES.values()) == set()
     assert _cohost_names_of_primary_applications(census) == set()
     assert _cohost_names_of_primary_applications(
-        (routes.Exposure(routes=(routes.Route('photos', internet=routes.PROXIED, zones=web),)),)
+        (
+            conventions.routes.Exposure(
+                routes=(conventions.routes.Route('photos', internet=conventions.routes.PROXIED, zones=web),)
+            ),
+        )
     ) == {'photos'}
     # An apex in another zone does not make its exposure's rows the website's.
     assert _cohost_names_of_primary_applications(
         (
-            routes.Exposure(routes=(routes.Route('photos', internet=routes.PROXIED),)),
-            routes.Exposure(
-                routes=(routes.Apex(('jiahui.love',)), routes.Route('photos', internet=routes.PROXIED, zones=cohost))
+            conventions.routes.Exposure(
+                routes=(conventions.routes.Route('photos', internet=conventions.routes.PROXIED),)
+            ),
+            conventions.routes.Exposure(
+                routes=(
+                    conventions.routes.Apex(('jiahui.love',)),
+                    conventions.routes.Route('photos', internet=conventions.routes.PROXIED, zones=cohost),
+                )
             ),
         )
     ) == {'photos'}
     assert _cohost_names_of_primary_applications(
         (
-            routes.Exposure(routes=(routes.Route('split', internet=routes.PROXIED),)),
-            routes.Exposure(routes=(routes.Held(routes.Route('split', internet=routes.PROXIED, zones=cohost)),)),
+            conventions.routes.Exposure(
+                routes=(conventions.routes.Route('split', internet=conventions.routes.PROXIED),)
+            ),
+            conventions.routes.Exposure(
+                routes=(
+                    conventions.routes.Held(
+                        conventions.routes.Route('split', internet=conventions.routes.PROXIED, zones=cohost)
+                    ),
+                )
+            ),
         )
     ) == {'split'}
 

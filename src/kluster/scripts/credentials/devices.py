@@ -110,8 +110,7 @@ from cryptography.hazmat.primitives import serialization
 from kluster.lib.command_line import read_named_file
 
 from ... import conventions
-from . import derived, pulumi_config, sealing
-from .kdbx import KdbxError
+from . import derived, kdbx, pulumi_config, sealing
 
 log = logging.getLogger(__name__)
 
@@ -204,7 +203,7 @@ class Field:
         """Ask the operator for it, never echoing a secret."""
         if self.multiline:
             if sys.stdin.isatty():
-                raise KdbxError(
+                raise kdbx.KdbxError(
                     f'{title}: {self.describes} is several lines, so it is piped in or named with {self.flag}, '
                     'never typed at a terminal that would echo it'
                 )
@@ -214,7 +213,7 @@ class Field:
         else:
             value = prompt(f'{title} — {self.describes}: ').strip()
         if not value:
-            raise KdbxError(f'{title}: {self.describes} is required')
+            raise kdbx.KdbxError(f'{title}: {self.describes} is required')
         return value
 
     def resolve(self, given: str | None, *, prompt: Prompt, title: str) -> str:
@@ -236,7 +235,7 @@ class Field:
         else:
             value = read_named_file(given, named_by=f'{title}: {self.flag}').strip()
         if not value:
-            raise KdbxError(f'{title}: {self.describes} came through empty, so there is nothing to deliver')
+            raise kdbx.KdbxError(f'{title}: {self.describes} came through empty, so there is nothing to deliver')
         return value
 
 
@@ -435,7 +434,7 @@ def _collect(
     handed = given or {}
     unknown = sorted(set(handed) - {field.name for field in fields})
     if unknown:
-        raise KdbxError(f'{title} has no field named {", ".join(unknown)}')
+        raise kdbx.KdbxError(f'{title} has no field named {", ".join(unknown)}')
     return {field: field.resolve(handed.get(field.name), prompt=prompt, title=title) for field in fields}
 
 
@@ -471,7 +470,9 @@ def deliver(
     configuration alone would leave the two ends of the credential apart.
     """
     if device.sealed is not None and sealer is None:
-        raise KdbxError(f'{device.title} has a copy in the cluster, so it is delivered with a sealer or not at all')
+        raise kdbx.KdbxError(
+            f'{device.title} has a copy in the cluster, so it is delivered with a sealer or not at all'
+        )
     log.info('finding the passphrase and the backend the %s stack is opened with', stack.name)
     stack.require_backend()
     if device.sealed is not None and sealer is not None:
@@ -503,7 +504,7 @@ def seal(device: Device, *, stack: pulumi_config.Stack, sealer: sealing.Sealer) 
     writes fresh ciphertext (`sealing.py`).
     """
     if device.sealed is None:
-        raise KdbxError(f'{device.title} has no copy in the cluster, so there is nothing to seal')
+        raise kdbx.KdbxError(f'{device.title} has no copy in the cluster, so there is nothing to seal')
     values = {field.name: _read_back(device, field.key, stack=stack) for field in device.fields}
     sealer.deliver(device.sealed, values)
 
@@ -939,7 +940,9 @@ def borrow(device: Device, *, stack: pulumi_config.Stack) -> str:
     """
     secrets = [field for field in device.fields if field.secret]
     if len(secrets) != 1:
-        raise KdbxError(f'{device.title} is {len(secrets)} secrets, so there is no single value to authenticate with')
+        raise kdbx.KdbxError(
+            f'{device.title} is {len(secrets)} secrets, so there is no single value to authenticate with'
+        )
     return _read_back(device, secrets[0].key, stack=stack)
 
 

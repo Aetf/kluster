@@ -44,11 +44,11 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
 
-from kluster.conventions import forge
+from kluster import conventions
 from kluster.scripts.make_again.live import Live
 from kluster.scripts.make_again.objects import DATABASE, WORKLOADS, Ref, at, items, kind_of
 
-REPOSITORY = f'{forge.ACCOUNT.login}/{forge.DEPLOYMENT.name}'
+REPOSITORY = f'{conventions.forge.ACCOUNT.login}/{conventions.forge.DEPLOYMENT.name}'
 #: The deploy chain's workflow, `.github/workflows/deploy.yml`.
 WORKFLOW = 'deploy.yml'
 #: The job of the chain that applies the two stacks a rebuild brings back, and

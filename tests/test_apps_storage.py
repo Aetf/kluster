@@ -1,11 +1,11 @@
-"""The application base's storage, declared against mocks: `claim`, `off`, the static pairs of `nas_claim` and `node_volume_claim`, and the pod that mounts any of them (`pod`).
+"""The application base's storage, declared against mocks: `storage.claim`, `storage.off`, the static pairs of `storage.nas_claim` and `storage.node_volume_claim`, and the pod that mounts any of them (`pod`).
 
 Every claim here is the test's own, each in a namespace of its own, so what is
 held is how a claim's arguments decide what is emitted. The retention class is
 the test's own too, with a schedule and counts no class of `conventions`
 carries, so a source scheduled from anything but the class it is handed reads
 differently. The writer keys are the test's own ciphertext, one per namespace,
-handed to the claims under a class and to none under `off`.
+handed to the claims under a class and to none under `storage.off`.
 
 A run that reads what is keyed by a claim's uid is `restoring`'s, whose monitor
 answers it as the API server would.
@@ -37,17 +37,6 @@ from rendered_pods import container_of, environment, in_namespace, the_one
 from kluster import conventions
 from kluster.components.apps import storage
 from kluster.components.apps.pod import Mounted, pod
-from kluster.components.apps.storage import (
-    AsOf,
-    Claim,
-    NasClaim,
-    NodeVolumeClaim,
-    backed,
-    claim,
-    nas_claim,
-    node_volume_claim,
-    off,
-)
 from kluster.lib.k8s import (
     UNCONSTRAINED,
     Ciphertext,
@@ -110,50 +99,50 @@ async def declared() -> Recorder:
     set_pins(VERSIONS_CONFIG)
     async with declaring():
         # Two backed claims in one namespace, of two workloads.
-        _ = claim(
+        _ = storage.claim(
             'notes',
             'data',
             2,
-            backed(WEEKDAY, writer_key('notes')),
+            storage.backed(WEEKDAY, writer_key('notes')),
             namespace='notes',
             uid=UID,
         )
-        _ = claim(
+        _ = storage.claim(
             'notes-index',
             'index',
             1,
-            backed(WEEKDAY, writer_key('notes'), may_be_empty='nothing is indexed until a note is written'),
+            storage.backed(WEEKDAY, writer_key('notes'), may_be_empty='nothing is indexed until a note is written'),
             namespace='notes',
             uid=UID,
         )
-        _ = claim(
+        _ = storage.claim(
             'models',
             'models',
             11,
-            off('re-derived on start'),
+            storage.off('re-derived on start'),
             namespace='models',
             uid=UID,
         )
         # A protected claim on a node's shared disk that nothing backs up.
-        _ = claim(
+        _ = storage.claim(
             'scratch',
             'data',
             3,
-            off('re-derived on start'),
+            storage.off('re-derived on start'),
             namespace='scratch',
             uid=UID,
             protect=True,
         )
         # A backed claim alone in its namespace.
-        _ = claim(
+        _ = storage.claim(
             'anywhere',
             'data',
             1,
-            backed(WEEKDAY, writer_key('anywhere')),
+            storage.backed(WEEKDAY, writer_key('anywhere')),
             namespace='anywhere',
             uid=UID,
         )
-        _ = nas_claim('library', 'library', 'Photos/Library', namespace='photos', read_only=False)
+        _ = storage.nas_claim('library', 'library', 'Photos/Library', namespace='photos', read_only=False)
     return monitor
 
 
@@ -187,9 +176,9 @@ def test_off_emits_the_claim_alone(declared: Recorder) -> None:
 @pytest.mark.parametrize('reason', ['', '   '])
 def test_a_decision_on_record_refuses_an_empty_reason(reason: str) -> None:
     with pytest.raises(ValueError, match='reason'):
-        _ = off(reason)
+        _ = storage.off(reason)
     with pytest.raises(ValueError, match='reason'):
-        _ = backed(WEEKDAY, writer_key('refused'), may_be_empty=reason)
+        _ = storage.backed(WEEKDAY, writer_key('refused'), may_be_empty=reason)
 
 
 # -- a backed claim -----------------------------------------------------------
@@ -244,11 +233,11 @@ def test_the_repository_secret_carries_the_namespaces_writer_key_and_a_password_
 
 def test_a_claim_of_less_than_a_gib_is_refused() -> None:
     with pytest.raises(ValueError, match='1 GiB'):
-        _ = claim(
+        _ = storage.claim(
             'empty',
             'data',
             0,
-            backed(WEEKDAY, writer_key('empty')),
+            storage.backed(WEEKDAY, writer_key('empty')),
             namespace='empty',
             uid=UID,
         )
@@ -276,11 +265,11 @@ async def test_a_claim_handed_the_ciphertext_of_another_row_than_its_namespaces_
     volsync = conventions.sealed.writer_key('notes', conventions.BackupFamily.VOLSYNC)
     with pytest.raises(ValueError, match=f'{volsync.name!r} .* read for {handed.value.name!r}'):
         async with declaring():
-            _ = claim(
+            _ = storage.claim(
                 'notes',
                 'data',
                 2,
-                backed(WEEKDAY, handed),
+                storage.backed(WEEKDAY, handed),
                 namespace='notes',
                 uid=UID,
             )
@@ -293,20 +282,20 @@ def test_a_backed_retention_cannot_be_made_without_a_writer_key() -> None:
     would suppress nothing, which the type check refuses.
     """
     with pytest.raises(TypeError, match='writer_key'):
-        backed(WEEKDAY)  # pyright: ignore[reportCallIssue]
+        storage.backed(WEEKDAY)  # pyright: ignore[reportCallIssue]
 
 
 def test_a_claim_takes_no_writer_key_beside_its_retention() -> None:
-    """A key travels in `backed` alone, so an `off` claim, which has no writer scope, has nowhere to be handed one.
+    """A key travels in `storage.backed` alone, so an `storage.off` claim, which has no writer scope, has nowhere to be handed one.
 
     The ignore is the half the type check holds, as above.
     """
     with pytest.raises(TypeError, match='writer_key'):
-        claim(
+        storage.claim(
             'keyed',
             'cache',
             1,
-            off('a cache'),
+            storage.off('a cache'),
             namespace='keyed',
             uid=UID,
             writer_key=writer_key('keyed'),  # pyright: ignore[reportCallIssue]
@@ -331,19 +320,19 @@ class Making(Generating):
 
 
 #: A copy named by a time in another zone than UTC, and one copy before it.
-NAMED_COPY = AsOf(dt.datetime(2026, 12, 1, 8, 30, tzinfo=dt.timezone(dt.timedelta(hours=8))), previous=1)
+NAMED_COPY = storage.AsOf(dt.datetime(2026, 12, 1, 8, 30, tzinfo=dt.timezone(dt.timedelta(hours=8))), previous=1)
 
 
-async def restoring(uid: str = 'a-uid', restore_as_of: AsOf | None = None) -> Recorder:
+async def restoring(uid: str = 'a-uid', restore_as_of: storage.AsOf | None = None) -> Recorder:
     """One making of a backed claim of `local`, the claim's uid in it, restored from the newest copy or a named one."""
     monitor = await run_with(Making(uid), stack='apps')
     set_pins(VERSIONS_CONFIG)
     async with declaring():
-        _ = claim(
+        _ = storage.claim(
             'restored',
             'data',
             7,
-            backed(WEEKDAY, writer_key('restored'), restore_as_of),
+            storage.backed(WEEKDAY, writer_key('restored'), restore_as_of),
             namespace='restored',
             uid=UID,
             generation=2,
@@ -487,17 +476,17 @@ async def test_a_named_copy_is_warned_of_at_every_run_and_the_newest_is_not(monk
 )
 def test_a_copy_that_names_no_one_copy_is_refused(time: dt.datetime, previous: int) -> None:
     with pytest.raises(ValueError):
-        _ = AsOf(time, previous)
+        _ = storage.AsOf(time, previous)
 
 
 def test_a_backed_claim_of_a_name_past_what_its_restores_pods_may_carry_is_refused() -> None:
     """The Job VolSync restores it in is named after it, and past that length no pod of the Job is admitted, so the claim would wait for good."""
     with pytest.raises(ValueError, match='63'):
-        _ = claim(
+        _ = storage.claim(
             'refused',
             'x' * 50,
             1,
-            backed(WEEKDAY, writer_key('refused')),
+            storage.backed(WEEKDAY, writer_key('refused')),
             namespace='refused',
             uid=UID,
         )
@@ -625,19 +614,19 @@ class Rendered:
         return json.dumps(volume, sort_keys=True), json.dumps(claim, sort_keys=True)
 
 
-def on_the_nas(path: str = 'Photos/Library', *, read_only: bool = False) -> NasClaim:
-    return nas_claim('library', 'library', path, namespace='photos', read_only=read_only)
+def on_the_nas(path: str = 'Photos/Library', *, read_only: bool = False) -> storage.NasClaim:
+    return storage.nas_claim('library', 'library', path, namespace='photos', read_only=read_only)
 
 
-def on_a_node_volume() -> NodeVolumeClaim:
-    return node_volume_claim('library', 'library', NODE_VOLUME, namespace='photos')
+def on_a_node_volume() -> storage.NodeVolumeClaim:
+    return storage.node_volume_claim('library', 'library', NODE_VOLUME, namespace='photos')
 
 
 def another_directory(row: str) -> str:
     return f'{conventions.node_volume_mount(row)}/elsewhere'
 
 
-async def rendered(declare: Callable[[], NasClaim | NodeVolumeClaim]) -> Rendered:
+async def rendered(declare: Callable[[], storage.NasClaim | storage.NodeVolumeClaim]) -> Rendered:
     """A static pair declared alone in a run of its own."""
     monitor = await run_with(Recorder(), stack='apps')
     async with declaring():
@@ -695,7 +684,7 @@ async def test_a_static_pair_is_named_by_what_neither_object_can_change(monkeypa
 @pytest.mark.asyncio
 @pytest.mark.parametrize('declare', [on_the_nas, on_a_node_volume])
 async def test_a_static_claim_binds_the_volume_named_for_it_and_carries_its_base_name(
-    declare: Callable[[], NasClaim | NodeVolumeClaim],
+    declare: Callable[[], storage.NasClaim | storage.NodeVolumeClaim],
 ) -> None:
     it = await rendered(declare)
 
@@ -707,7 +696,7 @@ async def test_a_static_claim_binds_the_volume_named_for_it_and_carries_its_base
 @pytest.mark.parametrize('path', ['/Photos', 'Photos/../Downloads', '..'])
 def test_a_nas_path_stays_under_the_export(path: str) -> None:
     with pytest.raises(ValueError, match='export'):
-        _ = nas_claim('escape', 'escape', path, namespace='escape', read_only=True)
+        _ = storage.nas_claim('escape', 'escape', path, namespace='escape', read_only=True)
 
 
 # -- the pod ------------------------------------------------------------------
@@ -725,8 +714,10 @@ async def template(declare: Callable[[], Mounted]) -> tuple[Recorder, dict[str, 
     return monitor, monitor.inputs_of('mounting')['template']
 
 
-def on_a_shared_disk() -> Claim:
-    return claim('library', 'library', 1, backed(WEEKDAY, writer_key('photos')), namespace='photos', uid=UID)
+def on_a_shared_disk() -> storage.Claim:
+    return storage.claim(
+        'library', 'library', 1, storage.backed(WEEKDAY, writer_key('photos')), namespace='photos', uid=UID
+    )
 
 
 @pytest.mark.parametrize(
@@ -776,7 +767,9 @@ async def test_a_pod_of_two_claims_and_one_that_names_a_user_beside_its_claims_a
     """A pod carries one claim's label and runs as one user, which its claim's movers share."""
     _ = await run_with(Recorder(), stack='apps')
     async with declaring():
-        one, other = (claim(name, 'data', 1, off('scratch'), namespace=name, uid=UID) for name in ('one', 'other'))
+        one, other = (
+            storage.claim(name, 'data', 1, storage.off('scratch'), namespace=name, uid=UID) for name in ('one', 'other')
+        )
 
     with pytest.raises(ValueError, match='one `Claim` at most'):
         _ = pod(UNCONSTRAINED, labels=LABELS, volumes={'one': one, 'other': other}, containers=[CONTAINER])
@@ -801,8 +794,8 @@ async def test_a_pod_carries_a_read_only_nas_claims_flag_onto_container_and_init
     init = k8s.core.v1.ContainerArgs(name='init', image='example.com/init', volume_mounts=[init_mount])
 
     async with declaring():
-        ro = nas_claim('ro', 'ro', 'Media', namespace='photos', read_only=True)
-        rw = nas_claim('rw', 'rw', 'Derived', namespace='photos', read_only=False)
+        ro = storage.nas_claim('ro', 'ro', 'Media', namespace='photos', read_only=True)
+        rw = storage.nas_claim('rw', 'rw', 'Derived', namespace='photos', read_only=False)
         _ = k8s.core.v1.PodTemplate(
             'mounting',
             template=pod(
@@ -838,7 +831,7 @@ async def test_a_pod_refuses_an_explicit_read_only_flag_on_a_mount_of_a_read_onl
     """The claim already decides read-only, so a mount that repeats or contradicts it is refused."""
     _ = await run_with(Recorder(), stack='apps')
     async with declaring():
-        ro = nas_claim('ro', 'ro', 'Media', namespace='photos', read_only=True)
+        ro = storage.nas_claim('ro', 'ro', 'Media', namespace='photos', read_only=True)
 
     offending = k8s.core.v1.ContainerArgs(
         name='app',
@@ -860,7 +853,7 @@ async def test_a_pod_with_a_read_only_nas_claim_refuses_deferred_mount_inputs() 
     """A read-only NAS claim cannot carry its flag onto mounts hidden behind a deferred Pulumi output."""
     _ = await run_with(Recorder(), stack='apps')
     async with declaring():
-        ro = nas_claim('ro', 'ro', 'Media', namespace='photos', read_only=True)
+        ro = storage.nas_claim('ro', 'ro', 'Media', namespace='photos', read_only=True)
         deferred_list = k8s.core.v1.ContainerArgs(
             name='app', image='example.com/app', volume_mounts=pulumi.Output.from_input([])
         )

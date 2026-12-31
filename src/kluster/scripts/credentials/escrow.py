@@ -57,8 +57,7 @@ from kluster.lib import Refused, config, stack_environment
 from kluster.lib.secret import Secret
 from kluster.lib.state_backend import settings as appliance_settings
 
-from . import age, entries, pki, sealing, workstation
-from .kdbx import KdbxStore
+from . import age, entries, kdbx, pki, sealing, workstation
 
 log = logging.getLogger(__name__)
 
@@ -933,7 +932,7 @@ def _name_others(registry: Registry, recipients: Sequence[str], *, held: Iterabl
             )
 
 
-def init(kit: KdbxStore, registry: Registry, *, entry: str = RECOVERY_ENTRY) -> age.Identity:
+def init(kit: kdbx.KdbxStore, registry: Registry, *, entry: str = RECOVERY_ENTRY) -> age.Identity:
     """Create the recovery keypair: private half into the kit, recipient into the repo.
 
     Reached through `credentials kit bootstrap`, which creates this row like any
@@ -1052,7 +1051,7 @@ def announce(label: str) -> None:
         log.warning('  %s', line)
 
 
-def from_kit(kit: KdbxStore, label: str) -> str:
+def from_kit(kit: kdbx.KdbxStore, label: str) -> str:
     """This row's value out of a kit written while the row was still a seed.
 
     The kit row carries one half the escrow does not: the App's client id, in
@@ -1172,12 +1171,14 @@ def rewrap(registry: Registry, *, identities: Sequence[str], recipients: Sequenc
     return written
 
 
-def holds_recovery(kit: KdbxStore, *, entry: str = RECOVERY_ENTRY) -> bool:
+def holds_recovery(kit: kdbx.KdbxStore, *, entry: str = RECOVERY_ENTRY) -> bool:
     """Whether `entry` holds a recovery key: the one field `Vault.open` reads, non-empty."""
     return kit.has(entry) and bool(kit.get(entry))
 
 
-def rotate_recovery(kit: KdbxStore, successor: KdbxStore, registry: Registry, *, entry: str = RECOVERY_ENTRY) -> None:
+def rotate_recovery(
+    kit: kdbx.KdbxStore, successor: kdbx.KdbxStore, registry: Registry, *, entry: str = RECOVERY_ENTRY
+) -> None:
     """Put a successor recovery key in the new kit and re-wrap the escrow to it.
 
     The successor is written before the re-wrap, so an interrupted rotation
@@ -1273,7 +1274,7 @@ class Vault:
     identity: Annotated[str, Secret] = field(repr=False, compare=False)
 
     @classmethod
-    def open(cls, kit: KdbxStore, registry: Registry | None = None, *, entry: str = RECOVERY_ENTRY) -> Vault:
+    def open(cls, kit: kdbx.KdbxStore, registry: Registry | None = None, *, entry: str = RECOVERY_ENTRY) -> Vault:
         if not holds_recovery(kit, entry=entry):
             raise EscrowError(
                 f'{kit.path} holds no recovery key at {entry!r}. A kit that predates the escrow gets one from '

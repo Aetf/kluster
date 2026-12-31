@@ -174,7 +174,7 @@ StandIn({unselected!r}, 'other', {{'policy': os.environ.get('PROBE_OTHER_POLICY'
 #: `refresh-before-update`, its release answered with success.
 RELEASED = (
     'import sys; from kluster.scripts import refresh_before_update as command; '
-    'command.release = lambda stack, start, bundle: True; '
+    'command.stack_up.release = lambda stack, start, bundle: True; '
     'sys.exit(command.main(sys.argv[1:]))'
 )
 

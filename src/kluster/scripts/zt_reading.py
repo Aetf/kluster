@@ -89,7 +89,7 @@ if not __package__:
     # path of an interpreter with no environment of this project's.
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from kluster.conventions import overlay
+from kluster import conventions
 from kluster.lib import Refused
 
 #: One address of a physical path, with the port written after it, in each
@@ -267,7 +267,7 @@ class Inputs:
     #: The run's own routes, as `routes` is written.
     routes: str = ''
 
-    def dialed(self) -> list[overlay.RosterEntry]:
+    def dialed(self) -> list[conventions.overlay.RosterEntry]:
         """The members the run dials: one at a target's address, or the next hop of the run's route to one.
 
         The route to a target is the one with the longest prefix holding it, as
@@ -277,12 +277,12 @@ class Inputs:
         and no route of the run's carries names none.
         """
         routes = _routes(self.routes)
-        members: list[overlay.RosterEntry] = []
+        members: list[conventions.overlay.RosterEntry] = []
         for host in _hosts(f'{self.every} {self.any_of}'):
             # The route the kernel takes for it: the longest prefix holding it.
             carrying = [route for route in routes if host in route[0]]
             hops = [host, *([max(carrying, key=lambda route: route[0].prefixlen)[1]] if carrying else [])]
-            found = next((entry for hop in hops for entry in overlay.ROSTER if entry.address == hop), None)
+            found = next((entry for hop in hops for entry in conventions.overlay.ROSTER if entry.address == hop), None)
             if found is not None and found not in members:
                 members.append(found)
         return members
@@ -318,12 +318,14 @@ def key(name: str) -> str:
     return '-'.join(name.split())
 
 
-def _peers(runner: Runner, members: Iterable[overlay.RosterEntry]) -> tuple[dict[str, str], str]:
+def _peers(runner: Runner, members: Iterable[conventions.overlay.RosterEntry]) -> tuple[dict[str, str], str]:
     """Each member's path, found by its node id in the roster, and the roots'."""
     peers = cast('list[dict[str, object]]', _answer(runner, ['sudo', 'zerotier-cli', '-j', 'peers']))
     by_node = {peer.get('address'): peer for peer in peers}
     paths = {
-        key(entry.name): path(by_node.get(entry.node_id)) if isinstance(entry, overlay.EnrolledMember) else 'unknown'
+        key(entry.name): path(by_node.get(entry.node_id))
+        if isinstance(entry, conventions.overlay.EnrolledMember)
+        else 'unknown'
         for entry in members
     }
     roots = [path(peer) for peer in peers if peer.get('role') == 'PLANET']
@@ -389,7 +391,7 @@ def reading(runner: Runner, inputs: Inputs, taken: Reading) -> None:
         fields['netconf'] = str(configured)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         fields['mtu'] = fields['netconf'] = outcome(error)
-    fields['member'] = next((e.name for e in overlay.ROSTER if e.address == member), 'none')
+    fields['member'] = next((e.name for e in conventions.overlay.ROSTER if e.address == member), 'none')
 
 
 def take(runner: Runner, inputs: Callable[[], Inputs], taken: Reading) -> int:

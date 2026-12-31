@@ -22,11 +22,9 @@ import pytest
 from memory_forge import MemoryForge
 
 from kluster import conventions
-from kluster.scripts.dispatch import audit, brief, claim, filing, ledger, milestones, ready, record
-from kluster.scripts.dispatch.claim import Precondition
+from kluster.scripts.dispatch import audit, brief, claim, filing, ledger, milestones, products, ready, record
 from kluster.scripts.dispatch.forge import LEDGER, QUEUE, Comment, ForgeError, Milestone, Pull, PullRequest, Update
 from kluster.scripts.dispatch.paths import OwnedPath
-from kluster.scripts.dispatch.products import Products
 
 GOAL = 'M4 — legacy retirement'
 #: The design issue `GOAL` names, and the open review checkpoint of an earlier milestone, which blocks it.
@@ -97,7 +95,7 @@ def _dispatch(
     return claim.Dispatch(brief=_brief(issue, *owned, role=role, **fields), session=session, operator_word=word)
 
 
-def _refused(forge: MemoryForge, dispatch: claim.Dispatch, number: int) -> set[Precondition]:
+def _refused(forge: MemoryForge, dispatch: claim.Dispatch, number: int) -> set[claim.Precondition]:
     """What refuses the claim; the forge's issues are left exactly as they were."""
     before = {n: (set(i.labels), list(i.comments)) for n, i in forge.issues_.items()}
     with pytest.raises(claim.Refused) as refused:
@@ -147,11 +145,11 @@ def test_an_issue_on_no_milestone_is_filed_and_claimed_and_is_no_finding(forge: 
 
 
 #: A root no directory can stand under, for the cases that judge something else.
-NOWHERE = Products(Path(os.devnull) / 'dispatch')
+NOWHERE = products.Products(Path(os.devnull) / 'dispatch')
 
 
 def _found(
-    forge: MemoryForge, workspaces: Sequence[str] = (), built: Products = NOWHERE
+    forge: MemoryForge, workspaces: Sequence[str] = (), built: products.Products = NOWHERE
 ) -> set[tuple[audit.Anomaly, str]]:
     return {(f.anomaly, f.about) for f in audit.audit(forge, workspaces, built)}
 
@@ -313,7 +311,7 @@ def test_the_audit_lists_a_directory_no_live_dispatch_names(forge: MemoryForge, 
     forge.add(1, *LABELS)
     _ = claim.claim(forge, _dispatch(1, 'tests/test_one.py', workspace='b-live'), 1)
     _ = claim.claim(forge, _dispatch(1, role='review', workspace='r-live', pr=7), 1)
-    built = Products(tmp_path)
+    built = products.Products(tmp_path)
     for workspace in ('b-live', 'r-live', 'b-done'):
         (built.of(workspace) / 'venv').mkdir(parents=True)
     (built.of('c-done') / 'kluster-code' / '.git').mkdir(parents=True)
@@ -344,7 +342,7 @@ def test_the_audit_names_no_directory_while_what_is_live_is_unknown(
         forge.add(30, *LABELS, ledger.CLAIMED, open_=anomaly is not audit.Anomaly.CLOSED_CLAIM)
     (tmp_path / 'b-30').mkdir()
 
-    found = _found(forge, built=Products(tmp_path))
+    found = _found(forge, built=products.Products(tmp_path))
 
     assert (anomaly, '#30') in found
     assert not [about for listed, about in found if listed is audit.Anomaly.DIRECTORY_WITHOUT_RECORD]
@@ -405,7 +403,7 @@ def test_a_build_waits_for_its_milestones_design_or_goes_ahead_on_the_operators_
 ) -> None:
     waits(forge)
     forge.add(4001, *LABELS, milestone=GOAL)
-    assert _refused(forge, _dispatch(4001, 'tests/test_four.py'), 4001) == {Precondition.DESIGN}
+    assert _refused(forge, _dispatch(4001, 'tests/test_four.py'), 4001) == {claim.Precondition.DESIGN}
 
     word = 'Go ahead with #4001 while the design is read.'
     waiver = _claimed(forge, _dispatch(4001, 'tests/test_four.py', word=word), 4001).live.waiver
@@ -804,7 +802,7 @@ def test_a_claim_refuses_a_section_its_file_does_not_hold_once_and_says_what_to_
     forge.add(17, *LABELS)
     dispatch = _dispatch(17, 'docs/operations.md#§3.5', owned)
     verdict = claim.check(forge, dispatch, 17, CHECKOUT.get)
-    assert [r.precondition for r in verdict.refusals] == [Precondition.SECTION]
+    assert [r.precondition for r in verdict.refusals] == [claim.Precondition.SECTION]
     assert verdict.refusals[0].detail.startswith(f'{owned}: ')
     if suggests is not None:
         assert suggests in verdict.refusals[0].detail
@@ -837,27 +835,31 @@ def test_a_claim_on_shared_files_records_overlap_without_refusing(forge: MemoryF
 def test_a_claim_refuses_an_issue_another_dispatcher_holds(forge: MemoryForge) -> None:
     forge.add(17, *LABELS)
     _ = _claimed(forge, _dispatch(17, 'tests/test_one.py'), 17)
-    assert _refused(forge, _dispatch(17, 'tests/test_two.py', session=OTHER_SESSION), 17) == {Precondition.CLAIMED}
+    assert _refused(forge, _dispatch(17, 'tests/test_two.py', session=OTHER_SESSION), 17) == {
+        claim.Precondition.CLAIMED
+    }
 
 
 def test_a_claim_refuses_a_claim_label_with_no_record(forge: MemoryForge) -> None:
     forge.add(17, *LABELS, ledger.CLAIMED)
-    assert _refused(forge, _dispatch(17, 'tests/test_one.py'), 17) == {Precondition.CLAIMED}
+    assert _refused(forge, _dispatch(17, 'tests/test_one.py'), 17) == {claim.Precondition.CLAIMED}
 
 
 def test_a_claim_refuses_an_issue_lacking_its_labels(forge: MemoryForge) -> None:
     forge.add(17)
-    assert _refused(forge, _dispatch(17, 'tests/test_one.py'), 17) == {Precondition.UNLABELED}
+    assert _refused(forge, _dispatch(17, 'tests/test_one.py'), 17) == {claim.Precondition.UNLABELED}
 
 
 def test_a_claim_refuses_a_brief_that_names_another_issue(forge: MemoryForge) -> None:
     forge.add(17, *LABELS)
-    assert _refused(forge, _dispatch(18, 'tests/test_one.py'), 17) == {Precondition.BRIEF_ISSUE}
+    assert _refused(forge, _dispatch(18, 'tests/test_one.py'), 17) == {claim.Precondition.BRIEF_ISSUE}
 
 
 def test_a_claim_refuses_an_rfc_slice_whose_issue_title_does_not_lead_with_it(forge: MemoryForge) -> None:
     forge.add(17, *LABELS, title='hath: the component')
-    assert _refused(forge, _dispatch(17, 'tests/test_one.py', rfc='rfc-008 slice 17'), 17) == {Precondition.RFC_TITLE}
+    assert _refused(forge, _dispatch(17, 'tests/test_one.py', rfc='rfc-008 slice 17'), 17) == {
+        claim.Precondition.RFC_TITLE
+    }
 
 
 def test_an_rfc_slice_whose_issue_title_leads_with_it_passes(forge: MemoryForge) -> None:
@@ -875,7 +877,7 @@ def test_a_review_is_recorded_under_the_build_claim_this_session_holds(forge: Me
 
 def test_a_review_refuses_an_issue_no_claim_of_this_session_holds(forge: MemoryForge) -> None:
     forge.add(17, *LABELS)
-    assert _refused(forge, _dispatch(17, role='review', pr=924), 17) == {Precondition.NOT_HELD}
+    assert _refused(forge, _dispatch(17, role='review', pr=924), 17) == {claim.Precondition.NOT_HELD}
 
 
 def test_abandoning_another_sessions_claim_takes_the_operators_word(forge: MemoryForge) -> None:
@@ -913,7 +915,7 @@ def test_a_session_that_builds_is_refused_a_second_issue(forge: MemoryForge, rol
     forge.add(23, *LABELS)
     _ = _claimed(forge, _dispatch(17, 'tests/test_one.py', session_builds='true'), 17)
     second = _dispatch(23, 'tests/test_two.py', role=role)
-    assert _refused(forge, second, 23) == {Precondition.SESSION_BUILDS}
+    assert _refused(forge, second, 23) == {claim.Precondition.SESSION_BUILDS}
     assert '#17' in _says(forge, second, 23)
     assert _claimed(forge, dataclasses.replace(second, session=OTHER_SESSION), 23)
     _ = claim.abandon(forge, 17, SESSION, None)
@@ -926,7 +928,7 @@ def test_a_session_that_holds_an_issue_builds_no_other_itself(forge: MemoryForge
     forge.add(23, *LABELS)
     _ = _claimed(forge, _dispatch(17, 'tests/test_one.py'), 17)
     itself = _dispatch(23, 'tests/test_two.py', session_builds='true')
-    assert _refused(forge, itself, 23) == {Precondition.SESSION_BUILDS}
+    assert _refused(forge, itself, 23) == {claim.Precondition.SESSION_BUILDS}
     assert '#17' in _says(forge, itself, 23)
     assert _claimed(forge, _dispatch(23, 'tests/test_two.py'), 23)
 
@@ -1036,7 +1038,7 @@ def test_a_brief_claimed_again_after_an_edit_amends_its_dispatch(forge: MemoryFo
 def test_a_brief_naming_neither_a_workspace_nor_a_branch_is_refused(forge: MemoryForge) -> None:
     """Its dispatch would have no name to be amended or ended by alone."""
     forge.add(17, *LABELS)
-    assert _refused(forge, _dispatch(17, 'tests/test_one.py', workspace='null'), 17) == {Precondition.UNNAMED}
+    assert _refused(forge, _dispatch(17, 'tests/test_one.py', workspace='null'), 17) == {claim.Precondition.UNNAMED}
 
 
 def test_abandoning_a_named_dispatch_ends_it_alone(forge: MemoryForge) -> None:
@@ -1109,7 +1111,7 @@ def test_an_unreadable_record_refuses_its_own_issue_and_passes_an_unrelated_clai
     _plant(forge, 30, body)
     forge.add(23, *LABELS)
     assert _claimed(forge, _dispatch(23, 'tests/test_x.py'), 23).live.session == SESSION
-    assert _refused(forge, _dispatch(30, 'tests/test_y.py'), 30) == {Precondition.RECORD_UNREADABLE}
+    assert _refused(forge, _dispatch(30, 'tests/test_y.py'), 30) == {claim.Precondition.RECORD_UNREADABLE}
     assert ledger.claims(forge).unreadable.keys() == {30}
 
 
@@ -1162,7 +1164,7 @@ def test_the_audit_lists_a_claimed_build_with_no_open_pull_request_and_when_it_w
     forge.moves['b-one'] = [Update('a' * 40, 'b' * 40, forge.clock.now, mine=True)]
     [found] = [
         finding
-        for finding in audit.audit(forge, [], Products(tmp_path))
+        for finding in audit.audit(forge, [], products.Products(tmp_path))
         if finding.anomaly is audit.Anomaly.CLAIM_WITHOUT_PULL
     ]
     assert found.about == '#1'

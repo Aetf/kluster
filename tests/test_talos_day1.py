@@ -36,7 +36,6 @@ from talos_secrets import declared_input_type, field_hint, generated_secrets, na
 
 from kluster import conventions
 from kluster.components import talos
-from kluster.components.talos import TalosCluster, TalosDay1, TalosNode
 from kluster.stacks import physical
 
 #: The balancer in front of the control planes, in the two spellings the two
@@ -118,23 +117,25 @@ def installer_of(node: str) -> str:
 
 def roll(
     control_planes: tuple[str, ...] = ('cp1', 'cp2', 'cp3'), workers: tuple[str, ...] = ('homelab',)
-) -> dict[str, TalosNode]:
+) -> dict[str, talos.TalosNode]:
     """Control planes in the cloud and workers at home, each with an installer of its own and each worker with its gateway as BGP peer."""
     return {
         **{
-            node: TalosNode(
+            node: talos.TalosNode(
                 role='controlplane', site=conventions.Site.CLOUD, installer=installer_of(node), bgp_peer=None
             )
             for node in control_planes
         },
         **{
-            node: TalosNode(role='worker', site=conventions.Site.HOME, installer=installer_of(node), bgp_peer=BGP_PEER)
+            node: talos.TalosNode(
+                role='worker', site=conventions.Site.HOME, installer=installer_of(node), bgp_peer=BGP_PEER
+            )
             for node in workers
         },
     }
 
 
-def build_cluster(name: str = 'kluster', **kwargs: Any) -> TalosCluster:
+def build_cluster(name: str = 'kluster', **kwargs: Any) -> talos.TalosCluster:
     """Day 0: the PKI and the configuration each machine boots with.
 
     `name` is the logical name, which a case only passes when it builds a
@@ -144,7 +145,7 @@ def build_cluster(name: str = 'kluster', **kwargs: Any) -> TalosCluster:
     """
     kwargs.setdefault('nodes', roll())
     kwargs.setdefault('volumes', {})
-    return TalosCluster(
+    return talos.TalosCluster(
         name,
         cluster_name='kluster',
         endpoint=ENDPOINT,
@@ -169,7 +170,7 @@ class Machine(pulumi.CustomResource):
         super().__init__('kluster:test:Machine', name, {})
 
 
-def build(name: str = 'kluster', **kwargs: Any) -> TalosDay1:
+def build(name: str = 'kluster', **kwargs: Any) -> talos.TalosDay1:
     """Day 1, on top of a day 0 the caller may hand in to inspect.
 
     Day 0 is built only when none is handed in: a second `build_cluster()`
@@ -185,7 +186,7 @@ def build(name: str = 'kluster', **kwargs: Any) -> TalosDay1:
     kwargs.setdefault('addresses', ADDRESSES)
     if 'machines' not in kwargs:
         kwargs['machines'] = {node: Machine(f'{name}-{node}') for node in kwargs['addresses']}
-    return TalosDay1(name, **kwargs)
+    return talos.TalosDay1(name, **kwargs)
 
 
 #: The invokes that dial apid or hand on where to dial it, each carrying an
@@ -194,7 +195,7 @@ def build(name: str = 'kluster', **kwargs: Any) -> TalosDay1:
 DIALING_INVOKES = ('talos:cluster/getHealth:getHealth', 'talos:client/getConfiguration:getConfiguration')
 
 
-async def dialed(fake: Talos, day1: TalosDay1) -> list[str]:
+async def dialed(fake: Talos, day1: talos.TalosDay1) -> list[str]:
     """Every address a Talos call of day 1 is dialed at: each resource's endpoint, each invoke's endpoints."""
     _ = await asyncio.gather(day1.health.future(), day1.talosconfig.future())
     resources = [*day1.applies.values(), day1.bootstrap, day1.kubeconfig_source]
@@ -202,7 +203,7 @@ async def dialed(fake: Talos, day1: TalosDay1) -> list[str]:
     return addresses + [str(endpoint) for token in DIALING_INVOKES for endpoint in fake.calls[token]['endpoints']]
 
 
-async def named(day1: TalosDay1) -> dict[str, str]:
+async def named(day1: talos.TalosDay1) -> dict[str, str]:
     """Node name to the address its configuration apply names it by."""
     return {node: str(await applied.node.future()) for node, applied in day1.applies.items()}
 
@@ -641,7 +642,6 @@ def links(patches: list[dict[str, Any]]) -> list[dict[str, Any]]:
 @pytest.mark.asyncio
 async def test_the_worker_boots_with_the_address_the_gateway_was_told_about(fake: Talos) -> None:
     from kluster import conventions
-    from kluster.components.talos import STATIC_ADDRESSES
 
     # Day 0, not day 1: the address is a constant this program decides, so it
     # is on the seed the machine boots from rather than applied to a machine
@@ -649,7 +649,7 @@ async def test_the_worker_boots_with_the_address_the_gateway_was_told_about(fake
     # reaches the worker at that very address.
     cluster = build_cluster(nodes=roll(workers=(conventions.HOMELAB_NODE,)))
     link = links(await patches_of(cluster, conventions.HOMELAB_NODE))[0]
-    assert link['addresses'] == [{'address': str(STATIC_ADDRESSES[conventions.HOMELAB_NODE].address)}]
+    assert link['addresses'] == [{'address': str(talos.STATIC_ADDRESSES[conventions.HOMELAB_NODE].address)}]
     # The very constant the gateway's neighbor statement reads, not merely
     # some address: the two sides agreeing is the whole point.
     assert IPv4Interface(link['addresses'][0]['address']).ip == conventions.HOMELAB_NODE_IPV4
@@ -694,7 +694,6 @@ async def test_every_node_is_named_what_the_declaration_names_it(fake: Talos) ->
 
 @pytest.mark.asyncio
 async def test_only_the_worker_takes_bgp(fake: Talos) -> None:
-    from kluster.components.talos import BGP_PORT
 
     cluster = build_cluster()
 
@@ -702,7 +701,7 @@ async def test_only_the_worker_takes_bgp(fake: Talos) -> None:
         return [
             patch
             for patch in await patches_of(cluster, node)
-            if patch.get('kind') == 'NetworkRuleConfig' and BGP_PORT in patch['portSelector']['ports']
+            if patch.get('kind') == 'NetworkRuleConfig' and talos.BGP_PORT in patch['portSelector']['ports']
         ]
 
     assert (await bgp_rules('homelab'))[0]['ingress'] == [{'subnet': '192.168.70.1/32'}]
