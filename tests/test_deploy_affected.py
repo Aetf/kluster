@@ -19,23 +19,24 @@ The cases below verify:
   deployed stacks;
 - inert paths (docs, tests, operator stacks, workstation/non-deploy scripts)
   affect no deployed stack;
-- effective base widening against the last successful `deploy.yml` run on
-  `main` covers cancelled pending runs and failed deploys, and fails closed
-  on API/transport/git errors (`OSError` and `http.client.HTTPException`);
-- standalone execution under `python3 -I -S` with no virtualenv.
+- the paths a push changes decide only where the last successful `deploy.yml` run
+  on `main` is of the commit the push started from, and any answer that is not a
+  whole list of paths over an ancestor range selects every deployed stack;
+- the step runs as `deploy.yml` writes it, from the paths its checkout fetches.
 """
 
 from __future__ import annotations
 
 import http.client
 import json
-import os
+import shutil
 import sys
 import tomllib
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
+from urllib.parse import parse_qs, urlsplit
 
 import process_sessions
 import pytest
@@ -46,82 +47,75 @@ from kluster.scripts import deploy_affected
 
 ROOT = Path(__file__).parent.parent
 DEPLOY = GITHUB / 'workflows' / 'deploy.yml'
-BASE = 'b' * 40
+REPOSITORY = 'Aetf/kluster'
+TOKEN = 'tok-test'
+DEPLOYED = 'b' * 40
+#: A commit `main` held after `DEPLOYED`, whose own run did not succeed.
+UNDEPLOYED = 'c' * 40
 HEAD = 'a' * 40
-EARLIER = 'c' * 40
-DIVERGED = 'd' * 40
+
+#: What GitHub answers a request with: a status and a body, or the error the request ends in.
+Answer = tuple[int, str] | Exception
 
 
-def _diff_z(*entries: tuple[str, ...]) -> str:
-    """Format entries as `git diff --name-status -z` NUL-delimited output."""
-    tokens: list[str] = []
-    for entry in entries:
-        tokens.extend(entry)
-    return '\0'.join(tokens) + '\0' if tokens else ''
+def _json(payload: object) -> Answer:
+    return 200, json.dumps(payload)
 
 
 @dataclass
-class FakeRunner:
-    """Stand-in for `git` commands invoked by `deploy_affected`."""
+class FakeGitHub:
+    """GitHub's answers for a repository whose `main` last deployed at `DEPLOYED` and is pushed to `HEAD`.
 
-    diff_stdout: str = ''
-    diff_by_range: dict[str, str] = field(default_factory=dict)
-    diff_returncode: int = 0
-    ancestors: set[tuple[str, str]] = field(default_factory=set)
-    merge_base_error: bool = False
-    diff_ranges_called: list[str] = field(default_factory=list)
+    It answers the requests `detect` may make and only as GitHub would be asked
+    for them: the runs of `deploy.yml` that succeeded on `main`, newest first,
+    and the comparison with `HEAD` of `DEPLOYED`, and of `UNDEPLOYED`, from
+    which only a document differs. Anything else is `404`, as a commit GitHub
+    does not have is.
+    """
 
-    def __call__(self, command: Sequence[str], stdin: str) -> deploy_affected.Ran:
-        _ = stdin
-        if command[0] == 'git':
-            sub = command[3] if len(command) > 3 and command[1] == '-C' else command[1]
-            if sub == 'diff':
-                spec = command[-1]
-                self.diff_ranges_called.append(spec)
-                if self.diff_returncode:
-                    return deploy_affected.Ran(self.diff_returncode, '', 'diff failed')
-                stdout = self.diff_by_range.get(spec, self.diff_stdout)
-                return deploy_affected.Ran(0, stdout, '')
-            if sub == 'merge-base' and '--is-ancestor' in command:
-                if self.merge_base_error:
-                    return deploy_affected.Ran(128, '', 'fatal: Not a valid commit name')
-                ancestor, descendant = command[-2], command[-1]
-                is_anc = ancestor == descendant or (ancestor, descendant) in self.ancestors
-                return deploy_affected.Ran(0 if is_anc else 1, '', '')
-        return deploy_affected.Ran(1, '', f'unexpected command: {command!r}')
-
-
-@dataclass
-class FakeFetcher:
-    """Stand-in for `deploy_affected.HttpGet`."""
-
-    status: int = 200
-    body: str = ''
-    error: Exception | None = None
-    calls: list[tuple[str, Mapping[str, str]]] = field(default_factory=list)
+    comparison: Answer
+    runs: Answer = 200, json.dumps({'workflow_runs': [{'head_sha': DEPLOYED}]})
 
     def __call__(self, url: str, headers: Mapping[str, str]) -> tuple[int, str]:
-        self.calls.append((url, dict(headers)))
-        if self.error is not None:
-            raise self.error
-        return self.status, self.body
+        parts = urlsplit(url)
+        query = parse_qs(parts.query)
+        answer: Answer = 404, ''
+        if headers.get('Authorization') != f'Bearer {TOKEN}':
+            answer = 401, ''
+        elif parts.path == f'/repos/{REPOSITORY}/actions/workflows/deploy.yml/runs':
+            if query.get('branch') == ['main'] and query.get('status') == ['success']:
+                answer = self.runs
+        elif parts.path == f'/repos/{REPOSITORY}/compare/{DEPLOYED}...{HEAD}':
+            answer = self.comparison
+        elif parts.path == f'/repos/{REPOSITORY}/compare/{UNDEPLOYED}...{HEAD}':
+            answer = _compared(INERT)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+def _modified(*paths: str) -> list[dict[str, str]]:
+    """Entries of a comparison's `files` for edited paths, with the fields that name them."""
+    return [{'filename': path, 'status': 'modified'} for path in paths]
+
+
+def _compared(files: Sequence[object], status: str = 'ahead') -> Answer:
+    return _json({'status': status, 'files': files})
+
+
+INERT = _modified('docs/framework/ci.md')
 
 
 def _detect(
-    *entries: tuple[str, ...],
-    event_name: str = 'push',
-    base: str = BASE,
-    head: str = HEAD,
-    diff_returncode: int = 0,
+    github: FakeGitHub, *, event_name: str = 'push', base: str = DEPLOYED, head: str = HEAD
 ) -> deploy_affected.Detection:
-    runner = FakeRunner(diff_stdout=_diff_z(*entries), diff_returncode=diff_returncode)
     return deploy_affected.detect_affected(
-        event_name=event_name,
-        base=base,
-        head=head,
-        root=ROOT,
-        runner=runner,
+        event_name=event_name, base=base, head=head, repository=REPOSITORY, token=TOKEN, fetcher=github
     )
+
+
+def _detect_paths(*paths: str) -> deploy_affected.Detection:
+    return _detect(FakeGitHub(_compared(_modified(*paths))))
 
 
 def _import_contracts() -> list[dict[str, object]]:
@@ -196,25 +190,21 @@ def test_stack_scoped_versions_files_isolate_apps_yaml() -> None:
     ],
 )
 def test_apps_leaf_paths_select_apps_only(path: str) -> None:
-    result = _detect(('M', path))
+    result = _detect_paths(path)
     assert result.stacks == frozenset({'apps'})
     assert not result.fallback
 
 
-def test_deleted_and_renamed_paths_check_both_sides() -> None:
-    deleted = _detect(('D', 'src/kluster/components/apps/immich/removed_helper.py'))
-    assert deleted.stacks == frozenset({'apps'})
-    assert not deleted.fallback
+def test_a_renamed_file_counts_under_both_its_names() -> None:
+    """The API lists a rename once, under the new name, with the old one beside it."""
 
-    inert_to_apps = _detect(('R100', 'docs/old.md', 'versions/apps.yaml'))
-    assert inert_to_apps.stacks == frozenset({'apps'})
-    assert not inert_to_apps.fallback
+    def renamed(old: str, new: str) -> deploy_affected.Detection:
+        entry = {'filename': new, 'status': 'renamed', 'previous_filename': old}
+        return _detect(FakeGitHub(_compared([entry])))
 
-    apps_to_shared = _detect(
-        ('R100', 'src/kluster/components/apps/immich/helper.py', 'src/kluster/components/apps/storage.py')
-    )
-    assert apps_to_shared.stacks == deploy_affected.ALL_STACKS
-    assert apps_to_shared.fallback
+    assert renamed('versions/apps.yaml', 'docs/old.md').stacks == frozenset({'apps'})
+    assert renamed('docs/old.md', 'versions/apps.yaml').stacks == frozenset({'apps'})
+    assert renamed('src/kluster/lib/helper.py', 'tests/helper.py').stacks == deploy_affected.ALL_STACKS
 
 
 # --------------------------------------------------------------------------
@@ -249,13 +239,13 @@ def test_deleted_and_renamed_paths_check_both_sides() -> None:
     ],
 )
 def test_inert_paths_affect_no_deployed_stacks(path: str) -> None:
-    result = _detect(('M', path))
+    result = _detect_paths(path)
     assert result.stacks == frozenset()
     assert not result.fallback
 
 
 def test_inert_plus_apps_leaf_selects_apps_only() -> None:
-    result = _detect(('M', 'docs/framework/ci.md'), ('M', 'versions/apps.yaml'))
+    result = _detect_paths('docs/framework/ci.md', 'versions/apps.yaml')
     assert result.stacks == frozenset({'apps'})
     assert not result.fallback
 
@@ -299,202 +289,90 @@ def test_inert_plus_apps_leaf_selects_apps_only() -> None:
     ],
 )
 def test_non_leaf_and_shared_paths_fall_back_to_all_stacks(path: str) -> None:
-    result = _detect(('M', path))
-    assert result.stacks == deploy_affected.ALL_STACKS
-    assert result.fallback
-
-
-def test_workflow_dispatch_falls_back_to_all_stacks() -> None:
-    result = _detect(('M', 'docs/framework/ci.md'), event_name='workflow_dispatch')
-    assert result.stacks == deploy_affected.ALL_STACKS
-    assert result.fallback
-
-
-@pytest.mark.parametrize(
-    ('base', 'head'),
-    [
-        ('', HEAD),
-        ('0' * 40, HEAD),
-        (BASE, ''),
-    ],
-    ids=['empty-base', 'zero-base', 'empty-head'],
-)
-def test_missing_or_zero_sha_falls_back_to_all_stacks(base: str, head: str) -> None:
-    result = _detect(('M', 'docs/framework/ci.md'), base=base, head=head)
-    assert result.stacks == deploy_affected.ALL_STACKS
-    assert result.fallback
-
-
-def test_git_diff_failure_falls_back_to_all_stacks() -> None:
-    result = _detect(diff_returncode=128)
-    assert result.stacks == deploy_affected.ALL_STACKS
-    assert result.fallback
-
-
-def test_empty_diff_affects_no_stacks() -> None:
-    result = _detect()
-    assert result.stacks == frozenset()
-    assert not result.fallback
-
-
-# --------------------------------------------------------------------------
-# Effective base widening via Actions API.
-
-
-def _runs_payload(head_sha: str | None) -> str:
-    runs = [] if head_sha is None else [{'head_sha': head_sha}]
-    return json.dumps({'workflow_runs': runs})
-
-
-def test_matching_last_deployed_sha_diffs_base_to_head() -> None:
-    runner = FakeRunner(
-        diff_by_range={f'{BASE}..{HEAD}': _diff_z(('M', 'docs/framework/ci.md'))},
-        ancestors={(BASE, HEAD)},
-    )
-    fetcher = FakeFetcher(status=200, body=_runs_payload(BASE))
-
-    result = deploy_affected.detect_affected(
-        event_name='push',
-        base=BASE,
-        head=HEAD,
-        root=ROOT,
-        runner=runner,
-        repository='Aetf/kluster',
-        token='tok-test',
-        fetcher=fetcher,
-    )
-    assert result.stacks == frozenset()
-    assert not result.fallback
-    assert runner.diff_ranges_called == [f'{BASE}..{HEAD}']
-    assert len(fetcher.calls) == 1
-    url, headers = fetcher.calls[0]
-    assert 'repos/Aetf/kluster/actions/workflows/deploy.yml/runs?branch=main&status=success&per_page=1' in url
-    assert headers['Authorization'] == 'Bearer tok-test'
-
-
-def test_widened_last_deployed_sha_covers_cancelled_pending_commit() -> None:
-    """When a pending `apps` commit was cancelled before a docs-only push, widening to `EARLIER` catches `apps`."""
-    runner = FakeRunner(
-        diff_by_range={
-            f'{BASE}..{HEAD}': _diff_z(('M', 'docs/framework/ci.md')),
-            f'{EARLIER}..{HEAD}': _diff_z(
-                ('M', 'versions/apps.yaml'),
-                ('M', 'docs/framework/ci.md'),
-            ),
-        },
-        ancestors={(EARLIER, BASE), (EARLIER, HEAD), (BASE, HEAD)},
-    )
-    fetcher = FakeFetcher(status=200, body=_runs_payload(EARLIER))
-
-    result = deploy_affected.detect_affected(
-        event_name='push',
-        base=BASE,
-        head=HEAD,
-        root=ROOT,
-        runner=runner,
-        repository='Aetf/kluster',
-        token='tok-test',
-        fetcher=fetcher,
-    )
-    assert result.stacks == frozenset({'apps'})
-    assert not result.fallback
-    assert runner.diff_ranges_called == [f'{EARLIER}..{HEAD}']
-    assert any('widened base' in reason for reason in result.reasons)
-
-
-def test_last_deployed_between_base_and_head_keeps_base() -> None:
-    runner = FakeRunner(
-        diff_by_range={f'{BASE}..{HEAD}': _diff_z(('M', 'docs/framework/ci.md'))},
-        ancestors={(BASE, HEAD)},
-    )
-    fetcher = FakeFetcher(status=200, body=_runs_payload(HEAD))
-
-    result = deploy_affected.detect_affected(
-        event_name='push',
-        base=BASE,
-        head=HEAD,
-        root=ROOT,
-        runner=runner,
-        repository='Aetf/kluster',
-        fetcher=fetcher,
-    )
-    assert result.stacks == frozenset()
-    assert not result.fallback
-    assert runner.diff_ranges_called == [f'{BASE}..{HEAD}']
-
-
-@pytest.mark.parametrize(
-    'fetcher',
-    [
-        pytest.param(FakeFetcher(status=500, body=''), id='http-500'),
-        pytest.param(FakeFetcher(status=403, body=''), id='http-403'),
-        pytest.param(FakeFetcher(error=OSError('network down')), id='transport-error'),
-        pytest.param(FakeFetcher(error=http.client.IncompleteRead(b'')), id='http-exception'),
-        pytest.param(FakeFetcher(status=200, body='not-json'), id='invalid-json'),
-        pytest.param(FakeFetcher(status=200, body=_runs_payload(None)), id='no-prior-runs'),
-    ],
-)
-def test_actions_api_failure_falls_back_to_all_stacks(fetcher: FakeFetcher) -> None:
-    runner = FakeRunner(diff_stdout=_diff_z(('M', 'docs/framework/ci.md')))
-    result = deploy_affected.detect_affected(
-        event_name='push',
-        base=BASE,
-        head=HEAD,
-        root=ROOT,
-        runner=runner,
-        repository='Aetf/kluster',
-        fetcher=fetcher,
-    )
-    assert result.stacks == deploy_affected.ALL_STACKS
-    assert result.fallback
-
-
-def test_non_ancestor_last_deployed_sha_falls_back_to_all_stacks() -> None:
-    runner = FakeRunner(
-        diff_stdout=_diff_z(('M', 'docs/framework/ci.md')),
-        ancestors={(BASE, HEAD)},
-    )
-    fetcher = FakeFetcher(status=200, body=_runs_payload(DIVERGED))
-    result = deploy_affected.detect_affected(
-        event_name='push',
-        base=BASE,
-        head=HEAD,
-        root=ROOT,
-        runner=runner,
-        repository='Aetf/kluster',
-        fetcher=fetcher,
-    )
-    assert result.stacks == deploy_affected.ALL_STACKS
-    assert result.fallback
-
-
-def test_merge_base_error_falls_back_to_all_stacks() -> None:
-    runner = FakeRunner(diff_stdout=_diff_z(('M', 'docs/framework/ci.md')), merge_base_error=True)
-    fetcher = FakeFetcher(status=200, body=_runs_payload(EARLIER))
-    result = deploy_affected.detect_affected(
-        event_name='push',
-        base=BASE,
-        head=HEAD,
-        root=ROOT,
-        runner=runner,
-        repository='Aetf/kluster',
-        fetcher=fetcher,
-    )
+    result = _detect_paths(path)
     assert result.stacks == deploy_affected.ALL_STACKS
     assert result.fallback
 
 
 # --------------------------------------------------------------------------
-# CLI output, `deploy.yml` contract, and standalone `python3 -I -S` execution.
+# The range, as GitHub's API answers for it.
+
+
+@pytest.mark.parametrize(
+    'since_the_last_deploy',
+    [
+        pytest.param(_modified(), id='failed-run-reverted'),
+        pytest.param(_modified('versions/apps.yaml'), id='failed-run-reverted-in-part'),
+        pytest.param([*INERT, *_modified('versions/apps.yaml')], id='superseded-run'),
+    ],
+)
+def test_a_push_from_a_commit_that_did_not_deploy_selects_every_stack(
+    since_the_last_deploy: list[dict[str, str]],
+) -> None:
+    """What a run that did not succeed wrote shows in no comparison: not from the last deploy, nor from the push's start.
+
+    A reverted commit is absent from the first, which lists what is left of it,
+    and the second lists the push alone, here a document.
+    """
+    result = _detect(FakeGitHub(_compared(since_the_last_deploy)), base=UNDEPLOYED)
+    assert result.stacks == deploy_affected.ALL_STACKS
+    assert result.fallback
+
+
+@pytest.mark.parametrize(
+    'github',
+    [
+        pytest.param(FakeGitHub(_compared([], status='behind')), id='behind'),
+        pytest.param(FakeGitHub(_compared(INERT, status='diverged')), id='diverged'),
+        pytest.param(FakeGitHub(_compared(INERT * 300)), id='list-cut-at-300-files'),
+        pytest.param(FakeGitHub(_json({'status': 'ahead'})), id='no-list'),
+        pytest.param(FakeGitHub(_compared([*INERT, {'status': 'modified'}])), id='file-without-name'),
+        pytest.param(
+            FakeGitHub(_compared([{'filename': 'docs/new.md', 'status': 'renamed'}])), id='rename-without-old-name'
+        ),
+        pytest.param(FakeGitHub((404, '')), id='comparison-http-404'),
+        pytest.param(FakeGitHub(OSError('network down')), id='comparison-transport-error'),
+        pytest.param(FakeGitHub(http.client.IncompleteRead(b'')), id='comparison-cut-short'),
+        pytest.param(FakeGitHub((200, '{"status": "ahead", ')), id='comparison-invalid-json'),
+        pytest.param(FakeGitHub(_json([])), id='comparison-no-object'),
+        pytest.param(FakeGitHub(_compared(INERT), runs=(500, '')), id='runs-http-500'),
+        pytest.param(FakeGitHub(_compared(INERT), runs=OSError('network down')), id='runs-transport-error'),
+        pytest.param(FakeGitHub(_compared(INERT), runs=_json({'workflow_runs': []})), id='no-successful-run'),
+        pytest.param(FakeGitHub(_compared(INERT), runs=_json({'workflow_runs': [{'id': 1}]})), id='run-without-commit'),
+    ],
+)
+def test_a_range_not_read_whole_selects_every_stack(github: FakeGitHub) -> None:
+    result = _detect(github)
+    assert result.stacks == deploy_affected.ALL_STACKS
+    assert result.fallback
+
+
+@pytest.mark.parametrize(
+    'files', [INERT * 299, _modified()], ids=['one-file-under-the-cut', 'push-that-changes-nothing']
+)
+def test_a_whole_list_that_reaches_no_stack_selects_none(files: list[dict[str, str]]) -> None:
+    result = _detect(FakeGitHub(_compared(files)))
+    assert result.stacks == frozenset()
+    assert not result.fallback
+
+
+def test_an_event_other_than_a_push_and_a_push_without_a_commit_select_every_stack() -> None:
+    github = FakeGitHub(_compared(INERT))
+    assert _detect(github).stacks == frozenset()
+    assert _detect(github, event_name='workflow_dispatch').stacks == deploy_affected.ALL_STACKS
+    assert _detect(github, head='').stacks == deploy_affected.ALL_STACKS
+
+
+# --------------------------------------------------------------------------
+# The output, and the step as `deploy.yml` runs it.
 
 
 def test_main_writes_github_output_flags(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     output = tmp_path / 'github_output'
-    runner = FakeRunner(diff_stdout=_diff_z(('M', 'versions/apps.yaml')))
     rc = deploy_affected.main(
-        argv=['--event', 'push', '--base', BASE, '--head', HEAD, '--root', str(ROOT)],
-        environ={'GITHUB_OUTPUT': str(output)},
-        runner=runner,
+        argv=['--event', 'push', '--base', DEPLOYED, '--head', HEAD, '--repository', REPOSITORY],
+        environ={'GITHUB_OUTPUT': str(output), 'GITHUB_TOKEN': TOKEN},
+        fetcher=FakeGitHub(_compared(_modified('versions/apps.yaml'))),
     )
     assert rc == 0
     captured = capsys.readouterr().out
@@ -507,23 +385,44 @@ def test_main_writes_github_output_flags(tmp_path: Path, capsys: pytest.CaptureF
     ]
 
 
-def test_standalone_isolated_python_execution(tmp_path: Path) -> None:
-    """`python3 -I -S src/kluster/scripts/deploy_affected.py` runs with zero third-party packages."""
+def _detect_job() -> dict[str, object]:
+    return workflow_jobs(read_workflow(DEPLOY), 'deploy.yml')['detect']
+
+
+def _detect_steps() -> list[dict[str, object]]:
+    return [mapping(step, 'deploy.yml detect step') for step in cast('list[object]', _detect_job()['steps'])]
+
+
+def test_the_step_runs_from_its_checkout_alone(tmp_path: Path) -> None:
+    """A path the script imports and the checkout does not fetch would stop every deploy at its first job.
+
+    The step's own `run:` line runs under `bash`, from a tree holding only the
+    paths the job's checkout fetches, with a `PATH` holding only a `python3`.
+    The event is a dispatch, for which nothing is asked of the API.
+    """
+    (checkout,) = [step for step in _detect_steps() if str(step.get('uses', '')).startswith('actions/checkout@')]
+    (step,) = [step for step in _detect_steps() if step.get('id') == 'detect']
+    sparse = mapping(checkout.get('with'), 'the checkout').get('sparse-checkout')
+    assert isinstance(sparse, str), 'the checkout is not sparse, and this case copies only what a sparse one fetches'
+    tree = tmp_path / 'checkout'
+    for path in sparse.split():
+        _ = shutil.copytree(ROOT / path, tree / path, ignore=shutil.ignore_patterns('__pycache__'))
+    bin_dir = tmp_path / 'bin'
+    bin_dir.mkdir()
+    (bin_dir / 'python3').symlink_to(sys.executable)
+    bash = shutil.which('bash')
+    assert bash is not None, 'no bash to run the step under'
     output = tmp_path / 'github_output'
-    env = {
-        'PATH': os.environ.get('PATH', ''),
-        'EVENT_NAME': 'workflow_dispatch',
-        'GITHUB_OUTPUT': str(output),
-    }
+
     done = process_sessions.run(
-        [sys.executable, '-I', '-S', 'src/kluster/scripts/deploy_affected.py'],
-        cwd=ROOT,
-        env=env,
+        [bash, '--noprofile', '--norc', '-eo', 'pipefail', '-c', str(step['run'])],
+        cwd=tree,
+        env={'PATH': str(bin_dir), 'EVENT_NAME': 'workflow_dispatch', 'GITHUB_OUTPUT': str(output)},
         text=True,
         timeout=30,
     )
-    assert done.returncode == 0, done.stderr
-    assert 'Affected stacks: physical, dns, k8s-base, apps' in done.stdout
+
+    assert done.returncode == 0, done.stdout + done.stderr
     assert output.read_text(encoding='utf-8').splitlines() == [
         'physical=true',
         'dns=true',
@@ -533,18 +432,16 @@ def test_standalone_isolated_python_execution(tmp_path: Path) -> None:
 
 
 def test_deploy_workflow_detect_job_wires_script_and_outputs() -> None:
-    """`deploy.yml`'s `detect` job runs `deploy_affected.py` under `python3 -I -S` with API access and stack outputs."""
-    jobs = workflow_jobs(read_workflow(DEPLOY), 'deploy.yml')
-    detect = jobs['detect']
+    """Without a permission, the token or the push's start, `detect` selects every stack each time and stays green."""
+    detect = _detect_job()
     permissions = mapping(detect.get('permissions'), 'deploy.yml detect permissions:')
     assert permissions == {'contents': 'read', 'actions': 'read'}
 
     outputs = mapping(detect.get('outputs'), 'deploy.yml detect outputs:')
     assert set(outputs) == set(deploy_affected.DEPLOYED_STACKS)
 
-    steps = [mapping(step, 'deploy.yml detect step') for step in cast('list[object]', detect.get('steps'))]
-    (run_step,) = [step for step in steps if 'deploy_affected.py' in str(step.get('run', ''))]
-    assert 'python3 -I -S src/kluster/scripts/deploy_affected.py' in str(run_step['run'])
-    env = mapping(run_step.get('env'), 'deploy.yml detect step env:')
+    (step,) = [step for step in _detect_steps() if step.get('id') == 'detect']
+    env = mapping(step.get('env'), 'deploy.yml detect step env:')
+    assert env['BASE_SHA'] == '${{ github.event.before }}'
     assert env['GITHUB_REPOSITORY'] == '${{ github.repository }}'
     assert env['GITHUB_TOKEN'] == '${{ github.token }}'

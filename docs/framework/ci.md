@@ -755,18 +755,28 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     Its single step runs `src/kluster/scripts/deploy_affected.py`
     (also registered as `deploy-affected`) under `python3 -I -S` with no
     project environment, using only the standard library and
-    `kluster.conventions`. To avoid dropping changes from a pending run
-    that `concurrency: { group: deploy, cancel-in-progress: false }`
-    cancelled or from a prior failed run, `detect` holds `actions: read`
-    and queries GitHub's Actions API over the standard library for the
-    last successful `deploy.yml` run on `main`. When that run's head
-    commit is an ancestor of `github.event.before`, the classifier widens
-    the diff range from `github.event.before..github.sha` to
-    `<last_deployed_sha>..github.sha`; if the API call fails, finds no
-    prior successful run, or returns a commit that is not an ancestor of
-    `github.sha`, it falls back conservatively to every deployed stack.
-    Over the effective commit range, it classifies every changed path
-    (both sides of a rename or copy) with a fail-closed leaf-node
+    `kluster.conventions`, which with the scripts is all that the job
+    checks out. **The paths a push changes decide only where the last
+    successful deploy is the commit the push started from**,
+    `github.event.before`. **In every other case it selects every
+    deployed stack**, since a run between the two, one that failed or
+    was cancelled partway, may have applied some of its stacks, and no
+    difference between two commits shows that. Where the push reverts
+    the commit whose run failed, the difference from the last deploy is
+    empty, while a stack still holds what the failed run wrote. With
+    nothing between them, the push's own changes are all that an apply
+    can find, so a push that changes no file selects no stack. GitHub's
+    API answers in two requests: the last successful `deploy.yml` run on
+    `main`, for which `detect` holds `actions: read`, and the comparison
+    of `github.event.before` with `github.sha`, which lists the changed
+    files. **An answer that is not a whole list of paths over an
+    ancestor range selects every deployed stack as well.** The list is
+    whole only where the comparison's status is `ahead`, which says that
+    the push moved `main` forward, and it is shorter than 300 files: the
+    API cuts it there and says nothing of the rest. So a range of 300
+    files or more runs the whole chain, as does a request that fails or
+    a malformed answer. In a list that is whole, it classifies every
+    changed path (both names of a renamed file) with a fail-closed leaf-node
     allowlist and no AST or YAML parsing: inert paths (`docs/`, `tests/`,
     `docker/`, `.vscode/`, any `*.md` file, root `LICENSE*` files,
     repo config files, `checkpoints/`, `escrow/`, `bin/`, `.claude/`,
@@ -781,17 +791,18 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     `apps` stack imports application packages, and deploy scripts import
     no inert script — are enforced by `import-linter` contracts in
     `pyproject.toml`. Any event or path outside that allowlist —
-    `workflow_dispatch`, a missing or all-zero base revision, a failed
-    `git` call, non-`apps` stack or version files (`Pulumi.<stack>.yaml`,
-    `versions/physical.yaml`, `versions/k8s-base.yaml`,
-    `versions/shared.yaml`), `Pulumi.yaml`, any other file under `src/`,
-    or any shared infrastructure file (`.github/`, `mise.toml`,
-    `pyproject.toml`, `uv.lock`, `sdks/`, `packages/`) — falls back
-    conservatively to every deployed stack. `detect` writes `physical`,
-    `dns`, `k8s-base`, and `apps` as boolean outputs, and `alert`
-    includes `detect` in `needs`, so a detector failure is never silent.
-    `tests/test_deploy_affected.py` holds the classifier, its standalone
-    `python3 -I -S` invocation, and the contract coverage.
+    `workflow_dispatch`, non-`apps` stack or version files
+    (`Pulumi.<stack>.yaml`, `versions/physical.yaml`,
+    `versions/k8s-base.yaml`, `versions/shared.yaml`), `Pulumi.yaml`, any
+    other file under `src/`, or any shared infrastructure file
+    (`.github/`, `mise.toml`, `pyproject.toml`, `uv.lock`, `sdks/`,
+    `packages/`) — falls back conservatively to every deployed stack.
+    `detect` writes `physical`, `dns`, `k8s-base`, and `apps` as boolean
+    outputs, and `alert` includes `detect` in `needs`, so a detector
+    failure is never silent.
+    `tests/test_deploy_affected.py` holds the classifier, what it makes
+    of each answer the API gives, its step run from the job's checkout
+    alone, and the contract coverage.
 -   **Merge side runs `up` only — except `physical`, which gets a plan
     job** (2026-08-24, superseding the pure-up shape): for
     `dns`, `k8s-base` and `apps`, each `Up` step runs `stack-up` with

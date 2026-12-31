@@ -2,10 +2,23 @@
 
     python3 -I -S src/kluster/scripts/deploy_affected.py
 
-`deploy.yml`'s `detect` step, run from the root of a checkout. For each
-deployed stack (`physical`, `dns`, `k8s-base`, `apps`), it writes
-`<stack>=true` or `<stack>=false` to the file `GITHUB_OUTPUT` names and prints
-a concise summary of the classification to standard output.
+`deploy.yml`'s `detect` step. For each deployed stack (`physical`, `dns`,
+`k8s-base`, `apps`), it writes `<stack>=true` or `<stack>=false` to the file
+`GITHUB_OUTPUT` names and prints a concise summary of the classification to
+standard output.
+
+**Paths decide only where the last successful deploy is the commit the push
+started from**, `github.event.before`. In every other case each deployed stack
+is selected: a run between the two may have applied some of its stacks before it
+failed, and no difference between two commits shows that. Where the push reverts
+the commit whose run failed, the difference from the last deploy is empty, and
+the stacks still hold what that run wrote. With nothing between them, the push's
+own changes are all that an apply can find, so a push that changes no file
+selects no stack.
+
+GitHub's REST API answers in two requests, one for the last successful
+`deploy.yml` run and one for the paths the push changes, so the job checks out
+no history.
 
 Classification is a fail-closed leaf-node path allowlist backed by structural
 boundaries (`import-linter` Contracts 7 and 8 in `pyproject.toml` and
@@ -16,24 +29,20 @@ stack-scoped loading in `kluster.lib.versions`):
 -   `apps` leaf paths (`versions/apps.yaml`, `Pulumi.apps.yaml`,
     `src/kluster/stacks/apps.py`, and subdirectories under
     `src/kluster/components/apps/`) affect only `apps`.
--   Everything else — including `workflow_dispatch`, an empty or all-zero base
-    revision, a failed Actions API or `git` call, a non-ancestor last-deployed
-    commit, top-level files under `src/kluster/components/apps/`, other
-    `versions/*.yaml` files, `Pulumi.yaml`, shared code, and unknown paths —
-    falls back conservatively to all deployed stacks.
+-   Everything else — top-level files under `src/kluster/components/apps/`,
+    other `versions/*.yaml` files, `Pulumi.yaml`, shared code, and unknown
+    paths — affects every deployed stack.
 
-When `GITHUB_REPOSITORY` is set on a `push` event, the script queries GitHub's
-Actions API (over `urllib.request`, with no external `gh` dependency) for the
-last successful `deploy.yml` run on `main` and widens the diff base to that
-commit whenever it precedes `BASE_SHA`, ensuring commits from cancelled pending
-runs or failed deploys are never skipped.
+**Every answer that is not a whole list of paths over an ancestor range selects
+every deployed stack** as well: an event other than a push, a request that fails
+or an answer of another shape, a comparison whose status is not `ahead`, and one
+at the length where the API cuts its list (`COMPARE_FILES_LIMIT`).
 
-Everything external (`git` and the Actions API GET) goes through injectable
-callables (`Runner` and `HttpGet`) so tests can stand in for them. The `detect`
-job carries no project virtualenv, so this module runs by path under the
-runner's `python3 -I -S`, puts the checkout's `src/` on `sys.path` itself when
-`not __package__`, and imports only the standard library and
-`kluster.conventions`.
+The API is reached over `urllib.request` through an injectable `HttpGet`, so
+tests can stand in for it. The `detect` job carries no project virtualenv, so
+this module runs by path under the runner's `python3 -I -S`, puts the
+checkout's `src/` on `sys.path` itself when `not __package__`, and imports only
+the standard library and `kluster.conventions`.
 """
 
 from __future__ import annotations
@@ -42,14 +51,13 @@ import argparse
 import http.client
 import json
 import os
-import subprocess
 import sys
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import NamedTuple, cast
+from typing import cast
 
 if not __package__:
     # Run by path, as the job runs it: the checkout's `src/` is not on the path
@@ -139,36 +147,20 @@ INERT_SCRIPTS: frozenset[str] = frozenset(
     }
 )
 
-#: GitHub REST API coordinates for looking up the last successful deploy on `main`.
 GITHUB_API_URL = 'https://api.github.com'
+#: The workflow and the branch whose last successful run is what is deployed.
 DEPLOY_WORKFLOW = 'deploy.yml'
 DEPLOY_BRANCH = 'main'
 API_TIMEOUT_SECONDS = 15
 
+#: How many files a comparison lists at most, on its first page alone and with
+#: nothing said of the rest ("Compare two commits", GitHub's REST API). A list
+#: this long may be cut, so it is read as one that is.
+COMPARE_FILES_LIMIT = 300
 
-class Ran(NamedTuple):
-    """A finished command: its exit code and what it printed on each stream."""
-
-    returncode: int
-    stdout: str
-    stderr: str
-
-
-#: Runs a command with text on standard input and returns its exit and streams;
-#: never raises for a non-zero exit code.
-Runner = Callable[[Sequence[str], str], Ran]
 
 #: Performs an HTTP GET returning `(status_code, response_body)`; may raise `OSError` or `HTTPException`.
 HttpGet = Callable[[str, Mapping[str, str]], tuple[int, str]]
-
-
-def run(command: Sequence[str], stdin: str) -> Ran:
-    """Run `command` with `stdin` on standard input and capture text output."""
-    try:
-        done = subprocess.run(command, input=stdin, capture_output=True, text=True, check=False)
-    except OSError as error:
-        return Ran(127, '', str(error))
-    return Ran(done.returncode, done.stdout, done.stderr)
 
 
 def http_get(url: str, headers: Mapping[str, str]) -> tuple[int, str]:
@@ -220,41 +212,8 @@ def _is_apps_leaf_path(path: str) -> bool:
     return False
 
 
-def _parse_git_diff_z(output: str) -> list[str]:
-    """Parse `git diff --name-status -z` output, returning both old and new paths for renames/copies."""
-    if not output:
-        return []
-    tokens = output.split('\0')
-    if tokens and tokens[-1] == '':
-        tokens.pop()
-    paths: list[str] = []
-    index = 0
-    while index < len(tokens):
-        status = tokens[index]
-        index += 1
-        if not status:
-            raise _ConservativeFallback('malformed empty status in git diff --name-status -z')
-        code = status[0]
-        if code in {'R', 'C'}:
-            if index + 1 >= len(tokens):
-                raise _ConservativeFallback(f'truncated rename/copy entry for status {status!r}')
-            paths.append(tokens[index].removeprefix('./'))
-            paths.append(tokens[index + 1].removeprefix('./'))
-            index += 2
-        else:
-            if index >= len(tokens):
-                raise _ConservativeFallback(f'truncated path entry for status {status!r}')
-            paths.append(tokens[index].removeprefix('./'))
-            index += 1
-    return paths
-
-
-def _last_successful_deploy_sha(repository: str, token: str, fetcher: HttpGet) -> str:
-    """Head SHA of the latest successful `deploy.yml` run on `main` via GitHub's REST API."""
-    url = (
-        f'{GITHUB_API_URL}/repos/{repository}/actions/workflows/{DEPLOY_WORKFLOW}/runs'
-        f'?branch={DEPLOY_BRANCH}&status=success&per_page=1'
-    )
+def _api_object(path: str, token: str, fetcher: HttpGet) -> dict[str, object]:
+    """The JSON object GitHub's REST API answers a GET of `path` with; raises the fallback on any other answer."""
     headers: dict[str, str] = {
         'Accept': 'application/vnd.github+json',
         'User-Agent': 'kluster-deploy-affected',
@@ -263,65 +222,61 @@ def _last_successful_deploy_sha(repository: str, token: str, fetcher: HttpGet) -
     if token:
         headers['Authorization'] = f'Bearer {token}'
     try:
-        status, body = fetcher(url, headers)
+        status, body = fetcher(f'{GITHUB_API_URL}/{path}', headers)
     except (OSError, http.client.HTTPException) as error:
-        raise _ConservativeFallback(f'Actions API request failed: {error}') from error
+        raise _ConservativeFallback(f'GET {path} failed: {error}') from error
     if status != 200:
-        raise _ConservativeFallback(f'Actions API returned HTTP {status}')
+        raise _ConservativeFallback(f'GET {path} returned HTTP {status}')
     try:
         payload: object = json.loads(body)
     except json.JSONDecodeError as error:
-        raise _ConservativeFallback(f'Actions API returned invalid JSON: {error}') from error
+        raise _ConservativeFallback(f'GET {path} returned invalid JSON: {error}') from error
     if not isinstance(payload, dict):
-        raise _ConservativeFallback('Actions API payload is not an object')
-    runs = cast('dict[str, object]', payload).get('workflow_runs')
-    if not isinstance(runs, list) or not runs:
-        raise _ConservativeFallback(f'no prior successful {DEPLOY_WORKFLOW} run on {DEPLOY_BRANCH}')
-    first: object = cast('list[object]', runs)[0]
-    if not isinstance(first, dict):
-        raise _ConservativeFallback('Actions API workflow_runs entry is not an object')
-    head_sha = cast('dict[str, object]', first).get('head_sha')
-    if not isinstance(head_sha, str) or not head_sha or head_sha.strip('0') == '':
-        raise _ConservativeFallback('Actions API workflow_runs entry missing head_sha')
-    return head_sha
+        raise _ConservativeFallback(f'GET {path} returned no JSON object')
+    return cast('dict[str, object]', payload)
 
 
-def _is_ancestor(runner: Runner, root: Path, ancestor: str, descendant: str) -> bool:
-    """Whether `ancestor` is an ancestor of `descendant` in `root`; raises fallback on git errors."""
-    done = runner(['git', '-C', str(root), 'merge-base', '--is-ancestor', ancestor, descendant], '')
-    if done.returncode == 0:
-        return True
-    if done.returncode == 1:
-        return False
-    raise _ConservativeFallback(f'git merge-base --is-ancestor {ancestor} {descendant} failed: {done.stderr.strip()}')
+def _require_deployed(repository: str, commit: str, token: str, fetcher: HttpGet) -> None:
+    """Raise the fallback unless the latest successful `deploy.yml` run on `main` is one of `commit`."""
+    payload = _api_object(
+        f'repos/{repository}/actions/workflows/{DEPLOY_WORKFLOW}/runs?branch={DEPLOY_BRANCH}&status=success&per_page=1',
+        token,
+        fetcher,
+    )
+    runs = payload.get('workflow_runs')
+    last = cast('list[object]', runs)[0] if isinstance(runs, list) and runs else None
+    deployed = cast('dict[str, object]', last).get('head_sha') if isinstance(last, dict) else None
+    if deployed != commit:
+        raise _ConservativeFallback(f'the push started from {commit!r}, and the last successful deploy is {deployed!r}')
 
 
-def _resolve_effective_base(
-    *,
-    root: Path,
-    runner: Runner,
-    base: str,
-    head: str,
-    repository: str,
-    token: str,
-    fetcher: HttpGet,
-) -> tuple[str, str | None]:
-    """Resolve the effective diff base against the last successful deploy on `main`.
-
-    When a concurrency-collapsed pending run or a prior failed deploy sits
-    between the last successful deploy and `base`, widens the diff base to the
-    last successful deploy's head commit so no unapplied commit is skipped.
-    """
-    if not repository:
-        return base, None
-    last_deployed = _last_successful_deploy_sha(repository, token, fetcher)
-    if not _is_ancestor(runner, root, last_deployed, head):
-        raise _ConservativeFallback(f'last successful deploy {last_deployed} is not an ancestor of {head}')
-    if last_deployed == base:
-        return base, None
-    if _is_ancestor(runner, root, last_deployed, base):
-        return last_deployed, f'widened base from {base[:12]} to last successful deploy {last_deployed[:12]}'
-    return base, None
+def _changed_paths(repository: str, base: str, head: str, token: str, fetcher: HttpGet) -> list[str]:
+    """Every path that differs between `base` and its descendant `head`, a renamed file under both its names."""
+    # `per_page` bounds the commits, which nothing here reads: the files come
+    # whole with the first page whatever it is, and with no other page.
+    payload = _api_object(f'repos/{repository}/compare/{base}...{head}?per_page=1', token, fetcher)
+    status = payload.get('status')
+    if status != 'ahead':
+        raise _ConservativeFallback(f'the comparison of {base[:12]} with {head[:12]} is {status!r}, not ahead')
+    files = payload.get('files')
+    if not isinstance(files, list):
+        raise _ConservativeFallback('the comparison lists no files')
+    entries = cast('list[object]', files)
+    if len(entries) >= COMPARE_FILES_LIMIT:
+        raise _ConservativeFallback(f'the comparison lists {len(entries)} files, where the API cuts its list')
+    paths: list[str] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise _ConservativeFallback('the comparison lists a file that is not an object')
+        changed = cast('dict[str, object]', entry)
+        names = [changed.get('filename')]
+        if changed.get('status') == 'renamed' or 'previous_filename' in changed:
+            names.append(changed.get('previous_filename'))
+        for name in names:
+            if not isinstance(name, str) or not name:
+                raise _ConservativeFallback('the comparison lists a file without its name')
+            paths.append(name)
+    return paths
 
 
 def detect_affected(
@@ -329,46 +284,18 @@ def detect_affected(
     event_name: str,
     base: str,
     head: str,
-    root: Path,
-    runner: Runner = run,
-    repository: str = '',
+    repository: str,
     token: str = '',
     fetcher: HttpGet = http_get,
 ) -> Detection:
-    """Return the set of deployed stacks affected by `base..head` in `root`."""
-    if event_name == 'workflow_dispatch':
-        return Detection(ALL_STACKS, ('workflow_dispatch always runs all stacks',), fallback=True)
-    if not base or not head or base.strip('0') == '' or head.strip('0') == '':
-        return Detection(ALL_STACKS, (f'missing or zero revision (base={base!r}, head={head!r})',), fallback=True)
-
+    """The deployed stacks that the push of `repository`'s `main` from `base` to `head` affects."""
     try:
-        effective_base, widen_reason = _resolve_effective_base(
-            root=root,
-            runner=runner,
-            base=base,
-            head=head,
-            repository=repository if event_name == 'push' else '',
-            token=token,
-            fetcher=fetcher,
-        )
-
-        diff = runner(['git', '-C', str(root), 'diff', '--name-status', '-z', f'{effective_base}..{head}'], '')
-        if diff.returncode != 0:
-            raise _ConservativeFallback(f'git diff {effective_base}..{head} failed: {diff.stderr.strip()}')
-
-        changed_paths = _parse_git_diff_z(diff.stdout)
-        if not changed_paths:
-            empty_reasons = (
-                (widen_reason, 'no changed paths in commit range')
-                if widen_reason
-                else ('no changed paths in commit range',)
-            )
-            return Detection(frozenset(), empty_reasons)
-
+        if event_name != 'push':
+            raise _ConservativeFallback(f'event {event_name!r} is no push')
+        _require_deployed(repository, base, token, fetcher)
         affected: set[str] = set()
-        reasons: list[str] = [widen_reason] if widen_reason else []
-
-        for path in changed_paths:
+        reasons: list[str] = [f'the push {base[:12]}..{head[:12]}, from the last successful deploy']
+        for path in _changed_paths(repository, base, head, token, fetcher):
             if _is_inert_path(path):
                 reasons.append(f'{path} -> inert')
                 continue
@@ -384,19 +311,17 @@ def detect_affected(
 
 
 def _parse_args(argv: Sequence[str], environ: Mapping[str, str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description='Detect deployed Pulumi stacks affected by a commit range.')
+    parser = argparse.ArgumentParser(description='Detect the deployed Pulumi stacks a push to main affects.')
     parser.add_argument('--event', default=environ.get('EVENT_NAME', ''), help='GitHub event name')
-    parser.add_argument('--base', default=environ.get('BASE_SHA', ''), help='Base commit SHA')
+    parser.add_argument('--base', default=environ.get('BASE_SHA', ''), help='SHA of the commit the push started from')
     parser.add_argument('--head', default=environ.get('HEAD_SHA', ''), help='Head commit SHA')
     parser.add_argument('--repository', default=environ.get('GITHUB_REPOSITORY', ''), help='GitHub owner/repo')
-    parser.add_argument('--root', type=Path, default=Path('.'), help='Repository root path')
     return parser.parse_args(list(argv))
 
 
 def main(
     argv: Sequence[str] | None = None,
     environ: Mapping[str, str] = os.environ,
-    runner: Runner = run,
     fetcher: HttpGet = http_get,
 ) -> int:
     args = _parse_args(sys.argv[1:] if argv is None else argv, environ)
@@ -404,8 +329,6 @@ def main(
         event_name=cast('str', args.event),
         base=cast('str', args.base),
         head=cast('str', args.head),
-        root=cast('Path', args.root),
-        runner=runner,
         repository=cast('str', args.repository),
         token=environ.get('GITHUB_TOKEN', ''),
         fetcher=fetcher,

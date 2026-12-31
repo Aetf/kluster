@@ -1274,14 +1274,6 @@ def _physical_gate_passed(results: Mapping[str, str]) -> bool:
     return all(results[job] in {'success', 'skipped'} for job in ('plan-physical', 'up-physical'))
 
 
-def test_detect_job_grants_actions_read_for_effective_base_widening() -> None:
-    """`detect` carries `contents: read` and `actions: read` so it can query the last successful `deploy.yml` run."""
-    jobs = workflow_jobs(read_workflow(DEPLOY), github_name(DEPLOY))
-    detect = jobs['detect']
-    permissions = mapping(detect.get('permissions'), 'deploy.yml detect permissions:')
-    assert permissions == {'contents': 'read', 'actions': 'read'}
-
-
 def test_plan_physical_runs_only_when_detect_selects_physical() -> None:
     """`plan-physical` needs `detect` and runs iff `detect` succeeded with `physical == 'true'`."""
     needs, chain, _ = _deploy_job('plan-physical')
