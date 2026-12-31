@@ -68,7 +68,7 @@
   "versions:chart-volsync": {
     "definitions": true,
     "repository": "https://backube.github.io/helm-charts/",
-    "version": "0.16.0"
+    "version": "0.17.0"
   },
   "versions:manifest-gateway-api": {
     "asset": "experimental-install.yaml",

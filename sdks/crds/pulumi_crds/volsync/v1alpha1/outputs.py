@@ -109,6 +109,8 @@ __all__ = [
     'ReplicationDestinationSpecRcloneMoverSecurityContextSysctlsPatch',
     'ReplicationDestinationSpecRcloneMoverSecurityContextWindowsOptions',
     'ReplicationDestinationSpecRcloneMoverSecurityContextWindowsOptionsPatch',
+    'ReplicationDestinationSpecRcloneMoverTolerations',
+    'ReplicationDestinationSpecRcloneMoverTolerationsPatch',
     'ReplicationDestinationSpecRcloneMoverVolumes',
     'ReplicationDestinationSpecRcloneMoverVolumesPatch',
     'ReplicationDestinationSpecRcloneMoverVolumesVolumeSource',
@@ -209,6 +211,8 @@ __all__ = [
     'ReplicationDestinationSpecResticMoverSecurityContextSysctlsPatch',
     'ReplicationDestinationSpecResticMoverSecurityContextWindowsOptions',
     'ReplicationDestinationSpecResticMoverSecurityContextWindowsOptionsPatch',
+    'ReplicationDestinationSpecResticMoverTolerations',
+    'ReplicationDestinationSpecResticMoverTolerationsPatch',
     'ReplicationDestinationSpecResticMoverVolumes',
     'ReplicationDestinationSpecResticMoverVolumesPatch',
     'ReplicationDestinationSpecResticMoverVolumesVolumeSource',
@@ -313,6 +317,8 @@ __all__ = [
     'ReplicationDestinationSpecRsyncTLSMoverSecurityContextSysctlsPatch',
     'ReplicationDestinationSpecRsyncTLSMoverSecurityContextWindowsOptions',
     'ReplicationDestinationSpecRsyncTLSMoverSecurityContextWindowsOptionsPatch',
+    'ReplicationDestinationSpecRsyncTLSMoverTolerations',
+    'ReplicationDestinationSpecRsyncTLSMoverTolerationsPatch',
     'ReplicationDestinationSpecRsyncTLSMoverVolumes',
     'ReplicationDestinationSpecRsyncTLSMoverVolumesPatch',
     'ReplicationDestinationSpecRsyncTLSMoverVolumesVolumeSource',
@@ -432,6 +438,8 @@ __all__ = [
     'ReplicationSourceSpecRcloneMoverSecurityContextSysctlsPatch',
     'ReplicationSourceSpecRcloneMoverSecurityContextWindowsOptions',
     'ReplicationSourceSpecRcloneMoverSecurityContextWindowsOptionsPatch',
+    'ReplicationSourceSpecRcloneMoverTolerations',
+    'ReplicationSourceSpecRcloneMoverTolerationsPatch',
     'ReplicationSourceSpecRcloneMoverVolumes',
     'ReplicationSourceSpecRcloneMoverVolumesPatch',
     'ReplicationSourceSpecRcloneMoverVolumesVolumeSource',
@@ -448,6 +456,8 @@ __all__ = [
     'ReplicationSourceSpecRestic',
     'ReplicationSourceSpecResticCustomCA',
     'ReplicationSourceSpecResticCustomCAPatch',
+    'ReplicationSourceSpecResticExclude',
+    'ReplicationSourceSpecResticExcludePatch',
     'ReplicationSourceSpecResticMoverAffinity',
     'ReplicationSourceSpecResticMoverAffinityNodeAffinity',
     'ReplicationSourceSpecResticMoverAffinityNodeAffinityPatch',
@@ -532,6 +542,8 @@ __all__ = [
     'ReplicationSourceSpecResticMoverSecurityContextSysctlsPatch',
     'ReplicationSourceSpecResticMoverSecurityContextWindowsOptions',
     'ReplicationSourceSpecResticMoverSecurityContextWindowsOptionsPatch',
+    'ReplicationSourceSpecResticMoverTolerations',
+    'ReplicationSourceSpecResticMoverTolerationsPatch',
     'ReplicationSourceSpecResticMoverVolumes',
     'ReplicationSourceSpecResticMoverVolumesPatch',
     'ReplicationSourceSpecResticMoverVolumesVolumeSource',
@@ -638,6 +650,8 @@ __all__ = [
     'ReplicationSourceSpecRsyncTLSMoverSecurityContextSysctlsPatch',
     'ReplicationSourceSpecRsyncTLSMoverSecurityContextWindowsOptions',
     'ReplicationSourceSpecRsyncTLSMoverSecurityContextWindowsOptionsPatch',
+    'ReplicationSourceSpecRsyncTLSMoverTolerations',
+    'ReplicationSourceSpecRsyncTLSMoverTolerationsPatch',
     'ReplicationSourceSpecRsyncTLSMoverVolumes',
     'ReplicationSourceSpecRsyncTLSMoverVolumesPatch',
     'ReplicationSourceSpecRsyncTLSMoverVolumesVolumeSource',
@@ -736,6 +750,8 @@ __all__ = [
     'ReplicationSourceSpecSyncthingMoverSecurityContextSysctlsPatch',
     'ReplicationSourceSpecSyncthingMoverSecurityContextWindowsOptions',
     'ReplicationSourceSpecSyncthingMoverSecurityContextWindowsOptionsPatch',
+    'ReplicationSourceSpecSyncthingMoverTolerations',
+    'ReplicationSourceSpecSyncthingMoverTolerationsPatch',
     'ReplicationSourceSpecSyncthingMoverVolumes',
     'ReplicationSourceSpecSyncthingMoverVolumesPatch',
     'ReplicationSourceSpecSyncthingMoverVolumesVolumeSource',
@@ -1070,6 +1086,8 @@ class ReplicationDestinationSpecRclone(dict):
             suggest = "mover_security_context"
         elif key == "moverServiceAccount":
             suggest = "mover_service_account"
+        elif key == "moverTolerations":
+            suggest = "mover_tolerations"
         elif key == "moverVolumes":
             suggest = "mover_volumes"
         elif key == "rcloneConfig":
@@ -1106,6 +1124,7 @@ class ReplicationDestinationSpecRclone(dict):
                  mover_resources: Optional['outputs.ReplicationDestinationSpecRcloneMoverResources'] = None,
                  mover_security_context: Optional['outputs.ReplicationDestinationSpecRcloneMoverSecurityContext'] = None,
                  mover_service_account: Optional[_builtins.str] = None,
+                 mover_tolerations: Optional[Sequence['outputs.ReplicationDestinationSpecRcloneMoverTolerations']] = None,
                  mover_volumes: Optional[Sequence['outputs.ReplicationDestinationSpecRcloneMoverVolumes']] = None,
                  rclone_config: Optional[_builtins.str] = None,
                  rclone_config_section: Optional[_builtins.str] = None,
@@ -1134,6 +1153,8 @@ class ReplicationDestinationSpecRclone(dict):
             pulumi.set(__self__, "mover_security_context", mover_security_context)
         if mover_service_account is not None:
             pulumi.set(__self__, "mover_service_account", mover_service_account)
+        if mover_tolerations is not None:
+            pulumi.set(__self__, "mover_tolerations", mover_tolerations)
         if mover_volumes is not None:
             pulumi.set(__self__, "mover_volumes", mover_volumes)
         if rclone_config is not None:
@@ -1201,6 +1222,11 @@ class ReplicationDestinationSpecRclone(dict):
     @pulumi.getter(name="moverServiceAccount")
     def mover_service_account(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "mover_service_account")
+
+    @_builtins.property
+    @pulumi.getter(name="moverTolerations")
+    def mover_tolerations(self) -> Optional[Sequence['outputs.ReplicationDestinationSpecRcloneMoverTolerations']]:
+        return pulumi.get(self, "mover_tolerations")
 
     @_builtins.property
     @pulumi.getter(name="moverVolumes")
@@ -4788,6 +4814,130 @@ class ReplicationDestinationSpecRcloneMoverSecurityContextWindowsOptionsPatch(di
 
 
 @pulumi.output_type
+class ReplicationDestinationSpecRcloneMoverTolerations(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "tolerationSeconds":
+            suggest = "toleration_seconds"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ReplicationDestinationSpecRcloneMoverTolerations. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ReplicationDestinationSpecRcloneMoverTolerations.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ReplicationDestinationSpecRcloneMoverTolerations.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 effect: Optional[_builtins.str] = None,
+                 key: Optional[_builtins.str] = None,
+                 operator: Optional[_builtins.str] = None,
+                 toleration_seconds: Optional[_builtins.int] = None,
+                 value: Optional[_builtins.str] = None):
+        if effect is not None:
+            pulumi.set(__self__, "effect", effect)
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if operator is not None:
+            pulumi.set(__self__, "operator", operator)
+        if toleration_seconds is not None:
+            pulumi.set(__self__, "toleration_seconds", toleration_seconds)
+        if value is not None:
+            pulumi.set(__self__, "value", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def effect(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "effect")
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "key")
+
+    @_builtins.property
+    @pulumi.getter
+    def operator(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "operator")
+
+    @_builtins.property
+    @pulumi.getter(name="tolerationSeconds")
+    def toleration_seconds(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "toleration_seconds")
+
+    @_builtins.property
+    @pulumi.getter
+    def value(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "value")
+
+
+@pulumi.output_type
+class ReplicationDestinationSpecRcloneMoverTolerationsPatch(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "tolerationSeconds":
+            suggest = "toleration_seconds"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ReplicationDestinationSpecRcloneMoverTolerationsPatch. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ReplicationDestinationSpecRcloneMoverTolerationsPatch.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ReplicationDestinationSpecRcloneMoverTolerationsPatch.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 effect: Optional[_builtins.str] = None,
+                 key: Optional[_builtins.str] = None,
+                 operator: Optional[_builtins.str] = None,
+                 toleration_seconds: Optional[_builtins.int] = None,
+                 value: Optional[_builtins.str] = None):
+        if effect is not None:
+            pulumi.set(__self__, "effect", effect)
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if operator is not None:
+            pulumi.set(__self__, "operator", operator)
+        if toleration_seconds is not None:
+            pulumi.set(__self__, "toleration_seconds", toleration_seconds)
+        if value is not None:
+            pulumi.set(__self__, "value", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def effect(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "effect")
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "key")
+
+    @_builtins.property
+    @pulumi.getter
+    def operator(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "operator")
+
+    @_builtins.property
+    @pulumi.getter(name="tolerationSeconds")
+    def toleration_seconds(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "toleration_seconds")
+
+    @_builtins.property
+    @pulumi.getter
+    def value(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "value")
+
+
+@pulumi.output_type
 class ReplicationDestinationSpecRcloneMoverVolumes(dict):
     @staticmethod
     def __key_warning(key: str):
@@ -5319,6 +5469,8 @@ class ReplicationDestinationSpecRclonePatch(dict):
             suggest = "mover_security_context"
         elif key == "moverServiceAccount":
             suggest = "mover_service_account"
+        elif key == "moverTolerations":
+            suggest = "mover_tolerations"
         elif key == "moverVolumes":
             suggest = "mover_volumes"
         elif key == "rcloneConfig":
@@ -5355,6 +5507,7 @@ class ReplicationDestinationSpecRclonePatch(dict):
                  mover_resources: Optional['outputs.ReplicationDestinationSpecRcloneMoverResourcesPatch'] = None,
                  mover_security_context: Optional['outputs.ReplicationDestinationSpecRcloneMoverSecurityContextPatch'] = None,
                  mover_service_account: Optional[_builtins.str] = None,
+                 mover_tolerations: Optional[Sequence['outputs.ReplicationDestinationSpecRcloneMoverTolerationsPatch']] = None,
                  mover_volumes: Optional[Sequence['outputs.ReplicationDestinationSpecRcloneMoverVolumesPatch']] = None,
                  rclone_config: Optional[_builtins.str] = None,
                  rclone_config_section: Optional[_builtins.str] = None,
@@ -5383,6 +5536,8 @@ class ReplicationDestinationSpecRclonePatch(dict):
             pulumi.set(__self__, "mover_security_context", mover_security_context)
         if mover_service_account is not None:
             pulumi.set(__self__, "mover_service_account", mover_service_account)
+        if mover_tolerations is not None:
+            pulumi.set(__self__, "mover_tolerations", mover_tolerations)
         if mover_volumes is not None:
             pulumi.set(__self__, "mover_volumes", mover_volumes)
         if rclone_config is not None:
@@ -5452,6 +5607,11 @@ class ReplicationDestinationSpecRclonePatch(dict):
         return pulumi.get(self, "mover_service_account")
 
     @_builtins.property
+    @pulumi.getter(name="moverTolerations")
+    def mover_tolerations(self) -> Optional[Sequence['outputs.ReplicationDestinationSpecRcloneMoverTolerationsPatch']]:
+        return pulumi.get(self, "mover_tolerations")
+
+    @_builtins.property
     @pulumi.getter(name="moverVolumes")
     def mover_volumes(self) -> Optional[Sequence['outputs.ReplicationDestinationSpecRcloneMoverVolumesPatch']]:
         return pulumi.get(self, "mover_volumes")
@@ -5507,6 +5667,8 @@ class ReplicationDestinationSpecRestic(dict):
             suggest = "destination_pvc"
         elif key == "enableFileDeletion":
             suggest = "enable_file_deletion"
+        elif key == "enableSparseRestore":
+            suggest = "enable_sparse_restore"
         elif key == "moverAffinity":
             suggest = "mover_affinity"
         elif key == "moverPodLabels":
@@ -5517,6 +5679,8 @@ class ReplicationDestinationSpecRestic(dict):
             suggest = "mover_security_context"
         elif key == "moverServiceAccount":
             suggest = "mover_service_account"
+        elif key == "moverTolerations":
+            suggest = "mover_tolerations"
         elif key == "moverVolumes":
             suggest = "mover_volumes"
         elif key == "restoreAsOf":
@@ -5549,11 +5713,13 @@ class ReplicationDestinationSpecRestic(dict):
                  custom_ca: Optional['outputs.ReplicationDestinationSpecResticCustomCA'] = None,
                  destination_pvc: Optional[_builtins.str] = None,
                  enable_file_deletion: Optional[_builtins.bool] = None,
+                 enable_sparse_restore: Optional[_builtins.bool] = None,
                  mover_affinity: Optional['outputs.ReplicationDestinationSpecResticMoverAffinity'] = None,
                  mover_pod_labels: Optional[Mapping[str, _builtins.str]] = None,
                  mover_resources: Optional['outputs.ReplicationDestinationSpecResticMoverResources'] = None,
                  mover_security_context: Optional['outputs.ReplicationDestinationSpecResticMoverSecurityContext'] = None,
                  mover_service_account: Optional[_builtins.str] = None,
+                 mover_tolerations: Optional[Sequence['outputs.ReplicationDestinationSpecResticMoverTolerations']] = None,
                  mover_volumes: Optional[Sequence['outputs.ReplicationDestinationSpecResticMoverVolumes']] = None,
                  previous: Optional[_builtins.int] = None,
                  repository: Optional[_builtins.str] = None,
@@ -5582,6 +5748,8 @@ class ReplicationDestinationSpecRestic(dict):
             pulumi.set(__self__, "destination_pvc", destination_pvc)
         if enable_file_deletion is not None:
             pulumi.set(__self__, "enable_file_deletion", enable_file_deletion)
+        if enable_sparse_restore is not None:
+            pulumi.set(__self__, "enable_sparse_restore", enable_sparse_restore)
         if mover_affinity is not None:
             pulumi.set(__self__, "mover_affinity", mover_affinity)
         if mover_pod_labels is not None:
@@ -5592,6 +5760,8 @@ class ReplicationDestinationSpecRestic(dict):
             pulumi.set(__self__, "mover_security_context", mover_security_context)
         if mover_service_account is not None:
             pulumi.set(__self__, "mover_service_account", mover_service_account)
+        if mover_tolerations is not None:
+            pulumi.set(__self__, "mover_tolerations", mover_tolerations)
         if mover_volumes is not None:
             pulumi.set(__self__, "mover_volumes", mover_volumes)
         if previous is not None:
@@ -5661,6 +5831,11 @@ class ReplicationDestinationSpecRestic(dict):
         return pulumi.get(self, "enable_file_deletion")
 
     @_builtins.property
+    @pulumi.getter(name="enableSparseRestore")
+    def enable_sparse_restore(self) -> Optional[_builtins.bool]:
+        return pulumi.get(self, "enable_sparse_restore")
+
+    @_builtins.property
     @pulumi.getter(name="moverAffinity")
     def mover_affinity(self) -> Optional['outputs.ReplicationDestinationSpecResticMoverAffinity']:
         return pulumi.get(self, "mover_affinity")
@@ -5684,6 +5859,11 @@ class ReplicationDestinationSpecRestic(dict):
     @pulumi.getter(name="moverServiceAccount")
     def mover_service_account(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "mover_service_account")
+
+    @_builtins.property
+    @pulumi.getter(name="moverTolerations")
+    def mover_tolerations(self) -> Optional[Sequence['outputs.ReplicationDestinationSpecResticMoverTolerations']]:
+        return pulumi.get(self, "mover_tolerations")
 
     @_builtins.property
     @pulumi.getter(name="moverVolumes")
@@ -9271,6 +9451,130 @@ class ReplicationDestinationSpecResticMoverSecurityContextWindowsOptionsPatch(di
 
 
 @pulumi.output_type
+class ReplicationDestinationSpecResticMoverTolerations(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "tolerationSeconds":
+            suggest = "toleration_seconds"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ReplicationDestinationSpecResticMoverTolerations. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ReplicationDestinationSpecResticMoverTolerations.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ReplicationDestinationSpecResticMoverTolerations.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 effect: Optional[_builtins.str] = None,
+                 key: Optional[_builtins.str] = None,
+                 operator: Optional[_builtins.str] = None,
+                 toleration_seconds: Optional[_builtins.int] = None,
+                 value: Optional[_builtins.str] = None):
+        if effect is not None:
+            pulumi.set(__self__, "effect", effect)
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if operator is not None:
+            pulumi.set(__self__, "operator", operator)
+        if toleration_seconds is not None:
+            pulumi.set(__self__, "toleration_seconds", toleration_seconds)
+        if value is not None:
+            pulumi.set(__self__, "value", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def effect(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "effect")
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "key")
+
+    @_builtins.property
+    @pulumi.getter
+    def operator(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "operator")
+
+    @_builtins.property
+    @pulumi.getter(name="tolerationSeconds")
+    def toleration_seconds(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "toleration_seconds")
+
+    @_builtins.property
+    @pulumi.getter
+    def value(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "value")
+
+
+@pulumi.output_type
+class ReplicationDestinationSpecResticMoverTolerationsPatch(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "tolerationSeconds":
+            suggest = "toleration_seconds"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ReplicationDestinationSpecResticMoverTolerationsPatch. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ReplicationDestinationSpecResticMoverTolerationsPatch.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ReplicationDestinationSpecResticMoverTolerationsPatch.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 effect: Optional[_builtins.str] = None,
+                 key: Optional[_builtins.str] = None,
+                 operator: Optional[_builtins.str] = None,
+                 toleration_seconds: Optional[_builtins.int] = None,
+                 value: Optional[_builtins.str] = None):
+        if effect is not None:
+            pulumi.set(__self__, "effect", effect)
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if operator is not None:
+            pulumi.set(__self__, "operator", operator)
+        if toleration_seconds is not None:
+            pulumi.set(__self__, "toleration_seconds", toleration_seconds)
+        if value is not None:
+            pulumi.set(__self__, "value", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def effect(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "effect")
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "key")
+
+    @_builtins.property
+    @pulumi.getter
+    def operator(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "operator")
+
+    @_builtins.property
+    @pulumi.getter(name="tolerationSeconds")
+    def toleration_seconds(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "toleration_seconds")
+
+    @_builtins.property
+    @pulumi.getter
+    def value(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "value")
+
+
+@pulumi.output_type
 class ReplicationDestinationSpecResticMoverVolumes(dict):
     @staticmethod
     def __key_warning(key: str):
@@ -9802,6 +10106,8 @@ class ReplicationDestinationSpecResticPatch(dict):
             suggest = "destination_pvc"
         elif key == "enableFileDeletion":
             suggest = "enable_file_deletion"
+        elif key == "enableSparseRestore":
+            suggest = "enable_sparse_restore"
         elif key == "moverAffinity":
             suggest = "mover_affinity"
         elif key == "moverPodLabels":
@@ -9812,6 +10118,8 @@ class ReplicationDestinationSpecResticPatch(dict):
             suggest = "mover_security_context"
         elif key == "moverServiceAccount":
             suggest = "mover_service_account"
+        elif key == "moverTolerations":
+            suggest = "mover_tolerations"
         elif key == "moverVolumes":
             suggest = "mover_volumes"
         elif key == "restoreAsOf":
@@ -9844,11 +10152,13 @@ class ReplicationDestinationSpecResticPatch(dict):
                  custom_ca: Optional['outputs.ReplicationDestinationSpecResticCustomCAPatch'] = None,
                  destination_pvc: Optional[_builtins.str] = None,
                  enable_file_deletion: Optional[_builtins.bool] = None,
+                 enable_sparse_restore: Optional[_builtins.bool] = None,
                  mover_affinity: Optional['outputs.ReplicationDestinationSpecResticMoverAffinityPatch'] = None,
                  mover_pod_labels: Optional[Mapping[str, _builtins.str]] = None,
                  mover_resources: Optional['outputs.ReplicationDestinationSpecResticMoverResourcesPatch'] = None,
                  mover_security_context: Optional['outputs.ReplicationDestinationSpecResticMoverSecurityContextPatch'] = None,
                  mover_service_account: Optional[_builtins.str] = None,
+                 mover_tolerations: Optional[Sequence['outputs.ReplicationDestinationSpecResticMoverTolerationsPatch']] = None,
                  mover_volumes: Optional[Sequence['outputs.ReplicationDestinationSpecResticMoverVolumesPatch']] = None,
                  previous: Optional[_builtins.int] = None,
                  repository: Optional[_builtins.str] = None,
@@ -9877,6 +10187,8 @@ class ReplicationDestinationSpecResticPatch(dict):
             pulumi.set(__self__, "destination_pvc", destination_pvc)
         if enable_file_deletion is not None:
             pulumi.set(__self__, "enable_file_deletion", enable_file_deletion)
+        if enable_sparse_restore is not None:
+            pulumi.set(__self__, "enable_sparse_restore", enable_sparse_restore)
         if mover_affinity is not None:
             pulumi.set(__self__, "mover_affinity", mover_affinity)
         if mover_pod_labels is not None:
@@ -9887,6 +10199,8 @@ class ReplicationDestinationSpecResticPatch(dict):
             pulumi.set(__self__, "mover_security_context", mover_security_context)
         if mover_service_account is not None:
             pulumi.set(__self__, "mover_service_account", mover_service_account)
+        if mover_tolerations is not None:
+            pulumi.set(__self__, "mover_tolerations", mover_tolerations)
         if mover_volumes is not None:
             pulumi.set(__self__, "mover_volumes", mover_volumes)
         if previous is not None:
@@ -9956,6 +10270,11 @@ class ReplicationDestinationSpecResticPatch(dict):
         return pulumi.get(self, "enable_file_deletion")
 
     @_builtins.property
+    @pulumi.getter(name="enableSparseRestore")
+    def enable_sparse_restore(self) -> Optional[_builtins.bool]:
+        return pulumi.get(self, "enable_sparse_restore")
+
+    @_builtins.property
     @pulumi.getter(name="moverAffinity")
     def mover_affinity(self) -> Optional['outputs.ReplicationDestinationSpecResticMoverAffinityPatch']:
         return pulumi.get(self, "mover_affinity")
@@ -9979,6 +10298,11 @@ class ReplicationDestinationSpecResticPatch(dict):
     @pulumi.getter(name="moverServiceAccount")
     def mover_service_account(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "mover_service_account")
+
+    @_builtins.property
+    @pulumi.getter(name="moverTolerations")
+    def mover_tolerations(self) -> Optional[Sequence['outputs.ReplicationDestinationSpecResticMoverTolerationsPatch']]:
+        return pulumi.get(self, "mover_tolerations")
 
     @_builtins.property
     @pulumi.getter(name="moverVolumes")
@@ -10519,6 +10843,8 @@ class ReplicationDestinationSpecRsyncTLS(dict):
             suggest = "mover_security_context"
         elif key == "moverServiceAccount":
             suggest = "mover_service_account"
+        elif key == "moverTolerations":
+            suggest = "mover_tolerations"
         elif key == "moverVolumes":
             suggest = "mover_volumes"
         elif key == "serviceAnnotations":
@@ -10555,6 +10881,7 @@ class ReplicationDestinationSpecRsyncTLS(dict):
                  mover_resources: Optional['outputs.ReplicationDestinationSpecRsyncTLSMoverResources'] = None,
                  mover_security_context: Optional['outputs.ReplicationDestinationSpecRsyncTLSMoverSecurityContext'] = None,
                  mover_service_account: Optional[_builtins.str] = None,
+                 mover_tolerations: Optional[Sequence['outputs.ReplicationDestinationSpecRsyncTLSMoverTolerations']] = None,
                  mover_volumes: Optional[Sequence['outputs.ReplicationDestinationSpecRsyncTLSMoverVolumes']] = None,
                  service_annotations: Optional[Mapping[str, _builtins.str]] = None,
                  service_type: Optional[_builtins.str] = None,
@@ -10583,6 +10910,8 @@ class ReplicationDestinationSpecRsyncTLS(dict):
             pulumi.set(__self__, "mover_security_context", mover_security_context)
         if mover_service_account is not None:
             pulumi.set(__self__, "mover_service_account", mover_service_account)
+        if mover_tolerations is not None:
+            pulumi.set(__self__, "mover_tolerations", mover_tolerations)
         if mover_volumes is not None:
             pulumi.set(__self__, "mover_volumes", mover_volumes)
         if service_annotations is not None:
@@ -10650,6 +10979,11 @@ class ReplicationDestinationSpecRsyncTLS(dict):
     @pulumi.getter(name="moverServiceAccount")
     def mover_service_account(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "mover_service_account")
+
+    @_builtins.property
+    @pulumi.getter(name="moverTolerations")
+    def mover_tolerations(self) -> Optional[Sequence['outputs.ReplicationDestinationSpecRsyncTLSMoverTolerations']]:
+        return pulumi.get(self, "mover_tolerations")
 
     @_builtins.property
     @pulumi.getter(name="moverVolumes")
@@ -14141,6 +14475,130 @@ class ReplicationDestinationSpecRsyncTLSMoverSecurityContextWindowsOptionsPatch(
 
 
 @pulumi.output_type
+class ReplicationDestinationSpecRsyncTLSMoverTolerations(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "tolerationSeconds":
+            suggest = "toleration_seconds"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ReplicationDestinationSpecRsyncTLSMoverTolerations. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ReplicationDestinationSpecRsyncTLSMoverTolerations.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ReplicationDestinationSpecRsyncTLSMoverTolerations.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 effect: Optional[_builtins.str] = None,
+                 key: Optional[_builtins.str] = None,
+                 operator: Optional[_builtins.str] = None,
+                 toleration_seconds: Optional[_builtins.int] = None,
+                 value: Optional[_builtins.str] = None):
+        if effect is not None:
+            pulumi.set(__self__, "effect", effect)
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if operator is not None:
+            pulumi.set(__self__, "operator", operator)
+        if toleration_seconds is not None:
+            pulumi.set(__self__, "toleration_seconds", toleration_seconds)
+        if value is not None:
+            pulumi.set(__self__, "value", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def effect(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "effect")
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "key")
+
+    @_builtins.property
+    @pulumi.getter
+    def operator(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "operator")
+
+    @_builtins.property
+    @pulumi.getter(name="tolerationSeconds")
+    def toleration_seconds(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "toleration_seconds")
+
+    @_builtins.property
+    @pulumi.getter
+    def value(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "value")
+
+
+@pulumi.output_type
+class ReplicationDestinationSpecRsyncTLSMoverTolerationsPatch(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "tolerationSeconds":
+            suggest = "toleration_seconds"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ReplicationDestinationSpecRsyncTLSMoverTolerationsPatch. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ReplicationDestinationSpecRsyncTLSMoverTolerationsPatch.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ReplicationDestinationSpecRsyncTLSMoverTolerationsPatch.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 effect: Optional[_builtins.str] = None,
+                 key: Optional[_builtins.str] = None,
+                 operator: Optional[_builtins.str] = None,
+                 toleration_seconds: Optional[_builtins.int] = None,
+                 value: Optional[_builtins.str] = None):
+        if effect is not None:
+            pulumi.set(__self__, "effect", effect)
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if operator is not None:
+            pulumi.set(__self__, "operator", operator)
+        if toleration_seconds is not None:
+            pulumi.set(__self__, "toleration_seconds", toleration_seconds)
+        if value is not None:
+            pulumi.set(__self__, "value", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def effect(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "effect")
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "key")
+
+    @_builtins.property
+    @pulumi.getter
+    def operator(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "operator")
+
+    @_builtins.property
+    @pulumi.getter(name="tolerationSeconds")
+    def toleration_seconds(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "toleration_seconds")
+
+    @_builtins.property
+    @pulumi.getter
+    def value(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "value")
+
+
+@pulumi.output_type
 class ReplicationDestinationSpecRsyncTLSMoverVolumes(dict):
     @staticmethod
     def __key_warning(key: str):
@@ -14672,6 +15130,8 @@ class ReplicationDestinationSpecRsyncTLSPatch(dict):
             suggest = "mover_security_context"
         elif key == "moverServiceAccount":
             suggest = "mover_service_account"
+        elif key == "moverTolerations":
+            suggest = "mover_tolerations"
         elif key == "moverVolumes":
             suggest = "mover_volumes"
         elif key == "serviceAnnotations":
@@ -14708,6 +15168,7 @@ class ReplicationDestinationSpecRsyncTLSPatch(dict):
                  mover_resources: Optional['outputs.ReplicationDestinationSpecRsyncTLSMoverResourcesPatch'] = None,
                  mover_security_context: Optional['outputs.ReplicationDestinationSpecRsyncTLSMoverSecurityContextPatch'] = None,
                  mover_service_account: Optional[_builtins.str] = None,
+                 mover_tolerations: Optional[Sequence['outputs.ReplicationDestinationSpecRsyncTLSMoverTolerationsPatch']] = None,
                  mover_volumes: Optional[Sequence['outputs.ReplicationDestinationSpecRsyncTLSMoverVolumesPatch']] = None,
                  service_annotations: Optional[Mapping[str, _builtins.str]] = None,
                  service_type: Optional[_builtins.str] = None,
@@ -14736,6 +15197,8 @@ class ReplicationDestinationSpecRsyncTLSPatch(dict):
             pulumi.set(__self__, "mover_security_context", mover_security_context)
         if mover_service_account is not None:
             pulumi.set(__self__, "mover_service_account", mover_service_account)
+        if mover_tolerations is not None:
+            pulumi.set(__self__, "mover_tolerations", mover_tolerations)
         if mover_volumes is not None:
             pulumi.set(__self__, "mover_volumes", mover_volumes)
         if service_annotations is not None:
@@ -14803,6 +15266,11 @@ class ReplicationDestinationSpecRsyncTLSPatch(dict):
     @pulumi.getter(name="moverServiceAccount")
     def mover_service_account(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "mover_service_account")
+
+    @_builtins.property
+    @pulumi.getter(name="moverTolerations")
+    def mover_tolerations(self) -> Optional[Sequence['outputs.ReplicationDestinationSpecRsyncTLSMoverTolerationsPatch']]:
+        return pulumi.get(self, "mover_tolerations")
 
     @_builtins.property
     @pulumi.getter(name="moverVolumes")
@@ -15911,6 +16379,8 @@ class ReplicationSourceSpecRclone(dict):
             suggest = "mover_security_context"
         elif key == "moverServiceAccount":
             suggest = "mover_service_account"
+        elif key == "moverTolerations":
+            suggest = "mover_tolerations"
         elif key == "moverVolumes":
             suggest = "mover_volumes"
         elif key == "rcloneConfig":
@@ -15945,6 +16415,7 @@ class ReplicationSourceSpecRclone(dict):
                  mover_resources: Optional['outputs.ReplicationSourceSpecRcloneMoverResources'] = None,
                  mover_security_context: Optional['outputs.ReplicationSourceSpecRcloneMoverSecurityContext'] = None,
                  mover_service_account: Optional[_builtins.str] = None,
+                 mover_tolerations: Optional[Sequence['outputs.ReplicationSourceSpecRcloneMoverTolerations']] = None,
                  mover_volumes: Optional[Sequence['outputs.ReplicationSourceSpecRcloneMoverVolumes']] = None,
                  rclone_config: Optional[_builtins.str] = None,
                  rclone_config_section: Optional[_builtins.str] = None,
@@ -15969,6 +16440,8 @@ class ReplicationSourceSpecRclone(dict):
             pulumi.set(__self__, "mover_security_context", mover_security_context)
         if mover_service_account is not None:
             pulumi.set(__self__, "mover_service_account", mover_service_account)
+        if mover_tolerations is not None:
+            pulumi.set(__self__, "mover_tolerations", mover_tolerations)
         if mover_volumes is not None:
             pulumi.set(__self__, "mover_volumes", mover_volumes)
         if rclone_config is not None:
@@ -16026,6 +16499,11 @@ class ReplicationSourceSpecRclone(dict):
     @pulumi.getter(name="moverServiceAccount")
     def mover_service_account(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "mover_service_account")
+
+    @_builtins.property
+    @pulumi.getter(name="moverTolerations")
+    def mover_tolerations(self) -> Optional[Sequence['outputs.ReplicationSourceSpecRcloneMoverTolerations']]:
+        return pulumi.get(self, "mover_tolerations")
 
     @_builtins.property
     @pulumi.getter(name="moverVolumes")
@@ -19613,6 +20091,130 @@ class ReplicationSourceSpecRcloneMoverSecurityContextWindowsOptionsPatch(dict):
 
 
 @pulumi.output_type
+class ReplicationSourceSpecRcloneMoverTolerations(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "tolerationSeconds":
+            suggest = "toleration_seconds"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ReplicationSourceSpecRcloneMoverTolerations. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ReplicationSourceSpecRcloneMoverTolerations.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ReplicationSourceSpecRcloneMoverTolerations.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 effect: Optional[_builtins.str] = None,
+                 key: Optional[_builtins.str] = None,
+                 operator: Optional[_builtins.str] = None,
+                 toleration_seconds: Optional[_builtins.int] = None,
+                 value: Optional[_builtins.str] = None):
+        if effect is not None:
+            pulumi.set(__self__, "effect", effect)
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if operator is not None:
+            pulumi.set(__self__, "operator", operator)
+        if toleration_seconds is not None:
+            pulumi.set(__self__, "toleration_seconds", toleration_seconds)
+        if value is not None:
+            pulumi.set(__self__, "value", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def effect(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "effect")
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "key")
+
+    @_builtins.property
+    @pulumi.getter
+    def operator(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "operator")
+
+    @_builtins.property
+    @pulumi.getter(name="tolerationSeconds")
+    def toleration_seconds(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "toleration_seconds")
+
+    @_builtins.property
+    @pulumi.getter
+    def value(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "value")
+
+
+@pulumi.output_type
+class ReplicationSourceSpecRcloneMoverTolerationsPatch(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "tolerationSeconds":
+            suggest = "toleration_seconds"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ReplicationSourceSpecRcloneMoverTolerationsPatch. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ReplicationSourceSpecRcloneMoverTolerationsPatch.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ReplicationSourceSpecRcloneMoverTolerationsPatch.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 effect: Optional[_builtins.str] = None,
+                 key: Optional[_builtins.str] = None,
+                 operator: Optional[_builtins.str] = None,
+                 toleration_seconds: Optional[_builtins.int] = None,
+                 value: Optional[_builtins.str] = None):
+        if effect is not None:
+            pulumi.set(__self__, "effect", effect)
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if operator is not None:
+            pulumi.set(__self__, "operator", operator)
+        if toleration_seconds is not None:
+            pulumi.set(__self__, "toleration_seconds", toleration_seconds)
+        if value is not None:
+            pulumi.set(__self__, "value", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def effect(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "effect")
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "key")
+
+    @_builtins.property
+    @pulumi.getter
+    def operator(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "operator")
+
+    @_builtins.property
+    @pulumi.getter(name="tolerationSeconds")
+    def toleration_seconds(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "toleration_seconds")
+
+    @_builtins.property
+    @pulumi.getter
+    def value(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "value")
+
+
+@pulumi.output_type
 class ReplicationSourceSpecRcloneMoverVolumes(dict):
     @staticmethod
     def __key_warning(key: str):
@@ -20140,6 +20742,8 @@ class ReplicationSourceSpecRclonePatch(dict):
             suggest = "mover_security_context"
         elif key == "moverServiceAccount":
             suggest = "mover_service_account"
+        elif key == "moverTolerations":
+            suggest = "mover_tolerations"
         elif key == "moverVolumes":
             suggest = "mover_volumes"
         elif key == "rcloneConfig":
@@ -20174,6 +20778,7 @@ class ReplicationSourceSpecRclonePatch(dict):
                  mover_resources: Optional['outputs.ReplicationSourceSpecRcloneMoverResourcesPatch'] = None,
                  mover_security_context: Optional['outputs.ReplicationSourceSpecRcloneMoverSecurityContextPatch'] = None,
                  mover_service_account: Optional[_builtins.str] = None,
+                 mover_tolerations: Optional[Sequence['outputs.ReplicationSourceSpecRcloneMoverTolerationsPatch']] = None,
                  mover_volumes: Optional[Sequence['outputs.ReplicationSourceSpecRcloneMoverVolumesPatch']] = None,
                  rclone_config: Optional[_builtins.str] = None,
                  rclone_config_section: Optional[_builtins.str] = None,
@@ -20198,6 +20803,8 @@ class ReplicationSourceSpecRclonePatch(dict):
             pulumi.set(__self__, "mover_security_context", mover_security_context)
         if mover_service_account is not None:
             pulumi.set(__self__, "mover_service_account", mover_service_account)
+        if mover_tolerations is not None:
+            pulumi.set(__self__, "mover_tolerations", mover_tolerations)
         if mover_volumes is not None:
             pulumi.set(__self__, "mover_volumes", mover_volumes)
         if rclone_config is not None:
@@ -20257,6 +20864,11 @@ class ReplicationSourceSpecRclonePatch(dict):
         return pulumi.get(self, "mover_service_account")
 
     @_builtins.property
+    @pulumi.getter(name="moverTolerations")
+    def mover_tolerations(self) -> Optional[Sequence['outputs.ReplicationSourceSpecRcloneMoverTolerationsPatch']]:
+        return pulumi.get(self, "mover_tolerations")
+
+    @_builtins.property
     @pulumi.getter(name="moverVolumes")
     def mover_volumes(self) -> Optional[Sequence['outputs.ReplicationSourceSpecRcloneMoverVolumesPatch']]:
         return pulumi.get(self, "mover_volumes")
@@ -20314,6 +20926,8 @@ class ReplicationSourceSpecRestic(dict):
             suggest = "mover_security_context"
         elif key == "moverServiceAccount":
             suggest = "mover_service_account"
+        elif key == "moverTolerations":
+            suggest = "mover_tolerations"
         elif key == "moverVolumes":
             suggest = "mover_volumes"
         elif key == "pruneIntervalDays":
@@ -20342,11 +20956,13 @@ class ReplicationSourceSpecRestic(dict):
                  capacity: Optional[Union[_builtins.int, _builtins.str]] = None,
                  copy_method: Optional[_builtins.str] = None,
                  custom_ca: Optional['outputs.ReplicationSourceSpecResticCustomCA'] = None,
+                 exclude: Optional['outputs.ReplicationSourceSpecResticExclude'] = None,
                  mover_affinity: Optional['outputs.ReplicationSourceSpecResticMoverAffinity'] = None,
                  mover_pod_labels: Optional[Mapping[str, _builtins.str]] = None,
                  mover_resources: Optional['outputs.ReplicationSourceSpecResticMoverResources'] = None,
                  mover_security_context: Optional['outputs.ReplicationSourceSpecResticMoverSecurityContext'] = None,
                  mover_service_account: Optional[_builtins.str] = None,
+                 mover_tolerations: Optional[Sequence['outputs.ReplicationSourceSpecResticMoverTolerations']] = None,
                  mover_volumes: Optional[Sequence['outputs.ReplicationSourceSpecResticMoverVolumes']] = None,
                  prune_interval_days: Optional[_builtins.int] = None,
                  repository: Optional[_builtins.str] = None,
@@ -20368,6 +20984,8 @@ class ReplicationSourceSpecRestic(dict):
             pulumi.set(__self__, "copy_method", copy_method)
         if custom_ca is not None:
             pulumi.set(__self__, "custom_ca", custom_ca)
+        if exclude is not None:
+            pulumi.set(__self__, "exclude", exclude)
         if mover_affinity is not None:
             pulumi.set(__self__, "mover_affinity", mover_affinity)
         if mover_pod_labels is not None:
@@ -20378,6 +20996,8 @@ class ReplicationSourceSpecRestic(dict):
             pulumi.set(__self__, "mover_security_context", mover_security_context)
         if mover_service_account is not None:
             pulumi.set(__self__, "mover_service_account", mover_service_account)
+        if mover_tolerations is not None:
+            pulumi.set(__self__, "mover_tolerations", mover_tolerations)
         if mover_volumes is not None:
             pulumi.set(__self__, "mover_volumes", mover_volumes)
         if prune_interval_days is not None:
@@ -20429,6 +21049,11 @@ class ReplicationSourceSpecRestic(dict):
         return pulumi.get(self, "custom_ca")
 
     @_builtins.property
+    @pulumi.getter
+    def exclude(self) -> Optional['outputs.ReplicationSourceSpecResticExclude']:
+        return pulumi.get(self, "exclude")
+
+    @_builtins.property
     @pulumi.getter(name="moverAffinity")
     def mover_affinity(self) -> Optional['outputs.ReplicationSourceSpecResticMoverAffinity']:
         return pulumi.get(self, "mover_affinity")
@@ -20452,6 +21077,11 @@ class ReplicationSourceSpecRestic(dict):
     @pulumi.getter(name="moverServiceAccount")
     def mover_service_account(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "mover_service_account")
+
+    @_builtins.property
+    @pulumi.getter(name="moverTolerations")
+    def mover_tolerations(self) -> Optional[Sequence['outputs.ReplicationSourceSpecResticMoverTolerations']]:
+        return pulumi.get(self, "mover_tolerations")
 
     @_builtins.property
     @pulumi.getter(name="moverVolumes")
@@ -20583,6 +21213,32 @@ class ReplicationSourceSpecResticCustomCAPatch(dict):
     @pulumi.getter(name="secretName")
     def secret_name(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "secret_name")
+
+
+@pulumi.output_type
+class ReplicationSourceSpecResticExclude(dict):
+    def __init__(__self__, *,
+                 caches: Optional[_builtins.bool] = None):
+        if caches is not None:
+            pulumi.set(__self__, "caches", caches)
+
+    @_builtins.property
+    @pulumi.getter
+    def caches(self) -> Optional[_builtins.bool]:
+        return pulumi.get(self, "caches")
+
+
+@pulumi.output_type
+class ReplicationSourceSpecResticExcludePatch(dict):
+    def __init__(__self__, *,
+                 caches: Optional[_builtins.bool] = None):
+        if caches is not None:
+            pulumi.set(__self__, "caches", caches)
+
+    @_builtins.property
+    @pulumi.getter
+    def caches(self) -> Optional[_builtins.bool]:
+        return pulumi.get(self, "caches")
 
 
 @pulumi.output_type
@@ -24044,6 +24700,130 @@ class ReplicationSourceSpecResticMoverSecurityContextWindowsOptionsPatch(dict):
 
 
 @pulumi.output_type
+class ReplicationSourceSpecResticMoverTolerations(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "tolerationSeconds":
+            suggest = "toleration_seconds"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ReplicationSourceSpecResticMoverTolerations. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ReplicationSourceSpecResticMoverTolerations.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ReplicationSourceSpecResticMoverTolerations.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 effect: Optional[_builtins.str] = None,
+                 key: Optional[_builtins.str] = None,
+                 operator: Optional[_builtins.str] = None,
+                 toleration_seconds: Optional[_builtins.int] = None,
+                 value: Optional[_builtins.str] = None):
+        if effect is not None:
+            pulumi.set(__self__, "effect", effect)
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if operator is not None:
+            pulumi.set(__self__, "operator", operator)
+        if toleration_seconds is not None:
+            pulumi.set(__self__, "toleration_seconds", toleration_seconds)
+        if value is not None:
+            pulumi.set(__self__, "value", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def effect(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "effect")
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "key")
+
+    @_builtins.property
+    @pulumi.getter
+    def operator(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "operator")
+
+    @_builtins.property
+    @pulumi.getter(name="tolerationSeconds")
+    def toleration_seconds(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "toleration_seconds")
+
+    @_builtins.property
+    @pulumi.getter
+    def value(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "value")
+
+
+@pulumi.output_type
+class ReplicationSourceSpecResticMoverTolerationsPatch(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "tolerationSeconds":
+            suggest = "toleration_seconds"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ReplicationSourceSpecResticMoverTolerationsPatch. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ReplicationSourceSpecResticMoverTolerationsPatch.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ReplicationSourceSpecResticMoverTolerationsPatch.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 effect: Optional[_builtins.str] = None,
+                 key: Optional[_builtins.str] = None,
+                 operator: Optional[_builtins.str] = None,
+                 toleration_seconds: Optional[_builtins.int] = None,
+                 value: Optional[_builtins.str] = None):
+        if effect is not None:
+            pulumi.set(__self__, "effect", effect)
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if operator is not None:
+            pulumi.set(__self__, "operator", operator)
+        if toleration_seconds is not None:
+            pulumi.set(__self__, "toleration_seconds", toleration_seconds)
+        if value is not None:
+            pulumi.set(__self__, "value", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def effect(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "effect")
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "key")
+
+    @_builtins.property
+    @pulumi.getter
+    def operator(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "operator")
+
+    @_builtins.property
+    @pulumi.getter(name="tolerationSeconds")
+    def toleration_seconds(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "toleration_seconds")
+
+    @_builtins.property
+    @pulumi.getter
+    def value(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "value")
+
+
+@pulumi.output_type
 class ReplicationSourceSpecResticMoverVolumes(dict):
     @staticmethod
     def __key_warning(key: str):
@@ -24577,6 +25357,8 @@ class ReplicationSourceSpecResticPatch(dict):
             suggest = "mover_security_context"
         elif key == "moverServiceAccount":
             suggest = "mover_service_account"
+        elif key == "moverTolerations":
+            suggest = "mover_tolerations"
         elif key == "moverVolumes":
             suggest = "mover_volumes"
         elif key == "pruneIntervalDays":
@@ -24605,11 +25387,13 @@ class ReplicationSourceSpecResticPatch(dict):
                  capacity: Optional[Union[_builtins.int, _builtins.str]] = None,
                  copy_method: Optional[_builtins.str] = None,
                  custom_ca: Optional['outputs.ReplicationSourceSpecResticCustomCAPatch'] = None,
+                 exclude: Optional['outputs.ReplicationSourceSpecResticExcludePatch'] = None,
                  mover_affinity: Optional['outputs.ReplicationSourceSpecResticMoverAffinityPatch'] = None,
                  mover_pod_labels: Optional[Mapping[str, _builtins.str]] = None,
                  mover_resources: Optional['outputs.ReplicationSourceSpecResticMoverResourcesPatch'] = None,
                  mover_security_context: Optional['outputs.ReplicationSourceSpecResticMoverSecurityContextPatch'] = None,
                  mover_service_account: Optional[_builtins.str] = None,
+                 mover_tolerations: Optional[Sequence['outputs.ReplicationSourceSpecResticMoverTolerationsPatch']] = None,
                  mover_volumes: Optional[Sequence['outputs.ReplicationSourceSpecResticMoverVolumesPatch']] = None,
                  prune_interval_days: Optional[_builtins.int] = None,
                  repository: Optional[_builtins.str] = None,
@@ -24631,6 +25415,8 @@ class ReplicationSourceSpecResticPatch(dict):
             pulumi.set(__self__, "copy_method", copy_method)
         if custom_ca is not None:
             pulumi.set(__self__, "custom_ca", custom_ca)
+        if exclude is not None:
+            pulumi.set(__self__, "exclude", exclude)
         if mover_affinity is not None:
             pulumi.set(__self__, "mover_affinity", mover_affinity)
         if mover_pod_labels is not None:
@@ -24641,6 +25427,8 @@ class ReplicationSourceSpecResticPatch(dict):
             pulumi.set(__self__, "mover_security_context", mover_security_context)
         if mover_service_account is not None:
             pulumi.set(__self__, "mover_service_account", mover_service_account)
+        if mover_tolerations is not None:
+            pulumi.set(__self__, "mover_tolerations", mover_tolerations)
         if mover_volumes is not None:
             pulumi.set(__self__, "mover_volumes", mover_volumes)
         if prune_interval_days is not None:
@@ -24692,6 +25480,11 @@ class ReplicationSourceSpecResticPatch(dict):
         return pulumi.get(self, "custom_ca")
 
     @_builtins.property
+    @pulumi.getter
+    def exclude(self) -> Optional['outputs.ReplicationSourceSpecResticExcludePatch']:
+        return pulumi.get(self, "exclude")
+
+    @_builtins.property
     @pulumi.getter(name="moverAffinity")
     def mover_affinity(self) -> Optional['outputs.ReplicationSourceSpecResticMoverAffinityPatch']:
         return pulumi.get(self, "mover_affinity")
@@ -24715,6 +25508,11 @@ class ReplicationSourceSpecResticPatch(dict):
     @pulumi.getter(name="moverServiceAccount")
     def mover_service_account(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "mover_service_account")
+
+    @_builtins.property
+    @pulumi.getter(name="moverTolerations")
+    def mover_tolerations(self) -> Optional[Sequence['outputs.ReplicationSourceSpecResticMoverTolerationsPatch']]:
+        return pulumi.get(self, "mover_tolerations")
 
     @_builtins.property
     @pulumi.getter(name="moverVolumes")
@@ -24754,6 +25552,31 @@ class ReplicationSourceSpecResticPatch(dict):
 
 @pulumi.output_type
 class ReplicationSourceSpecResticRetain(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "withinDaily":
+            suggest = "within_daily"
+        elif key == "withinHourly":
+            suggest = "within_hourly"
+        elif key == "withinMonthly":
+            suggest = "within_monthly"
+        elif key == "withinWeekly":
+            suggest = "within_weekly"
+        elif key == "withinYearly":
+            suggest = "within_yearly"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ReplicationSourceSpecResticRetain. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ReplicationSourceSpecResticRetain.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ReplicationSourceSpecResticRetain.__key_warning(key)
+        return super().get(key, default)
+
     def __init__(__self__, *,
                  daily: Optional[_builtins.int] = None,
                  hourly: Optional[_builtins.int] = None,
@@ -24761,6 +25584,11 @@ class ReplicationSourceSpecResticRetain(dict):
                  monthly: Optional[_builtins.int] = None,
                  weekly: Optional[_builtins.int] = None,
                  within: Optional[_builtins.str] = None,
+                 within_daily: Optional[_builtins.str] = None,
+                 within_hourly: Optional[_builtins.str] = None,
+                 within_monthly: Optional[_builtins.str] = None,
+                 within_weekly: Optional[_builtins.str] = None,
+                 within_yearly: Optional[_builtins.str] = None,
                  yearly: Optional[_builtins.int] = None):
         if daily is not None:
             pulumi.set(__self__, "daily", daily)
@@ -24774,6 +25602,16 @@ class ReplicationSourceSpecResticRetain(dict):
             pulumi.set(__self__, "weekly", weekly)
         if within is not None:
             pulumi.set(__self__, "within", within)
+        if within_daily is not None:
+            pulumi.set(__self__, "within_daily", within_daily)
+        if within_hourly is not None:
+            pulumi.set(__self__, "within_hourly", within_hourly)
+        if within_monthly is not None:
+            pulumi.set(__self__, "within_monthly", within_monthly)
+        if within_weekly is not None:
+            pulumi.set(__self__, "within_weekly", within_weekly)
+        if within_yearly is not None:
+            pulumi.set(__self__, "within_yearly", within_yearly)
         if yearly is not None:
             pulumi.set(__self__, "yearly", yearly)
 
@@ -24806,6 +25644,31 @@ class ReplicationSourceSpecResticRetain(dict):
     @pulumi.getter
     def within(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "within")
+
+    @_builtins.property
+    @pulumi.getter(name="withinDaily")
+    def within_daily(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "within_daily")
+
+    @_builtins.property
+    @pulumi.getter(name="withinHourly")
+    def within_hourly(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "within_hourly")
+
+    @_builtins.property
+    @pulumi.getter(name="withinMonthly")
+    def within_monthly(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "within_monthly")
+
+    @_builtins.property
+    @pulumi.getter(name="withinWeekly")
+    def within_weekly(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "within_weekly")
+
+    @_builtins.property
+    @pulumi.getter(name="withinYearly")
+    def within_yearly(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "within_yearly")
 
     @_builtins.property
     @pulumi.getter
@@ -24815,6 +25678,31 @@ class ReplicationSourceSpecResticRetain(dict):
 
 @pulumi.output_type
 class ReplicationSourceSpecResticRetainPatch(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "withinDaily":
+            suggest = "within_daily"
+        elif key == "withinHourly":
+            suggest = "within_hourly"
+        elif key == "withinMonthly":
+            suggest = "within_monthly"
+        elif key == "withinWeekly":
+            suggest = "within_weekly"
+        elif key == "withinYearly":
+            suggest = "within_yearly"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ReplicationSourceSpecResticRetainPatch. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ReplicationSourceSpecResticRetainPatch.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ReplicationSourceSpecResticRetainPatch.__key_warning(key)
+        return super().get(key, default)
+
     def __init__(__self__, *,
                  daily: Optional[_builtins.int] = None,
                  hourly: Optional[_builtins.int] = None,
@@ -24822,6 +25710,11 @@ class ReplicationSourceSpecResticRetainPatch(dict):
                  monthly: Optional[_builtins.int] = None,
                  weekly: Optional[_builtins.int] = None,
                  within: Optional[_builtins.str] = None,
+                 within_daily: Optional[_builtins.str] = None,
+                 within_hourly: Optional[_builtins.str] = None,
+                 within_monthly: Optional[_builtins.str] = None,
+                 within_weekly: Optional[_builtins.str] = None,
+                 within_yearly: Optional[_builtins.str] = None,
                  yearly: Optional[_builtins.int] = None):
         if daily is not None:
             pulumi.set(__self__, "daily", daily)
@@ -24835,6 +25728,16 @@ class ReplicationSourceSpecResticRetainPatch(dict):
             pulumi.set(__self__, "weekly", weekly)
         if within is not None:
             pulumi.set(__self__, "within", within)
+        if within_daily is not None:
+            pulumi.set(__self__, "within_daily", within_daily)
+        if within_hourly is not None:
+            pulumi.set(__self__, "within_hourly", within_hourly)
+        if within_monthly is not None:
+            pulumi.set(__self__, "within_monthly", within_monthly)
+        if within_weekly is not None:
+            pulumi.set(__self__, "within_weekly", within_weekly)
+        if within_yearly is not None:
+            pulumi.set(__self__, "within_yearly", within_yearly)
         if yearly is not None:
             pulumi.set(__self__, "yearly", yearly)
 
@@ -24867,6 +25770,31 @@ class ReplicationSourceSpecResticRetainPatch(dict):
     @pulumi.getter
     def within(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "within")
+
+    @_builtins.property
+    @pulumi.getter(name="withinDaily")
+    def within_daily(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "within_daily")
+
+    @_builtins.property
+    @pulumi.getter(name="withinHourly")
+    def within_hourly(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "within_hourly")
+
+    @_builtins.property
+    @pulumi.getter(name="withinMonthly")
+    def within_monthly(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "within_monthly")
+
+    @_builtins.property
+    @pulumi.getter(name="withinWeekly")
+    def within_weekly(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "within_weekly")
+
+    @_builtins.property
+    @pulumi.getter(name="withinYearly")
+    def within_yearly(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "within_yearly")
 
     @_builtins.property
     @pulumi.getter
@@ -25298,6 +26226,8 @@ class ReplicationSourceSpecRsyncTLS(dict):
             suggest = "mover_security_context"
         elif key == "moverServiceAccount":
             suggest = "mover_service_account"
+        elif key == "moverTolerations":
+            suggest = "mover_tolerations"
         elif key == "moverVolumes":
             suggest = "mover_volumes"
         elif key == "storageClassName":
@@ -25327,6 +26257,7 @@ class ReplicationSourceSpecRsyncTLS(dict):
                  mover_resources: Optional['outputs.ReplicationSourceSpecRsyncTLSMoverResources'] = None,
                  mover_security_context: Optional['outputs.ReplicationSourceSpecRsyncTLSMoverSecurityContext'] = None,
                  mover_service_account: Optional[_builtins.str] = None,
+                 mover_tolerations: Optional[Sequence['outputs.ReplicationSourceSpecRsyncTLSMoverTolerations']] = None,
                  mover_volumes: Optional[Sequence['outputs.ReplicationSourceSpecRsyncTLSMoverVolumes']] = None,
                  port: Optional[_builtins.int] = None,
                  storage_class_name: Optional[_builtins.str] = None,
@@ -25351,6 +26282,8 @@ class ReplicationSourceSpecRsyncTLS(dict):
             pulumi.set(__self__, "mover_security_context", mover_security_context)
         if mover_service_account is not None:
             pulumi.set(__self__, "mover_service_account", mover_service_account)
+        if mover_tolerations is not None:
+            pulumi.set(__self__, "mover_tolerations", mover_tolerations)
         if mover_volumes is not None:
             pulumi.set(__self__, "mover_volumes", mover_volumes)
         if port is not None:
@@ -25409,6 +26342,11 @@ class ReplicationSourceSpecRsyncTLS(dict):
     @pulumi.getter(name="moverServiceAccount")
     def mover_service_account(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "mover_service_account")
+
+    @_builtins.property
+    @pulumi.getter(name="moverTolerations")
+    def mover_tolerations(self) -> Optional[Sequence['outputs.ReplicationSourceSpecRsyncTLSMoverTolerations']]:
+        return pulumi.get(self, "mover_tolerations")
 
     @_builtins.property
     @pulumi.getter(name="moverVolumes")
@@ -28890,6 +29828,130 @@ class ReplicationSourceSpecRsyncTLSMoverSecurityContextWindowsOptionsPatch(dict)
 
 
 @pulumi.output_type
+class ReplicationSourceSpecRsyncTLSMoverTolerations(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "tolerationSeconds":
+            suggest = "toleration_seconds"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ReplicationSourceSpecRsyncTLSMoverTolerations. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ReplicationSourceSpecRsyncTLSMoverTolerations.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ReplicationSourceSpecRsyncTLSMoverTolerations.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 effect: Optional[_builtins.str] = None,
+                 key: Optional[_builtins.str] = None,
+                 operator: Optional[_builtins.str] = None,
+                 toleration_seconds: Optional[_builtins.int] = None,
+                 value: Optional[_builtins.str] = None):
+        if effect is not None:
+            pulumi.set(__self__, "effect", effect)
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if operator is not None:
+            pulumi.set(__self__, "operator", operator)
+        if toleration_seconds is not None:
+            pulumi.set(__self__, "toleration_seconds", toleration_seconds)
+        if value is not None:
+            pulumi.set(__self__, "value", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def effect(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "effect")
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "key")
+
+    @_builtins.property
+    @pulumi.getter
+    def operator(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "operator")
+
+    @_builtins.property
+    @pulumi.getter(name="tolerationSeconds")
+    def toleration_seconds(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "toleration_seconds")
+
+    @_builtins.property
+    @pulumi.getter
+    def value(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "value")
+
+
+@pulumi.output_type
+class ReplicationSourceSpecRsyncTLSMoverTolerationsPatch(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "tolerationSeconds":
+            suggest = "toleration_seconds"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ReplicationSourceSpecRsyncTLSMoverTolerationsPatch. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ReplicationSourceSpecRsyncTLSMoverTolerationsPatch.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ReplicationSourceSpecRsyncTLSMoverTolerationsPatch.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 effect: Optional[_builtins.str] = None,
+                 key: Optional[_builtins.str] = None,
+                 operator: Optional[_builtins.str] = None,
+                 toleration_seconds: Optional[_builtins.int] = None,
+                 value: Optional[_builtins.str] = None):
+        if effect is not None:
+            pulumi.set(__self__, "effect", effect)
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if operator is not None:
+            pulumi.set(__self__, "operator", operator)
+        if toleration_seconds is not None:
+            pulumi.set(__self__, "toleration_seconds", toleration_seconds)
+        if value is not None:
+            pulumi.set(__self__, "value", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def effect(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "effect")
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "key")
+
+    @_builtins.property
+    @pulumi.getter
+    def operator(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "operator")
+
+    @_builtins.property
+    @pulumi.getter(name="tolerationSeconds")
+    def toleration_seconds(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "toleration_seconds")
+
+    @_builtins.property
+    @pulumi.getter
+    def value(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "value")
+
+
+@pulumi.output_type
 class ReplicationSourceSpecRsyncTLSMoverVolumes(dict):
     @staticmethod
     def __key_warning(key: str):
@@ -29417,6 +30479,8 @@ class ReplicationSourceSpecRsyncTLSPatch(dict):
             suggest = "mover_security_context"
         elif key == "moverServiceAccount":
             suggest = "mover_service_account"
+        elif key == "moverTolerations":
+            suggest = "mover_tolerations"
         elif key == "moverVolumes":
             suggest = "mover_volumes"
         elif key == "storageClassName":
@@ -29446,6 +30510,7 @@ class ReplicationSourceSpecRsyncTLSPatch(dict):
                  mover_resources: Optional['outputs.ReplicationSourceSpecRsyncTLSMoverResourcesPatch'] = None,
                  mover_security_context: Optional['outputs.ReplicationSourceSpecRsyncTLSMoverSecurityContextPatch'] = None,
                  mover_service_account: Optional[_builtins.str] = None,
+                 mover_tolerations: Optional[Sequence['outputs.ReplicationSourceSpecRsyncTLSMoverTolerationsPatch']] = None,
                  mover_volumes: Optional[Sequence['outputs.ReplicationSourceSpecRsyncTLSMoverVolumesPatch']] = None,
                  port: Optional[_builtins.int] = None,
                  storage_class_name: Optional[_builtins.str] = None,
@@ -29470,6 +30535,8 @@ class ReplicationSourceSpecRsyncTLSPatch(dict):
             pulumi.set(__self__, "mover_security_context", mover_security_context)
         if mover_service_account is not None:
             pulumi.set(__self__, "mover_service_account", mover_service_account)
+        if mover_tolerations is not None:
+            pulumi.set(__self__, "mover_tolerations", mover_tolerations)
         if mover_volumes is not None:
             pulumi.set(__self__, "mover_volumes", mover_volumes)
         if port is not None:
@@ -29530,6 +30597,11 @@ class ReplicationSourceSpecRsyncTLSPatch(dict):
         return pulumi.get(self, "mover_service_account")
 
     @_builtins.property
+    @pulumi.getter(name="moverTolerations")
+    def mover_tolerations(self) -> Optional[Sequence['outputs.ReplicationSourceSpecRsyncTLSMoverTolerationsPatch']]:
+        return pulumi.get(self, "mover_tolerations")
+
+    @_builtins.property
     @pulumi.getter(name="moverVolumes")
     def mover_volumes(self) -> Optional[Sequence['outputs.ReplicationSourceSpecRsyncTLSMoverVolumesPatch']]:
         return pulumi.get(self, "mover_volumes")
@@ -29571,6 +30643,8 @@ class ReplicationSourceSpecSyncthing(dict):
             suggest = "mover_security_context"
         elif key == "moverServiceAccount":
             suggest = "mover_service_account"
+        elif key == "moverTolerations":
+            suggest = "mover_tolerations"
         elif key == "moverVolumes":
             suggest = "mover_volumes"
         elif key == "serviceType":
@@ -29596,6 +30670,7 @@ class ReplicationSourceSpecSyncthing(dict):
                  mover_resources: Optional['outputs.ReplicationSourceSpecSyncthingMoverResources'] = None,
                  mover_security_context: Optional['outputs.ReplicationSourceSpecSyncthingMoverSecurityContext'] = None,
                  mover_service_account: Optional[_builtins.str] = None,
+                 mover_tolerations: Optional[Sequence['outputs.ReplicationSourceSpecSyncthingMoverTolerations']] = None,
                  mover_volumes: Optional[Sequence['outputs.ReplicationSourceSpecSyncthingMoverVolumes']] = None,
                  peers: Optional[Sequence['outputs.ReplicationSourceSpecSyncthingPeers']] = None,
                  service_type: Optional[_builtins.str] = None):
@@ -29615,6 +30690,8 @@ class ReplicationSourceSpecSyncthing(dict):
             pulumi.set(__self__, "mover_security_context", mover_security_context)
         if mover_service_account is not None:
             pulumi.set(__self__, "mover_service_account", mover_service_account)
+        if mover_tolerations is not None:
+            pulumi.set(__self__, "mover_tolerations", mover_tolerations)
         if mover_volumes is not None:
             pulumi.set(__self__, "mover_volumes", mover_volumes)
         if peers is not None:
@@ -29661,6 +30738,11 @@ class ReplicationSourceSpecSyncthing(dict):
     @pulumi.getter(name="moverServiceAccount")
     def mover_service_account(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "mover_service_account")
+
+    @_builtins.property
+    @pulumi.getter(name="moverTolerations")
+    def mover_tolerations(self) -> Optional[Sequence['outputs.ReplicationSourceSpecSyncthingMoverTolerations']]:
+        return pulumi.get(self, "mover_tolerations")
 
     @_builtins.property
     @pulumi.getter(name="moverVolumes")
@@ -33137,6 +34219,130 @@ class ReplicationSourceSpecSyncthingMoverSecurityContextWindowsOptionsPatch(dict
 
 
 @pulumi.output_type
+class ReplicationSourceSpecSyncthingMoverTolerations(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "tolerationSeconds":
+            suggest = "toleration_seconds"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ReplicationSourceSpecSyncthingMoverTolerations. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ReplicationSourceSpecSyncthingMoverTolerations.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ReplicationSourceSpecSyncthingMoverTolerations.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 effect: Optional[_builtins.str] = None,
+                 key: Optional[_builtins.str] = None,
+                 operator: Optional[_builtins.str] = None,
+                 toleration_seconds: Optional[_builtins.int] = None,
+                 value: Optional[_builtins.str] = None):
+        if effect is not None:
+            pulumi.set(__self__, "effect", effect)
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if operator is not None:
+            pulumi.set(__self__, "operator", operator)
+        if toleration_seconds is not None:
+            pulumi.set(__self__, "toleration_seconds", toleration_seconds)
+        if value is not None:
+            pulumi.set(__self__, "value", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def effect(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "effect")
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "key")
+
+    @_builtins.property
+    @pulumi.getter
+    def operator(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "operator")
+
+    @_builtins.property
+    @pulumi.getter(name="tolerationSeconds")
+    def toleration_seconds(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "toleration_seconds")
+
+    @_builtins.property
+    @pulumi.getter
+    def value(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "value")
+
+
+@pulumi.output_type
+class ReplicationSourceSpecSyncthingMoverTolerationsPatch(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "tolerationSeconds":
+            suggest = "toleration_seconds"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ReplicationSourceSpecSyncthingMoverTolerationsPatch. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ReplicationSourceSpecSyncthingMoverTolerationsPatch.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ReplicationSourceSpecSyncthingMoverTolerationsPatch.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 effect: Optional[_builtins.str] = None,
+                 key: Optional[_builtins.str] = None,
+                 operator: Optional[_builtins.str] = None,
+                 toleration_seconds: Optional[_builtins.int] = None,
+                 value: Optional[_builtins.str] = None):
+        if effect is not None:
+            pulumi.set(__self__, "effect", effect)
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if operator is not None:
+            pulumi.set(__self__, "operator", operator)
+        if toleration_seconds is not None:
+            pulumi.set(__self__, "toleration_seconds", toleration_seconds)
+        if value is not None:
+            pulumi.set(__self__, "value", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def effect(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "effect")
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "key")
+
+    @_builtins.property
+    @pulumi.getter
+    def operator(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "operator")
+
+    @_builtins.property
+    @pulumi.getter(name="tolerationSeconds")
+    def toleration_seconds(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "toleration_seconds")
+
+    @_builtins.property
+    @pulumi.getter
+    def value(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "value")
+
+
+@pulumi.output_type
 class ReplicationSourceSpecSyncthingMoverVolumes(dict):
     @staticmethod
     def __key_warning(key: str):
@@ -33664,6 +34870,8 @@ class ReplicationSourceSpecSyncthingPatch(dict):
             suggest = "mover_security_context"
         elif key == "moverServiceAccount":
             suggest = "mover_service_account"
+        elif key == "moverTolerations":
+            suggest = "mover_tolerations"
         elif key == "moverVolumes":
             suggest = "mover_volumes"
         elif key == "serviceType":
@@ -33689,6 +34897,7 @@ class ReplicationSourceSpecSyncthingPatch(dict):
                  mover_resources: Optional['outputs.ReplicationSourceSpecSyncthingMoverResourcesPatch'] = None,
                  mover_security_context: Optional['outputs.ReplicationSourceSpecSyncthingMoverSecurityContextPatch'] = None,
                  mover_service_account: Optional[_builtins.str] = None,
+                 mover_tolerations: Optional[Sequence['outputs.ReplicationSourceSpecSyncthingMoverTolerationsPatch']] = None,
                  mover_volumes: Optional[Sequence['outputs.ReplicationSourceSpecSyncthingMoverVolumesPatch']] = None,
                  peers: Optional[Sequence['outputs.ReplicationSourceSpecSyncthingPeersPatch']] = None,
                  service_type: Optional[_builtins.str] = None):
@@ -33708,6 +34917,8 @@ class ReplicationSourceSpecSyncthingPatch(dict):
             pulumi.set(__self__, "mover_security_context", mover_security_context)
         if mover_service_account is not None:
             pulumi.set(__self__, "mover_service_account", mover_service_account)
+        if mover_tolerations is not None:
+            pulumi.set(__self__, "mover_tolerations", mover_tolerations)
         if mover_volumes is not None:
             pulumi.set(__self__, "mover_volumes", mover_volumes)
         if peers is not None:
@@ -33754,6 +34965,11 @@ class ReplicationSourceSpecSyncthingPatch(dict):
     @pulumi.getter(name="moverServiceAccount")
     def mover_service_account(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "mover_service_account")
+
+    @_builtins.property
+    @pulumi.getter(name="moverTolerations")
+    def mover_tolerations(self) -> Optional[Sequence['outputs.ReplicationSourceSpecSyncthingMoverTolerationsPatch']]:
+        return pulumi.get(self, "mover_tolerations")
 
     @_builtins.property
     @pulumi.getter(name="moverVolumes")

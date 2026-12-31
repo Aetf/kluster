@@ -20115,6 +20115,22 @@ spec:
                     type: object
                   moverServiceAccount:
                     type: string
+                  moverTolerations:
+                    items:
+                      properties:
+                        effect:
+                          type: string
+                        key:
+                          type: string
+                        operator:
+                          type: string
+                        tolerationSeconds:
+                          format: int64
+                          type: integer
+                        value:
+                          type: string
+                      type: object
+                    type: array
                   moverVolumes:
                     items:
                       properties:
@@ -20234,6 +20250,8 @@ spec:
                   destinationPVC:
                     type: string
                   enableFileDeletion:
+                    type: boolean
+                  enableSparseRestore:
                     type: boolean
                   moverAffinity:
                     properties:
@@ -20792,6 +20810,22 @@ spec:
                     type: object
                   moverServiceAccount:
                     type: string
+                  moverTolerations:
+                    items:
+                      properties:
+                        effect:
+                          type: string
+                        key:
+                          type: string
+                        operator:
+                          type: string
+                        tolerationSeconds:
+                          format: int64
+                          type: integer
+                        value:
+                          type: string
+                      type: object
+                    type: array
                   moverVolumes:
                     items:
                       properties:
@@ -21537,6 +21571,22 @@ spec:
                     type: object
                   moverServiceAccount:
                     type: string
+                  moverTolerations:
+                    items:
+                      properties:
+                        effect:
+                          type: string
+                        key:
+                          type: string
+                        operator:
+                          type: string
+                        tolerationSeconds:
+                          format: int64
+                          type: integer
+                        value:
+                          type: string
+                      type: object
+                    type: array
                   moverVolumes:
                     items:
                       properties:
@@ -22361,6 +22411,22 @@ spec:
                     type: object
                   moverServiceAccount:
                     type: string
+                  moverTolerations:
+                    items:
+                      properties:
+                        effect:
+                          type: string
+                        key:
+                          type: string
+                        operator:
+                          type: string
+                        tolerationSeconds:
+                          format: int64
+                          type: integer
+                        value:
+                          type: string
+                      type: object
+                    type: array
                   moverVolumes:
                     items:
                       properties:
@@ -22472,6 +22538,11 @@ spec:
                         type: string
                       secretName:
                         type: string
+                    type: object
+                  exclude:
+                    properties:
+                      caches:
+                        type: boolean
                     type: object
                   moverAffinity:
                     properties:
@@ -23030,6 +23101,22 @@ spec:
                     type: object
                   moverServiceAccount:
                     type: string
+                  moverTolerations:
+                    items:
+                      properties:
+                        effect:
+                          type: string
+                        key:
+                          type: string
+                        operator:
+                          type: string
+                        tolerationSeconds:
+                          format: int64
+                          type: integer
+                        value:
+                          type: string
+                      type: object
+                    type: array
                   moverVolumes:
                     items:
                       properties:
@@ -23112,6 +23199,16 @@ spec:
                         format: int32
                         type: integer
                       within:
+                        type: string
+                      withinDaily:
+                        type: string
+                      withinHourly:
+                        type: string
+                      withinMonthly:
+                        type: string
+                      withinWeekly:
+                        type: string
+                      withinYearly:
                         type: string
                       yearly:
                         format: int32
@@ -23784,6 +23881,22 @@ spec:
                     type: object
                   moverServiceAccount:
                     type: string
+                  moverTolerations:
+                    items:
+                      properties:
+                        effect:
+                          type: string
+                        key:
+                          type: string
+                        operator:
+                          type: string
+                        tolerationSeconds:
+                          format: int64
+                          type: integer
+                        value:
+                          type: string
+                      type: object
+                    type: array
                   moverVolumes:
                     items:
                       properties:
@@ -24427,6 +24540,22 @@ spec:
                     type: object
                   moverServiceAccount:
                     type: string
+                  moverTolerations:
+                    items:
+                      properties:
+                        effect:
+                          type: string
+                        key:
+                          type: string
+                        operator:
+                          type: string
+                        tolerationSeconds:
+                          format: int64
+                          type: integer
+                        value:
+                          type: string
+                      type: object
+                    type: array
                   moverVolumes:
                     items:
                       properties:

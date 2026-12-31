@@ -592,7 +592,7 @@ def test_no_other_daemonset_is_given_the_class(plugin: Plugin, name: str | None,
 MOVED_BY = ('replicationsources.volsync.backube', 'replicationdestinations.volsync.backube')
 
 #: The label VolSync puts on each mover's Job (`SetOwnedByVolSync` in its
-#: `internal/controller/utils/labels.go` at v0.16.0).
+#: `internal/controller/utils/labels.go` at v0.17.0).
 MADE_BY_VOLSYNC = {'app.kubernetes.io/created-by': 'volsync'}
 #: The kinds of mover the program asks for.
 MOVERS = ('backup', 'restore')
@@ -625,7 +625,7 @@ def test_nothing_volsync_serves_names_a_movers_priority_class_while_the_policy_s
 def job(mover: str, namespace: str, labels: Mapping[str, str]) -> dict[str, Any]:
     """The Job of the `mover` of a claim named `library`, as VolSync writes it but for its own label, which `labels` stands for.
 
-    `ensureJob` of v0.16.0 writes it (`internal/controller/mover/restic/mover.go`).
+    `ensureJob` of v0.17.0 writes it (`internal/controller/mover/restic/mover.go`).
     The policy is applied over the Job read whole through the API's schema,
     and a Job that cannot be read so is admitted without the class, so the
     shape is the whole one: the fields VolSync sets, with what

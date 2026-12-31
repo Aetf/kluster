@@ -7344,7 +7344,7 @@ With the setup above:
     running and stops nothing ahead of it: a sync under way when the source
     was held keeps its clone, and a schedule that comes due meanwhile still
     has VolSync clone the claim as it then stands. A clone that exists is
-    used and not made again (VolSync 0.16.0, `ensureClone`). Resumed over that clone,
+    used and not made again (VolSync 0.17.0, `ensureClone`). Resumed over that clone,
     the source would copy the claim as it was before the repair. The delete
     prints that the clone is `deleted`, or nothing where there is none. It
     takes no data: the clone is VolSync's own, and VolSync makes another at

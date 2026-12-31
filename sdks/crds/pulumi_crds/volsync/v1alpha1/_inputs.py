@@ -200,6 +200,10 @@ __all__ = [
     'ReplicationDestinationSpecRcloneMoverSecurityContextWindowsOptionsArgsDict',
     'ReplicationDestinationSpecRcloneMoverSecurityContextWindowsOptionsPatchArgs',
     'ReplicationDestinationSpecRcloneMoverSecurityContextWindowsOptionsPatchArgsDict',
+    'ReplicationDestinationSpecRcloneMoverTolerationsArgs',
+    'ReplicationDestinationSpecRcloneMoverTolerationsArgsDict',
+    'ReplicationDestinationSpecRcloneMoverTolerationsPatchArgs',
+    'ReplicationDestinationSpecRcloneMoverTolerationsPatchArgsDict',
     'ReplicationDestinationSpecRcloneMoverVolumesArgs',
     'ReplicationDestinationSpecRcloneMoverVolumesArgsDict',
     'ReplicationDestinationSpecRcloneMoverVolumesPatchArgs',
@@ -400,6 +404,10 @@ __all__ = [
     'ReplicationDestinationSpecResticMoverSecurityContextWindowsOptionsArgsDict',
     'ReplicationDestinationSpecResticMoverSecurityContextWindowsOptionsPatchArgs',
     'ReplicationDestinationSpecResticMoverSecurityContextWindowsOptionsPatchArgsDict',
+    'ReplicationDestinationSpecResticMoverTolerationsArgs',
+    'ReplicationDestinationSpecResticMoverTolerationsArgsDict',
+    'ReplicationDestinationSpecResticMoverTolerationsPatchArgs',
+    'ReplicationDestinationSpecResticMoverTolerationsPatchArgsDict',
     'ReplicationDestinationSpecResticMoverVolumesArgs',
     'ReplicationDestinationSpecResticMoverVolumesArgsDict',
     'ReplicationDestinationSpecResticMoverVolumesPatchArgs',
@@ -608,6 +616,10 @@ __all__ = [
     'ReplicationDestinationSpecRsyncTLSMoverSecurityContextWindowsOptionsArgsDict',
     'ReplicationDestinationSpecRsyncTLSMoverSecurityContextWindowsOptionsPatchArgs',
     'ReplicationDestinationSpecRsyncTLSMoverSecurityContextWindowsOptionsPatchArgsDict',
+    'ReplicationDestinationSpecRsyncTLSMoverTolerationsArgs',
+    'ReplicationDestinationSpecRsyncTLSMoverTolerationsArgsDict',
+    'ReplicationDestinationSpecRsyncTLSMoverTolerationsPatchArgs',
+    'ReplicationDestinationSpecRsyncTLSMoverTolerationsPatchArgsDict',
     'ReplicationDestinationSpecRsyncTLSMoverVolumesArgs',
     'ReplicationDestinationSpecRsyncTLSMoverVolumesArgsDict',
     'ReplicationDestinationSpecRsyncTLSMoverVolumesPatchArgs',
@@ -834,6 +846,10 @@ __all__ = [
     'ReplicationSourceSpecRcloneMoverSecurityContextWindowsOptionsArgsDict',
     'ReplicationSourceSpecRcloneMoverSecurityContextWindowsOptionsPatchArgs',
     'ReplicationSourceSpecRcloneMoverSecurityContextWindowsOptionsPatchArgsDict',
+    'ReplicationSourceSpecRcloneMoverTolerationsArgs',
+    'ReplicationSourceSpecRcloneMoverTolerationsArgsDict',
+    'ReplicationSourceSpecRcloneMoverTolerationsPatchArgs',
+    'ReplicationSourceSpecRcloneMoverTolerationsPatchArgsDict',
     'ReplicationSourceSpecRcloneMoverVolumesArgs',
     'ReplicationSourceSpecRcloneMoverVolumesArgsDict',
     'ReplicationSourceSpecRcloneMoverVolumesPatchArgs',
@@ -866,6 +882,10 @@ __all__ = [
     'ReplicationSourceSpecResticCustomCAArgsDict',
     'ReplicationSourceSpecResticCustomCAPatchArgs',
     'ReplicationSourceSpecResticCustomCAPatchArgsDict',
+    'ReplicationSourceSpecResticExcludeArgs',
+    'ReplicationSourceSpecResticExcludeArgsDict',
+    'ReplicationSourceSpecResticExcludePatchArgs',
+    'ReplicationSourceSpecResticExcludePatchArgsDict',
     'ReplicationSourceSpecResticMoverAffinityArgs',
     'ReplicationSourceSpecResticMoverAffinityArgsDict',
     'ReplicationSourceSpecResticMoverAffinityNodeAffinityArgs',
@@ -1034,6 +1054,10 @@ __all__ = [
     'ReplicationSourceSpecResticMoverSecurityContextWindowsOptionsArgsDict',
     'ReplicationSourceSpecResticMoverSecurityContextWindowsOptionsPatchArgs',
     'ReplicationSourceSpecResticMoverSecurityContextWindowsOptionsPatchArgsDict',
+    'ReplicationSourceSpecResticMoverTolerationsArgs',
+    'ReplicationSourceSpecResticMoverTolerationsArgsDict',
+    'ReplicationSourceSpecResticMoverTolerationsPatchArgs',
+    'ReplicationSourceSpecResticMoverTolerationsPatchArgsDict',
     'ReplicationSourceSpecResticMoverVolumesArgs',
     'ReplicationSourceSpecResticMoverVolumesArgsDict',
     'ReplicationSourceSpecResticMoverVolumesPatchArgs',
@@ -1246,6 +1270,10 @@ __all__ = [
     'ReplicationSourceSpecRsyncTLSMoverSecurityContextWindowsOptionsArgsDict',
     'ReplicationSourceSpecRsyncTLSMoverSecurityContextWindowsOptionsPatchArgs',
     'ReplicationSourceSpecRsyncTLSMoverSecurityContextWindowsOptionsPatchArgsDict',
+    'ReplicationSourceSpecRsyncTLSMoverTolerationsArgs',
+    'ReplicationSourceSpecRsyncTLSMoverTolerationsArgsDict',
+    'ReplicationSourceSpecRsyncTLSMoverTolerationsPatchArgs',
+    'ReplicationSourceSpecRsyncTLSMoverTolerationsPatchArgsDict',
     'ReplicationSourceSpecRsyncTLSMoverVolumesArgs',
     'ReplicationSourceSpecRsyncTLSMoverVolumesArgsDict',
     'ReplicationSourceSpecRsyncTLSMoverVolumesPatchArgs',
@@ -1442,6 +1470,10 @@ __all__ = [
     'ReplicationSourceSpecSyncthingMoverSecurityContextWindowsOptionsArgsDict',
     'ReplicationSourceSpecSyncthingMoverSecurityContextWindowsOptionsPatchArgs',
     'ReplicationSourceSpecSyncthingMoverSecurityContextWindowsOptionsPatchArgsDict',
+    'ReplicationSourceSpecSyncthingMoverTolerationsArgs',
+    'ReplicationSourceSpecSyncthingMoverTolerationsArgsDict',
+    'ReplicationSourceSpecSyncthingMoverTolerationsPatchArgs',
+    'ReplicationSourceSpecSyncthingMoverTolerationsPatchArgsDict',
     'ReplicationSourceSpecSyncthingMoverVolumesArgs',
     'ReplicationSourceSpecSyncthingMoverVolumesArgsDict',
     'ReplicationSourceSpecSyncthingMoverVolumesPatchArgs',
@@ -1863,6 +1895,7 @@ class ReplicationDestinationSpecRcloneArgsDict(TypedDict):
     mover_resources: NotRequired[pulumi.Input[Optional['ReplicationDestinationSpecRcloneMoverResourcesArgsDict']]]
     mover_security_context: NotRequired[pulumi.Input[Optional['ReplicationDestinationSpecRcloneMoverSecurityContextArgsDict']]]
     mover_service_account: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    mover_tolerations: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecRcloneMoverTolerationsArgsDict']]]]]
     mover_volumes: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecRcloneMoverVolumesArgsDict']]]]]
     rclone_config: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     rclone_config_section: NotRequired[pulumi.Input[Optional[_builtins.str]]]
@@ -1884,6 +1917,7 @@ class ReplicationDestinationSpecRcloneArgs:
                  mover_resources: pulumi.Input[Optional['ReplicationDestinationSpecRcloneMoverResourcesArgs']] = None,
                  mover_security_context: pulumi.Input[Optional['ReplicationDestinationSpecRcloneMoverSecurityContextArgs']] = None,
                  mover_service_account: pulumi.Input[Optional[_builtins.str]] = None,
+                 mover_tolerations: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecRcloneMoverTolerationsArgs']]]] = None,
                  mover_volumes: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecRcloneMoverVolumesArgs']]]] = None,
                  rclone_config: pulumi.Input[Optional[_builtins.str]] = None,
                  rclone_config_section: pulumi.Input[Optional[_builtins.str]] = None,
@@ -1912,6 +1946,8 @@ class ReplicationDestinationSpecRcloneArgs:
             pulumi.set(__self__, "mover_security_context", mover_security_context)
         if mover_service_account is not None:
             pulumi.set(__self__, "mover_service_account", mover_service_account)
+        if mover_tolerations is not None:
+            pulumi.set(__self__, "mover_tolerations", mover_tolerations)
         if mover_volumes is not None:
             pulumi.set(__self__, "mover_volumes", mover_volumes)
         if rclone_config is not None:
@@ -2023,6 +2059,15 @@ class ReplicationDestinationSpecRcloneArgs:
     @mover_service_account.setter
     def mover_service_account(self, value: pulumi.Input[Optional[_builtins.str]]):
         pulumi.set(self, "mover_service_account", value)
+
+    @_builtins.property
+    @pulumi.getter(name="moverTolerations")
+    def mover_tolerations(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecRcloneMoverTolerationsArgs']]]]:
+        return pulumi.get(self, "mover_tolerations")
+
+    @mover_tolerations.setter
+    def mover_tolerations(self, value: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecRcloneMoverTolerationsArgs']]]]):
+        pulumi.set(self, "mover_tolerations", value)
 
     @_builtins.property
     @pulumi.getter(name="moverVolumes")
@@ -6047,6 +6092,150 @@ class ReplicationDestinationSpecRcloneMoverSecurityContextWindowsOptionsPatchArg
         pulumi.set(self, "run_as_user_name", value)
 
 
+class ReplicationDestinationSpecRcloneMoverTolerationsArgsDict(TypedDict):
+    effect: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    key: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    operator: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    toleration_seconds: NotRequired[pulumi.Input[Optional[_builtins.int]]]
+    value: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+
+@pulumi.input_type
+class ReplicationDestinationSpecRcloneMoverTolerationsArgs:
+    def __init__(__self__, *,
+                 effect: pulumi.Input[Optional[_builtins.str]] = None,
+                 key: pulumi.Input[Optional[_builtins.str]] = None,
+                 operator: pulumi.Input[Optional[_builtins.str]] = None,
+                 toleration_seconds: pulumi.Input[Optional[_builtins.int]] = None,
+                 value: pulumi.Input[Optional[_builtins.str]] = None):
+        if effect is not None:
+            pulumi.set(__self__, "effect", effect)
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if operator is not None:
+            pulumi.set(__self__, "operator", operator)
+        if toleration_seconds is not None:
+            pulumi.set(__self__, "toleration_seconds", toleration_seconds)
+        if value is not None:
+            pulumi.set(__self__, "value", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def effect(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "effect")
+
+    @effect.setter
+    def effect(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "effect", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "key")
+
+    @key.setter
+    def key(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "key", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def operator(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "operator")
+
+    @operator.setter
+    def operator(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "operator", value)
+
+    @_builtins.property
+    @pulumi.getter(name="tolerationSeconds")
+    def toleration_seconds(self) -> pulumi.Input[Optional[_builtins.int]]:
+        return pulumi.get(self, "toleration_seconds")
+
+    @toleration_seconds.setter
+    def toleration_seconds(self, value: pulumi.Input[Optional[_builtins.int]]):
+        pulumi.set(self, "toleration_seconds", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def value(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "value")
+
+    @value.setter
+    def value(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "value", value)
+
+
+class ReplicationDestinationSpecRcloneMoverTolerationsPatchArgsDict(TypedDict):
+    effect: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    key: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    operator: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    toleration_seconds: NotRequired[pulumi.Input[Optional[_builtins.int]]]
+    value: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+
+@pulumi.input_type
+class ReplicationDestinationSpecRcloneMoverTolerationsPatchArgs:
+    def __init__(__self__, *,
+                 effect: pulumi.Input[Optional[_builtins.str]] = None,
+                 key: pulumi.Input[Optional[_builtins.str]] = None,
+                 operator: pulumi.Input[Optional[_builtins.str]] = None,
+                 toleration_seconds: pulumi.Input[Optional[_builtins.int]] = None,
+                 value: pulumi.Input[Optional[_builtins.str]] = None):
+        if effect is not None:
+            pulumi.set(__self__, "effect", effect)
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if operator is not None:
+            pulumi.set(__self__, "operator", operator)
+        if toleration_seconds is not None:
+            pulumi.set(__self__, "toleration_seconds", toleration_seconds)
+        if value is not None:
+            pulumi.set(__self__, "value", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def effect(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "effect")
+
+    @effect.setter
+    def effect(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "effect", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "key")
+
+    @key.setter
+    def key(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "key", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def operator(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "operator")
+
+    @operator.setter
+    def operator(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "operator", value)
+
+    @_builtins.property
+    @pulumi.getter(name="tolerationSeconds")
+    def toleration_seconds(self) -> pulumi.Input[Optional[_builtins.int]]:
+        return pulumi.get(self, "toleration_seconds")
+
+    @toleration_seconds.setter
+    def toleration_seconds(self, value: pulumi.Input[Optional[_builtins.int]]):
+        pulumi.set(self, "toleration_seconds", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def value(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "value")
+
+    @value.setter
+    def value(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "value", value)
+
+
 class ReplicationDestinationSpecRcloneMoverVolumesArgsDict(TypedDict):
     mount_path: pulumi.Input[_builtins.str]
     volume_source: pulumi.Input['ReplicationDestinationSpecRcloneMoverVolumesVolumeSourceArgsDict']
@@ -6578,6 +6767,7 @@ class ReplicationDestinationSpecRclonePatchArgsDict(TypedDict):
     mover_resources: NotRequired[pulumi.Input[Optional['ReplicationDestinationSpecRcloneMoverResourcesPatchArgsDict']]]
     mover_security_context: NotRequired[pulumi.Input[Optional['ReplicationDestinationSpecRcloneMoverSecurityContextPatchArgsDict']]]
     mover_service_account: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    mover_tolerations: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecRcloneMoverTolerationsPatchArgsDict']]]]]
     mover_volumes: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecRcloneMoverVolumesPatchArgsDict']]]]]
     rclone_config: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     rclone_config_section: NotRequired[pulumi.Input[Optional[_builtins.str]]]
@@ -6599,6 +6789,7 @@ class ReplicationDestinationSpecRclonePatchArgs:
                  mover_resources: pulumi.Input[Optional['ReplicationDestinationSpecRcloneMoverResourcesPatchArgs']] = None,
                  mover_security_context: pulumi.Input[Optional['ReplicationDestinationSpecRcloneMoverSecurityContextPatchArgs']] = None,
                  mover_service_account: pulumi.Input[Optional[_builtins.str]] = None,
+                 mover_tolerations: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecRcloneMoverTolerationsPatchArgs']]]] = None,
                  mover_volumes: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecRcloneMoverVolumesPatchArgs']]]] = None,
                  rclone_config: pulumi.Input[Optional[_builtins.str]] = None,
                  rclone_config_section: pulumi.Input[Optional[_builtins.str]] = None,
@@ -6627,6 +6818,8 @@ class ReplicationDestinationSpecRclonePatchArgs:
             pulumi.set(__self__, "mover_security_context", mover_security_context)
         if mover_service_account is not None:
             pulumi.set(__self__, "mover_service_account", mover_service_account)
+        if mover_tolerations is not None:
+            pulumi.set(__self__, "mover_tolerations", mover_tolerations)
         if mover_volumes is not None:
             pulumi.set(__self__, "mover_volumes", mover_volumes)
         if rclone_config is not None:
@@ -6740,6 +6933,15 @@ class ReplicationDestinationSpecRclonePatchArgs:
         pulumi.set(self, "mover_service_account", value)
 
     @_builtins.property
+    @pulumi.getter(name="moverTolerations")
+    def mover_tolerations(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecRcloneMoverTolerationsPatchArgs']]]]:
+        return pulumi.get(self, "mover_tolerations")
+
+    @mover_tolerations.setter
+    def mover_tolerations(self, value: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecRcloneMoverTolerationsPatchArgs']]]]):
+        pulumi.set(self, "mover_tolerations", value)
+
+    @_builtins.property
     @pulumi.getter(name="moverVolumes")
     def mover_volumes(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecRcloneMoverVolumesPatchArgs']]]]:
         return pulumi.get(self, "mover_volumes")
@@ -6806,11 +7008,13 @@ class ReplicationDestinationSpecResticArgsDict(TypedDict):
     custom_ca: NotRequired[pulumi.Input[Optional['ReplicationDestinationSpecResticCustomCAArgsDict']]]
     destination_pvc: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     enable_file_deletion: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
+    enable_sparse_restore: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
     mover_affinity: NotRequired[pulumi.Input[Optional['ReplicationDestinationSpecResticMoverAffinityArgsDict']]]
     mover_pod_labels: NotRequired[pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]]]
     mover_resources: NotRequired[pulumi.Input[Optional['ReplicationDestinationSpecResticMoverResourcesArgsDict']]]
     mover_security_context: NotRequired[pulumi.Input[Optional['ReplicationDestinationSpecResticMoverSecurityContextArgsDict']]]
     mover_service_account: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    mover_tolerations: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecResticMoverTolerationsArgsDict']]]]]
     mover_volumes: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecResticMoverVolumesArgsDict']]]]]
     previous: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     repository: NotRequired[pulumi.Input[Optional[_builtins.str]]]
@@ -6832,11 +7036,13 @@ class ReplicationDestinationSpecResticArgs:
                  custom_ca: pulumi.Input[Optional['ReplicationDestinationSpecResticCustomCAArgs']] = None,
                  destination_pvc: pulumi.Input[Optional[_builtins.str]] = None,
                  enable_file_deletion: pulumi.Input[Optional[_builtins.bool]] = None,
+                 enable_sparse_restore: pulumi.Input[Optional[_builtins.bool]] = None,
                  mover_affinity: pulumi.Input[Optional['ReplicationDestinationSpecResticMoverAffinityArgs']] = None,
                  mover_pod_labels: pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]] = None,
                  mover_resources: pulumi.Input[Optional['ReplicationDestinationSpecResticMoverResourcesArgs']] = None,
                  mover_security_context: pulumi.Input[Optional['ReplicationDestinationSpecResticMoverSecurityContextArgs']] = None,
                  mover_service_account: pulumi.Input[Optional[_builtins.str]] = None,
+                 mover_tolerations: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecResticMoverTolerationsArgs']]]] = None,
                  mover_volumes: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecResticMoverVolumesArgs']]]] = None,
                  previous: pulumi.Input[Optional[_builtins.int]] = None,
                  repository: pulumi.Input[Optional[_builtins.str]] = None,
@@ -6865,6 +7071,8 @@ class ReplicationDestinationSpecResticArgs:
             pulumi.set(__self__, "destination_pvc", destination_pvc)
         if enable_file_deletion is not None:
             pulumi.set(__self__, "enable_file_deletion", enable_file_deletion)
+        if enable_sparse_restore is not None:
+            pulumi.set(__self__, "enable_sparse_restore", enable_sparse_restore)
         if mover_affinity is not None:
             pulumi.set(__self__, "mover_affinity", mover_affinity)
         if mover_pod_labels is not None:
@@ -6875,6 +7083,8 @@ class ReplicationDestinationSpecResticArgs:
             pulumi.set(__self__, "mover_security_context", mover_security_context)
         if mover_service_account is not None:
             pulumi.set(__self__, "mover_service_account", mover_service_account)
+        if mover_tolerations is not None:
+            pulumi.set(__self__, "mover_tolerations", mover_tolerations)
         if mover_volumes is not None:
             pulumi.set(__self__, "mover_volumes", mover_volumes)
         if previous is not None:
@@ -6988,6 +7198,15 @@ class ReplicationDestinationSpecResticArgs:
         pulumi.set(self, "enable_file_deletion", value)
 
     @_builtins.property
+    @pulumi.getter(name="enableSparseRestore")
+    def enable_sparse_restore(self) -> pulumi.Input[Optional[_builtins.bool]]:
+        return pulumi.get(self, "enable_sparse_restore")
+
+    @enable_sparse_restore.setter
+    def enable_sparse_restore(self, value: pulumi.Input[Optional[_builtins.bool]]):
+        pulumi.set(self, "enable_sparse_restore", value)
+
+    @_builtins.property
     @pulumi.getter(name="moverAffinity")
     def mover_affinity(self) -> pulumi.Input[Optional['ReplicationDestinationSpecResticMoverAffinityArgs']]:
         return pulumi.get(self, "mover_affinity")
@@ -7031,6 +7250,15 @@ class ReplicationDestinationSpecResticArgs:
     @mover_service_account.setter
     def mover_service_account(self, value: pulumi.Input[Optional[_builtins.str]]):
         pulumi.set(self, "mover_service_account", value)
+
+    @_builtins.property
+    @pulumi.getter(name="moverTolerations")
+    def mover_tolerations(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecResticMoverTolerationsArgs']]]]:
+        return pulumi.get(self, "mover_tolerations")
+
+    @mover_tolerations.setter
+    def mover_tolerations(self, value: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecResticMoverTolerationsArgs']]]]):
+        pulumi.set(self, "mover_tolerations", value)
 
     @_builtins.property
     @pulumi.getter(name="moverVolumes")
@@ -11055,6 +11283,150 @@ class ReplicationDestinationSpecResticMoverSecurityContextWindowsOptionsPatchArg
         pulumi.set(self, "run_as_user_name", value)
 
 
+class ReplicationDestinationSpecResticMoverTolerationsArgsDict(TypedDict):
+    effect: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    key: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    operator: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    toleration_seconds: NotRequired[pulumi.Input[Optional[_builtins.int]]]
+    value: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+
+@pulumi.input_type
+class ReplicationDestinationSpecResticMoverTolerationsArgs:
+    def __init__(__self__, *,
+                 effect: pulumi.Input[Optional[_builtins.str]] = None,
+                 key: pulumi.Input[Optional[_builtins.str]] = None,
+                 operator: pulumi.Input[Optional[_builtins.str]] = None,
+                 toleration_seconds: pulumi.Input[Optional[_builtins.int]] = None,
+                 value: pulumi.Input[Optional[_builtins.str]] = None):
+        if effect is not None:
+            pulumi.set(__self__, "effect", effect)
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if operator is not None:
+            pulumi.set(__self__, "operator", operator)
+        if toleration_seconds is not None:
+            pulumi.set(__self__, "toleration_seconds", toleration_seconds)
+        if value is not None:
+            pulumi.set(__self__, "value", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def effect(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "effect")
+
+    @effect.setter
+    def effect(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "effect", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "key")
+
+    @key.setter
+    def key(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "key", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def operator(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "operator")
+
+    @operator.setter
+    def operator(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "operator", value)
+
+    @_builtins.property
+    @pulumi.getter(name="tolerationSeconds")
+    def toleration_seconds(self) -> pulumi.Input[Optional[_builtins.int]]:
+        return pulumi.get(self, "toleration_seconds")
+
+    @toleration_seconds.setter
+    def toleration_seconds(self, value: pulumi.Input[Optional[_builtins.int]]):
+        pulumi.set(self, "toleration_seconds", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def value(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "value")
+
+    @value.setter
+    def value(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "value", value)
+
+
+class ReplicationDestinationSpecResticMoverTolerationsPatchArgsDict(TypedDict):
+    effect: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    key: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    operator: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    toleration_seconds: NotRequired[pulumi.Input[Optional[_builtins.int]]]
+    value: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+
+@pulumi.input_type
+class ReplicationDestinationSpecResticMoverTolerationsPatchArgs:
+    def __init__(__self__, *,
+                 effect: pulumi.Input[Optional[_builtins.str]] = None,
+                 key: pulumi.Input[Optional[_builtins.str]] = None,
+                 operator: pulumi.Input[Optional[_builtins.str]] = None,
+                 toleration_seconds: pulumi.Input[Optional[_builtins.int]] = None,
+                 value: pulumi.Input[Optional[_builtins.str]] = None):
+        if effect is not None:
+            pulumi.set(__self__, "effect", effect)
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if operator is not None:
+            pulumi.set(__self__, "operator", operator)
+        if toleration_seconds is not None:
+            pulumi.set(__self__, "toleration_seconds", toleration_seconds)
+        if value is not None:
+            pulumi.set(__self__, "value", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def effect(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "effect")
+
+    @effect.setter
+    def effect(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "effect", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "key")
+
+    @key.setter
+    def key(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "key", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def operator(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "operator")
+
+    @operator.setter
+    def operator(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "operator", value)
+
+    @_builtins.property
+    @pulumi.getter(name="tolerationSeconds")
+    def toleration_seconds(self) -> pulumi.Input[Optional[_builtins.int]]:
+        return pulumi.get(self, "toleration_seconds")
+
+    @toleration_seconds.setter
+    def toleration_seconds(self, value: pulumi.Input[Optional[_builtins.int]]):
+        pulumi.set(self, "toleration_seconds", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def value(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "value")
+
+    @value.setter
+    def value(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "value", value)
+
+
 class ReplicationDestinationSpecResticMoverVolumesArgsDict(TypedDict):
     mount_path: pulumi.Input[_builtins.str]
     volume_source: pulumi.Input['ReplicationDestinationSpecResticMoverVolumesVolumeSourceArgsDict']
@@ -11586,11 +11958,13 @@ class ReplicationDestinationSpecResticPatchArgsDict(TypedDict):
     custom_ca: NotRequired[pulumi.Input[Optional['ReplicationDestinationSpecResticCustomCAPatchArgsDict']]]
     destination_pvc: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     enable_file_deletion: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
+    enable_sparse_restore: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
     mover_affinity: NotRequired[pulumi.Input[Optional['ReplicationDestinationSpecResticMoverAffinityPatchArgsDict']]]
     mover_pod_labels: NotRequired[pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]]]
     mover_resources: NotRequired[pulumi.Input[Optional['ReplicationDestinationSpecResticMoverResourcesPatchArgsDict']]]
     mover_security_context: NotRequired[pulumi.Input[Optional['ReplicationDestinationSpecResticMoverSecurityContextPatchArgsDict']]]
     mover_service_account: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    mover_tolerations: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecResticMoverTolerationsPatchArgsDict']]]]]
     mover_volumes: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecResticMoverVolumesPatchArgsDict']]]]]
     previous: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     repository: NotRequired[pulumi.Input[Optional[_builtins.str]]]
@@ -11612,11 +11986,13 @@ class ReplicationDestinationSpecResticPatchArgs:
                  custom_ca: pulumi.Input[Optional['ReplicationDestinationSpecResticCustomCAPatchArgs']] = None,
                  destination_pvc: pulumi.Input[Optional[_builtins.str]] = None,
                  enable_file_deletion: pulumi.Input[Optional[_builtins.bool]] = None,
+                 enable_sparse_restore: pulumi.Input[Optional[_builtins.bool]] = None,
                  mover_affinity: pulumi.Input[Optional['ReplicationDestinationSpecResticMoverAffinityPatchArgs']] = None,
                  mover_pod_labels: pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]] = None,
                  mover_resources: pulumi.Input[Optional['ReplicationDestinationSpecResticMoverResourcesPatchArgs']] = None,
                  mover_security_context: pulumi.Input[Optional['ReplicationDestinationSpecResticMoverSecurityContextPatchArgs']] = None,
                  mover_service_account: pulumi.Input[Optional[_builtins.str]] = None,
+                 mover_tolerations: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecResticMoverTolerationsPatchArgs']]]] = None,
                  mover_volumes: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecResticMoverVolumesPatchArgs']]]] = None,
                  previous: pulumi.Input[Optional[_builtins.int]] = None,
                  repository: pulumi.Input[Optional[_builtins.str]] = None,
@@ -11645,6 +12021,8 @@ class ReplicationDestinationSpecResticPatchArgs:
             pulumi.set(__self__, "destination_pvc", destination_pvc)
         if enable_file_deletion is not None:
             pulumi.set(__self__, "enable_file_deletion", enable_file_deletion)
+        if enable_sparse_restore is not None:
+            pulumi.set(__self__, "enable_sparse_restore", enable_sparse_restore)
         if mover_affinity is not None:
             pulumi.set(__self__, "mover_affinity", mover_affinity)
         if mover_pod_labels is not None:
@@ -11655,6 +12033,8 @@ class ReplicationDestinationSpecResticPatchArgs:
             pulumi.set(__self__, "mover_security_context", mover_security_context)
         if mover_service_account is not None:
             pulumi.set(__self__, "mover_service_account", mover_service_account)
+        if mover_tolerations is not None:
+            pulumi.set(__self__, "mover_tolerations", mover_tolerations)
         if mover_volumes is not None:
             pulumi.set(__self__, "mover_volumes", mover_volumes)
         if previous is not None:
@@ -11768,6 +12148,15 @@ class ReplicationDestinationSpecResticPatchArgs:
         pulumi.set(self, "enable_file_deletion", value)
 
     @_builtins.property
+    @pulumi.getter(name="enableSparseRestore")
+    def enable_sparse_restore(self) -> pulumi.Input[Optional[_builtins.bool]]:
+        return pulumi.get(self, "enable_sparse_restore")
+
+    @enable_sparse_restore.setter
+    def enable_sparse_restore(self, value: pulumi.Input[Optional[_builtins.bool]]):
+        pulumi.set(self, "enable_sparse_restore", value)
+
+    @_builtins.property
     @pulumi.getter(name="moverAffinity")
     def mover_affinity(self) -> pulumi.Input[Optional['ReplicationDestinationSpecResticMoverAffinityPatchArgs']]:
         return pulumi.get(self, "mover_affinity")
@@ -11811,6 +12200,15 @@ class ReplicationDestinationSpecResticPatchArgs:
     @mover_service_account.setter
     def mover_service_account(self, value: pulumi.Input[Optional[_builtins.str]]):
         pulumi.set(self, "mover_service_account", value)
+
+    @_builtins.property
+    @pulumi.getter(name="moverTolerations")
+    def mover_tolerations(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecResticMoverTolerationsPatchArgs']]]]:
+        return pulumi.get(self, "mover_tolerations")
+
+    @mover_tolerations.setter
+    def mover_tolerations(self, value: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecResticMoverTolerationsPatchArgs']]]]):
+        pulumi.set(self, "mover_tolerations", value)
 
     @_builtins.property
     @pulumi.getter(name="moverVolumes")
@@ -12518,6 +12916,7 @@ class ReplicationDestinationSpecRsyncTLSArgsDict(TypedDict):
     mover_resources: NotRequired[pulumi.Input[Optional['ReplicationDestinationSpecRsyncTLSMoverResourcesArgsDict']]]
     mover_security_context: NotRequired[pulumi.Input[Optional['ReplicationDestinationSpecRsyncTLSMoverSecurityContextArgsDict']]]
     mover_service_account: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    mover_tolerations: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecRsyncTLSMoverTolerationsArgsDict']]]]]
     mover_volumes: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecRsyncTLSMoverVolumesArgsDict']]]]]
     service_annotations: NotRequired[pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]]]
     service_type: NotRequired[pulumi.Input[Optional[_builtins.str]]]
@@ -12539,6 +12938,7 @@ class ReplicationDestinationSpecRsyncTLSArgs:
                  mover_resources: pulumi.Input[Optional['ReplicationDestinationSpecRsyncTLSMoverResourcesArgs']] = None,
                  mover_security_context: pulumi.Input[Optional['ReplicationDestinationSpecRsyncTLSMoverSecurityContextArgs']] = None,
                  mover_service_account: pulumi.Input[Optional[_builtins.str]] = None,
+                 mover_tolerations: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecRsyncTLSMoverTolerationsArgs']]]] = None,
                  mover_volumes: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecRsyncTLSMoverVolumesArgs']]]] = None,
                  service_annotations: pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]] = None,
                  service_type: pulumi.Input[Optional[_builtins.str]] = None,
@@ -12567,6 +12967,8 @@ class ReplicationDestinationSpecRsyncTLSArgs:
             pulumi.set(__self__, "mover_security_context", mover_security_context)
         if mover_service_account is not None:
             pulumi.set(__self__, "mover_service_account", mover_service_account)
+        if mover_tolerations is not None:
+            pulumi.set(__self__, "mover_tolerations", mover_tolerations)
         if mover_volumes is not None:
             pulumi.set(__self__, "mover_volumes", mover_volumes)
         if service_annotations is not None:
@@ -12678,6 +13080,15 @@ class ReplicationDestinationSpecRsyncTLSArgs:
     @mover_service_account.setter
     def mover_service_account(self, value: pulumi.Input[Optional[_builtins.str]]):
         pulumi.set(self, "mover_service_account", value)
+
+    @_builtins.property
+    @pulumi.getter(name="moverTolerations")
+    def mover_tolerations(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecRsyncTLSMoverTolerationsArgs']]]]:
+        return pulumi.get(self, "mover_tolerations")
+
+    @mover_tolerations.setter
+    def mover_tolerations(self, value: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecRsyncTLSMoverTolerationsArgs']]]]):
+        pulumi.set(self, "mover_tolerations", value)
 
     @_builtins.property
     @pulumi.getter(name="moverVolumes")
@@ -16610,6 +17021,150 @@ class ReplicationDestinationSpecRsyncTLSMoverSecurityContextWindowsOptionsPatchA
         pulumi.set(self, "run_as_user_name", value)
 
 
+class ReplicationDestinationSpecRsyncTLSMoverTolerationsArgsDict(TypedDict):
+    effect: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    key: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    operator: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    toleration_seconds: NotRequired[pulumi.Input[Optional[_builtins.int]]]
+    value: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+
+@pulumi.input_type
+class ReplicationDestinationSpecRsyncTLSMoverTolerationsArgs:
+    def __init__(__self__, *,
+                 effect: pulumi.Input[Optional[_builtins.str]] = None,
+                 key: pulumi.Input[Optional[_builtins.str]] = None,
+                 operator: pulumi.Input[Optional[_builtins.str]] = None,
+                 toleration_seconds: pulumi.Input[Optional[_builtins.int]] = None,
+                 value: pulumi.Input[Optional[_builtins.str]] = None):
+        if effect is not None:
+            pulumi.set(__self__, "effect", effect)
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if operator is not None:
+            pulumi.set(__self__, "operator", operator)
+        if toleration_seconds is not None:
+            pulumi.set(__self__, "toleration_seconds", toleration_seconds)
+        if value is not None:
+            pulumi.set(__self__, "value", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def effect(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "effect")
+
+    @effect.setter
+    def effect(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "effect", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "key")
+
+    @key.setter
+    def key(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "key", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def operator(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "operator")
+
+    @operator.setter
+    def operator(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "operator", value)
+
+    @_builtins.property
+    @pulumi.getter(name="tolerationSeconds")
+    def toleration_seconds(self) -> pulumi.Input[Optional[_builtins.int]]:
+        return pulumi.get(self, "toleration_seconds")
+
+    @toleration_seconds.setter
+    def toleration_seconds(self, value: pulumi.Input[Optional[_builtins.int]]):
+        pulumi.set(self, "toleration_seconds", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def value(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "value")
+
+    @value.setter
+    def value(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "value", value)
+
+
+class ReplicationDestinationSpecRsyncTLSMoverTolerationsPatchArgsDict(TypedDict):
+    effect: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    key: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    operator: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    toleration_seconds: NotRequired[pulumi.Input[Optional[_builtins.int]]]
+    value: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+
+@pulumi.input_type
+class ReplicationDestinationSpecRsyncTLSMoverTolerationsPatchArgs:
+    def __init__(__self__, *,
+                 effect: pulumi.Input[Optional[_builtins.str]] = None,
+                 key: pulumi.Input[Optional[_builtins.str]] = None,
+                 operator: pulumi.Input[Optional[_builtins.str]] = None,
+                 toleration_seconds: pulumi.Input[Optional[_builtins.int]] = None,
+                 value: pulumi.Input[Optional[_builtins.str]] = None):
+        if effect is not None:
+            pulumi.set(__self__, "effect", effect)
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if operator is not None:
+            pulumi.set(__self__, "operator", operator)
+        if toleration_seconds is not None:
+            pulumi.set(__self__, "toleration_seconds", toleration_seconds)
+        if value is not None:
+            pulumi.set(__self__, "value", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def effect(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "effect")
+
+    @effect.setter
+    def effect(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "effect", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "key")
+
+    @key.setter
+    def key(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "key", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def operator(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "operator")
+
+    @operator.setter
+    def operator(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "operator", value)
+
+    @_builtins.property
+    @pulumi.getter(name="tolerationSeconds")
+    def toleration_seconds(self) -> pulumi.Input[Optional[_builtins.int]]:
+        return pulumi.get(self, "toleration_seconds")
+
+    @toleration_seconds.setter
+    def toleration_seconds(self, value: pulumi.Input[Optional[_builtins.int]]):
+        pulumi.set(self, "toleration_seconds", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def value(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "value")
+
+    @value.setter
+    def value(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "value", value)
+
+
 class ReplicationDestinationSpecRsyncTLSMoverVolumesArgsDict(TypedDict):
     mount_path: pulumi.Input[_builtins.str]
     volume_source: pulumi.Input['ReplicationDestinationSpecRsyncTLSMoverVolumesVolumeSourceArgsDict']
@@ -17141,6 +17696,7 @@ class ReplicationDestinationSpecRsyncTLSPatchArgsDict(TypedDict):
     mover_resources: NotRequired[pulumi.Input[Optional['ReplicationDestinationSpecRsyncTLSMoverResourcesPatchArgsDict']]]
     mover_security_context: NotRequired[pulumi.Input[Optional['ReplicationDestinationSpecRsyncTLSMoverSecurityContextPatchArgsDict']]]
     mover_service_account: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    mover_tolerations: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecRsyncTLSMoverTolerationsPatchArgsDict']]]]]
     mover_volumes: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecRsyncTLSMoverVolumesPatchArgsDict']]]]]
     service_annotations: NotRequired[pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]]]
     service_type: NotRequired[pulumi.Input[Optional[_builtins.str]]]
@@ -17162,6 +17718,7 @@ class ReplicationDestinationSpecRsyncTLSPatchArgs:
                  mover_resources: pulumi.Input[Optional['ReplicationDestinationSpecRsyncTLSMoverResourcesPatchArgs']] = None,
                  mover_security_context: pulumi.Input[Optional['ReplicationDestinationSpecRsyncTLSMoverSecurityContextPatchArgs']] = None,
                  mover_service_account: pulumi.Input[Optional[_builtins.str]] = None,
+                 mover_tolerations: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecRsyncTLSMoverTolerationsPatchArgs']]]] = None,
                  mover_volumes: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecRsyncTLSMoverVolumesPatchArgs']]]] = None,
                  service_annotations: pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]] = None,
                  service_type: pulumi.Input[Optional[_builtins.str]] = None,
@@ -17190,6 +17747,8 @@ class ReplicationDestinationSpecRsyncTLSPatchArgs:
             pulumi.set(__self__, "mover_security_context", mover_security_context)
         if mover_service_account is not None:
             pulumi.set(__self__, "mover_service_account", mover_service_account)
+        if mover_tolerations is not None:
+            pulumi.set(__self__, "mover_tolerations", mover_tolerations)
         if mover_volumes is not None:
             pulumi.set(__self__, "mover_volumes", mover_volumes)
         if service_annotations is not None:
@@ -17301,6 +17860,15 @@ class ReplicationDestinationSpecRsyncTLSPatchArgs:
     @mover_service_account.setter
     def mover_service_account(self, value: pulumi.Input[Optional[_builtins.str]]):
         pulumi.set(self, "mover_service_account", value)
+
+    @_builtins.property
+    @pulumi.getter(name="moverTolerations")
+    def mover_tolerations(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecRsyncTLSMoverTolerationsPatchArgs']]]]:
+        return pulumi.get(self, "mover_tolerations")
+
+    @mover_tolerations.setter
+    def mover_tolerations(self, value: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationDestinationSpecRsyncTLSMoverTolerationsPatchArgs']]]]):
+        pulumi.set(self, "mover_tolerations", value)
 
     @_builtins.property
     @pulumi.getter(name="moverVolumes")
@@ -18241,6 +18809,7 @@ class ReplicationSourceSpecRcloneArgsDict(TypedDict):
     mover_resources: NotRequired[pulumi.Input[Optional['ReplicationSourceSpecRcloneMoverResourcesArgsDict']]]
     mover_security_context: NotRequired[pulumi.Input[Optional['ReplicationSourceSpecRcloneMoverSecurityContextArgsDict']]]
     mover_service_account: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    mover_tolerations: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecRcloneMoverTolerationsArgsDict']]]]]
     mover_volumes: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecRcloneMoverVolumesArgsDict']]]]]
     rclone_config: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     rclone_config_section: NotRequired[pulumi.Input[Optional[_builtins.str]]]
@@ -18260,6 +18829,7 @@ class ReplicationSourceSpecRcloneArgs:
                  mover_resources: pulumi.Input[Optional['ReplicationSourceSpecRcloneMoverResourcesArgs']] = None,
                  mover_security_context: pulumi.Input[Optional['ReplicationSourceSpecRcloneMoverSecurityContextArgs']] = None,
                  mover_service_account: pulumi.Input[Optional[_builtins.str]] = None,
+                 mover_tolerations: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecRcloneMoverTolerationsArgs']]]] = None,
                  mover_volumes: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecRcloneMoverVolumesArgs']]]] = None,
                  rclone_config: pulumi.Input[Optional[_builtins.str]] = None,
                  rclone_config_section: pulumi.Input[Optional[_builtins.str]] = None,
@@ -18284,6 +18854,8 @@ class ReplicationSourceSpecRcloneArgs:
             pulumi.set(__self__, "mover_security_context", mover_security_context)
         if mover_service_account is not None:
             pulumi.set(__self__, "mover_service_account", mover_service_account)
+        if mover_tolerations is not None:
+            pulumi.set(__self__, "mover_tolerations", mover_tolerations)
         if mover_volumes is not None:
             pulumi.set(__self__, "mover_volumes", mover_volumes)
         if rclone_config is not None:
@@ -18377,6 +18949,15 @@ class ReplicationSourceSpecRcloneArgs:
     @mover_service_account.setter
     def mover_service_account(self, value: pulumi.Input[Optional[_builtins.str]]):
         pulumi.set(self, "mover_service_account", value)
+
+    @_builtins.property
+    @pulumi.getter(name="moverTolerations")
+    def mover_tolerations(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecRcloneMoverTolerationsArgs']]]]:
+        return pulumi.get(self, "mover_tolerations")
+
+    @mover_tolerations.setter
+    def mover_tolerations(self, value: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecRcloneMoverTolerationsArgs']]]]):
+        pulumi.set(self, "mover_tolerations", value)
 
     @_builtins.property
     @pulumi.getter(name="moverVolumes")
@@ -22401,6 +22982,150 @@ class ReplicationSourceSpecRcloneMoverSecurityContextWindowsOptionsPatchArgs:
         pulumi.set(self, "run_as_user_name", value)
 
 
+class ReplicationSourceSpecRcloneMoverTolerationsArgsDict(TypedDict):
+    effect: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    key: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    operator: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    toleration_seconds: NotRequired[pulumi.Input[Optional[_builtins.int]]]
+    value: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+
+@pulumi.input_type
+class ReplicationSourceSpecRcloneMoverTolerationsArgs:
+    def __init__(__self__, *,
+                 effect: pulumi.Input[Optional[_builtins.str]] = None,
+                 key: pulumi.Input[Optional[_builtins.str]] = None,
+                 operator: pulumi.Input[Optional[_builtins.str]] = None,
+                 toleration_seconds: pulumi.Input[Optional[_builtins.int]] = None,
+                 value: pulumi.Input[Optional[_builtins.str]] = None):
+        if effect is not None:
+            pulumi.set(__self__, "effect", effect)
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if operator is not None:
+            pulumi.set(__self__, "operator", operator)
+        if toleration_seconds is not None:
+            pulumi.set(__self__, "toleration_seconds", toleration_seconds)
+        if value is not None:
+            pulumi.set(__self__, "value", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def effect(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "effect")
+
+    @effect.setter
+    def effect(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "effect", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "key")
+
+    @key.setter
+    def key(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "key", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def operator(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "operator")
+
+    @operator.setter
+    def operator(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "operator", value)
+
+    @_builtins.property
+    @pulumi.getter(name="tolerationSeconds")
+    def toleration_seconds(self) -> pulumi.Input[Optional[_builtins.int]]:
+        return pulumi.get(self, "toleration_seconds")
+
+    @toleration_seconds.setter
+    def toleration_seconds(self, value: pulumi.Input[Optional[_builtins.int]]):
+        pulumi.set(self, "toleration_seconds", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def value(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "value")
+
+    @value.setter
+    def value(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "value", value)
+
+
+class ReplicationSourceSpecRcloneMoverTolerationsPatchArgsDict(TypedDict):
+    effect: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    key: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    operator: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    toleration_seconds: NotRequired[pulumi.Input[Optional[_builtins.int]]]
+    value: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+
+@pulumi.input_type
+class ReplicationSourceSpecRcloneMoverTolerationsPatchArgs:
+    def __init__(__self__, *,
+                 effect: pulumi.Input[Optional[_builtins.str]] = None,
+                 key: pulumi.Input[Optional[_builtins.str]] = None,
+                 operator: pulumi.Input[Optional[_builtins.str]] = None,
+                 toleration_seconds: pulumi.Input[Optional[_builtins.int]] = None,
+                 value: pulumi.Input[Optional[_builtins.str]] = None):
+        if effect is not None:
+            pulumi.set(__self__, "effect", effect)
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if operator is not None:
+            pulumi.set(__self__, "operator", operator)
+        if toleration_seconds is not None:
+            pulumi.set(__self__, "toleration_seconds", toleration_seconds)
+        if value is not None:
+            pulumi.set(__self__, "value", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def effect(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "effect")
+
+    @effect.setter
+    def effect(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "effect", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "key")
+
+    @key.setter
+    def key(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "key", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def operator(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "operator")
+
+    @operator.setter
+    def operator(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "operator", value)
+
+    @_builtins.property
+    @pulumi.getter(name="tolerationSeconds")
+    def toleration_seconds(self) -> pulumi.Input[Optional[_builtins.int]]:
+        return pulumi.get(self, "toleration_seconds")
+
+    @toleration_seconds.setter
+    def toleration_seconds(self, value: pulumi.Input[Optional[_builtins.int]]):
+        pulumi.set(self, "toleration_seconds", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def value(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "value")
+
+    @value.setter
+    def value(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "value", value)
+
+
 class ReplicationSourceSpecRcloneMoverVolumesArgsDict(TypedDict):
     mount_path: pulumi.Input[_builtins.str]
     volume_source: pulumi.Input['ReplicationSourceSpecRcloneMoverVolumesVolumeSourceArgsDict']
@@ -22930,6 +23655,7 @@ class ReplicationSourceSpecRclonePatchArgsDict(TypedDict):
     mover_resources: NotRequired[pulumi.Input[Optional['ReplicationSourceSpecRcloneMoverResourcesPatchArgsDict']]]
     mover_security_context: NotRequired[pulumi.Input[Optional['ReplicationSourceSpecRcloneMoverSecurityContextPatchArgsDict']]]
     mover_service_account: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    mover_tolerations: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecRcloneMoverTolerationsPatchArgsDict']]]]]
     mover_volumes: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecRcloneMoverVolumesPatchArgsDict']]]]]
     rclone_config: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     rclone_config_section: NotRequired[pulumi.Input[Optional[_builtins.str]]]
@@ -22949,6 +23675,7 @@ class ReplicationSourceSpecRclonePatchArgs:
                  mover_resources: pulumi.Input[Optional['ReplicationSourceSpecRcloneMoverResourcesPatchArgs']] = None,
                  mover_security_context: pulumi.Input[Optional['ReplicationSourceSpecRcloneMoverSecurityContextPatchArgs']] = None,
                  mover_service_account: pulumi.Input[Optional[_builtins.str]] = None,
+                 mover_tolerations: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecRcloneMoverTolerationsPatchArgs']]]] = None,
                  mover_volumes: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecRcloneMoverVolumesPatchArgs']]]] = None,
                  rclone_config: pulumi.Input[Optional[_builtins.str]] = None,
                  rclone_config_section: pulumi.Input[Optional[_builtins.str]] = None,
@@ -22973,6 +23700,8 @@ class ReplicationSourceSpecRclonePatchArgs:
             pulumi.set(__self__, "mover_security_context", mover_security_context)
         if mover_service_account is not None:
             pulumi.set(__self__, "mover_service_account", mover_service_account)
+        if mover_tolerations is not None:
+            pulumi.set(__self__, "mover_tolerations", mover_tolerations)
         if mover_volumes is not None:
             pulumi.set(__self__, "mover_volumes", mover_volumes)
         if rclone_config is not None:
@@ -23068,6 +23797,15 @@ class ReplicationSourceSpecRclonePatchArgs:
         pulumi.set(self, "mover_service_account", value)
 
     @_builtins.property
+    @pulumi.getter(name="moverTolerations")
+    def mover_tolerations(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecRcloneMoverTolerationsPatchArgs']]]]:
+        return pulumi.get(self, "mover_tolerations")
+
+    @mover_tolerations.setter
+    def mover_tolerations(self, value: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecRcloneMoverTolerationsPatchArgs']]]]):
+        pulumi.set(self, "mover_tolerations", value)
+
+    @_builtins.property
     @pulumi.getter(name="moverVolumes")
     def mover_volumes(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecRcloneMoverVolumesPatchArgs']]]]:
         return pulumi.get(self, "mover_volumes")
@@ -23130,11 +23868,13 @@ class ReplicationSourceSpecResticArgsDict(TypedDict):
     capacity: NotRequired[pulumi.Input[Optional[Union[_builtins.int, _builtins.str]]]]
     copy_method: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     custom_ca: NotRequired[pulumi.Input[Optional['ReplicationSourceSpecResticCustomCAArgsDict']]]
+    exclude: NotRequired[pulumi.Input[Optional['ReplicationSourceSpecResticExcludeArgsDict']]]
     mover_affinity: NotRequired[pulumi.Input[Optional['ReplicationSourceSpecResticMoverAffinityArgsDict']]]
     mover_pod_labels: NotRequired[pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]]]
     mover_resources: NotRequired[pulumi.Input[Optional['ReplicationSourceSpecResticMoverResourcesArgsDict']]]
     mover_security_context: NotRequired[pulumi.Input[Optional['ReplicationSourceSpecResticMoverSecurityContextArgsDict']]]
     mover_service_account: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    mover_tolerations: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecResticMoverTolerationsArgsDict']]]]]
     mover_volumes: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecResticMoverVolumesArgsDict']]]]]
     prune_interval_days: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     repository: NotRequired[pulumi.Input[Optional[_builtins.str]]]
@@ -23153,11 +23893,13 @@ class ReplicationSourceSpecResticArgs:
                  capacity: pulumi.Input[Optional[Union[_builtins.int, _builtins.str]]] = None,
                  copy_method: pulumi.Input[Optional[_builtins.str]] = None,
                  custom_ca: pulumi.Input[Optional['ReplicationSourceSpecResticCustomCAArgs']] = None,
+                 exclude: pulumi.Input[Optional['ReplicationSourceSpecResticExcludeArgs']] = None,
                  mover_affinity: pulumi.Input[Optional['ReplicationSourceSpecResticMoverAffinityArgs']] = None,
                  mover_pod_labels: pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]] = None,
                  mover_resources: pulumi.Input[Optional['ReplicationSourceSpecResticMoverResourcesArgs']] = None,
                  mover_security_context: pulumi.Input[Optional['ReplicationSourceSpecResticMoverSecurityContextArgs']] = None,
                  mover_service_account: pulumi.Input[Optional[_builtins.str]] = None,
+                 mover_tolerations: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecResticMoverTolerationsArgs']]]] = None,
                  mover_volumes: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecResticMoverVolumesArgs']]]] = None,
                  prune_interval_days: pulumi.Input[Optional[_builtins.int]] = None,
                  repository: pulumi.Input[Optional[_builtins.str]] = None,
@@ -23179,6 +23921,8 @@ class ReplicationSourceSpecResticArgs:
             pulumi.set(__self__, "copy_method", copy_method)
         if custom_ca is not None:
             pulumi.set(__self__, "custom_ca", custom_ca)
+        if exclude is not None:
+            pulumi.set(__self__, "exclude", exclude)
         if mover_affinity is not None:
             pulumi.set(__self__, "mover_affinity", mover_affinity)
         if mover_pod_labels is not None:
@@ -23189,6 +23933,8 @@ class ReplicationSourceSpecResticArgs:
             pulumi.set(__self__, "mover_security_context", mover_security_context)
         if mover_service_account is not None:
             pulumi.set(__self__, "mover_service_account", mover_service_account)
+        if mover_tolerations is not None:
+            pulumi.set(__self__, "mover_tolerations", mover_tolerations)
         if mover_volumes is not None:
             pulumi.set(__self__, "mover_volumes", mover_volumes)
         if prune_interval_days is not None:
@@ -23268,6 +24014,15 @@ class ReplicationSourceSpecResticArgs:
         pulumi.set(self, "custom_ca", value)
 
     @_builtins.property
+    @pulumi.getter
+    def exclude(self) -> pulumi.Input[Optional['ReplicationSourceSpecResticExcludeArgs']]:
+        return pulumi.get(self, "exclude")
+
+    @exclude.setter
+    def exclude(self, value: pulumi.Input[Optional['ReplicationSourceSpecResticExcludeArgs']]):
+        pulumi.set(self, "exclude", value)
+
+    @_builtins.property
     @pulumi.getter(name="moverAffinity")
     def mover_affinity(self) -> pulumi.Input[Optional['ReplicationSourceSpecResticMoverAffinityArgs']]:
         return pulumi.get(self, "mover_affinity")
@@ -23311,6 +24066,15 @@ class ReplicationSourceSpecResticArgs:
     @mover_service_account.setter
     def mover_service_account(self, value: pulumi.Input[Optional[_builtins.str]]):
         pulumi.set(self, "mover_service_account", value)
+
+    @_builtins.property
+    @pulumi.getter(name="moverTolerations")
+    def mover_tolerations(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecResticMoverTolerationsArgs']]]]:
+        return pulumi.get(self, "mover_tolerations")
+
+    @mover_tolerations.setter
+    def mover_tolerations(self, value: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecResticMoverTolerationsArgs']]]]):
+        pulumi.set(self, "mover_tolerations", value)
 
     @_builtins.property
     @pulumi.getter(name="moverVolumes")
@@ -23466,6 +24230,46 @@ class ReplicationSourceSpecResticCustomCAPatchArgs:
     @secret_name.setter
     def secret_name(self, value: pulumi.Input[Optional[_builtins.str]]):
         pulumi.set(self, "secret_name", value)
+
+
+class ReplicationSourceSpecResticExcludeArgsDict(TypedDict):
+    caches: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
+
+@pulumi.input_type
+class ReplicationSourceSpecResticExcludeArgs:
+    def __init__(__self__, *,
+                 caches: pulumi.Input[Optional[_builtins.bool]] = None):
+        if caches is not None:
+            pulumi.set(__self__, "caches", caches)
+
+    @_builtins.property
+    @pulumi.getter
+    def caches(self) -> pulumi.Input[Optional[_builtins.bool]]:
+        return pulumi.get(self, "caches")
+
+    @caches.setter
+    def caches(self, value: pulumi.Input[Optional[_builtins.bool]]):
+        pulumi.set(self, "caches", value)
+
+
+class ReplicationSourceSpecResticExcludePatchArgsDict(TypedDict):
+    caches: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
+
+@pulumi.input_type
+class ReplicationSourceSpecResticExcludePatchArgs:
+    def __init__(__self__, *,
+                 caches: pulumi.Input[Optional[_builtins.bool]] = None):
+        if caches is not None:
+            pulumi.set(__self__, "caches", caches)
+
+    @_builtins.property
+    @pulumi.getter
+    def caches(self) -> pulumi.Input[Optional[_builtins.bool]]:
+        return pulumi.get(self, "caches")
+
+    @caches.setter
+    def caches(self, value: pulumi.Input[Optional[_builtins.bool]]):
+        pulumi.set(self, "caches", value)
 
 
 class ReplicationSourceSpecResticMoverAffinityArgsDict(TypedDict):
@@ -27344,6 +28148,150 @@ class ReplicationSourceSpecResticMoverSecurityContextWindowsOptionsPatchArgs:
         pulumi.set(self, "run_as_user_name", value)
 
 
+class ReplicationSourceSpecResticMoverTolerationsArgsDict(TypedDict):
+    effect: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    key: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    operator: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    toleration_seconds: NotRequired[pulumi.Input[Optional[_builtins.int]]]
+    value: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+
+@pulumi.input_type
+class ReplicationSourceSpecResticMoverTolerationsArgs:
+    def __init__(__self__, *,
+                 effect: pulumi.Input[Optional[_builtins.str]] = None,
+                 key: pulumi.Input[Optional[_builtins.str]] = None,
+                 operator: pulumi.Input[Optional[_builtins.str]] = None,
+                 toleration_seconds: pulumi.Input[Optional[_builtins.int]] = None,
+                 value: pulumi.Input[Optional[_builtins.str]] = None):
+        if effect is not None:
+            pulumi.set(__self__, "effect", effect)
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if operator is not None:
+            pulumi.set(__self__, "operator", operator)
+        if toleration_seconds is not None:
+            pulumi.set(__self__, "toleration_seconds", toleration_seconds)
+        if value is not None:
+            pulumi.set(__self__, "value", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def effect(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "effect")
+
+    @effect.setter
+    def effect(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "effect", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "key")
+
+    @key.setter
+    def key(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "key", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def operator(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "operator")
+
+    @operator.setter
+    def operator(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "operator", value)
+
+    @_builtins.property
+    @pulumi.getter(name="tolerationSeconds")
+    def toleration_seconds(self) -> pulumi.Input[Optional[_builtins.int]]:
+        return pulumi.get(self, "toleration_seconds")
+
+    @toleration_seconds.setter
+    def toleration_seconds(self, value: pulumi.Input[Optional[_builtins.int]]):
+        pulumi.set(self, "toleration_seconds", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def value(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "value")
+
+    @value.setter
+    def value(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "value", value)
+
+
+class ReplicationSourceSpecResticMoverTolerationsPatchArgsDict(TypedDict):
+    effect: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    key: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    operator: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    toleration_seconds: NotRequired[pulumi.Input[Optional[_builtins.int]]]
+    value: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+
+@pulumi.input_type
+class ReplicationSourceSpecResticMoverTolerationsPatchArgs:
+    def __init__(__self__, *,
+                 effect: pulumi.Input[Optional[_builtins.str]] = None,
+                 key: pulumi.Input[Optional[_builtins.str]] = None,
+                 operator: pulumi.Input[Optional[_builtins.str]] = None,
+                 toleration_seconds: pulumi.Input[Optional[_builtins.int]] = None,
+                 value: pulumi.Input[Optional[_builtins.str]] = None):
+        if effect is not None:
+            pulumi.set(__self__, "effect", effect)
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if operator is not None:
+            pulumi.set(__self__, "operator", operator)
+        if toleration_seconds is not None:
+            pulumi.set(__self__, "toleration_seconds", toleration_seconds)
+        if value is not None:
+            pulumi.set(__self__, "value", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def effect(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "effect")
+
+    @effect.setter
+    def effect(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "effect", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "key")
+
+    @key.setter
+    def key(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "key", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def operator(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "operator")
+
+    @operator.setter
+    def operator(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "operator", value)
+
+    @_builtins.property
+    @pulumi.getter(name="tolerationSeconds")
+    def toleration_seconds(self) -> pulumi.Input[Optional[_builtins.int]]:
+        return pulumi.get(self, "toleration_seconds")
+
+    @toleration_seconds.setter
+    def toleration_seconds(self, value: pulumi.Input[Optional[_builtins.int]]):
+        pulumi.set(self, "toleration_seconds", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def value(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "value")
+
+    @value.setter
+    def value(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "value", value)
+
+
 class ReplicationSourceSpecResticMoverVolumesArgsDict(TypedDict):
     mount_path: pulumi.Input[_builtins.str]
     volume_source: pulumi.Input['ReplicationSourceSpecResticMoverVolumesVolumeSourceArgsDict']
@@ -27871,11 +28819,13 @@ class ReplicationSourceSpecResticPatchArgsDict(TypedDict):
     capacity: NotRequired[pulumi.Input[Optional[Union[_builtins.int, _builtins.str]]]]
     copy_method: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     custom_ca: NotRequired[pulumi.Input[Optional['ReplicationSourceSpecResticCustomCAPatchArgsDict']]]
+    exclude: NotRequired[pulumi.Input[Optional['ReplicationSourceSpecResticExcludePatchArgsDict']]]
     mover_affinity: NotRequired[pulumi.Input[Optional['ReplicationSourceSpecResticMoverAffinityPatchArgsDict']]]
     mover_pod_labels: NotRequired[pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]]]
     mover_resources: NotRequired[pulumi.Input[Optional['ReplicationSourceSpecResticMoverResourcesPatchArgsDict']]]
     mover_security_context: NotRequired[pulumi.Input[Optional['ReplicationSourceSpecResticMoverSecurityContextPatchArgsDict']]]
     mover_service_account: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    mover_tolerations: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecResticMoverTolerationsPatchArgsDict']]]]]
     mover_volumes: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecResticMoverVolumesPatchArgsDict']]]]]
     prune_interval_days: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     repository: NotRequired[pulumi.Input[Optional[_builtins.str]]]
@@ -27894,11 +28844,13 @@ class ReplicationSourceSpecResticPatchArgs:
                  capacity: pulumi.Input[Optional[Union[_builtins.int, _builtins.str]]] = None,
                  copy_method: pulumi.Input[Optional[_builtins.str]] = None,
                  custom_ca: pulumi.Input[Optional['ReplicationSourceSpecResticCustomCAPatchArgs']] = None,
+                 exclude: pulumi.Input[Optional['ReplicationSourceSpecResticExcludePatchArgs']] = None,
                  mover_affinity: pulumi.Input[Optional['ReplicationSourceSpecResticMoverAffinityPatchArgs']] = None,
                  mover_pod_labels: pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]] = None,
                  mover_resources: pulumi.Input[Optional['ReplicationSourceSpecResticMoverResourcesPatchArgs']] = None,
                  mover_security_context: pulumi.Input[Optional['ReplicationSourceSpecResticMoverSecurityContextPatchArgs']] = None,
                  mover_service_account: pulumi.Input[Optional[_builtins.str]] = None,
+                 mover_tolerations: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecResticMoverTolerationsPatchArgs']]]] = None,
                  mover_volumes: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecResticMoverVolumesPatchArgs']]]] = None,
                  prune_interval_days: pulumi.Input[Optional[_builtins.int]] = None,
                  repository: pulumi.Input[Optional[_builtins.str]] = None,
@@ -27920,6 +28872,8 @@ class ReplicationSourceSpecResticPatchArgs:
             pulumi.set(__self__, "copy_method", copy_method)
         if custom_ca is not None:
             pulumi.set(__self__, "custom_ca", custom_ca)
+        if exclude is not None:
+            pulumi.set(__self__, "exclude", exclude)
         if mover_affinity is not None:
             pulumi.set(__self__, "mover_affinity", mover_affinity)
         if mover_pod_labels is not None:
@@ -27930,6 +28884,8 @@ class ReplicationSourceSpecResticPatchArgs:
             pulumi.set(__self__, "mover_security_context", mover_security_context)
         if mover_service_account is not None:
             pulumi.set(__self__, "mover_service_account", mover_service_account)
+        if mover_tolerations is not None:
+            pulumi.set(__self__, "mover_tolerations", mover_tolerations)
         if mover_volumes is not None:
             pulumi.set(__self__, "mover_volumes", mover_volumes)
         if prune_interval_days is not None:
@@ -28009,6 +28965,15 @@ class ReplicationSourceSpecResticPatchArgs:
         pulumi.set(self, "custom_ca", value)
 
     @_builtins.property
+    @pulumi.getter
+    def exclude(self) -> pulumi.Input[Optional['ReplicationSourceSpecResticExcludePatchArgs']]:
+        return pulumi.get(self, "exclude")
+
+    @exclude.setter
+    def exclude(self, value: pulumi.Input[Optional['ReplicationSourceSpecResticExcludePatchArgs']]):
+        pulumi.set(self, "exclude", value)
+
+    @_builtins.property
     @pulumi.getter(name="moverAffinity")
     def mover_affinity(self) -> pulumi.Input[Optional['ReplicationSourceSpecResticMoverAffinityPatchArgs']]:
         return pulumi.get(self, "mover_affinity")
@@ -28052,6 +29017,15 @@ class ReplicationSourceSpecResticPatchArgs:
     @mover_service_account.setter
     def mover_service_account(self, value: pulumi.Input[Optional[_builtins.str]]):
         pulumi.set(self, "mover_service_account", value)
+
+    @_builtins.property
+    @pulumi.getter(name="moverTolerations")
+    def mover_tolerations(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecResticMoverTolerationsPatchArgs']]]]:
+        return pulumi.get(self, "mover_tolerations")
+
+    @mover_tolerations.setter
+    def mover_tolerations(self, value: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecResticMoverTolerationsPatchArgs']]]]):
+        pulumi.set(self, "mover_tolerations", value)
 
     @_builtins.property
     @pulumi.getter(name="moverVolumes")
@@ -28124,6 +29098,11 @@ class ReplicationSourceSpecResticRetainArgsDict(TypedDict):
     monthly: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     weekly: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     within: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    within_daily: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    within_hourly: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    within_monthly: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    within_weekly: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    within_yearly: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     yearly: NotRequired[pulumi.Input[Optional[_builtins.int]]]
 
 @pulumi.input_type
@@ -28135,6 +29114,11 @@ class ReplicationSourceSpecResticRetainArgs:
                  monthly: pulumi.Input[Optional[_builtins.int]] = None,
                  weekly: pulumi.Input[Optional[_builtins.int]] = None,
                  within: pulumi.Input[Optional[_builtins.str]] = None,
+                 within_daily: pulumi.Input[Optional[_builtins.str]] = None,
+                 within_hourly: pulumi.Input[Optional[_builtins.str]] = None,
+                 within_monthly: pulumi.Input[Optional[_builtins.str]] = None,
+                 within_weekly: pulumi.Input[Optional[_builtins.str]] = None,
+                 within_yearly: pulumi.Input[Optional[_builtins.str]] = None,
                  yearly: pulumi.Input[Optional[_builtins.int]] = None):
         if daily is not None:
             pulumi.set(__self__, "daily", daily)
@@ -28148,6 +29132,16 @@ class ReplicationSourceSpecResticRetainArgs:
             pulumi.set(__self__, "weekly", weekly)
         if within is not None:
             pulumi.set(__self__, "within", within)
+        if within_daily is not None:
+            pulumi.set(__self__, "within_daily", within_daily)
+        if within_hourly is not None:
+            pulumi.set(__self__, "within_hourly", within_hourly)
+        if within_monthly is not None:
+            pulumi.set(__self__, "within_monthly", within_monthly)
+        if within_weekly is not None:
+            pulumi.set(__self__, "within_weekly", within_weekly)
+        if within_yearly is not None:
+            pulumi.set(__self__, "within_yearly", within_yearly)
         if yearly is not None:
             pulumi.set(__self__, "yearly", yearly)
 
@@ -28204,6 +29198,51 @@ class ReplicationSourceSpecResticRetainArgs:
     @within.setter
     def within(self, value: pulumi.Input[Optional[_builtins.str]]):
         pulumi.set(self, "within", value)
+
+    @_builtins.property
+    @pulumi.getter(name="withinDaily")
+    def within_daily(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "within_daily")
+
+    @within_daily.setter
+    def within_daily(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "within_daily", value)
+
+    @_builtins.property
+    @pulumi.getter(name="withinHourly")
+    def within_hourly(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "within_hourly")
+
+    @within_hourly.setter
+    def within_hourly(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "within_hourly", value)
+
+    @_builtins.property
+    @pulumi.getter(name="withinMonthly")
+    def within_monthly(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "within_monthly")
+
+    @within_monthly.setter
+    def within_monthly(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "within_monthly", value)
+
+    @_builtins.property
+    @pulumi.getter(name="withinWeekly")
+    def within_weekly(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "within_weekly")
+
+    @within_weekly.setter
+    def within_weekly(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "within_weekly", value)
+
+    @_builtins.property
+    @pulumi.getter(name="withinYearly")
+    def within_yearly(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "within_yearly")
+
+    @within_yearly.setter
+    def within_yearly(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "within_yearly", value)
 
     @_builtins.property
     @pulumi.getter
@@ -28222,6 +29261,11 @@ class ReplicationSourceSpecResticRetainPatchArgsDict(TypedDict):
     monthly: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     weekly: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     within: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    within_daily: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    within_hourly: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    within_monthly: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    within_weekly: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    within_yearly: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     yearly: NotRequired[pulumi.Input[Optional[_builtins.int]]]
 
 @pulumi.input_type
@@ -28233,6 +29277,11 @@ class ReplicationSourceSpecResticRetainPatchArgs:
                  monthly: pulumi.Input[Optional[_builtins.int]] = None,
                  weekly: pulumi.Input[Optional[_builtins.int]] = None,
                  within: pulumi.Input[Optional[_builtins.str]] = None,
+                 within_daily: pulumi.Input[Optional[_builtins.str]] = None,
+                 within_hourly: pulumi.Input[Optional[_builtins.str]] = None,
+                 within_monthly: pulumi.Input[Optional[_builtins.str]] = None,
+                 within_weekly: pulumi.Input[Optional[_builtins.str]] = None,
+                 within_yearly: pulumi.Input[Optional[_builtins.str]] = None,
                  yearly: pulumi.Input[Optional[_builtins.int]] = None):
         if daily is not None:
             pulumi.set(__self__, "daily", daily)
@@ -28246,6 +29295,16 @@ class ReplicationSourceSpecResticRetainPatchArgs:
             pulumi.set(__self__, "weekly", weekly)
         if within is not None:
             pulumi.set(__self__, "within", within)
+        if within_daily is not None:
+            pulumi.set(__self__, "within_daily", within_daily)
+        if within_hourly is not None:
+            pulumi.set(__self__, "within_hourly", within_hourly)
+        if within_monthly is not None:
+            pulumi.set(__self__, "within_monthly", within_monthly)
+        if within_weekly is not None:
+            pulumi.set(__self__, "within_weekly", within_weekly)
+        if within_yearly is not None:
+            pulumi.set(__self__, "within_yearly", within_yearly)
         if yearly is not None:
             pulumi.set(__self__, "yearly", yearly)
 
@@ -28302,6 +29361,51 @@ class ReplicationSourceSpecResticRetainPatchArgs:
     @within.setter
     def within(self, value: pulumi.Input[Optional[_builtins.str]]):
         pulumi.set(self, "within", value)
+
+    @_builtins.property
+    @pulumi.getter(name="withinDaily")
+    def within_daily(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "within_daily")
+
+    @within_daily.setter
+    def within_daily(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "within_daily", value)
+
+    @_builtins.property
+    @pulumi.getter(name="withinHourly")
+    def within_hourly(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "within_hourly")
+
+    @within_hourly.setter
+    def within_hourly(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "within_hourly", value)
+
+    @_builtins.property
+    @pulumi.getter(name="withinMonthly")
+    def within_monthly(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "within_monthly")
+
+    @within_monthly.setter
+    def within_monthly(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "within_monthly", value)
+
+    @_builtins.property
+    @pulumi.getter(name="withinWeekly")
+    def within_weekly(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "within_weekly")
+
+    @within_weekly.setter
+    def within_weekly(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "within_weekly", value)
+
+    @_builtins.property
+    @pulumi.getter(name="withinYearly")
+    def within_yearly(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "within_yearly")
+
+    @within_yearly.setter
+    def within_yearly(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "within_yearly", value)
 
     @_builtins.property
     @pulumi.getter
@@ -28859,6 +29963,7 @@ class ReplicationSourceSpecRsyncTLSArgsDict(TypedDict):
     mover_resources: NotRequired[pulumi.Input[Optional['ReplicationSourceSpecRsyncTLSMoverResourcesArgsDict']]]
     mover_security_context: NotRequired[pulumi.Input[Optional['ReplicationSourceSpecRsyncTLSMoverSecurityContextArgsDict']]]
     mover_service_account: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    mover_tolerations: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecRsyncTLSMoverTolerationsArgsDict']]]]]
     mover_volumes: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecRsyncTLSMoverVolumesArgsDict']]]]]
     port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     storage_class_name: NotRequired[pulumi.Input[Optional[_builtins.str]]]
@@ -28877,6 +29982,7 @@ class ReplicationSourceSpecRsyncTLSArgs:
                  mover_resources: pulumi.Input[Optional['ReplicationSourceSpecRsyncTLSMoverResourcesArgs']] = None,
                  mover_security_context: pulumi.Input[Optional['ReplicationSourceSpecRsyncTLSMoverSecurityContextArgs']] = None,
                  mover_service_account: pulumi.Input[Optional[_builtins.str]] = None,
+                 mover_tolerations: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecRsyncTLSMoverTolerationsArgs']]]] = None,
                  mover_volumes: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecRsyncTLSMoverVolumesArgs']]]] = None,
                  port: pulumi.Input[Optional[_builtins.int]] = None,
                  storage_class_name: pulumi.Input[Optional[_builtins.str]] = None,
@@ -28901,6 +30007,8 @@ class ReplicationSourceSpecRsyncTLSArgs:
             pulumi.set(__self__, "mover_security_context", mover_security_context)
         if mover_service_account is not None:
             pulumi.set(__self__, "mover_service_account", mover_service_account)
+        if mover_tolerations is not None:
+            pulumi.set(__self__, "mover_tolerations", mover_tolerations)
         if mover_volumes is not None:
             pulumi.set(__self__, "mover_volumes", mover_volumes)
         if port is not None:
@@ -28999,6 +30107,15 @@ class ReplicationSourceSpecRsyncTLSArgs:
     @mover_service_account.setter
     def mover_service_account(self, value: pulumi.Input[Optional[_builtins.str]]):
         pulumi.set(self, "mover_service_account", value)
+
+    @_builtins.property
+    @pulumi.getter(name="moverTolerations")
+    def mover_tolerations(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecRsyncTLSMoverTolerationsArgs']]]]:
+        return pulumi.get(self, "mover_tolerations")
+
+    @mover_tolerations.setter
+    def mover_tolerations(self, value: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecRsyncTLSMoverTolerationsArgs']]]]):
+        pulumi.set(self, "mover_tolerations", value)
 
     @_builtins.property
     @pulumi.getter(name="moverVolumes")
@@ -32913,6 +34030,150 @@ class ReplicationSourceSpecRsyncTLSMoverSecurityContextWindowsOptionsPatchArgs:
         pulumi.set(self, "run_as_user_name", value)
 
 
+class ReplicationSourceSpecRsyncTLSMoverTolerationsArgsDict(TypedDict):
+    effect: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    key: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    operator: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    toleration_seconds: NotRequired[pulumi.Input[Optional[_builtins.int]]]
+    value: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+
+@pulumi.input_type
+class ReplicationSourceSpecRsyncTLSMoverTolerationsArgs:
+    def __init__(__self__, *,
+                 effect: pulumi.Input[Optional[_builtins.str]] = None,
+                 key: pulumi.Input[Optional[_builtins.str]] = None,
+                 operator: pulumi.Input[Optional[_builtins.str]] = None,
+                 toleration_seconds: pulumi.Input[Optional[_builtins.int]] = None,
+                 value: pulumi.Input[Optional[_builtins.str]] = None):
+        if effect is not None:
+            pulumi.set(__self__, "effect", effect)
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if operator is not None:
+            pulumi.set(__self__, "operator", operator)
+        if toleration_seconds is not None:
+            pulumi.set(__self__, "toleration_seconds", toleration_seconds)
+        if value is not None:
+            pulumi.set(__self__, "value", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def effect(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "effect")
+
+    @effect.setter
+    def effect(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "effect", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "key")
+
+    @key.setter
+    def key(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "key", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def operator(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "operator")
+
+    @operator.setter
+    def operator(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "operator", value)
+
+    @_builtins.property
+    @pulumi.getter(name="tolerationSeconds")
+    def toleration_seconds(self) -> pulumi.Input[Optional[_builtins.int]]:
+        return pulumi.get(self, "toleration_seconds")
+
+    @toleration_seconds.setter
+    def toleration_seconds(self, value: pulumi.Input[Optional[_builtins.int]]):
+        pulumi.set(self, "toleration_seconds", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def value(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "value")
+
+    @value.setter
+    def value(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "value", value)
+
+
+class ReplicationSourceSpecRsyncTLSMoverTolerationsPatchArgsDict(TypedDict):
+    effect: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    key: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    operator: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    toleration_seconds: NotRequired[pulumi.Input[Optional[_builtins.int]]]
+    value: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+
+@pulumi.input_type
+class ReplicationSourceSpecRsyncTLSMoverTolerationsPatchArgs:
+    def __init__(__self__, *,
+                 effect: pulumi.Input[Optional[_builtins.str]] = None,
+                 key: pulumi.Input[Optional[_builtins.str]] = None,
+                 operator: pulumi.Input[Optional[_builtins.str]] = None,
+                 toleration_seconds: pulumi.Input[Optional[_builtins.int]] = None,
+                 value: pulumi.Input[Optional[_builtins.str]] = None):
+        if effect is not None:
+            pulumi.set(__self__, "effect", effect)
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if operator is not None:
+            pulumi.set(__self__, "operator", operator)
+        if toleration_seconds is not None:
+            pulumi.set(__self__, "toleration_seconds", toleration_seconds)
+        if value is not None:
+            pulumi.set(__self__, "value", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def effect(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "effect")
+
+    @effect.setter
+    def effect(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "effect", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "key")
+
+    @key.setter
+    def key(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "key", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def operator(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "operator")
+
+    @operator.setter
+    def operator(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "operator", value)
+
+    @_builtins.property
+    @pulumi.getter(name="tolerationSeconds")
+    def toleration_seconds(self) -> pulumi.Input[Optional[_builtins.int]]:
+        return pulumi.get(self, "toleration_seconds")
+
+    @toleration_seconds.setter
+    def toleration_seconds(self, value: pulumi.Input[Optional[_builtins.int]]):
+        pulumi.set(self, "toleration_seconds", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def value(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "value")
+
+    @value.setter
+    def value(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "value", value)
+
+
 class ReplicationSourceSpecRsyncTLSMoverVolumesArgsDict(TypedDict):
     mount_path: pulumi.Input[_builtins.str]
     volume_source: pulumi.Input['ReplicationSourceSpecRsyncTLSMoverVolumesVolumeSourceArgsDict']
@@ -33443,6 +34704,7 @@ class ReplicationSourceSpecRsyncTLSPatchArgsDict(TypedDict):
     mover_resources: NotRequired[pulumi.Input[Optional['ReplicationSourceSpecRsyncTLSMoverResourcesPatchArgsDict']]]
     mover_security_context: NotRequired[pulumi.Input[Optional['ReplicationSourceSpecRsyncTLSMoverSecurityContextPatchArgsDict']]]
     mover_service_account: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    mover_tolerations: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecRsyncTLSMoverTolerationsPatchArgsDict']]]]]
     mover_volumes: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecRsyncTLSMoverVolumesPatchArgsDict']]]]]
     port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     storage_class_name: NotRequired[pulumi.Input[Optional[_builtins.str]]]
@@ -33461,6 +34723,7 @@ class ReplicationSourceSpecRsyncTLSPatchArgs:
                  mover_resources: pulumi.Input[Optional['ReplicationSourceSpecRsyncTLSMoverResourcesPatchArgs']] = None,
                  mover_security_context: pulumi.Input[Optional['ReplicationSourceSpecRsyncTLSMoverSecurityContextPatchArgs']] = None,
                  mover_service_account: pulumi.Input[Optional[_builtins.str]] = None,
+                 mover_tolerations: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecRsyncTLSMoverTolerationsPatchArgs']]]] = None,
                  mover_volumes: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecRsyncTLSMoverVolumesPatchArgs']]]] = None,
                  port: pulumi.Input[Optional[_builtins.int]] = None,
                  storage_class_name: pulumi.Input[Optional[_builtins.str]] = None,
@@ -33485,6 +34748,8 @@ class ReplicationSourceSpecRsyncTLSPatchArgs:
             pulumi.set(__self__, "mover_security_context", mover_security_context)
         if mover_service_account is not None:
             pulumi.set(__self__, "mover_service_account", mover_service_account)
+        if mover_tolerations is not None:
+            pulumi.set(__self__, "mover_tolerations", mover_tolerations)
         if mover_volumes is not None:
             pulumi.set(__self__, "mover_volumes", mover_volumes)
         if port is not None:
@@ -33585,6 +34850,15 @@ class ReplicationSourceSpecRsyncTLSPatchArgs:
         pulumi.set(self, "mover_service_account", value)
 
     @_builtins.property
+    @pulumi.getter(name="moverTolerations")
+    def mover_tolerations(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecRsyncTLSMoverTolerationsPatchArgs']]]]:
+        return pulumi.get(self, "mover_tolerations")
+
+    @mover_tolerations.setter
+    def mover_tolerations(self, value: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecRsyncTLSMoverTolerationsPatchArgs']]]]):
+        pulumi.set(self, "mover_tolerations", value)
+
+    @_builtins.property
     @pulumi.getter(name="moverVolumes")
     def mover_volumes(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecRsyncTLSMoverVolumesPatchArgs']]]]:
         return pulumi.get(self, "mover_volumes")
@@ -33630,6 +34904,7 @@ class ReplicationSourceSpecSyncthingArgsDict(TypedDict):
     mover_resources: NotRequired[pulumi.Input[Optional['ReplicationSourceSpecSyncthingMoverResourcesArgsDict']]]
     mover_security_context: NotRequired[pulumi.Input[Optional['ReplicationSourceSpecSyncthingMoverSecurityContextArgsDict']]]
     mover_service_account: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    mover_tolerations: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecSyncthingMoverTolerationsArgsDict']]]]]
     mover_volumes: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecSyncthingMoverVolumesArgsDict']]]]]
     peers: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecSyncthingPeersArgsDict']]]]]
     service_type: NotRequired[pulumi.Input[Optional[_builtins.str]]]
@@ -33645,6 +34920,7 @@ class ReplicationSourceSpecSyncthingArgs:
                  mover_resources: pulumi.Input[Optional['ReplicationSourceSpecSyncthingMoverResourcesArgs']] = None,
                  mover_security_context: pulumi.Input[Optional['ReplicationSourceSpecSyncthingMoverSecurityContextArgs']] = None,
                  mover_service_account: pulumi.Input[Optional[_builtins.str]] = None,
+                 mover_tolerations: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecSyncthingMoverTolerationsArgs']]]] = None,
                  mover_volumes: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecSyncthingMoverVolumesArgs']]]] = None,
                  peers: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecSyncthingPeersArgs']]]] = None,
                  service_type: pulumi.Input[Optional[_builtins.str]] = None):
@@ -33664,6 +34940,8 @@ class ReplicationSourceSpecSyncthingArgs:
             pulumi.set(__self__, "mover_security_context", mover_security_context)
         if mover_service_account is not None:
             pulumi.set(__self__, "mover_service_account", mover_service_account)
+        if mover_tolerations is not None:
+            pulumi.set(__self__, "mover_tolerations", mover_tolerations)
         if mover_volumes is not None:
             pulumi.set(__self__, "mover_volumes", mover_volumes)
         if peers is not None:
@@ -33742,6 +35020,15 @@ class ReplicationSourceSpecSyncthingArgs:
     @mover_service_account.setter
     def mover_service_account(self, value: pulumi.Input[Optional[_builtins.str]]):
         pulumi.set(self, "mover_service_account", value)
+
+    @_builtins.property
+    @pulumi.getter(name="moverTolerations")
+    def mover_tolerations(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecSyncthingMoverTolerationsArgs']]]]:
+        return pulumi.get(self, "mover_tolerations")
+
+    @mover_tolerations.setter
+    def mover_tolerations(self, value: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecSyncthingMoverTolerationsArgs']]]]):
+        pulumi.set(self, "mover_tolerations", value)
 
     @_builtins.property
     @pulumi.getter(name="moverVolumes")
@@ -37647,6 +38934,150 @@ class ReplicationSourceSpecSyncthingMoverSecurityContextWindowsOptionsPatchArgs:
         pulumi.set(self, "run_as_user_name", value)
 
 
+class ReplicationSourceSpecSyncthingMoverTolerationsArgsDict(TypedDict):
+    effect: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    key: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    operator: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    toleration_seconds: NotRequired[pulumi.Input[Optional[_builtins.int]]]
+    value: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+
+@pulumi.input_type
+class ReplicationSourceSpecSyncthingMoverTolerationsArgs:
+    def __init__(__self__, *,
+                 effect: pulumi.Input[Optional[_builtins.str]] = None,
+                 key: pulumi.Input[Optional[_builtins.str]] = None,
+                 operator: pulumi.Input[Optional[_builtins.str]] = None,
+                 toleration_seconds: pulumi.Input[Optional[_builtins.int]] = None,
+                 value: pulumi.Input[Optional[_builtins.str]] = None):
+        if effect is not None:
+            pulumi.set(__self__, "effect", effect)
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if operator is not None:
+            pulumi.set(__self__, "operator", operator)
+        if toleration_seconds is not None:
+            pulumi.set(__self__, "toleration_seconds", toleration_seconds)
+        if value is not None:
+            pulumi.set(__self__, "value", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def effect(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "effect")
+
+    @effect.setter
+    def effect(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "effect", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "key")
+
+    @key.setter
+    def key(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "key", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def operator(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "operator")
+
+    @operator.setter
+    def operator(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "operator", value)
+
+    @_builtins.property
+    @pulumi.getter(name="tolerationSeconds")
+    def toleration_seconds(self) -> pulumi.Input[Optional[_builtins.int]]:
+        return pulumi.get(self, "toleration_seconds")
+
+    @toleration_seconds.setter
+    def toleration_seconds(self, value: pulumi.Input[Optional[_builtins.int]]):
+        pulumi.set(self, "toleration_seconds", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def value(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "value")
+
+    @value.setter
+    def value(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "value", value)
+
+
+class ReplicationSourceSpecSyncthingMoverTolerationsPatchArgsDict(TypedDict):
+    effect: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    key: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    operator: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    toleration_seconds: NotRequired[pulumi.Input[Optional[_builtins.int]]]
+    value: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+
+@pulumi.input_type
+class ReplicationSourceSpecSyncthingMoverTolerationsPatchArgs:
+    def __init__(__self__, *,
+                 effect: pulumi.Input[Optional[_builtins.str]] = None,
+                 key: pulumi.Input[Optional[_builtins.str]] = None,
+                 operator: pulumi.Input[Optional[_builtins.str]] = None,
+                 toleration_seconds: pulumi.Input[Optional[_builtins.int]] = None,
+                 value: pulumi.Input[Optional[_builtins.str]] = None):
+        if effect is not None:
+            pulumi.set(__self__, "effect", effect)
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if operator is not None:
+            pulumi.set(__self__, "operator", operator)
+        if toleration_seconds is not None:
+            pulumi.set(__self__, "toleration_seconds", toleration_seconds)
+        if value is not None:
+            pulumi.set(__self__, "value", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def effect(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "effect")
+
+    @effect.setter
+    def effect(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "effect", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "key")
+
+    @key.setter
+    def key(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "key", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def operator(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "operator")
+
+    @operator.setter
+    def operator(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "operator", value)
+
+    @_builtins.property
+    @pulumi.getter(name="tolerationSeconds")
+    def toleration_seconds(self) -> pulumi.Input[Optional[_builtins.int]]:
+        return pulumi.get(self, "toleration_seconds")
+
+    @toleration_seconds.setter
+    def toleration_seconds(self, value: pulumi.Input[Optional[_builtins.int]]):
+        pulumi.set(self, "toleration_seconds", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def value(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "value")
+
+    @value.setter
+    def value(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "value", value)
+
+
 class ReplicationSourceSpecSyncthingMoverVolumesArgsDict(TypedDict):
     mount_path: pulumi.Input[_builtins.str]
     volume_source: pulumi.Input['ReplicationSourceSpecSyncthingMoverVolumesVolumeSourceArgsDict']
@@ -38175,6 +39606,7 @@ class ReplicationSourceSpecSyncthingPatchArgsDict(TypedDict):
     mover_resources: NotRequired[pulumi.Input[Optional['ReplicationSourceSpecSyncthingMoverResourcesPatchArgsDict']]]
     mover_security_context: NotRequired[pulumi.Input[Optional['ReplicationSourceSpecSyncthingMoverSecurityContextPatchArgsDict']]]
     mover_service_account: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    mover_tolerations: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecSyncthingMoverTolerationsPatchArgsDict']]]]]
     mover_volumes: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecSyncthingMoverVolumesPatchArgsDict']]]]]
     peers: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecSyncthingPeersPatchArgsDict']]]]]
     service_type: NotRequired[pulumi.Input[Optional[_builtins.str]]]
@@ -38190,6 +39622,7 @@ class ReplicationSourceSpecSyncthingPatchArgs:
                  mover_resources: pulumi.Input[Optional['ReplicationSourceSpecSyncthingMoverResourcesPatchArgs']] = None,
                  mover_security_context: pulumi.Input[Optional['ReplicationSourceSpecSyncthingMoverSecurityContextPatchArgs']] = None,
                  mover_service_account: pulumi.Input[Optional[_builtins.str]] = None,
+                 mover_tolerations: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecSyncthingMoverTolerationsPatchArgs']]]] = None,
                  mover_volumes: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecSyncthingMoverVolumesPatchArgs']]]] = None,
                  peers: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecSyncthingPeersPatchArgs']]]] = None,
                  service_type: pulumi.Input[Optional[_builtins.str]] = None):
@@ -38209,6 +39642,8 @@ class ReplicationSourceSpecSyncthingPatchArgs:
             pulumi.set(__self__, "mover_security_context", mover_security_context)
         if mover_service_account is not None:
             pulumi.set(__self__, "mover_service_account", mover_service_account)
+        if mover_tolerations is not None:
+            pulumi.set(__self__, "mover_tolerations", mover_tolerations)
         if mover_volumes is not None:
             pulumi.set(__self__, "mover_volumes", mover_volumes)
         if peers is not None:
@@ -38287,6 +39722,15 @@ class ReplicationSourceSpecSyncthingPatchArgs:
     @mover_service_account.setter
     def mover_service_account(self, value: pulumi.Input[Optional[_builtins.str]]):
         pulumi.set(self, "mover_service_account", value)
+
+    @_builtins.property
+    @pulumi.getter(name="moverTolerations")
+    def mover_tolerations(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecSyncthingMoverTolerationsPatchArgs']]]]:
+        return pulumi.get(self, "mover_tolerations")
+
+    @mover_tolerations.setter
+    def mover_tolerations(self, value: pulumi.Input[Optional[Sequence[pulumi.Input['ReplicationSourceSpecSyncthingMoverTolerationsPatchArgs']]]]):
+        pulumi.set(self, "mover_tolerations", value)
 
     @_builtins.property
     @pulumi.getter(name="moverVolumes")

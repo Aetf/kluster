@@ -6,7 +6,7 @@ its claim empty, one whose copy read directories alone, one whose last sync
 failed after restic printed its summary, one whose log holds neither line, one
 whose claim may be empty, and one that names no restic repository. A
 successful sync's log is VolSync's filter of a mover's log as the status holds
-it (`internal/controller/mover/restic/logfilter.go`, VolSync 0.16.0), and a
+it (`internal/controller/mover/restic/logfilter.go`, VolSync 0.17.0), and a
 failed one's is the log unfiltered, cut to the same tail.
 
 **The tripwire** runs the pinned mover image's own script,
@@ -20,7 +20,7 @@ to the release of the chart that runs the movers.
 
 Literals written here are the upstream projects' contracts: the API's fields
 of a `ReplicationSource`, the environment a restic source's mover is given
-(`internal/controller/mover/restic/mover.go`, VolSync 0.16.0), and
+(`internal/controller/mover/restic/mover.go`, VolSync 0.17.0), and
 Prometheus' text format.
 """
 
@@ -117,7 +117,7 @@ DIRECTORIES = _source(
 )
 #: A source whose last sync failed after restic's summary: the copy could not
 #: read some of the claim, and restic exits 3. VolSync keeps a failed run's
-#: log unfiltered, cut to the same tail (`mover.go`, VolSync 0.16.0).
+#: log unfiltered, cut to the same tail (`mover.go`, VolSync 0.17.0).
 FAILED = _source(
     'webdav',
     'files-g0',

@@ -80,11 +80,11 @@ FILES = 'backup_claim_files'
 UNREAD = 'backup_claim_unread'
 
 #: Restic's summary of a copy, as its backup command prints it: every file the
-#: copy read, then their size (restic 0.18.1, `internal/ui/backup/text.go`).
+#: copy read, then their size (restic 0.19.1, `internal/ui/backup/text.go`).
 PROCESSED = re.compile(r'^\s*processed (\d+) files, .+ in \S+\s*$', re.MULTILINE)
 
 #: The line VolSync's restic mover prints where it finds the claim empty, and
-#: takes no copy (`check_contents` in `mover-restic/entry.sh`, VolSync 0.16.0).
+#: takes no copy (`check_contents` in `mover-restic/entry.sh`, VolSync 0.17.0).
 EMPTY = '== Directory is empty skipping backup ==='
 
 #: The result VolSync records for a mover that succeeded.
