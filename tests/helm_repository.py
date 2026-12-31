@@ -13,11 +13,12 @@ import functools
 import hashlib
 import io
 import tarfile
-import threading
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from http import server as http_server
 from pathlib import Path
+
+import local_server
 
 #: A Helm repository's index naming the one packaged chart, by a URL relative
 #: to the repository's own.
@@ -60,14 +61,6 @@ def served(directory: Path, chart: Mapping[str, str]) -> Generator[str]:
         def log_message(self, format: str, *args: object) -> None:  # noqa: A002 -- the base class's own name
             pass
 
-    # The standard library's server on its own thread, the way its own
-    # documentation runs one beside a client.
     server = http_server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Serving, directory=str(directory)))
-    serving = threading.Thread(target=server.serve_forever, daemon=True)
-    serving.start()
-    try:
-        yield f'http://127.0.0.1:{server.server_port}/'
-    finally:
-        server.shutdown()
-        server.server_close()
-        serving.join()
+    with local_server.serving(server) as url:
+        yield f'{url}/'

@@ -18,7 +18,6 @@ import os
 import socket
 import struct
 import sys
-import threading
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterable, Mapping
@@ -28,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 import invented_hosts
+import local_server
 import pytest
 import pytest_asyncio
 from device_places import DEVICE_DIRECTORY, DEVICE_FILE
@@ -1000,11 +1000,8 @@ def test_token_is_never_leaked_in_repr_errors_or_logs(caplog: pytest.LogCaptureF
             return
 
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), EchoErrorHandler)
-    port = server.server_address[1]
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        client = ddns_program.CloudflareClient(secret_token, api_base=f'http://127.0.0.1:{port}')
+    with local_server.serving(server) as url:
+        client = ddns_program.CloudflareClient(secret_token, api_base=url)
         assert secret_token not in repr(client)
 
         with caplog.at_level(logging.DEBUG, logger='kluster-ddns'):
@@ -1018,10 +1015,6 @@ def test_token_is_never_leaked_in_repr_errors_or_logs(caplog: pytest.LogCaptureF
         assert secret_token not in str(exc_info.value)
         assert '<redacted>' in str(exc_info.value)
         assert secret_token not in caplog.text
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)
 
 
 # ---------------------------------------------------------------------------

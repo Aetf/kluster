@@ -31,7 +31,6 @@ import datetime as dt
 import json
 import logging
 import re
-import threading
 import urllib.parse
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -39,6 +38,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, ClassVar
 
+import local_server
 import oci
 import pytest
 from credentials_command_tree import named_leaves
@@ -296,15 +296,8 @@ def fake() -> FakeOci:
 @pytest.fixture
 def endpoint(fake: FakeOci) -> Iterator[str]:
     handler = type('Handler', (_Handler,), {'fake': fake})
-    server = ThreadingHTTPServer(('127.0.0.1', 0), handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        yield f'http://127.0.0.1:{server.server_address[1]}'
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join()
+    with local_server.serving(ThreadingHTTPServer(('127.0.0.1', 0), handler)) as url:
+        yield url
 
 
 @pytest.fixture(autouse=True)

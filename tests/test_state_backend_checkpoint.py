@@ -31,7 +31,6 @@ import logging
 import re
 import socket
 import sys
-import threading
 import urllib.error
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -39,6 +38,7 @@ from email.message import Message
 from pathlib import Path
 from typing import Any, ClassVar
 
+import local_server
 import oci
 import pytest
 from credentials_command_tree import commands
@@ -530,15 +530,8 @@ def loopback() -> Iterator[str]:
     committed = stack_environment.checkpoint(ROOT, conventions.STACK_NAMES.state_backend)
     assert committed is not None
     _Served.body, _Served.agents, _Served.short = committed.read_bytes(), [], False
-    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), _Served)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        yield f'http://127.0.0.1:{server.server_address[1]}/checkpoint.json'
-    finally:
-        server.shutdown()
-        thread.join()
-        server.server_close()
+    with local_server.serving(http.server.ThreadingHTTPServer(('127.0.0.1', 0), _Served)) as url:
+        yield f'{url}/checkpoint.json'
 
 
 def test_the_fetch_reads_what_the_forge_serves_under_the_programs_own_agent(

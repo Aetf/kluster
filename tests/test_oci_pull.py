@@ -23,7 +23,6 @@ import json
 import logging
 import re
 import sys
-import threading
 import urllib.parse
 from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass, field
@@ -31,6 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Literal, cast
 
+import local_server
 import pytest
 import requests
 from cryptography.hazmat.primitives import hashes, serialization
@@ -147,7 +147,7 @@ def _response(request: requests.PreparedRequest, status: int, payload: object) -
 @pytest.fixture(scope='module')
 def key() -> tuple[str, str]:
     """An API key's PEM and its fingerprint, as OCI computes it: the MD5 of the public key's DER."""
-    private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    private = rsa.generate_private_key(public_exponent=65537, key_size=1024)
     pem = private.private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
     ).decode()
@@ -252,15 +252,8 @@ def history() -> Generator[tuple[History, str]]:
         def log_message(self, format: str, *args: object) -> None:  # noqa: A002 -- the base class's parameter name
             pass
 
-    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        yield held, f'http://127.0.0.1:{server.server_address[1]}'
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join()
+    with local_server.serving(ThreadingHTTPServer(('127.0.0.1', 0), Handler)) as url:
+        yield held, url
 
 
 # -- A run ---------------------------------------------------------------------------

@@ -26,6 +26,7 @@ from ipaddress import IPv4Address, IPv6Address, IPv6Network
 from pathlib import Path
 from typing import Any, Literal, cast
 
+import local_server
 import process_sessions
 import pytest
 
@@ -762,12 +763,9 @@ def test_k8s_client_uses_ssa_patch_only_rereads_projected_token_and_redacts_erro
             return
 
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), FakeApiServer)
-    port = server.server_address[1]
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
+    with local_server.serving(server) as url:
         client = worker_gua_sync_program.K8sClient(
-            f'http://127.0.0.1:{port}',
+            url,
             credentials=tmp_path,
         )
         _ = client.ssa_patch(
@@ -803,10 +801,6 @@ def test_k8s_client_uses_ssa_patch_only_rereads_projected_token_and_redacts_erro
         assert method1 == 'GET'
         assert auth1 == 'Bearer second-secret-token'
         assert all(cmd in {'GET', 'PATCH'} for cmd, _, _, _ in recorded)
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)
 
 
 # ---------------------------------------------------------------------------

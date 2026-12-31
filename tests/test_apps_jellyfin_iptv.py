@@ -11,7 +11,6 @@ import http.client
 import os
 import socket
 import sys
-import threading
 from collections.abc import Generator, Mapping, Sequence
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -20,6 +19,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import apps_jellyfin
+import local_server
 import pytest
 import pytest_asyncio
 import waiting
@@ -207,12 +207,8 @@ def streams() -> Generator[str]:
         def log_message(self, format: str, *args: object) -> None:  # noqa: A002 -- the base class's parameter name
             del format, args
 
-    with HTTPServer(('127.0.0.1', 0), Handler) as server:
-        thread = threading.Thread(target=server.serve_forever)
-        thread.start()
-        yield f'http://127.0.0.1:{server.server_address[1]}'
-        server.shutdown()
-        thread.join()
+    with local_server.serving(HTTPServer(('127.0.0.1', 0), Handler)) as url:
+        yield url
 
 
 def test_each_channel_iptv_api_is_given_is_listed_at_a_url_of_the_pods_service(

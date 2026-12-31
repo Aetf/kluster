@@ -32,12 +32,12 @@ import os
 import re
 import signal
 import sys
-import threading
 import uuid
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
+import local_server
 import process_sessions
 import pytest
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
@@ -234,16 +234,10 @@ class _Listed(Cluster):
 def _scraped(cluster: Cluster) -> Generator[http.client.HTTPResponse]:
     """The answer to one scrape of a reader listing from `cluster`, served on a port of its own."""
     server = backup_size_reader.server(cluster, conventions.RETENTION_LABEL, conventions.MAY_BE_EMPTY, 0)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
+    with local_server.serving(server):
         connection = http.client.HTTPConnection('127.0.0.1', server.server_address[1], timeout=COMMAND_TIMEOUT)
         connection.request('GET', '/metrics')
         yield connection.getresponse()
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(COMMAND_TIMEOUT)
 
 
 def test_a_scrape_is_served_the_listing_it_made() -> None:
@@ -286,12 +280,9 @@ def test_the_mover_pin_is_the_release_of_the_volsync_chart_pin() -> None:
     assert pinned(MOVER).tag == versions.chart['volsync'].version
 
 
-def _copied(data: Path, root: Path) -> str:
+def _copied(data: Path) -> str:
     """The output of one copy of `data`, made by the pinned mover's `entry.sh backup` as a restic source's mover makes one."""
     require_podman("the copy is VolSync's own, by the pinned mover image's script")
-    cache, scratch, repository = root / 'cache', root / 'tmp', root / 'repository'
-    for directory in (cache, scratch, repository):
-        directory.mkdir()
     environment = {
         'DATA_DIR': SOURCE_DATA,
         'RESTIC_CACHE_DIR': SOURCE_CACHE,
@@ -314,9 +305,9 @@ def _copied(data: Path, root: Path) -> str:
         '--user=0:0',
         '--read-only',
         f'--volume={data}:{SOURCE_DATA}:ro',
-        f'--volume={cache}:{SOURCE_CACHE}',
-        f'--volume={scratch}:{SOURCE_TMP}',
-        f'--volume={repository}:{REPOSITORY}',
+        f'--tmpfs={SOURCE_CACHE}',
+        f'--tmpfs={SOURCE_TMP}',
+        f'--tmpfs={REPOSITORY}',
         *(f'--env={key}={value}' for key, value in environment.items()),
         '--entrypoint=/mover-restic/entry.sh',
         pulled(pinned(MOVER)),
@@ -333,7 +324,7 @@ def test_the_movers_output_over_an_empty_claim_reads_as_zero(tmp_path: Path) -> 
     data = tmp_path / 'data'
     data.mkdir()
 
-    assert backup_size_reader.files_read(_copied(data, tmp_path)) == 0
+    assert backup_size_reader.files_read(_copied(data)) == 0
 
 
 @pytest.mark.timeout(CASE_TIMEOUT)
@@ -346,4 +337,4 @@ def test_the_movers_output_over_known_files_reads_as_their_count(tmp_path: Path)
     for path in (*known, 'lost+found/orphan'):
         _ = (data / path).write_bytes(b'k')
 
-    assert backup_size_reader.files_read(_copied(data, tmp_path)) == len(known)
+    assert backup_size_reader.files_read(_copied(data)) == len(known)

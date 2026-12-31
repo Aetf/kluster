@@ -15,7 +15,6 @@ import ast
 import json
 import re
 import sys
-import threading
 import time
 from collections.abc import Generator, Mapping
 from dataclasses import dataclass
@@ -25,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 import jwt
+import local_server
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from jwt.algorithms import RSAAlgorithm
@@ -77,10 +77,8 @@ def issuer() -> Generator[Issuer]:
             self.end_headers()
             self.wfile.write(body)
 
-    with ThreadingHTTPServer(('127.0.0.1', 0), Keys) as serving:
-        threading.Thread(target=serving.serve_forever, daemon=True).start()
-        yield Issuer(f'http://127.0.0.1:{serving.server_port}', key)
-        serving.shutdown()
+    with local_server.serving(ThreadingHTTPServer(('127.0.0.1', 0), Keys)) as url:
+        yield Issuer(url, key)
 
 
 @pytest.fixture

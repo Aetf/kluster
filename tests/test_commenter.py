@@ -34,7 +34,6 @@ import signal
 import socket
 import socketserver
 import sys
-import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -44,6 +43,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+import local_server
 import process_sessions
 import pytest
 from cryptography.exceptions import InvalidSignature
@@ -289,7 +289,7 @@ def github(app_key: rsa.RSAPrivateKey) -> Generator[tuple[GitHub, str]]:
         def log_message(self, format: str, *args: object) -> None:  # noqa: A002 -- the base class's parameter name
             pass
 
-    with _serving(ThreadingHTTPServer(('127.0.0.1', 0), Handler)) as address:
+    with local_server.serving(ThreadingHTTPServer(('127.0.0.1', 0), Handler)) as address:
         yield held, address
 
 
@@ -350,33 +350,11 @@ def receiver(github: tuple[GitHub, str]) -> Generator[tuple[Receiver, str]]:
         def log_message(self, format: str, *args: object) -> None:  # noqa: A002 -- the base class's parameter name
             pass
 
-    with _serving(ThreadingHTTPServer(('127.0.0.1', 0), Handler)) as address:
+    with local_server.serving(ThreadingHTTPServer(('127.0.0.1', 0), Handler)) as address:
         yield held, address
 
 
 # -- The commenter ---------------------------------------------------------------------
-
-
-#: How often a server here looks for its shutdown: the wait a case's teardown
-#: spends per server, which nothing asserts on.
-POLL_INTERVAL = 0.02
-
-
-class _serving:
-    """`server` served on a thread: its address while it serves, and shut down after."""
-
-    def __init__(self, server: socketserver.TCPServer) -> None:
-        self.server = server
-        self.thread = threading.Thread(target=server.serve_forever, args=(POLL_INTERVAL,), daemon=True)
-
-    def __enter__(self) -> str:
-        self.thread.start()
-        return f'http://127.0.0.1:{self.server.server_address[1]}'
-
-    def __exit__(self, *_: object) -> None:
-        self.server.shutdown()
-        self.server.server_close()
-        self.thread.join()
 
 
 def _arguments(receiver: str, github: str) -> list[str]:
@@ -415,7 +393,7 @@ def posting(
 ) -> Generator[str]:
     """The commenter's address, serving between the two stand-ins."""
     del direct
-    with _serving(_commenter(app_key, receiver[1], github[1])) as address:
+    with local_server.serving(_commenter(app_key, receiver[1], github[1])) as address:
         yield address
 
 
@@ -590,7 +568,7 @@ def test_a_receiver_out_of_reach_is_answered_502_and_commented_nothing(
     with socket.socket() as unused:
         unused.bind(('127.0.0.1', 0))
         closed = f'http://127.0.0.1:{unused.getsockname()[1]}'
-    with _serving(_commenter(app_key, closed, github[1])) as address:
+    with local_server.serving(_commenter(app_key, closed, github[1])) as address:
         status, _ = post(address, payload())
 
     assert status == 502

@@ -10,13 +10,13 @@ from __future__ import annotations
 
 import socket
 import struct
-import threading
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from typing import Any
 
+import local_server
 import pytest
 import requests
 from urllib3.util import retry
@@ -79,16 +79,9 @@ def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[Server]:
     # A proxy the test run's environment names would be asked for the loopback.
     monkeypatch.setenv('no_proxy', '127.0.0.1')
     monkeypatch.setenv('NO_PROXY', '127.0.0.1')
-    listening = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
-    served.url = f'http://127.0.0.1:{listening.server_address[1]}/crds.yaml'
-    thread = threading.Thread(target=listening.serve_forever, daemon=True)
-    thread.start()
-    try:
+    with local_server.serving(ThreadingHTTPServer(('127.0.0.1', 0), Handler)) as url:
+        served.url = f'{url}/crds.yaml'
         yield served
-    finally:
-        listening.shutdown()
-        thread.join()
-        listening.server_close()
 
 
 @pytest.fixture(autouse=True)
