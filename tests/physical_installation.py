@@ -252,6 +252,13 @@ STACK_CONFIG = {
 
 async def install(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Installation:
     """Configure the physical program and start a run against a fresh installation."""
+    return await installed(Installation(), monkeypatch, tmp_path)
+
+
+async def installed[InstallationT: Installation](
+    installation: InstallationT, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> InstallationT:
+    """Configure the physical program and start a run against `installation`, which has served no run."""
     with_compartment(monkeypatch, COMPARTMENT)
     with_tenancy_ocid(monkeypatch, TENANCY_ID)
     # The run materializes the libvirt session's credential into the checkout's
@@ -262,4 +269,4 @@ async def install(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Installati
     monkeypatch.setattr(workstation, 'repo_root', lambda: tmp_path)
     pulumi.runtime.set_all_config(dict(STACK_CONFIG))
     versions.set_pins(VERSIONS_CONFIG)
-    return await run_under_backstop(Installation(), stack='physical')
+    return await run_under_backstop(installation, stack='physical')

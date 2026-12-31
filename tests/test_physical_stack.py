@@ -16,8 +16,10 @@ real run declares anything, so a resource a component leaves unparented fails
 the run here rather than in `pulumi preview`.
 
 The program runs once under the configuration as committed (`ran`), and the
-cases about that run read the one recording; a case that needs the program
-under anything else runs it itself (`setup`).
+cases about that run read the one recording. The cases that have to tell one
+node, volume, address or namespace from another share a second run
+(`told_apart`), and one that needs the program under anything else runs it
+itself (`setup`).
 """
 
 import inspect
@@ -25,10 +27,11 @@ import json
 import re
 import traceback
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass
 from ipaddress import ip_address
 from pathlib import Path, PurePosixPath
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 from urllib.parse import parse_qs, urlsplit
 
 import pinned_tools
@@ -61,6 +64,7 @@ from physical_installation import (
     VERSIONS_CONFIG,
     Installation,
     install,
+    installed,
 )
 from unifi_controller import zone_id
 
@@ -99,8 +103,8 @@ DEVICE_SAMPLE = f'{conventions.CLUSTER_NAME}-bin-gateway-health'
 
 
 @dataclass(frozen=True)
-class Run:
-    """The whole program, run once under the configuration as committed.
+class Run[InstallationT: Installation]:
+    """The whole program, run once, under the configuration as committed (`ran`).
 
     Most cases here hold one property of what that run declared, and the run
     is the same for every one of them, so it is made once for the module and
@@ -113,7 +117,7 @@ class Run:
     """
 
     #: What the run declared and called, as the installation recorded it.
-    recorded: Installation
+    recorded: InstallationT
     #: The checkout root the run was pointed at, where it wrote the libvirt
     #: session's files.
     root: Path
@@ -121,9 +125,9 @@ class Run:
     exported: dict[str, object]
 
 
-@pytest_asyncio.fixture(scope='module', loop_scope='module')
-async def ran(tmp_path_factory: pytest.TempPathFactory) -> Run:
-    root = tmp_path_factory.mktemp('checkout')
+async def _run[InstallationT: Installation](
+    installation: InstallationT, root: Path, patch: pytest.MonkeyPatch
+) -> Run[InstallationT]:
     exported: dict[str, object] = {}
     export = pulumi.export
 
@@ -131,14 +135,104 @@ async def ran(tmp_path_factory: pytest.TempPathFactory) -> Run:
         exported[name] = value
         export(name, value)
 
+    recorded = await installed(installation, patch, root)
+    patch.setattr(physical.pulumi, 'export', record)
+    patch.setattr(talos_image, 'IMAGE_CACHE', root / 'cache')
+    async with declaring():
+        await physical.main()
+    return Run(recorded=recorded, root=root, exported=exported)
+
+
+@pytest_asyncio.fixture(scope='module', loop_scope='module')
+async def ran(tmp_path_factory: pytest.TempPathFactory) -> Run[Installation]:
     # Undone once the run has settled, so a case that runs the program itself
     # afterwards starts from what its own `setup` installs.
     with pytest.MonkeyPatch.context() as patch:
-        recorded = await install(patch, root)
-        patch.setattr(physical.pulumi, 'export', record)
-        async with declaring():
-            await physical.main()
-    return Run(recorded=recorded, root=root, exported=exported)
+        return await _run(Installation(), tmp_path_factory.mktemp('checkout'), patch)
+
+
+class ToldApart(Installation):
+    """An installation in which no two resources of a kind read back the same.
+
+    `Installation` answers every instance with one VNIC, one GUA and no boot
+    volume, and every reserved address with one address, so a program that
+    crossed two of them would read the same as one that did not.
+    """
+
+    #: Each cloud node's private and public address, and its VNIC's GUA.
+    private: ClassVar = {node: f'10.20.0.{index + 11}' for index, node in enumerate(conventions.CLOUD_NODES)}
+    public: ClassVar = {node: f'198.51.100.{index + 11}' for index, node in enumerate(conventions.CLOUD_NODES)}
+    guas: ClassVar = {node: f'2001:db8:1::{index + 1:x}' for index, node in enumerate(conventions.CLOUD_NODES)}
+
+    def __init__(self) -> None:
+        super().__init__()
+        #: Each reserved address, by its resource's id.
+        self.addresses: dict[str, str] = {}
+
+    @staticmethod
+    def vnic(node: str) -> str:
+        """The OCID of `node`'s VNIC, made of its instance's id."""
+        return f'ocid1.vnic.{conventions.CLUSTER_NAME}-{node}_id'
+
+    def answer(self, args: pulumi.runtime.MockCallArgs) -> dict[str, Any]:
+        fields = cast('dict[str, Any]', args.args)
+        answered = super().answer(args)
+        match args.token:
+            case 'oci:Core/getVnicAttachments:getVnicAttachments':
+                return {'vnicAttachments': [{'vnicId': f'ocid1.vnic.{fields["instanceId"]}'}]}
+            case 'oci:Core/getVnic:getVnic':
+                (gua,) = [gua for node, gua in self.guas.items() if self.vnic(node) == fields['vnicId']]
+                return {'ipv6addresses': [gua]}
+            case _:
+                return answered
+
+    def computed(self, args: pulumi.runtime.MockResourceArgs) -> dict[str, Any]:
+        outputs = super().computed(args)
+        if args.typ == 'oci:Core/publicIp:PublicIp':
+            self.addresses[f'{args.name}_id'] = f'the address of {args.name}'
+            return outputs | {'ipAddress': self.addresses[f'{args.name}_id']}
+        if args.typ == 'oci:Core/instance:Instance':
+            node = args.name.removeprefix(f'{conventions.CLUSTER_NAME}-')
+            return outputs | {
+                'bootVolumeId': f'ocid1.bootvolume.{args.name}',
+                'privateIp': self.private[node],
+                'publicIp': self.public[node],
+            }
+        return outputs
+
+
+#: The backed namespaces of the run told apart, in place of the program's.
+CENSUS = {
+    'alpha': frozenset({conventions.BackupFamily.VOLSYNC, conventions.BackupFamily.BARMAN}),
+    'beta': frozenset({conventions.BackupFamily.BARMAN}),
+    'gamma': frozenset({conventions.BackupFamily.VM}),
+}
+
+
+@dataclass(frozen=True)
+class RunToldApart(Run[ToldApart]):
+    """The program run against `ToldApart`, under `CENSUS` and one volume more than the committed table attaches."""
+
+    #: The table of block volumes the run was made under.
+    volumes: Mapping[str, conventions.NodeVolumeEntry]
+
+
+@pytest_asyncio.fixture(scope='module', loop_scope='module')
+async def told_apart(tmp_path_factory: pytest.TempPathFactory) -> RunToldApart:
+    """One run for every case that has to tell a node, a volume, an address or a namespace from another.
+
+    The committed table may attach its volumes to one node alone, so the run's
+    has a row beside them on a node the table leaves bare.
+    """
+    attached = {row.attached_node for row in conventions.NODE_VOLUMES.values()}
+    bare = [node for node in conventions.CLOUD_NODES if node not in attached]
+    scratch = conventions.NodeVolumeEntry(node=bare[-1], size_gb=10, directory='data')
+    volumes = {**conventions.NODE_VOLUMES, 'scratch': scratch}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(conventions, 'NODE_VOLUMES', volumes)
+        patch.setattr(conventions, 'BACKED_NAMESPACES', CENSUS)
+        run = await _run(ToldApart(), tmp_path_factory.mktemp('told-apart'), patch)
+    return RunToldApart(run.recorded, run.root, run.exported, volumes)
 
 
 #: What a case that awaits one of the run's outputs is marked with: the
@@ -201,7 +295,7 @@ def test_no_census_parameter_carries_a_default() -> None:
         )
 
 
-def test_the_controller_is_dialed_where_the_roster_placed_the_gateway(ran: Run) -> None:
+def test_the_controller_is_dialed_where_the_roster_placed_the_gateway(ran: Run[Installation]) -> None:
     """The controller's address is derived, not recorded beside its key.
 
     The gateway's overlay address is handed out by this program's own ZeroTier
@@ -223,7 +317,7 @@ def test_the_controller_is_dialed_where_the_roster_placed_the_gateway(ran: Run) 
     assert f'kluster:{physical.GATEWAY_BOOTSTRAP_HOST}' not in STACK_CONFIG
 
 
-def test_the_cluster_zone_is_opened_to_the_home_with_the_iot_vlan_carved_out(ran: Run) -> None:
+def test_the_cluster_zone_is_opened_to_the_home_with_the_iot_vlan_carved_out(ran: Run[Installation]) -> None:
     """The zone matrix as the whole run declares it, not as one component does.
 
     A zone the controller has just been told about is blocked to and from
@@ -270,7 +364,7 @@ def test_the_cluster_zone_is_opened_to_the_home_with_the_iot_vlan_carved_out(ran
     assert ran.recorded.inputs_of(f'{name}-cluster-internal-order')['policy_ids'] == [f'{name}-cluster-internal_id']
 
 
-def test_the_libvirt_session_is_dialed_where_the_roster_placed_the_host(ran: Run) -> None:
+def test_the_libvirt_session_is_dialed_where_the_roster_placed_the_host(ran: Run[Installation]) -> None:
     """The libvirt endpoint is derived from the roster and the checkout.
 
     Nothing about this URI can be recorded in committed configuration. The
@@ -300,7 +394,7 @@ def test_the_libvirt_session_is_dialed_where_the_roster_placed_the_host(ran: Run
     assert (ran.root / known_hosts).read_text() == f'{parts.hostname} {conventions.HOMELAB_HOST_KEY}\n'
 
 
-def test_the_workers_disk_waits_on_what_writes_its_source(ran: Run) -> None:
+def test_the_workers_disk_waits_on_what_writes_its_source(ran: Run[Installation]) -> None:
     """The worker's disk is created from a file a resource it waits on writes.
 
     The rebuild's order rests on this edge (operations.md §3.2): the disk
@@ -330,10 +424,8 @@ async def _ran_before_delete(hooks: list[pulumi.ResourceHook], args: pulumi.Reso
             await called
 
 
-@pytest.mark.asyncio
-async def test_the_workers_disk_is_not_deleted_while_no_file_is_at_its_source(
-    setup: Installation, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+@on_the_runs_loop
+async def test_the_workers_disk_is_not_deleted_while_no_file_is_at_its_source(ran: Run[Installation]) -> None:
     """What the disk's delete runs first refuses until the file the disk is created from is there (operations.md §3.2).
 
     The hook bound to the disk is called as the engine calls it, before the
@@ -341,9 +433,7 @@ async def test_the_workers_disk_is_not_deleted_while_no_file_is_at_its_source(
     hook that read any other path, or none, would let a rebuild delete the
     disk ahead of a create that cannot open its file.
     """
-    monkeypatch.setattr(talos_image, 'IMAGE_CACHE', tmp_path / 'cache')
-    async with declaring():
-        await physical.main()
+    setup = ran.recorded
     disk = f'{conventions.CLUSTER_NAME}-{conventions.HOMELAB_NODE}-disk'
     volume = 'libvirt:index/volume:Volume'
     source = Path(setup.inputs_of(disk, volume)['source'])
@@ -358,10 +448,13 @@ async def test_the_workers_disk_is_not_deleted_while_no_file_is_at_its_source(
 
     source.parent.mkdir(parents=True)
     _ = source.write_bytes(b'')
-    await _ran_before_delete(run_before_delete, args)
+    try:
+        await _ran_before_delete(run_before_delete, args)
+    finally:
+        source.unlink()
 
 
-def test_the_overlay_carries_rules_composed_from_the_roster_and_the_resolvers(ran: Run) -> None:
+def test_the_overlay_carries_rules_composed_from_the_roster_and_the_resolvers(ran: Run[Installation]) -> None:
     """The policy is composed here, out of the facts the program already holds.
 
     `Overlay` declares none of it (rfc-002 §6), so this is where what each run
@@ -393,7 +486,7 @@ def test_the_overlay_carries_rules_composed_from_the_roster_and_the_resolvers(ra
         assert f'drop ztdest {node};' in rendered
 
 
-def test_every_adoption_is_by_the_conventions_id_and_one_the_design_accounts_for(ran: Run) -> None:
+def test_every_adoption_is_by_the_conventions_id_and_one_the_design_accounts_for(ran: Run[Installation]) -> None:
     """The program's one import is the site's gateway settings, by the id `conventions` states.
 
     The settings are the controller's own, made with the site, and the
@@ -447,7 +540,7 @@ def _selects(target: str, urn: str) -> bool:
     return re.fullmatch(pattern, urn) is not None
 
 
-def test_the_windows_targets_take_the_gateway_and_nothing_else(ran: Run) -> None:
+def test_the_windows_targets_take_the_gateway_and_nothing_else(ran: Run[Installation]) -> None:
     """The cutover's targets select the gateway's subtree, and nothing else.
 
     The window (physical/gateway-cutover.md §3 and §4 step 3) applies this
@@ -507,7 +600,7 @@ def test_the_windows_targets_take_the_gateway_and_nothing_else(ran: Run) -> None
     assert {urn: missing for urn, missing in unselected.items() if missing} == {}
 
 
-def test_the_overlay_pushes_the_conventions_domain_and_the_resolvers_it_admits_a_run_to(ran: Run) -> None:
+def test_the_overlay_pushes_the_conventions_domain_and_the_resolvers_it_admits_a_run_to(ran: Run[Installation]) -> None:
     """The managed DNS reaches the network from `conventions`, not composed here.
 
     The domain is the convention's -- the hosts' zone, which `test_conventions`
@@ -568,7 +661,7 @@ async def test_a_bootstrap_host_that_is_a_name_is_refused_before_the_window_open
     assert str(refused.value).startswith(f'{physical.GATEWAY_BOOTSTRAP_HOST} ')
 
 
-def test_the_pin_a_preview_shows_is_the_constant_the_repository_holds(ran: Run) -> None:
+def test_the_pin_a_preview_shows_is_the_constant_the_repository_holds(ran: Run[Installation]) -> None:
     """A pin nobody can read is a pin nobody reviews (rfc-002 §11).
 
     The key the device must present is a public key and a decision of this
@@ -580,7 +673,7 @@ def test_the_pin_a_preview_shows_is_the_constant_the_repository_holds(ran: Run) 
     assert not isinstance(declared, dict), 'the pin reached the engine marked secret'
 
 
-def test_the_device_is_told_to_keep_accepting_the_key_this_stack_dials_with(ran: Run) -> None:
+def test_the_device_is_told_to_keep_accepting_the_key_this_stack_dials_with(ran: Run[Installation]) -> None:
     """The door this program comes through is one it declares, or an update closes it.
 
     `/root` is off `/data`, so the key that authorizes every push is exactly as
@@ -592,7 +685,7 @@ def test_the_device_is_told_to_keep_accepting_the_key_this_stack_dials_with(ran:
     _ = ran.recorded.inputs_of(f'{conventions.CLUSTER_NAME}-access-key-{name}')
 
 
-def test_every_child_carries_its_components_name(ran: Run) -> None:
+def test_every_child_carries_its_components_name(ran: Run[Installation]) -> None:
     """The rule, held on the whole program rather than on the census happening not to collide.
 
     The gateway is where it bites: the persistence mechanism declares a file on
@@ -605,7 +698,7 @@ def test_every_child_carries_its_components_name(ran: Run) -> None:
     assert ran.recorded.children_not_named_for_their_component() == {}
 
 
-def test_no_two_resources_claim_one_place_on_the_device(ran: Run) -> None:
+def test_no_two_resources_claim_one_place_on_the_device(ran: Run[Installation]) -> None:
     """One path on the device, one resource -- an invariant over the inputs, not over the names.
 
     Two components asking the mechanism for one `bin/` name, or one declaring a
@@ -621,7 +714,7 @@ def test_no_two_resources_claim_one_place_on_the_device(ran: Run) -> None:
     assert ran.recorded.places_claimed_more_than_once(PLACES) == {}
 
 
-def test_every_machines_resources_wait_on_what_networkd_is_told(ran: Run) -> None:
+def test_every_machines_resources_wait_on_what_networkd_is_told(ran: Run[Installation]) -> None:
     """No machine's file lands, and so no machine starts, before networkd's two files are on the device.
 
     A started machine is a port, and networkd under its defaults removes the
@@ -654,7 +747,7 @@ def test_every_machines_resources_wait_on_what_networkd_is_told(ran: Run) -> Non
     assert {urn: edges for urn, edges in missing.items() if edges} == {}
 
 
-def test_the_network_file_waits_on_the_drop_in_that_turns_foreign_management_off(ran: Run) -> None:
+def test_the_network_file_waits_on_the_drop_in_that_turns_foreign_management_off(ran: Run[Installation]) -> None:
     """On a push the drop-in lands first, so the restart the `.network` file's delivery causes is already guarded.
 
     That restart reconfigures whatever links `networkd` still manages, and
@@ -677,7 +770,7 @@ def test_the_network_file_waits_on_the_drop_in_that_turns_foreign_management_off
     assert dropin in registrations[network].dependencies
 
 
-def test_no_two_resources_declare_one_image_file(ran: Run) -> None:
+def test_no_two_resources_declare_one_image_file(ran: Run[Installation]) -> None:
     """One file on the machine running the program, one `FactoryImage` -- the half of the rule a stack holds itself.
 
     An image's delete tells its own create's write apart from its
@@ -719,7 +812,7 @@ async def test_the_peer_forward_waits_for_qbittorrent_to_run_on_the_worker(setup
     assert f'{conventions.CLUSTER_NAME}-firewall-network' in declared
 
 
-def test_the_peer_forward_lands_on_the_worker_once_qbittorrent_runs_there(ran: Run) -> None:
+def test_the_peer_forward_lands_on_the_worker_once_qbittorrent_runs_there(ran: Run[Installation]) -> None:
     """With the key set, the forward is back and sends the peer port to the worker.
 
     The destination is the worker's node address, which the cluster masquerades
@@ -731,7 +824,7 @@ def test_the_peer_forward_lands_on_the_worker_once_qbittorrent_runs_there(ran: R
     assert int(forward['dstPort']) == int(forward['fwdPort']) == int(pinhole['port'])
 
 
-def test_the_gateway_routes_ipv6_through_the_link_local_the_workers_declared_mac_forms(ran: Run) -> None:
+def test_the_gateway_routes_ipv6_through_the_link_local_the_workers_declared_mac_forms(ran: Run[Installation]) -> None:
     """The next hop the routing configuration sets is the one the worker's interface will form.
 
     The worker forms its link-local from the MAC its domain declares, and the
@@ -764,7 +857,9 @@ async def test_a_flag_that_is_not_a_boolean_refuses_the_run() -> None:
         await physical.main()
 
 
-def test_external_cluster_ipv6_rules_target_the_cluster_zone_and_ddns_lives_on_the_device(ran: Run) -> None:
+def test_external_cluster_ipv6_rules_target_the_cluster_zone_and_ddns_lives_on_the_device(
+    ran: Run[Installation],
+) -> None:
     """Both `peer-v6` and `front-v6` admit the cluster zone whole, and dynamic DNS runs as `kluster-ddns` on the device.
 
     Scoping the IPv6 allows to the cluster zone (compiled onto
@@ -826,11 +921,8 @@ class ExportedPhysical(Recorder):
         return {}
 
 
-@pytest.mark.usefixtures('setup')
-@pytest.mark.asyncio
-async def test_every_output_dns_reads_across_the_reference_is_one_this_program_exports(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+@on_the_runs_loop
+async def test_every_output_dns_reads_across_the_reference_is_one_this_program_exports(ran: Run[Installation]) -> None:
     """The seam between the two programs, held by running both.
 
     Both spell the names from `conventions.PHYSICAL_OUTPUTS`, so what is left
@@ -843,15 +935,7 @@ async def test_every_output_dns_reads_across_the_reference_is_one_this_program_e
     """
     from kluster.stacks import dns
 
-    exported: dict[str, object] = {}
-
-    def record(name: str, value: object) -> None:
-        exported[name] = value
-
-    monkeypatch.setattr(physical.pulumi, 'export', record)
-    async with declaring():
-        await physical.main()
-    resolved = {name: await pulumi.Output.from_input(value).future() for name, value in exported.items()}
+    resolved = {name: await pulumi.Output.from_input(value).future() for name, value in ran.exported.items()}
 
     pulumi.runtime.set_all_config({f'kluster:{conventions.CLOUDFLARE_API_TOKEN}': 'a-zones-token'})
     reader = await run_under_backstop(ExportedPhysical(resolved), stack='dns')
@@ -865,7 +949,7 @@ async def test_every_output_dns_reads_across_the_reference_is_one_this_program_e
     assert front == [LB_ADDRESS, LB_ADDRESS_V6]
 
 
-def test_the_program_exports_every_name_the_enumeration_carries_and_nothing_else(ran: Run) -> None:
+def test_the_program_exports_every_name_the_enumeration_carries_and_nothing_else(ran: Run[Installation]) -> None:
     """`PHYSICAL_OUTPUTS` is the contract and the export its implementation, both ways.
 
     A member nothing exports is what its reader receives as `None`; an export
@@ -876,7 +960,7 @@ def test_the_program_exports_every_name_the_enumeration_carries_and_nothing_else
 
 
 @on_the_runs_loop
-async def test_the_delegated_prefix_is_exported_as_the_run_reads_it(ran: Run) -> None:
+async def test_the_delegated_prefix_is_exported_as_the_run_reads_it(ran: Run[Installation]) -> None:
     """The export is the prefix the lease holds, with the length the ISP delegates.
 
     The worker's address gives a /64, which is one network of the prefix: an
@@ -887,119 +971,54 @@ async def test_the_delegated_prefix_is_exported_as_the_run_reads_it(ran: Run) ->
     assert await exported.future() == str(LEASE.prefix)
 
 
-@pytest.mark.asyncio
-async def test_every_cloud_nodes_vnic_and_gua_are_exported_under_its_name(
-    setup: Installation, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@on_the_runs_loop
+async def test_every_cloud_nodes_vnic_and_gua_are_exported_under_its_name(told_apart: RunToldApart) -> None:
     """The `internet` pool's IPv6 members (rfc-007 §4.4), and the VNICs OCI's VNIC series are named by.
 
     One of each per cloud node, keyed by the node and carrying that node's own
     primary VNIC and the address it reads back with; the worker holds no
-    member of that pool. The installation answers one VNIC, and one GUA, for
-    every instance, so this case gives each instance a VNIC of its own and
-    each VNIC a GUA of its own: an export that handed every node one node's
-    VNIC or address, or crossed two, fails on the node that carries it.
+    member of that pool. An export that handed every node one node's VNIC or
+    address, or crossed two, fails on the node that carries it.
     """
-    guas = {
-        f'ocid1.vnic.{conventions.CLUSTER_NAME}-{node}_id': f'2001:db8:1::{index + 1:x}'
-        for index, node in enumerate(conventions.CLOUD_NODES)
-    }
-    answer = setup.answer
-
-    def own_vnics(args: pulumi.runtime.MockCallArgs) -> dict[str, Any]:
-        fields = cast('dict[str, Any]', args.args)
-        match args.token:
-            case 'oci:Core/getVnicAttachments:getVnicAttachments':
-                return {'vnicAttachments': [{'vnicId': f'ocid1.vnic.{fields["instanceId"]}'}]}
-            case 'oci:Core/getVnic:getVnic':
-                return {'ipv6addresses': [guas[str(fields['vnicId'])]]}
-            case _:
-                return answer(args)
-
-    monkeypatch.setattr(setup, 'answer', own_vnics)
-    exported: dict[str, object] = {}
-
-    def record(name: str, value: object) -> None:
-        exported[name] = value
-
-    monkeypatch.setattr(physical.pulumi, 'export', record)
-
-    await physical.main()
+    recorded, exported = told_apart.recorded, told_apart.exported
 
     exports = cast('dict[str, pulumi.Output[str]]', exported[conventions.PHYSICAL_OUTPUTS.node_guas])
-    assert {node: await gua.future() for node, gua in exports.items()} == {
-        node: guas[f'ocid1.vnic.{conventions.CLUSTER_NAME}-{node}_id'] for node in conventions.CLOUD_NODES
-    }
+    assert {node: await gua.future() for node, gua in exports.items()} == recorded.guas
     vnics = cast('dict[str, pulumi.Output[str]]', exported[conventions.PHYSICAL_OUTPUTS.vnic_ids])
     assert {node: await vnic.future() for node, vnic in vnics.items()} == {
-        node: f'ocid1.vnic.{conventions.CLUSTER_NAME}-{node}_id' for node in conventions.CLOUD_NODES
+        node: recorded.vnic(node) for node in conventions.CLOUD_NODES
     }
 
 
-@pytest.mark.asyncio
-async def test_every_cloud_nodes_volumes_are_exported_under_the_node_that_holds_them(
-    setup: Installation, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@on_the_runs_loop
+async def test_every_cloud_nodes_volumes_are_exported_under_the_node_that_holds_them(told_apart: RunToldApart) -> None:
     """What names a block-volume series by node and volume, which OCI names by the volume's OCID alone.
 
     Every cloud node carries its boot volume under `BOOT_VOLUME`, each one the
     OCID its own instance reports, and every block volume sits under the node
-    its attachment lands on, carrying the OCID that attachment attaches. The
-    installation answers no boot volume at all, so this case gives each
-    instance one of its own. The committed table attaches one volume, so this
-    case adds a row on a node the table leaves bare, and the volumes are then
-    on two nodes: a map that handed every node one node's boot volume, or
+    its attachment lands on, carrying the OCID that attachment attaches. A map
+    that handed every node one node's boot volume, or
     filed a block volume under a node it is not attached to, fails on the
     entry that carries it.
     """
-    bare = [
-        node
-        for node in conventions.CLOUD_NODES
-        if node not in {row.attached_node for row in conventions.NODE_VOLUMES.values()}
-    ]
-    monkeypatch.setattr(
-        conventions,
-        'NODE_VOLUMES',
-        {
-            **conventions.NODE_VOLUMES,
-            'scratch': conventions.NodeVolumeEntry(node=bare[-1], size_gb=10, directory='data'),
-        },
-    )
-    computed = setup.computed
-
-    def own_boot_volumes(args: pulumi.runtime.MockResourceArgs) -> dict[str, Any]:
-        fields = computed(args)
-        if args.typ == 'oci:Core/instance:Instance':
-            return fields | {'bootVolumeId': f'ocid1.bootvolume.{args.name}'}
-        return fields
-
-    monkeypatch.setattr(setup, 'computed', own_boot_volumes)
-    exported: dict[str, object] = {}
-
-    def record(name: str, value: object) -> None:
-        exported[name] = value
-
-    monkeypatch.setattr(physical.pulumi, 'export', record)
-
-    async with declaring():
-        await physical.main()
-
     node_of_instance = {instance: node for node, instance in INSTANCE_IDS.items()}
     expected = {
         node: {conventions.BOOT_VOLUME: f'ocid1.bootvolume.{conventions.CLUSTER_NAME}-{node}'}
         for node in conventions.CLOUD_NODES
     }
-    for name in conventions.NODE_VOLUMES:
-        attachment = setup.inputs_of(f'{conventions.CLUSTER_NAME}-{name}-attachment')
+    for name in told_apart.volumes:
+        attachment = told_apart.recorded.inputs_of(f'{conventions.CLUSTER_NAME}-{name}-attachment')
         expected[node_of_instance[attachment['instanceId']]][name] = attachment['volumeId']
-    exports = cast('dict[str, dict[str, pulumi.Output[str]]]', exported[conventions.PHYSICAL_OUTPUTS.volume_ids])
+    exports = cast(
+        'dict[str, dict[str, pulumi.Output[str]]]', told_apart.exported[conventions.PHYSICAL_OUTPUTS.volume_ids]
+    )
     assert {
         node: {volume: await ocid.future() for volume, ocid in volumes.items()} for node, volumes in exports.items()
     } == expected
 
 
 @on_the_runs_loop
-async def test_the_ci_join_credentials_are_exported_under_the_names_the_slot_map_reads(ran: Run) -> None:
+async def test_the_ci_join_credentials_are_exported_under_the_names_the_slot_map_reads(ran: Run[Installation]) -> None:
     """The identities CI joins the overlay with, by the names `derived sync` reads.
 
     The slot map's half of that contract is a stack output name
@@ -1037,7 +1056,7 @@ async def test_the_ci_join_credentials_are_exported_under_the_names_the_slot_map
 
 
 @on_the_runs_loop
-async def test_the_overlays_network_id_is_exported_as_the_one_its_members_are_made_on(ran: Run) -> None:
+async def test_the_overlays_network_id_is_exported_as_the_one_its_members_are_made_on(ran: Run[Installation]) -> None:
     """What CI joins by is the network the identities above are members of, by the id Central gave it."""
     exported = cast('pulumi.Output[str]', ran.exported[conventions.PHYSICAL_OUTPUTS.overlay_network_id])
     networks = {member.inputs['networkId'] for member in ran.recorded.of_type('zerotier:index/member:Member')}
@@ -1046,7 +1065,7 @@ async def test_the_overlays_network_id_is_exported_as_the_one_its_members_are_ma
 
 
 @on_the_runs_loop
-async def test_the_cluster_credentials_are_exported_and_stay_secret(ran: Run) -> None:
+async def test_the_cluster_credentials_are_exported_and_stay_secret(ran: Run[Installation]) -> None:
     """The two outputs every stack that speaks to the cluster is built on.
 
     They are cluster-admin credentials, so the interesting half of this is not
@@ -1062,7 +1081,7 @@ async def test_the_cluster_credentials_are_exported_and_stay_secret(ran: Run) ->
     assert await talosconfig.future() == TALOSCONFIG
 
 
-def test_the_worker_is_configured_through_the_cluster_endpoint(ran: Run) -> None:
+def test_the_worker_is_configured_through_the_cluster_endpoint(ran: Run[Installation]) -> None:
     """The worker's apid is reached without a route to its LAN address.
 
     apid routes by the node a call names, so the worker's configuration apply
@@ -1080,7 +1099,7 @@ def test_the_worker_is_configured_through_the_cluster_endpoint(ran: Run) -> None
     assert conventions.MANAGEMENT_PORTS.talos in listener_ports(ran.recorded)
 
 
-def test_no_talos_call_is_dialed_into_the_cluster_vlan(ran: Run) -> None:
+def test_no_talos_call_is_dialed_into_the_cluster_vlan(ran: Run[Installation]) -> None:
     """A run names the worker's address, and dials none on its VLAN.
 
     No managed route names the cluster VLAN, a run installs none to it, and
@@ -1139,7 +1158,7 @@ def api_server_sans(configuration: dict[str, Any]) -> set[str]:
     }
 
 
-def test_every_address_a_talos_call_dials_is_in_every_control_planes_apid_certificate(ran: Run) -> None:
+def test_every_address_a_talos_call_dials_is_in_every_control_planes_apid_certificate(ran: Run[Installation]) -> None:
     """A call verifies apid's certificate against the address it dialed, on whichever control plane answers.
 
     Every control-plane rendering of the run is read, which is what each
@@ -1155,10 +1174,7 @@ def test_every_address_a_talos_call_dials_is_in_every_control_planes_apid_certif
         assert dialed <= apid_sans(configuration), dialed
 
 
-@pytest.mark.asyncio
-async def test_every_control_plane_is_ready_for_the_address_reserved_for_the_balancer(
-    setup: Installation, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_every_control_plane_is_ready_for_the_address_reserved_for_the_balancer(told_apart: RunToldApart) -> None:
     """The address the balancer is created with next is in both certificates of every control plane.
 
     It is found from the balancer's own registration, and each reserved
@@ -1166,19 +1182,8 @@ async def test_every_control_plane_is_ready_for_the_address_reserved_for_the_bal
     VIP's in its place fails here. The two lists carry it beside the address
     the balancer holds now, and no call is dialed at it yet.
     """
-    computed = setup.computed
-    addresses: dict[str, str] = {}
-
-    def with_addresses(args: pulumi.runtime.MockResourceArgs) -> dict[str, Any]:
-        outputs = computed(args)
-        if args.typ == 'oci:Core/publicIp:PublicIp':
-            outputs['ipAddress'] = addresses[f'{args.name}_id'] = f'the address of {args.name}'
-        return outputs
-
-    monkeypatch.setattr(setup, 'computed', with_addresses)
-    async with declaring():
-        await physical.main()
-
+    setup = told_apart.recorded
+    addresses = setup.addresses
     (balancer,) = setup.of_type('oci:NetworkLoadBalancer/networkLoadBalancer:NetworkLoadBalancer')
     (reserved,) = [addresses[entry['id']] for entry in balancer.inputs['reservedIps']]
     assert len(addresses) > 1, f'the run declares one address only, so this case tells none apart: {addresses}'
@@ -1189,17 +1194,7 @@ async def test_every_control_plane_is_ready_for_the_address_reserved_for_the_bal
     assert reserved not in talos_dialed(setup)
 
 
-#: Each cloud node's private and public address, as the case below has the
-#: installation answer its instance with: distinct per node and per kind, so a
-#: name that crossed two nodes or took the public address names a wrong one.
-NODE_PRIVATE = {node: f'10.20.0.{index + 11}' for index, node in enumerate(conventions.CLOUD_NODES)}
-NODE_PUBLIC = {node: f'198.51.100.{index + 11}' for index, node in enumerate(conventions.CLOUD_NODES)}
-
-
-@pytest.mark.asyncio
-async def test_every_node_a_talos_call_names_is_an_address_that_node_holds(
-    setup: Installation, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_every_node_a_talos_call_names_is_an_address_that_node_holds(told_apart: RunToldApart) -> None:
     """A control plane forwards a call to the node it names and verifies it against that name.
 
     A node's certificate carries the addresses it holds on its links, and a
@@ -1210,22 +1205,10 @@ async def test_every_node_a_talos_call_names_is_an_address_that_node_holds(
     control plane, and the health check names every node as the applies do,
     which is how the gate matches them to the addresses Kubernetes reports.
     """
-    computed = setup.computed
-
-    def with_addresses(args: pulumi.runtime.MockResourceArgs) -> dict[str, Any]:
-        outputs = computed(args)
-        for node in conventions.CLOUD_NODES:
-            if args.typ == 'oci:Core/instance:Instance' and args.name == f'{conventions.CLUSTER_NAME}-{node}':
-                outputs |= {'privateIp': NODE_PRIVATE[node], 'publicIp': NODE_PUBLIC[node]}
-        return outputs
-
-    monkeypatch.setattr(setup, 'computed', with_addresses)
-    async with declaring():
-        await physical.main()
-
+    setup = told_apart.recorded
     worker = [it for it in setup.configurations if it['machineType'] == 'worker']
     held = {
-        **{node: {address} for node, address in NODE_PRIVATE.items()},
+        **{node: {address} for node, address in setup.private.items()},
         conventions.HOMELAB_NODE: {
             str(address['address']).partition('/')[0]
             for configuration in worker
@@ -1244,14 +1227,14 @@ async def test_every_node_a_talos_call_names_is_an_address_that_node_holds(
     health = invoked['talos:cluster/getHealth:getHealth']
     names = [*health['controlPlaneNodes'], *health['workerNodes']]
     every = {address for addresses in held.values() for address in addresses}
-    assert [name for name in names if name not in every] == [], set(NODE_PUBLIC.values()) & set(names)
+    assert [name for name in names if name not in every] == [], set(setup.public.values()) & set(names)
 
 
 #: The type a balancer backend is registered under.
 BACKEND = 'oci:NetworkLoadBalancer/backend:Backend'
 
 
-def test_no_talos_call_is_registered_without_the_forward_it_is_dialed_through(ran: Run) -> None:
+def test_no_talos_call_is_registered_without_the_forward_it_is_dialed_through(ran: Run[Installation]) -> None:
     """The balancer's machine-API listener and every backend behind it come before any call through them.
 
     The address a call dials exists before the forward does, so no input
@@ -1309,7 +1292,7 @@ credentials() { :; }
 
 
 def test_the_recoverys_first_run_targets_cp3s_instance_and_everything_in_state_that_names_it(
-    ran: Run, tmp_path: Path
+    ran: Run[Installation], tmp_path: Path
 ) -> None:
     """Run 1's block, run over the program's own URNs, targets the instance and its every dependent but Talos.
 
@@ -1366,7 +1349,7 @@ def test_the_recoverys_first_run_targets_cp3s_instance_and_everything_in_state_t
         assert {argument.removeprefix('--target=') for argument in passed if argument.startswith('--target=')} == cloud
 
 
-def test_each_component_the_runbook_excludes_is_excluded_whole_and_alone(ran: Run) -> None:
+def test_each_component_the_runbook_excludes_is_excluded_whole_and_alone(ran: Run[Installation]) -> None:
     """A component exclusion the runbook spells (the recovery's `…:Gateway**`) selects that component's subtree.
 
     An exclusion that names a type the program does not declare excludes
@@ -1418,7 +1401,7 @@ mise() {
 
 
 def test_the_retirements_run_targets_every_resource_whose_state_dependencies_name_a_retired_one(
-    ran: Run, tmp_path: Path
+    ran: Run[Installation], tmp_path: Path
 ) -> None:
     """The retirement's block, run over a state the program wrote, targets each dependent of the four it deletes.
 
@@ -1499,7 +1482,7 @@ def listener_ports(setup: Installation) -> set[int]:
     return {int(inputs['port']) for inputs in setup.by_name(LISTENER).values()}
 
 
-def test_the_cluster_endpoint_names_a_port_the_balancer_forwards_and_the_nodes_open(ran: Run) -> None:
+def test_the_cluster_endpoint_names_a_port_the_balancer_forwards_and_the_nodes_open(ran: Run[Installation]) -> None:
     """One structure, three declarations: the endpoint, the listener, the opening.
 
     The endpoint every machine configuration names is the balancer's address on
@@ -1541,7 +1524,7 @@ LISTENER = 'oci:NetworkLoadBalancer/listener:Listener'
 INSTANCE_IDS = {node: f'{conventions.CLUSTER_NAME}-{node}_id' for node in conventions.CLOUD_NODES}
 
 
-def test_every_volume_is_attached_to_the_node_the_table_names(ran: Run) -> None:
+def test_every_volume_is_attached_to_the_node_the_table_names(ran: Run[Installation]) -> None:
     """A block volume attaches only within its own availability domain.
 
     Both halves come off the instance rather than out of a constant, because
@@ -1561,7 +1544,7 @@ def test_every_volume_is_attached_to_the_node_the_table_names(ran: Run) -> None:
     assert following['instanceId'] == INSTANCE_IDS[conventions.DEDICATED_VIP_NODE]
 
 
-def test_every_volume_the_program_attaches_is_mounted_by_a_machine_configuration(ran: Run) -> None:
+def test_every_volume_the_program_attaches_is_mounted_by_a_machine_configuration(ran: Run[Installation]) -> None:
     """One table, two readers: the attachments above, and the configurations the nodes boot.
 
     A volume attached and mounted nowhere leaves the workload that expects the
@@ -1591,7 +1574,7 @@ def test_every_volume_the_program_attaches_is_mounted_by_a_machine_configuration
     assert mounted == set(conventions.NODE_VOLUMES)
 
 
-def test_each_node_is_labelled_with_the_site_the_stack_creates_it_at(ran: Run) -> None:
+def test_each_node_is_labelled_with_the_site_the_stack_creates_it_at(ran: Run[Installation]) -> None:
     """A node this stack creates as an OCI instance is at the cloud site, and the libvirt domain is at home.
 
     The machines are read from what the run declared, each under the node's
@@ -1625,7 +1608,7 @@ def test_each_node_is_labelled_with_the_site_the_stack_creates_it_at(ran: Run) -
     assert labelled == {node: {site.value} for node, site in machines.items()}
 
 
-def test_the_backup_endpoint_is_exported_for_the_stacks_that_fill_the_buckets(ran: Run) -> None:
+def test_the_backup_endpoint_is_exported_for_the_stacks_that_fill_the_buckets(ran: Run[Installation]) -> None:
     """Nothing downstream re-derives the endpoint and hopes it matches: the export is the contract."""
     assert (
         ran.exported[conventions.PHYSICAL_OUTPUTS.backup_endpoint]
@@ -1640,34 +1623,17 @@ def bucket_reached(recorded: Installation, key: str) -> str:
     return cast('str', recorded.inputs_of(recorded.registrations[bucket].name)['bucketName'])
 
 
-@pytest.mark.asyncio
-async def test_each_exported_key_reaches_the_bucket_and_the_prefix_its_scope_names(
-    setup: Installation, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@on_the_runs_loop
+async def test_each_exported_key_reaches_the_bucket_and_the_prefix_its_scope_names(told_apart: RunToldApart) -> None:
     """The census of backed namespaces decides the keys, and a family's keys are on the family's bucket.
 
-    Run under a census of the case's own, so a roll written into the program
-    in place of the census -- today's namespaces, or any other -- declares the
-    wrong keys here. Each key is exported under the scope `credentials` reads
-    it by when it seals the key for the stack that declares what reads it.
+    The run is made under a census of this module's own (`CENSUS`), so a roll
+    written into the program in place of the census -- today's namespaces, or
+    any other -- declares the wrong keys here. Each key is exported under the
+    scope `credentials` reads it by when it seals the key for the stack that
+    declares what reads it.
     """
-    census = {
-        'alpha': frozenset({conventions.BackupFamily.VOLSYNC, conventions.BackupFamily.BARMAN}),
-        'beta': frozenset({conventions.BackupFamily.BARMAN}),
-        'gamma': frozenset({conventions.BackupFamily.VM}),
-    }
-    monkeypatch.setattr(conventions, 'BACKED_NAMESPACES', census)
-    exported: dict[str, object] = {}
-    export = pulumi.export
-
-    def record(name: str, value: object) -> None:
-        exported[name] = value
-        export(name, value)
-
-    monkeypatch.setattr(physical.pulumi, 'export', record)
-
-    async with declaring():
-        await physical.main()
+    setup, exported = told_apart.recorded, told_apart.exported
 
     declared = {
         f'{name}-key-id': (bucket_reached(setup, name), inputs['namePrefix'], frozenset(inputs['capabilities']))
@@ -1692,7 +1658,7 @@ async def test_each_exported_key_reaches_the_bucket_and_the_prefix_its_scope_nam
     }
 
 
-def test_the_quota_names_the_compartment_this_program_decided(ran: Run) -> None:
+def test_the_quota_names_the_compartment_this_program_decided(ran: Run[Installation]) -> None:
     """A quota statement has no OCID form and names its compartment by name.
 
     Which is why that name is a convention rather than something read back from
@@ -1705,7 +1671,7 @@ def test_the_quota_names_the_compartment_this_program_decided(ran: Run) -> None:
     assert all(text.endswith(f'in compartment {COMPARTMENT.name}') for text in statements)
 
 
-def test_the_budget_alerts_reach_the_addresses_configuration_names(ran: Run) -> None:
+def test_the_budget_alerts_reach_the_addresses_configuration_names(ran: Run[Installation]) -> None:
     """The only signal this stack raises that does not go through the cluster.
 
     The addresses are the one thing about the guardrails an operator supplies,
@@ -1910,7 +1876,7 @@ def _unwrapped(value: Any) -> Any:
 PROVIDER_PREFIX = 'pulumi:providers:'
 
 
-def _providers(ran: Run) -> dict[str, str]:
+def _providers(ran: Run[Installation]) -> dict[str, str]:
     """The provider resource the run declared for each package, by the package its type token names."""
     declared = [d for d in ran.recorded.declared if d.typ.startswith(PROVIDER_PREFIX)]
     by_package = {d.typ.removeprefix(PROVIDER_PREFIX): d.name for d in declared}
@@ -1918,7 +1884,7 @@ def _providers(ran: Run) -> dict[str, str]:
     return by_package
 
 
-def test_every_resource_is_signed_by_the_provider_its_owner_built(ran: Run) -> None:
+def test_every_resource_is_signed_by_the_provider_its_owner_built(ran: Run[Installation]) -> None:
     """The whole point of the slice, as one assertion over the whole program.
 
     Every resource in the stack authenticates through a provider some component
@@ -1946,7 +1912,7 @@ def test_every_resource_is_signed_by_the_provider_its_owner_built(ran: Run) -> N
     assert set(checked) == set(providers), checked
 
 
-def test_the_cloud_provider_is_the_stack_programs_and_is_shared(ran: Run) -> None:
+def test_the_cloud_provider_is_the_stack_programs_and_is_shared(ran: Run[Installation]) -> None:
     """One account, six components, one provider -- built where they meet.
 
     A provider built inside any one of them would be reached into by the other
@@ -1973,13 +1939,15 @@ def test_the_cloud_provider_is_the_stack_programs_and_is_shared(ran: Run) -> Non
     assert len(signed) == 1, 'the cloud account has more than one provider'
 
 
-def test_the_backup_accounts_provider_is_built_from_its_own_key_pair_and_both_halves_stay_secret(ran: Run) -> None:
+def test_the_backup_accounts_provider_is_built_from_its_own_key_pair_and_both_halves_stay_secret(
+    ran: Run[Installation],
+) -> None:
     built = ran.recorded.inputs_of(f'{conventions.CLUSTER_NAME}-b2')
     assert _unwrapped(built['applicationKeyId']) == ACCOUNT_CONFIG['kluster:b2ApplicationKeyId']
     assert _unwrapped(built['applicationKey']) == ACCOUNT_CONFIG['kluster:b2ApplicationKey']
 
 
-def test_the_placement_lookups_name_the_provider_they_sign_with(ran: Run) -> None:
+def test_the_placement_lookups_name_the_provider_they_sign_with(ran: Run[Installation]) -> None:
     """A stack program's own invoke has no parent to inherit from.
 
     Both regional lookups are made outside any component, so nothing carries a
@@ -1993,7 +1961,7 @@ def test_the_placement_lookups_name_the_provider_they_sign_with(ran: Run) -> Non
         assert _providers(ran)['oci'] in ran.recorded.called_through(token), f'{token} signed as nobody'
 
 
-def test_every_talos_call_is_signed_by_the_stack_programs_provider(ran: Run) -> None:
+def test_every_talos_call_is_signed_by_the_stack_programs_provider(ran: Run[Installation]) -> None:
     """The Talos chain's invokes inherit its provider through their parents.
 
     The images, the machine configurations and day 1 each carry the provider
@@ -2018,7 +1986,9 @@ def test_every_talos_call_is_signed_by_the_stack_programs_provider(ran: Run) -> 
 NOT_PACKAGES = frozenset({'pulumi', 'pulumi-python', 'kluster'})
 
 
-def test_every_package_the_program_uses_has_its_default_disabled(ran: Run, committed_stack_files: StackFiles) -> None:
+def test_every_package_the_program_uses_has_its_default_disabled(
+    ran: Run[Installation], committed_stack_files: StackFiles
+) -> None:
     """The committed configuration turns a missed provider into an error.
 
     A resource or invoke that misses its explicit provider falls back to the

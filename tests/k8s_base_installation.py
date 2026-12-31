@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 from collections.abc import Generator
 from contextlib import contextmanager
+from types import ModuleType
 from typing import Any
 
 import mock_monitor
@@ -373,11 +374,39 @@ def sealed_without(*values: conventions.sealed.SealedValue) -> dict[str, object]
     return {name: held for name, held in SEALED.items() if name not in names}
 
 
-async def declare(physical: Physical, *, preview: bool = False, sealed: dict[str, object] = SEALED) -> Run:
+class _Reached(Exception):
+    """The program came to the component its run was to end at."""
+
+
+@contextmanager
+def ending_at(program: ModuleType, component: str | None) -> Generator[None]:
+    """End a run of the program in `program` where it comes to declare `component`, a name its module imports.
+
+    What a run is refused for before then is raised as it is by a whole run,
+    for a fraction of its cost. The program has to come that far or be
+    refused: one that ends without either fails the case. With no component,
+    the run is a whole one.
+    """
+    if component is None:
+        yield
+        return
+
+    def reached(*_: object, **_arguments: object) -> None:
+        raise _Reached
+
+    with pytest.MonkeyPatch.context() as patch, pytest.raises(_Reached):
+        patch.setattr(program, component, reached)
+        yield
+
+
+async def declare(
+    physical: Physical, *, preview: bool = False, sealed: dict[str, object] = SEALED, until: str | None = None
+) -> Run:
     """The whole program against `physical`, a refusal caught and every registration settled.
 
     `sealed` is what the stack holds under its sealed key: what the committed
-    stack file holds unless given.
+    stack file holds unless given. `until` is where the run ends instead
+    (`ending_at`).
     """
     from kluster.lib.versions import set_pins
     from kluster.stacks import k8s_base
@@ -394,7 +423,8 @@ async def declare(physical: Physical, *, preview: bool = False, sealed: dict[str
     with release_assets() as fetched:
         try:
             async with declaring():
-                await k8s_base.main()
+                with ending_at(k8s_base, until):
+                    await k8s_base.main()
         except (UnusableAddressOutput, ValueError) as error:
             refused = error
     return Run(monitor, fetched, refused)

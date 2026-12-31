@@ -3,9 +3,9 @@
 What is held here is where each program's providers' credentials come from --
 the kubeconfig and the zones token, both out of the stack's own configuration,
 the kubeconfig read so that anything but a kubeconfig stops the run -- what
-each reads across a StackReference, with every sealed value configured, as the
-stack files hold them, read so that anything but the machine fact it names
-stops the run, that what `apps` reads reaches
+each reads across a StackReference, read so that anything but the machine fact
+it names stops the run, that each reads every sealed value its stack holds
+through the read that refuses an absent one, that what `apps` reads reaches
 the applications it wires, that no route either declares serves a gated name
 without its gate, that the discovery server it wires admits the syncthing
 instance it wires, and that each committed stack file turns a missed provider
@@ -22,6 +22,7 @@ import json
 import xml.etree.ElementTree as ET
 from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -36,9 +37,9 @@ from k8s_base_installation import (
     PUBLISHED,
     VERSIONS_CONFIG,
     Physical,
+    ending_at,
     release_assets,
     sealed_values,
-    sealed_without,
 )
 from mock_monitor import declaring, run_under_backstop
 from pulumi.output import UNKNOWN
@@ -61,8 +62,9 @@ from kluster.conventions.routes import (
     Route,
     Ungated,
 )
-from kluster.lib.k8s import KUBECONFIG_KEY, PortedSecret
+from kluster.lib.k8s import KUBECONFIG_KEY, Ciphertext, PortedSecret, sealed_ciphertext
 from kluster.lib.stack_addresses import UnusableAddressOutput
+from kluster.stacks import apps, k8s_base
 
 #: A stand-in for the zones token, which says what it is if it ever reaches a
 #: diff.
@@ -72,6 +74,7 @@ KUBERNETES_PROVIDER = 'pulumi:providers:kubernetes'
 CLOUDFLARE_PROVIDER = 'pulumi:providers:cloudflare'
 DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
 CONFIG_MAP = 'kubernetes:core/v1:ConfigMap'
+SEALED_SECRET = 'crds:bitnami.com/v1alpha1:SealedSecret'
 POLICY = 'crds:cilium.io/v2:CiliumNetworkPolicy'
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 GRANT = 'crds:gateway.networking.k8s.io/v1:ReferenceGrant'
@@ -140,6 +143,12 @@ PROGRAMS: dict[str, Callable[[], Awaitable[None]]] = {
     name: stacks.program(name) for name in (conventions.STACK_NAMES.k8s_base, conventions.STACK_NAMES.apps)
 }
 
+#: Stack name → the module its program is in, and the first component that
+#: program declares, by which it has read every output of another stack that it
+#: hands more than one of them and has built its Kubernetes provider.
+MODULES: dict[str, ModuleType] = {conventions.STACK_NAMES.k8s_base: k8s_base, conventions.STACK_NAMES.apps: apps}
+FIRST_COMPONENT: dict[str, str] = {conventions.STACK_NAMES.k8s_base: 'Cilium', conventions.STACK_NAMES.apps: 'Authelia'}
+
 #: A configured kubeconfig that is present and no kubeconfig, and the part of
 #: the refusal that names it.
 UNUSABLE: dict[str, tuple[str, str]] = {
@@ -180,6 +189,13 @@ class Run(Physical):
         super().__init__(PUBLISHED | {conventions.PHYSICAL_OUTPUTS.kubeconfig: PUBLISHED_KUBECONFIG})
         #: The output names asked of any StackReference, in the order asked.
         self.read_across: list[str] = []
+        #: The name and namespace of each sealed value the program read, in the order read.
+        self.sealed_read: list[tuple[str, str]] = []
+
+
+def _unread(name: str) -> list[conventions.sealed.SealedValue]:
+    """The values the stack `name` holds that the census marks as having no reader yet."""
+    return [value for value in conventions.sealed.VALUES.values() if value.stack == name and value.unread]
 
 
 async def declare(
@@ -188,17 +204,21 @@ async def declare(
     kubeconfig: str | None = KUBECONFIG,
     zones_token: str | None = ZONES_TOKEN,
     preview: bool = False,
-    sealed: dict[str, object] | None = None,
     grafana_routes: tuple[grafana.GrafanaRoute, ...] | None = None,
+    until: str | None = None,
 ) -> Run:
     """One program, declared once, with `kubeconfig` and `zones_token` in its configuration, or either absent.
 
-    The configuration holds every sealed value the census has the stack
-    declare (`sealed_values`), as the committed stack files do, unless
-    `sealed` is given.
+    The configuration holds no sealed value but those marked as having no
+    reader, which are there for a reader of any kind to find. The program's one
+    reader of the others, `sealed_ciphertext`, records what it is asked for and
+    answers with the ciphertext the committed stack file would hold
+    (`sealed_values`), so a value read some other way, or read only where it is
+    present, is not among what the run read (`Run.sealed_read`).
     `grafana_routes` is the roll `k8s-base` hands the
     monitoring component, the program's own unless given; given, the
     component is handed no client, whose address is the program's own row.
+    `until` names the component the run ends at, where given (`ending_at`).
 
     The reads through a StackReference's by-name methods -- `get_output`,
     `require_output`, `get_output_details` -- are recorded on the way through.
@@ -213,8 +233,11 @@ async def declare(
         secrets[f'kluster:{KUBECONFIG_KEY}'] = kubeconfig
     from kluster.lib.versions import set_pins
 
-    plain = {f'kluster:{conventions.sealed.CONFIG_KEY}': json.dumps(sealed_values(name) if sealed is None else sealed)}
-    pulumi.runtime.set_all_config(secrets | plain, secret_keys=list(secrets))
+    held = sealed_values(name)
+    unread = {value.name: held[value.name] for value in _unread(name)}
+    pulumi.runtime.set_all_config(
+        secrets | {f'kluster:{conventions.sealed.CONFIG_KEY}': json.dumps(unread)}, secret_keys=list(secrets)
+    )
     set_pins(VERSIONS_CONFIG)
     monitor = await run_under_backstop(Run(), stack=name, preview=preview)
 
@@ -225,26 +248,27 @@ async def declare(
 
         return read_by_name
 
-    from kluster.stacks import k8s_base
+    def reading(value: conventions.sealed.SealedValue | PortedSecret, configured: object) -> Ciphertext:
+        assert configured == unread, f"{value.name} is read out of something other than the stack's sealed values"
+        monitor.sealed_read.append((value.name, value.namespace))
+        return sealed_ciphertext(value, held)
 
     with pytest.MonkeyPatch.context() as patch, release_assets():
         for method in ('get_output', 'require_output', 'get_output_details'):
             patch.setattr(pulumi.StackReference, method, recording(getattr(pulumi.StackReference, method)))
+        patch.setattr(MODULES[name], 'sealed_ciphertext', reading)
         if grafana_routes is not None:
             patch.setattr(k8s_base, 'GRAFANA_ROUTES', grafana_routes)
             patch.setattr(k8s_base, 'GRAFANA_SSO_CLIENT', None)
         async with declaring():
-            await PROGRAMS[name]()
+            with ending_at(MODULES[name], until):
+                await PROGRAMS[name]()
     return monitor
 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def applied() -> dict[str, Run]:
-    """Each program, declared against a `physical` that has published.
-
-    Its configuration holds a kubeconfig and every sealed value its stack
-    declares.
-    """
+    """Each program, declared whole against a `physical` that has published."""
     return {name: await declare(name) for name in PROGRAMS}
 
 
@@ -327,46 +351,36 @@ async def test_a_configured_kubeconfig_that_is_not_one_stops_the_run(name: str, 
     value, named = UNUSABLE[found]
 
     with pytest.raises(ValueError, match=named) as refused:
-        _ = await declare(name, kubeconfig=value)
+        _ = await declare(name, kubeconfig=value, until=FIRST_COMPONENT[name])
 
     assert FILLED_BY in filled_by(str(refused.value))
     assert ('apply physical in full' in str(refused.value).lower()) == (found == 'sentinel')
 
 
-#: Every sealed value the census has `k8s-base` declare.
-K8S_BASE_VALUES: list[conventions.sealed.SealedValue] = [
-    value for value in conventions.sealed.VALUES.values() if value.stack == conventions.STACK_NAMES.k8s_base
-]
-
-
-@pytest.mark.parametrize('value', K8S_BASE_VALUES, ids=[value.name for value in K8S_BASE_VALUES])
-@pytest.mark.asyncio
-async def test_a_sealed_value_the_stack_does_not_hold_stops_k8s_base_at_its_read(
-    value: conventions.sealed.SealedValue,
+@pytest.mark.parametrize('name', PROGRAMS)
+def test_each_program_reads_every_sealed_value_its_stack_holds_and_none_that_has_no_reader(
+    applied: dict[str, Run], name: str
 ) -> None:
-    """Every value the program declares reaches the read that refuses an absent one, and no component reads around it.
+    """Every value the census has the stack declare, and every Secret ported to it, goes through the read that refuses an absent one.
 
-    The stack holds every other value the census has it declare, so the run
-    stops at this one's read and at no other: a value read some other way,
-    or read only where something else is present, would let the run go on
-    and declare a consumer of a Secret that is not there.
+    What the read refuses is `test_k8s.py`'s. A value read some other way, or
+    read only where it is present, would let a run go on without it and
+    declare a consumer of a Secret that is not there; a ciphertext that no
+    component reads would be a value the stack holds for nothing.
 
     A value marked as having no reader yet (`SealedValue.unread`) is held to
-    the marker's own contract instead: with the value present, the run
-    declares no SealedSecret of its name in its namespace. A reader written
-    while the marker stands turns its case red whatever its read path, and
-    taking the marker off puts it under the check above.
+    the marker: a reader written while the marker stands is one too many here,
+    or, where it reads some other way, declares the value's SealedSecret. And
+    taking the marker off with no reader is one too few.
     """
-    if value.unread:
-        run = await declare(conventions.STACK_NAMES.k8s_base)
-        sealed = run.of_type('crds:bitnami.com/v1alpha1:SealedSecret')
-        declared = [(it.inputs['metadata'].get('namespace'), it.inputs['metadata'].get('name')) for it in sealed]
-        assert (value.namespace, value.name) not in declared
-        return
-    with pytest.raises(ValueError) as refused:
-        _ = await declare(conventions.STACK_NAMES.k8s_base, sealed=sealed_without(value))
+    run, unread = applied[name], _unread(name)
+    census = [value for value in conventions.sealed.VALUES.values() if value.stack == name and value not in unread]
+    metadata = [it.inputs['metadata'] for it in run.of_type(SEALED_SECRET)]
 
-    assert f'{value.name!r} ({value.namespace})' in str(refused.value)
+    assert set(run.sealed_read) == {(value.name, value.namespace) for value in (*census, *PORTED.get(name, ()))}
+    assert {(it.get('name'), it.get('namespace')) for it in metadata}.isdisjoint(
+        (value.name, value.namespace) for value in unread
+    )
 
 
 def test_the_kubeconfig_is_copied_under_the_key_both_programs_read() -> None:
@@ -403,28 +417,34 @@ PUBLISHED_ROW = Route('graphs', internet=PROXIED, lan=REWRITE)
 HELD_ROW = Held(PUBLISHED_ROW)
 
 
-@pytest.mark.parametrize(
-    ('roll', 'publishes'),
-    [((), False), ((HELD_ROW,), False), ((PUBLISHED_ROW,), True)],
-    ids=['empty', 'held', 'published'],
-)
+@pytest_asyncio.fixture(scope='module', loop_scope='module')
+async def published_roll() -> Run:
+    """`k8s-base` with a roll that publishes a name."""
+    return await declare(conventions.STACK_NAMES.k8s_base, grafana_routes=(PUBLISHED_ROW,), until='Monitoring')
+
+
 @pytest.mark.asyncio
 async def test_k8s_base_builds_a_cloudflare_provider_from_the_zones_token_only_for_a_roll_that_publishes_a_name(
-    roll: tuple[grafana.GrafanaRoute, ...], publishes: bool
+    published_roll: Run,
 ) -> None:
     """Grafana's records are the one use `k8s-base` has for Cloudflare, so a roll that publishes none reads no token.
 
-    Declared with no zones token configured where the roll publishes no name,
-    so a token read regardless stops the run, and a provider built from some
-    other read is counted. Where it publishes one, the provider is opened
-    with the configured token.
+    An empty roll and one of a held row publish no name. Each is declared with
+    no zones token configured, so a token read regardless stops the run, and a
+    provider built from some other read is counted. The empty one is refused
+    where it is taken for an exposure, which has a route. Where the roll
+    publishes a name, the provider is opened with the configured token.
     """
-    run = await declare(
-        conventions.STACK_NAMES.k8s_base, zones_token=ZONES_TOKEN if publishes else None, grafana_routes=roll
-    )
-    built = run.of_type(CLOUDFLARE_PROVIDER)
 
-    assert [it.inputs['apiToken']['value'] for it in built] == ([ZONES_TOKEN] if publishes else [])
+    def opened(run: Run) -> list[object]:
+        return [it.inputs['apiToken']['value'] for it in run.of_type(CLOUDFLARE_PROVIDER)]
+
+    assert opened(published_roll) == [ZONES_TOKEN]
+    for unpublished in ((), (HELD_ROW,)):
+        run = await declare(
+            conventions.STACK_NAMES.k8s_base, zones_token=None, grafana_routes=unpublished, until='Monitoring'
+        )
+        assert opened(run) == [], unpublished
 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
@@ -443,9 +463,8 @@ async def dns_run() -> Physical:
     return monitor
 
 
-@pytest.mark.asyncio
-async def test_dns_apps_and_k8s_base_open_cloudflare_with_the_zones_token_only_where_its_row_delivers_it(
-    applied: dict[str, Run], dns_run: Physical
+def test_dns_apps_and_k8s_base_open_cloudflare_with_the_zones_token_only_where_its_row_delivers_it(
+    applied: dict[str, Run], published_roll: Run, dns_run: Physical
 ) -> None:
     """The token's one mint writes every stack that reads it, so a program that reads it from a stack it never reaches stops.
 
@@ -457,10 +476,7 @@ async def test_dns_apps_and_k8s_base_open_cloudflare_with_the_zones_token_only_w
 
     runs: list[tuple[str, Physical]] = [
         *applied.items(),
-        (
-            conventions.STACK_NAMES.k8s_base,
-            await declare(conventions.STACK_NAMES.k8s_base, grafana_routes=(PUBLISHED_ROW,)),
-        ),
+        (conventions.STACK_NAMES.k8s_base, published_roll),
         (conventions.STACK_NAMES.dns, dns_run),
     ]
     opening = {
@@ -526,7 +542,7 @@ async def test_a_front_apps_reads_that_is_not_an_address_stops_its_run_by_name(
     would carry `"None"` as its address.
     """
     with reading_back({output: value}), pytest.raises(refusal) as refused:
-        _ = await declare(conventions.STACK_NAMES.apps, preview=value is UNKNOWN)
+        _ = await declare(conventions.STACK_NAMES.apps, preview=value is UNKNOWN, until='Authelia')
 
     assert repr(output) in str(refused.value)
 
@@ -844,23 +860,3 @@ def test_the_discovery_server_admits_the_pods_of_the_instance_that_announces_to_
         and any(dialed in ports['ports'] for ports in rule.get('toPorts', []))
         for rule in rules
     )
-
-
-#: Every Secret ported to `apps` as it is, which its stack file holds.
-APPS_PORTED = PORTED[conventions.STACK_NAMES.apps]
-
-
-@pytest.mark.parametrize('ported', APPS_PORTED, ids=[ported.name for ported in APPS_PORTED])
-@pytest.mark.asyncio
-async def test_a_ported_secret_the_apps_stack_does_not_hold_stops_its_run_at_its_read(ported: PortedSecret) -> None:
-    """Every Secret the stack file holds ported reaches the read that refuses an absent one.
-
-    The stack holds every other value, so the run stops at this one's read:
-    a ciphertext that no wired application reads would let the run go on.
-    """
-    held = {name: value for name, value in sealed_values(conventions.STACK_NAMES.apps).items() if name != ported.name}
-
-    with pytest.raises(ValueError) as refused:
-        _ = await declare(conventions.STACK_NAMES.apps, sealed=held)
-
-    assert f'{ported.name!r} ({ported.namespace})' in str(refused.value)

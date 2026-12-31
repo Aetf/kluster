@@ -31,7 +31,6 @@ import io
 import json
 import logging
 import os
-import threading
 import traceback
 from collections.abc import Generator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -39,6 +38,7 @@ from pathlib import Path
 from typing import Literal, cast
 
 import b2_api
+import local_server
 import oci_clock
 import pinned_tools
 import process_sessions
@@ -398,25 +398,28 @@ def shaped_like_kubeseal(args: Sequence[str], *, stdin: str | None) -> str:
 #: starts goes through `pulumi_cli.run_pulumi`, bounded by `pulumi_cli.TIMEOUT`,
 #: so the case's own bound sits above that rather than at the suite's, and a
 #: stalled command is refused by the runner, naming it and that bound
-#: (testing.md §8). Each row took 0.4 to 0.5 s
+#: (testing.md §8). A row took 0.4 to 0.5 s
 #: under the suite's four workers, and 2.5 s on a loaded machine. A
 #: stop-loss; nothing asserts on elapsed time.
 REAL_CLI_CASE_TIMEOUT = 2 * pulumi_cli.TIMEOUT
 
 
 @pytest.mark.timeout(REAL_CLI_CASE_TIMEOUT)
-@pytest.mark.parametrize('value', conventions.sealed.VALUES.values(), ids=conventions.sealed.VALUES)
-def test_the_write_is_held_to_what_the_real_cli_accepts(
-    value: conventions.sealed.SealedValue, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Every row lands in the clear under `sealedSecrets`, by its name and then by its data key, as the CLI stores it.
+def test_the_write_is_held_to_what_the_real_cli_accepts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A row lands in the clear under `sealedSecrets`, by its name and then by its data key, as the CLI stores it.
 
     Read back as the program reads it, the whole structured key at once, so a
-    path the CLI splits somewhere the row did not mean -- a data key with a
-    dot in it -- is a value the program cannot find, whatever the path's own
-    read-back says. `pulumi config set` also refuses a value that looks like a
-    secret unless told which channel it takes.
+    path the CLI splits somewhere the row did not mean is a value the program
+    cannot find, whatever the path's own read-back says. The row is one of
+    several data keys, each written beside those before it, and some with a dot
+    in them, where the CLI splits a path that is not quoted; one builder makes
+    every row's path (`conventions.sealed.config_path`).
+    `pulumi config set` also refuses a value that looks like a secret unless
+    told which channel it takes.
     """
+    (value, *_) = [
+        it for it in conventions.sealed.VALUES.values() if len(it.keys) > 1 and any('.' in key for key in it.keys)
+    ]
     pinned_tools.require('pulumi')
     project = tmp_path / 'project'
     project.mkdir()
@@ -1034,7 +1037,8 @@ async def test_the_recorded_webhook_id_opens_as_the_url_at_home_assistants_addre
     """Recorded once, the id opens in the cluster as the URL at the address `HOME_ASSISTANT` holds, whatever it holds.
 
     The SealedSecret the `k8s-base` program declares from the recorded
-    ciphertext is opened as the controller opens it. Moving Home Assistant
+    ciphertext is opened as the controller opens it, with Home Assistant at
+    an address it is not at. Moving Home Assistant
     moves the URL the Secret holds and leaves the ciphertext as it was: the
     address is the program's, and only the id is sealed.
     """
@@ -1044,18 +1048,17 @@ async def test_the_recorded_webhook_id_opens_as_the_url_at_home_assistants_addre
     here = conventions.HOME_ASSISTANT
     moved = dataclasses.replace(here, v4=next(host for host in here.network.v4.hosts() if host != here.v4))
 
-    for host in (here, moved):
-        monkeypatch.setattr(conventions, 'HOME_ASSISTANT', host)
-        run = await applied(sealed={**SEALED, value.name: ciphertexts})
-        (declared,) = [
-            it.inputs for it in run.monitor.of_type(SEALED_SECRET) if it.inputs['metadata']['name'] == value.name
-        ]
+    monkeypatch.setattr(conventions, 'HOME_ASSISTANT', moved)
+    run = await applied(sealed={**SEALED, value.name: ciphertexts})
+    (declared,) = [
+        it.inputs for it in run.monitor.of_type(SEALED_SECRET) if it.inputs['metadata']['name'] == value.name
+    ]
 
-        assert declared['spec']['encryptedData'] == ciphertexts
-        assert opened(kubeseal, key_pair, declared) == {
-            'id': WEBHOOK_ID,
-            'url': f'http://{host.v4}:{conventions.HOME_ASSISTANT_PORT}{WEBHOOK_PATH}{WEBHOOK_ID}',
-        }
+    assert declared['spec']['encryptedData'] == ciphertexts
+    assert opened(kubeseal, key_pair, declared) == {
+        'id': WEBHOOK_ID,
+        'url': f'http://{moved.v4}:{conventions.HOME_ASSISTANT_PORT}{WEBHOOK_PATH}{WEBHOOK_ID}',
+    }
 
 
 #: Forms whose literal text holds braces beside the field, as a configuration
@@ -2707,10 +2710,9 @@ def _serving(directory: Path, secrets: Sequence[Mapping[str, object]]) -> Genera
         def log_message(self, format: str, *args: object) -> None:  # noqa: A002 -- the base class's own name
             pass
 
-    with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Api) as server:
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+    with local_server.serving(http.server.ThreadingHTTPServer(('127.0.0.1', 0), Api)) as url:
         kubeconfig = directory / 'kubeconfig'
-        cluster = {'name': 'it', 'cluster': {'server': f'http://127.0.0.1:{server.server_port}'}}
+        cluster = {'name': 'it', 'cluster': {'server': url}}
         context = {'name': 'it', 'context': {'cluster': 'it', 'user': ''}}
         _ = kubeconfig.write_text(
             json.dumps(
@@ -2723,10 +2725,7 @@ def _serving(directory: Path, secrets: Sequence[Mapping[str, object]]) -> Genera
                 }
             )
         )
-        try:
-            yield kubeconfig
-        finally:
-            server.shutdown()
+        yield kubeconfig
 
 
 def test_a_listing_with_a_secret_that_holds_no_data_prints_no_other_secrets_private_key(

@@ -497,7 +497,7 @@ async def test_an_output_that_is_not_an_address_stops_the_run_by_name(
     The pool reading `output` is never declared with what the output held.
     """
     with reading_back({output: value}):
-        run = await declare(Physical(), preview=preview)
+        run = await declare(Physical(), preview=preview, until='SealedSecretsController')
 
     assert run.refused is not None
     assert repr(output) in str(run.refused)
