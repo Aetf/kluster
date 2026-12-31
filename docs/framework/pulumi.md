@@ -1753,7 +1753,11 @@ provider here is subject to:
     same way: the operations of a phase share one SSH session to the
     gateway, on an event loop in a thread that the module keeps
     (`kluster.providers.device_files.sessions`). It never enters the
-    pickle, which holds no module's state.
+    pickle, which holds no module's state. The engine asks a provider's
+    `diff`s one at a time, and each before it looks at the next resource,
+    so those threads stand idle in a preview; `PULUMI_PARALLEL_DIFF`, a
+    switch of the CLI that is off by default, has it ask them side by
+    side. `stack-plan` sets it for its previews, and no `up` runs with it.
 -   **E13 — a refresh is served with the configuration recorded in
     state.** The `pulumi-python` default provider records the stack's
     configuration in state at every update, failed ones included, and a

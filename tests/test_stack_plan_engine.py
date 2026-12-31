@@ -521,6 +521,69 @@ def test_a_state_only_plan_of_every_kind_is_let_through_and_lands(left: ScratchP
     assert engine.written(change) == state_only.Fields(())
 
 
+#: A provider plugin whose `diff` of one resource answers only once it is
+#: asked for another's as well. The bound on the wait is a stop-loss: a `diff`
+#: that nobody joins fails the preview, rather than holding it to the bound of
+#: the command.
+MEETING_PLUGIN = """\
+import asyncio
+
+from pulumi.provider.experimental.provider import (
+    CheckResponse,
+    ConfigureResponse,
+    CreateResponse,
+    DiffResponse,
+    Provider,
+)
+from pulumi.provider.experimental.server import main
+
+both = asyncio.Barrier(2)
+
+
+class Meeting(Provider):
+    async def configure(self, request):
+        return ConfigureResponse(
+            accept_secrets=True, supports_preview=False, accept_outputs=False, accept_resources=True
+        )
+
+    async def check_config(self, request):
+        return CheckResponse(inputs=request.new_inputs)
+
+    async def diff_config(self, request):
+        return DiffResponse(changes=False)
+
+    async def check(self, request):
+        return CheckResponse(inputs=request.new_inputs)
+
+    async def diff(self, request):
+        await asyncio.wait_for(both.wait(), 30)
+        return DiffResponse(changes=False)
+
+    async def create(self, request):
+        return CreateResponse(resource_id='stand-in', properties=request.properties)
+
+
+main('meeting', '1.0.0', Meeting())
+"""
+
+MEETING = """\
+import pulumi
+
+for name in ('one', 'other'):
+    pulumi.CustomResource('meeting:index:Meeting', name, {'value': 'as it was'})
+"""
+
+
+def test_the_diffs_of_a_plan_are_asked_side_by_side(tmp_path: Path) -> None:
+    """The switch the command sets does what it is set for: neither `diff` answers before both are asked."""
+    engine = _initialized(scratch_project(tmp_path, MEETING, providers={'meeting': MEETING_PLUGIN}))
+    engine.up()
+
+    planned = engine.stack_plan()
+
+    assert planned.returncode == cli.HELD, _ran(planned)
+
+
 #: A program whose one resource's provider, asked to check it, writes the file
 #: `PROBE_WAITING` names and never answers: a preview of it waits on a
 #: provider call that does not return, the run a single SIGINT or SIGTERM

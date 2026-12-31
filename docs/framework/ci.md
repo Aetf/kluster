@@ -949,7 +949,9 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     `--diff` of the one preview that gave the verdict, under
     `--show-replacement-steps`, without which the CLI does not print the
     delete of an old copy. Each `Up` of the chain runs under it too, and
-    so names what it deletes. The unattended apply runs in the same job,
+    so names what it deletes. The preview asks the `diff`s of the stack's
+    resources side by side ([pulumi.md](pulumi.md) §5.3, E12), since each
+    device file's reads its target. The unattended apply runs in the same job,
     without spinning up a second runner or re-joining ZeroTier.
     `tests/test_workflow_shape.py` runs the plan step against a
     stand-in for the command for each outcome, then the Kubernetes

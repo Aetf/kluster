@@ -65,6 +65,18 @@ NO_ANSWER = 1
 #: for a step its exit does not count as well.
 STEP = REFUSED
 
+#: What the preview runs with beside its caller's environment.
+#: `PULUMI_DEBUG_COMMANDS` makes the CLI take `--event-log`.
+#: `PULUMI_PARALLEL_DIFF` is the CLI's own switch (`ParallelDiff`,
+#: sdk/go/common/env) for asking the `diff`s of a stack's resources side by
+#: side. Without it the engine waits for each before it looks at the next
+#: resource, and a `diff` that reads its target, as a device file's does,
+#: costs a round trip or two of every plan. It is set where a stack is only
+#: planned: no `up` runs with it, since the engine that writes state has it
+#: off by default. A release that drops it turns
+#: `test_the_diffs_of_a_plan_are_asked_side_by_side` red.
+ENVIRONMENT = {pulumi_engine.DEBUG_COMMANDS_ENV: 'true', 'PULUMI_PARALLEL_DIFF': 'true'}
+
 #: The variable a GitHub Actions runner sets on every step. Under it a plan
 #: that could change a resource also writes a `::notice::` workflow command,
 #: which the run's page shows as an annotation.
@@ -139,7 +151,7 @@ def plan(
                 *('preview', '--stack', stack, '--diff', '--show-replacement-steps', '--expect-no-changes'),
                 *('--save-plan', str(saved), '--event-log', str(events), *refreshing),
             ],
-            env={**(os.environ if env is None else env), pulumi_engine.DEBUG_COMMANDS_ENV: 'true'},
+            env={**(os.environ if env is None else env), **ENVIRONMENT},
             cwd=cwd,
         )
         if status == 0:
