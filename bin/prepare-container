@@ -177,8 +177,8 @@ fi
     credential of theirs (.credentials/).
 END
 cat <<END
--   Keep its heavy commands apart from what else its host runs. \`gate-run\`
-    sees this container's alone.
+-   Keep its heavy commands apart from what else its host runs. The type check
+    and a run of \`pytest\` with workers wait for this container's alone.
 
 A part of the gate that could not run here is named as not run under the pull
 request's \`## Gate\`, and CI runs it.

@@ -47,9 +47,8 @@ and all of `check` but the run of its command; every case of
 `tests/test_typecheck.py` but the one over a stray `.venv`; and the sentences
 that say the gate's check runs under a heap (AGENTS.md's gate bullet, the Types
 step of `checks.yml`, the comment beside `reportUnnecessaryTypeIgnoreComment`
-in `pyproject.toml`). What admits a `typecheck` run by free memory is sized for
-`HEAP_MB`, today `HEAVY_GIB` of `kluster.scripts.gate_run`, and is measured
-again with the layer.
+in `pyproject.toml`). The room a run takes, `UNITS`, is sized for `HEAP_MB` and
+is measured again with the layer.
 The layer goes once basedpyright reports an unnecessary ignore in a file it
 parsed again, which is when the removal case in `tests/test_typecheck.py`
 fails. An emptied cache then costs time and loses nothing, `main` runs
@@ -72,6 +71,8 @@ import subprocess
 import sys
 from collections.abc import Mapping, Sequence
 
+from kluster.scripts import room
+
 log = logging.getLogger(__name__)
 
 #: The Node heap limit a run gets, in MiB (`--max-old-space-size`). The margin
@@ -85,6 +86,10 @@ log = logging.getLogger(__name__)
 #: leaves the runner its own, so a tree that outgrows the limit is stopped by
 #: the eviction check and not by the runner running out of memory.
 HEAP_MB = 12288
+
+#: The units of the machine's room a run takes (`kluster.scripts.room`): above its peak today, which every run logs,
+#: and half a GiB short of what it holds at the point of eviction.
+UNITS = 6
 
 #: The share of the heap limit past which basedpyright empties its type cache:
 #: it adds 5% to the heap it has used and empties the cache once that passes 0.9
@@ -131,6 +136,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
     _ = build_parser().parse_args(argv)
+    _ = room.take(UNITS)
     log.info(
         'type-checking the tree with basedpyright under a %d MiB heap; a run takes one to two minutes, '
         'and basedpyright prints how long it took after its summary',

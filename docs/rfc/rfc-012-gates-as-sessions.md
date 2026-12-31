@@ -485,6 +485,11 @@ on a copy of the repository.
         `tests/test_gate_harness.py` and `tests/test_gate_harvest.py`. The two
         other suites named `test_gate_…` hold `gate-run` and the form of every
         `pytest` command, and stay;
+
+        > **Updated:** 2026-12-31. `tests/test_gate_run.py` is gone with
+        > `gate-run`, whose place `kluster.scripts.room` has. The one other
+        > suite of that name is `tests/test_gate_command.py`.
+
     -   `tests/test_dispatch_channel.py`, `tests/test_dispatch_claim.py`,
         `tests/test_dispatch_hooks.py`, `tests/test_dispatch_prcheck.py`,
         `tests/test_dispatch_status.py`, `tests/test_escrow.py` and

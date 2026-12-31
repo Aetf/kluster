@@ -136,7 +136,7 @@ INERT_SCRIPTS: frozenset[str] = frozenset(
         'ci_stack.py',
         'prose.py',
         'typecheck.py',
-        'gate_run.py',
+        'room.py',
         'ltex_config.py',
         'images.py',
         'alert.py',

@@ -39,7 +39,11 @@ and the gate are in [AGENTS.md](../../AGENTS.md), and how work moves is
     `src/kluster/scripts/dispatch/products.py` and the workspace that the
     brief names. So
     `UV_PROJECT_ENVIRONMENT=<dir>/venv` stands in front of each `mise x uv`
-    command, and `pytest` takes the option `--basetemp <dir>/pytest`.
+    command, and `pytest` takes the option `--basetemp <dir>/pytest`. A test
+    module is run with `-n 0`, which never waits. The type check and a run with
+    workers wait for room by themselves, in turn with those of the other
+    agents, and a `timeout` around one counts the wait
+    ([testing.md](testing.md) §1).
 -   **The forge's budget is shared too.** GitHub counts the requests of
     every session here against one hourly limit. Keep an answer that you
     will need again, and let a minute pass between two looks at the same

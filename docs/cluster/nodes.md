@@ -1069,11 +1069,11 @@ uses, and no memory the guest frees returns to the host.
     host's services take about 10, and the ZFS cache gives way to a floor
     of 4, since it shrinks under memory pressure, which no other tenant
     can. That leaves the operator's builds and test runs 47 GiB.
-    `gate-run` starts commands of the gate in it as long as 4 GiB stay
-    free beside what they may take, so three at their bound of 11 GiB
-    each (`kluster.scripts.gate_run.HEAVY_GIB`) leave 14 for a build that
-    starts after them. With two such commands alone, the cache holds 29
-    of its 32 GiB ceiling. What is left of the legacy cluster until the decommission,
+    The heavy commands of the gate share a quarter of the host's memory
+    (`kluster.scripts.room`), 30 GiB, which is two type checks and a whole
+    suite at their bounds, and leaves 17 for other builds. With two type
+    checks alone, at 10.5 GiB each, the cache holds 30 of its 32 GiB
+    ceiling. What is left of the legacy cluster until the decommission,
     3.8 GiB with no job running on it (read 2026-12-25), comes out of the
     same 47.
 

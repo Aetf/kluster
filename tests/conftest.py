@@ -62,6 +62,10 @@ the split goes by from those lines. Within a run, the workers take the modules
 longest first (`pytest_xdist_make_scheduler`). The split, the record and that
 order are `tests/suite_parts.py` (framework/testing.md §1).
 
+A run with workers takes its room on the machine before it starts them, and what
+a case starts runs in the room of its run (`pytest_xdist_setupnodes`,
+`cases_run_in_the_runs_room`).
+
 The last two are workarounds for the Pulumi SDK, each kept apart so that it
 can be deleted whole: `mocked_runs_release_their_tasks` drops from the SDK's
 set of tracked outputs every task whose event loop has closed; and the last
@@ -102,13 +106,15 @@ from pulumi.runtime.settings import SETTINGS
 from pykeepass import PyKeePass
 
 from kluster.lib import versions, workstation
+from kluster.scripts import room
 from kluster.scripts.credentials import oci_iam, sealing
 from kluster.scripts.credentials.kdbx import KdbxStore
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterator
+    from collections.abc import Callable, Generator, Iterator, Sequence
     from contextlib import AbstractContextManager
 
+    import execnet
     from _pytest.terminal import TerminalReporter
     from aws_account import AwsAccount
     from xdist.remote import Producer
@@ -243,6 +249,23 @@ def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool 
 def pytest_xdist_make_scheduler(config: pytest.Config, log: Producer) -> suite_parts.LongestFirst | None:
     """The workers take the modules longest first, unless the command line names a `--dist` of its own."""
     return suite_parts.LongestFirst(config, log) if config.getoption('dist') == 'load' else None
+
+
+def pytest_xdist_setupnodes(specs: Sequence[execnet.XSpec]) -> None:
+    """A unit of the machine's room for each worker, before any starts; one worker is a run in one process, and none.
+
+    `xdist` calls this in the process that starts the workers, which holds the room until it ends.
+    """
+    if len(specs) > 1:
+        _ = room.take(len(specs))
+
+
+@pytest.fixture(autouse=True, scope='session')
+def cases_run_in_the_runs_room() -> Iterator[None]:
+    """A heavy command that a case starts takes no room beside that of its run, whose end it would wait for."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv(room.HELD, '')
+        yield
 
 
 #: What each module's cases have taken so far: the seconds, over their phases, and the images' repositories.

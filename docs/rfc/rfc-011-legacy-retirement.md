@@ -810,6 +810,10 @@ once.
 > may take, and 4 GiB beside them
 > ([framework/testing.md](../framework/testing.md) §1).
 
+> **Updated:** 2026-12-31. The heavy commands share a quarter of the host's
+> memory, 30 GiB, of which a type check takes 10.5 and a whole suite 7
+> (`kluster.scripts.room`, [framework/testing.md](../framework/testing.md) §1).
+
 | The worker at | Left for builds | What that is |
 | --- | --- | --- |
 | **64 GiB** | 47 GiB | two heavy commands whole, and 25 GiB for other builds. With the two alone the cache still holds 29 of its 32 |
@@ -819,6 +823,11 @@ once.
 > **Updated:** 2026-12-30. At their bound, 47 GiB holds three heavy
 > commands, 31 two and 15 one, less what other builds hold when one is to
 > start. The choice of 64 GiB stands.
+
+> **Updated:** 2026-12-31. Two type checks and a whole suite run at once at
+> most, in 28 GiB, and leave 19 of the 47 and 3 of the 31 to other builds. Of
+> the 15 they would find room for one type check or two suites. The choice of
+> 64 GiB stands.
 
 **The worker runs at 64 GiB.** The applications come to 25 GiB with
 every peak at once and two of them at their limits (nodes.md §4.2), and

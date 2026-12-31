@@ -70,11 +70,10 @@ except where a bullet says otherwise:
 * provider-facing code has one more requirement —
   [dispatch.md](docs/framework/dispatch.md) §1.1
 
-Outside CI, `mise x uv -- uv run gate-run` goes in front of the type check
-and of every `pytest` command, its `timeout` included. It keeps the agents
-of one machine from running more of them at once than it has room for, and a
-run of `pytest` that names fewer workers, down to `-n 0` for a module or a
-case, waits less ([testing.md](docs/framework/testing.md) §1).
+The type check and a run of `pytest` with workers wait by themselves until the
+machine has room for them beside those of its other agents, and an outer
+`timeout` counts that wait. A module or a case is run with `-n 0`, which never
+waits ([testing.md](docs/framework/testing.md) §1).
 
 New behavior ships with a test that fails without it wherever a test
 earns its place ([testing.md](docs/framework/testing.md), "Every test

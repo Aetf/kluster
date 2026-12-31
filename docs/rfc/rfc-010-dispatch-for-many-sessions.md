@@ -729,6 +729,10 @@ a token for the forge. What follows from that:
     runs from a workspace, where today it goes through the primary checkout
     ([framework/testing.md](../framework/testing.md) §5.1); and a script, in
     shell, that makes a container ready.
+
+    > **Updated:** 2026-12-31. There is no command `gate-run`. The heavy
+    > commands take their room on the machine themselves
+    > ([framework/testing.md](../framework/testing.md) §1).
 -   **A gate that could not run is named as not run** in the pull request's
     `## Gate`.
 
