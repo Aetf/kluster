@@ -1299,8 +1299,9 @@ the zone's wildcard listener, and becomes one when the pinned Cilium can
 (the comment on its pin in `versions/k8s-base.yaml`).
 
 **A gate is the row's, and stands on every Gateway the row is on.** It is
-the `gate` of a `Route` — the portal's session, or HTTP Basic for a
-client that cannot follow a redirect — declared on the row, so the census
+the `gate` of a `Route` — the portal's session, HTTP Basic for a
+client that cannot follow a redirect, or either of them, for a name that
+browsers share with such clients — declared on the row, so the census
 says which names are gated (cluster-infra.md §2). A browser at home signs
 in at the portal's own name, whose row has a home side, so signing in there
 needs no uplink. A row at home alone may have a gate,

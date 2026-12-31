@@ -30,10 +30,10 @@ secret.
 authorization policy, named after it, which denies whoever none of its grants
 holds (`default_policy: deny`, since Authelia's own default is `two_factor`),
 and its claims policy where it reads claims from the ID token; the
-access-control rules, denying by default, one for each gated row of the
-census (`access_rules`) and the canary's; and the notifier, plain SMTP to the
-relay (`kluster.components.apps.exim`), whose admission of a sender is the label
-the server's pods carry, `conventions.MAIL_SENDER_LABEL`.
+access-control rules, denying by default, one for each admission of each
+gated row of the census (`access_rules`) and the canary's; and the notifier,
+plain SMTP to the relay (`kluster.components.apps.exim`), whose admission of a
+sender is the label the server's pods carry, `conventions.MAIL_SENDER_LABEL`.
 
 **A connector is a client whose token another server here checks**
 (declarative/workloads.md §4, "Resource server"). Each is rendered from its row
@@ -52,21 +52,37 @@ secret drawn again reaches it by the restart the changed Secret makes.
     them only for a signed-in subject.
 -   No rule and no grant names a network, and regulation counts failed
     sign-ins by user alone: the first element of `X-Forwarded-For` the gate
-    hands the portal is the client's own word.
+    hands the portal is the client's own word. So a wrong password bars a
+    name and never an address: an application whose password is wrong bars
+    no other and no person, as long as each has an account of its own,
+    whichever address they share. A barred name is refused at every form of
+    the gate and at the portal's own sign-in, its right password too, cached
+    or not, and a session it signed in before goes on. Whoever knows an
+    account's name can bar it, from anywhere either of those is reached.
+-   **Regulation does not bound guessing by Basic.** At Authelia v4.39.4 the
+    portal's own sign-in counts under the account's name, whatever name was
+    typed. A form that takes Basic counts under the name as the client sent
+    it, and finds an account by its mail address too, in any case of its
+    letters. So wrong passwords sent under an address do not bar the
+    account, each spelling of the address has its own count, and the ban on
+    the name does not stop the right password sent under the address
+    (`handleGetBasic` in `internal/handlers/handler_authz_authn.go`, and
+    `GetUserDetails` in
+    `internal/authentication/file_user_provider_database.go`).
 -   A Basic credential the portal verified passes again without a
     verification for `BASIC_CACHE` after it (`scheme_basic_cache_lifespan`),
-    on the Basic form of the gate, from a cache in the server's memory. So
-    a password changed keeps passing the Basic gate until its entry
-    expires, a request with the new password replaces the entry, or the
-    server restarts, which empties the cache; a password changed because it
-    leaked is dead at that restart (operations.md §10.3). Nothing else waits
-    on the cache: the ban check comes before it, a wrong password is never
-    cached and is verified and counted by regulation in full, and the users
-    file, the user's groups and the access rules are read on every request,
-    so a disabled or deleted user, a ban, and a change of groups or rules
-    take effect on the next request
-    (`internal/handlers/handler_authz_authn.go` L179-218 and L311-351, and
-    `internal/authentication/cached.go`, at Authelia v4.39.4).
+    on the form of the gate that verified it: each form that takes Basic has
+    a cache of its own in the server's memory. So a password changed keeps
+    passing such a form until its entry there expires, a request with the
+    new password replaces the entry, or the server restarts, which empties
+    every cache; a password changed because it leaked is dead at that
+    restart (operations.md §10.3). Nothing else waits on a cache: the ban
+    check comes before it, a wrong password is never cached and is verified
+    and counted by regulation in full, and the users file, the user's groups
+    and the access rules are read on every request, so a disabled or deleted
+    user, a ban, and a change of groups or rules take effect on the next
+    request (`internal/handlers/handler_authz_authn.go` L179-218 and
+    L311-351, and `internal/authentication/cached.go`, at Authelia v4.39.4).
 
 **The users and the second factors live on one claim**, the users file and the
 SQLite database, `PRECIOUS` and protected: the database's second factors and
@@ -407,15 +423,17 @@ class Admission:
 
 
 #: Whom the portal admits through the gate on each gated row of the census,
-#: keyed by the row's host: each row's access rule is its names with the
-#: admission of its host (`access_rules`).
-ADMISSIONS: Mapping[str, Admission] = MappingProxyType(
+#: keyed by the row's host: each row's access rules are its names with each
+#: admission of its host (`access_rules`). The order is read: a subject is
+#: held to the first admission that names it, so an account in the groups of
+#: two passes with the factors of the first.
+ADMISSIONS: Mapping[str, tuple[Admission, ...]] = MappingProxyType(
     {
-        'sync': Admission(Group('users'), Factor.TWO),
-        'dav': Admission(User('webdav'), Factor.ONE),
-        'spool': Admission(Group('users'), Factor.ONE),
-        'bt': Admission(Group('users'), Factor.TWO),
-        'library': Admission(Group('library-users'), Factor.ONE),
+        'sync': (Admission(Group('users'), Factor.TWO),),
+        'dav': (Admission(User('webdav'), Factor.ONE),),
+        'spool': (Admission(Group('users'), Factor.ONE),),
+        'bt': (Admission(Group('users'), Factor.TWO),),
+        'library': (Admission(Group('library-users'), Factor.ONE),),
     }
 )
 
@@ -439,9 +457,9 @@ def gated_routes(exposure: Exposure) -> Iterable[Route]:
 
 
 def access_rules(
-    exposures: Iterable[Exposure] | None = None, admissions: Mapping[str, Admission] = ADMISSIONS
+    exposures: Iterable[Exposure] | None = None, admissions: Mapping[str, tuple[Admission, ...]] = ADMISSIONS
 ) -> tuple[AccessRule, ...]:
-    """The access rule of each gated row of `exposures`, in their order: the row's host in each of its zones, admitting whom `admissions` keys by that host.
+    """The access rules of each gated row of `exposures`, in their order: the row's host in each of its zones, once for each admission `admissions` keys by that host, in its order.
 
     `exposures` is the census unless given. Refused, naming the hosts, where
     `admissions` keys a host no gated row has, whose rule would guard a name
@@ -458,9 +476,13 @@ def access_rules(
         raise ValueError(
             f'the admissions on {stray} name no gated row, so their rules would guard no name the gate asks about'
         )
-    if unadmitted := sorted(hosts - admissions.keys()):
+    if unadmitted := sorted(host for host in hosts if not admissions.get(host)):
         raise ValueError(f'the gated rows {unadmitted} admit nobody, so the portal would deny everyone on them')
-    return tuple(AccessRule(tuple(f'{row.host}.{zone}' for zone in row.zones), admissions[row.host]) for row in rows)
+    return tuple(
+        AccessRule(tuple(f'{row.host}.{zone}' for zone in row.zones), admission)
+        for row in rows
+        for admission in admissions[row.host]
+    )
 
 
 #: Regulation: a user who fails `MAX_RETRIES` sign-ins within `FIND_TIME` is
@@ -726,12 +748,22 @@ class _Endpoint:
     strategies: tuple[_Strategy, ...]
 
 
-#: The strategy each form of the gate asks the portal by: the session cookie,
-#: or the `Authorization` header with the Basic scheme alone, which trusts a
+#: How the portal reads a subject from the session cookie, and from the
+#: `Authorization` header with the Basic scheme alone, which trusts a
 #: credential it verified for `BASIC_CACHE`.
-_GATE_STRATEGIES: Mapping[Gate, _Strategy] = {
-    Gate.SESSION: _Strategy('CookieSession'),
-    Gate.BASIC: _Strategy('HeaderAuthorization', ('Basic',), basic_cache=BASIC_CACHE),
+_COOKIE = _Strategy('CookieSession')
+_BASIC = _Strategy('HeaderAuthorization', ('Basic',), basic_cache=BASIC_CACHE)
+
+#: The strategies each form of the gate asks the portal by, in order. Authelia
+#: takes the first that signs a subject in, and a credential that one refuses
+#: ends the request with its challenge. Where a request carries nothing any of
+#: them reads, the last one answers, so the cookie is last: its answer is the
+#: redirect a browser follows (`internal/handlers/handler_authz.go` L161-187
+#: at v4.39.4).
+_GATE_STRATEGIES: Mapping[Gate, tuple[_Strategy, ...]] = {
+    Gate.SESSION: (_COOKIE,),
+    Gate.BASIC: (_BASIC,),
+    Gate.EITHER: (_BASIC, _COOKIE),
 }
 
 #: The prefix Authelia serves its authorization endpoints under, each at its
@@ -753,7 +785,7 @@ def gate_endpoints(portal: Portal) -> tuple[_Endpoint, ...]:
         if not (path.startswith(_AUTHZ_PREFIX) and path.endswith('/')):
             raise ValueError(f'the portal serves no authorization endpoint at {path}')
         name = path.removeprefix(_AUTHZ_PREFIX).rstrip('/')
-        found.append(_Endpoint(name, 'ExtAuthz', (_GATE_STRATEGIES[gate],)))
+        found.append(_Endpoint(name, 'ExtAuthz', _GATE_STRATEGIES[gate]))
     return tuple(found)
 
 

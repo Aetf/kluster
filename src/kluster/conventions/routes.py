@@ -130,6 +130,10 @@ class Gate(Enum):
     """The portal's session, which a browser follows a redirect to get."""
     BASIC = 'basic'
     """HTTP Basic, for a client that cannot follow a redirect."""
+    EITHER = 'either'
+    """HTTP Basic of a request that carries it, and the session of any other,
+    for a name that browsers share with clients that cannot follow a
+    redirect."""
 
 
 @dataclass(frozen=True)

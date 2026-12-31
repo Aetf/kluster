@@ -1720,8 +1720,22 @@ All decided behavior from architecture.md §3, expressed as config:
     filter and through the same grant. Each form of the gate asks the
     portal at an endpoint of its own
     (`kluster.components.apps.exposure.PORTAL`): the session form,
-    which redirects a browser to sign in, and the Basic form, which
-    answers a challenge for a client that cannot follow a redirect.
+    which redirects a browser to sign in; the Basic form, which
+    answers a challenge for a client that cannot follow a redirect; and
+    the form of a name that both share (`Gate.EITHER`), whose endpoint
+    reads HTTP Basic first and then the session. A request that carries
+    Basic is answered by it alone, a wrong password with the challenge,
+    whatever session the request also holds, and an `Authorization`
+    header the portal cannot read is refused the same way. Any other
+    request, one that carries a `Bearer` token among them, gets the
+    session form's answer, so a client of such a name sends its
+    credential unasked. Whom the portal admits on a gated name is that
+    name's admissions, in order
+    (`kluster.components.apps.authelia.ADMISSIONS`): a subject is held
+    to the first that names it, with one factor or two, and Basic is
+    always one. So the applications of a shared name can pass with one
+    factor while its people need two, and a person's own password
+    then opens nothing by Basic.
     What the filter names — Authelia's namespace, Service, port and
     each form's path — is served by Authelia's component in `apps`,
     with the `ReferenceGrant` that lets a route in an application's
@@ -1747,7 +1761,16 @@ All decided behavior from architecture.md §3, expressed as config:
     element of the `X-Forwarded-For` the gate hands the portal is the
     client's own word, since Envoy appends the peer it saw to what the
     client sent, so the portal's access rules and its regulation key on
-    no client network while the header is forwarded this way.
+    no client network while the header is forwarded this way. Regulation
+    therefore bars a name and never an address, and each application
+    that signs in by Basic is given an account of its own, so that a
+    wrong password in one bars no other and no person. It does not bound
+    guessing by Basic: at Authelia v4.39.4 a form that takes Basic counts
+    under the name as the client sent it, and an account's mail address
+    is another name for it, in any case of its letters. And a request
+    that passes the gate goes on to the application with the client's
+    credential in it, the password of one that signed in by Basic or the
+    cookie of a browser's session at the portal.
     Bootstrap verification: confirm the filter **fails closed** when
     Authelia is unreachable
     (fail-open was reported against early builds, cilium#47178), and

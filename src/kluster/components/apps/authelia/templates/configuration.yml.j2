@@ -20,7 +20,7 @@ server:
   timeouts:
     read: {{ request_wait | tojson }}
     idle: {{ request_wait | tojson }}
-  # A check of the gate's session form carries the request's cookies, the
+  # A check of a gate that reads the session carries the request's cookies, the
   # session's among them; the default buffer answers a large one with a 431.
   buffers:
     read: 8192
