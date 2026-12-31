@@ -782,11 +782,20 @@ ZFS cache gives way to a floor of 4. A heavy command of the gate is
 bounded at 11 GiB (`kluster.scripts.gate_run.HEAVY_GIB`), and two run at
 once.
 
+> **Updated:** 2026-12-30. The gate no longer runs two heavy commands at
+> once. One starts while the memory left covers what it and those that run
+> may take, and 4 GiB beside them
+> ([framework/testing.md](../framework/testing.md) §1).
+
 | The worker at | Left for builds | What that is |
 | --- | --- | --- |
 | **64 GiB** | 47 GiB | two heavy commands whole, and 25 GiB for other builds. With the two alone the cache still holds 29 of its 32 |
 | 80 GiB | 31 GiB | a second heavy command starts only while the first holds under 9 GiB and little else builds |
 | 96 GiB | 15 GiB | one heavy command at a time, and 4 GiB for every other build |
+
+> **Updated:** 2026-12-30. At their bound, 47 GiB holds three heavy
+> commands, 31 two and 15 one, less what other builds hold when one is to
+> start. The choice of 64 GiB stands.
 
 **The worker runs at 64 GiB.** The applications come to 25 GiB with
 every peak at once and two of them at their limits (nodes.md §4.2), and

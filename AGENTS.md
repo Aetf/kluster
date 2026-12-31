@@ -73,8 +73,9 @@ except where a bullet says otherwise:
 
 Outside CI, `mise x uv -- uv run gate-run` goes in front of the type check
 and of every `pytest` command, its `timeout` included. It keeps the agents
-of one machine from running them on top of each other
-([testing.md](docs/framework/testing.md) §1).
+of one machine from running more of them at once than it has room for, and a
+run of `pytest` that names fewer workers, down to `-n 0` for a module or a
+case, waits less ([testing.md](docs/framework/testing.md) §1).
 
 New behavior ships with a test that fails without it wherever a test
 earns its place ([testing.md](docs/framework/testing.md), "Every test

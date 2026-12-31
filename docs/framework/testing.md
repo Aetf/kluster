@@ -74,12 +74,22 @@ not the wait:
 
     mise x uv -- uv run gate-run <command>
 
-The machine then runs at most two such commands at once, whichever checkouts
-they are from, and the second only while there is memory for two whole ones
-and the load is no higher than the number of cores. So a small machine runs
-one after another, and a command alone never waits. The rest of the gate is
-light and is run as it is, and so is all of CI, where each job has a runner
-to itself.
+It starts the command once the machine has room for it, whichever checkouts
+the others that run are from. What a command may come to take is read off its
+command line: a run of `pytest` by its workers, so one with `-n 0` is a
+quarter of a whole suite, and anything else, the type check and a script
+among them, as the 11 GiB of a type check. The room is the memory and the cores
+that are left once the commands that run have taken all that they may, and
+nothing starts while the machine stalls. This is no promise that memory never
+runs out: it does not cover many commands at once that each take more than
+their need, nor what grows outside the queue after they have started. A command
+that there is no room for is passed by smaller ones that came later, until it
+has waited ten minutes. So a
+small machine runs one after another, and a command alone never waits. While it
+waits, `gate-run` says for what, and what runs. The module docstring of
+`kluster.scripts.gate_run` has the whole rule. The rest of the gate is light
+and is run as it is, and so is all of CI, where each job has a runner to
+itself.
 
 CI's gate runs the suite in parts side by side, one job each, and
 `--part I/N` is the part a run takes, counted from zero:
