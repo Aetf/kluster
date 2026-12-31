@@ -82,9 +82,9 @@ from kluster.lib.versions import ImagePin, Versions, read_versions
 _KUBERNETES_IMAGES = ('kube-apiserver', 'kube-controller-manager')
 #: The digest the registry serves for each component's image, by release.
 _KUBERNETES_DIGESTS = {
-    'v1.36.3': {
-        'kube-apiserver': 'sha256:b4bc06c81fd76f81174e6c19ddacf477acdf1583e7a5846ebbd513493aef6e43',
-        'kube-controller-manager': 'sha256:ed56454bf514916079a227f5765b64524fde52106dfcc52978b28634765b78b8',
+    'v1.36.8': {
+        'kube-apiserver': 'sha256:53c232344d9313d867f6d85dbc3d777e81afe16d03143e6e300a394b545ef0cf',
+        'kube-controller-manager': 'sha256:8f920f0c0da7bc5b31e0135a4894aa9e3c57b77a68838499ec2035c11ef8c1f6',
     },
 }
 

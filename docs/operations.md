@@ -6441,13 +6441,13 @@ With the setup above:
         snapshot's revision, so a client that stayed up holds a revision
         the store has not reached, and nothing tells it so. The API server
         accepts its watch and drops every event up to that revision
-        ([`cache_watcher.go` L535–540](https://github.com/kubernetes/kubernetes/blob/v1.36.3/staging/src/k8s.io/apiserver/pkg/storage/cacher/cache_watcher.go#L535-L540),
-        at v1.36.3, the `versions:kubernetes` pin). Once the store has
+        ([`cache_watcher.go` L535–540](https://github.com/kubernetes/kubernetes/blob/v1.36.8/staging/src/k8s.io/apiserver/pkg/storage/cacher/cache_watcher.go#L535-L540),
+        at v1.36.8). Once the store has
         passed it the watch delivers what comes after, with no word of
         what it left out, so an object stays as the client held it until
         it next changes. A client whose connection was refused takes its
         watch up again and does not list
-        ([`reflector.go` L1193–1204](https://github.com/kubernetes/kubernetes/blob/v1.36.3/staging/src/k8s.io/client-go/tools/cache/reflector.go#L1193-L1204)),
+        ([`reflector.go` L1193–1204](https://github.com/kubernetes/kubernetes/blob/v1.36.8/staging/src/k8s.io/client-go/tools/cache/reflector.go#L1193-L1204)),
         so only a new process is sure to repair it. An update it makes
         from its old copy is refused with a conflict, unless the object's
         revision has come round to the same number, and then the old copy
