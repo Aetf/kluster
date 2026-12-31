@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 
-from exposure_fronts import fronts
+from exposure_fronts import FRONTS, identified
 
 from kluster.components.apps.static_site import GitSource, StaticSite
 from kluster.conventions.routes import PROXIED, Apex, Exposure, Route
@@ -39,8 +39,6 @@ BRANCH = 'built'
 SERVER = ImagePin('registry.example.invalid/static', 'v9.9.9', f'sha256:{"a" * 64}')
 SYNC = ImagePin('registry.example.invalid/git-sync', 'v9.9.9', f'sha256:{"b" * 64}')
 
-FRONTS = fronts(*BLOG_ZONES, DOORS_APEX, DOORS_ZONE)
-
 
 def declared() -> Sequence[Component]:
     """A site pulled from a branch, for the run that declares every application component (`test_apps_placement.py`).
@@ -48,14 +46,15 @@ def declared() -> Sequence[Component]:
     Named apart from the blog and the doors, which `test_apps_blog.py` and
     `test_apps_doors.py` declare there.
     """
-    return (
-        StaticSite(
-            'pages',
-            exposure=BLOG,
-            source=GitSource(REPOSITORY, BRANCH, SYNC),
-            image=SERVER,
-            fronts=FRONTS,
-            directories={},
-            documents=DOCUMENTS,
-        ),
-    )
+    with identified(*BLOG_ZONES):
+        return (
+            StaticSite(
+                'pages',
+                exposure=BLOG,
+                source=GitSource(REPOSITORY, BRANCH, SYNC),
+                image=SERVER,
+                fronts=FRONTS,
+                directories={},
+                documents=DOCUMENTS,
+            ),
+        )

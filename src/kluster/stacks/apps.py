@@ -12,22 +12,15 @@ routes imply are applied by `dns`, from the same plain-data declaration (dns.md
 What the program builds is the providers every application is declared
 through: the Kubernetes and the Cloudflare ones, each opened with a credential
 in this stack's own configuration, and the random one, which reads none; the
-two reads across a StackReference its applications are handed; and each
+one read across a StackReference its applications are handed; and each
 application's component, wired here as it lands (sources-of-truth.md §3) and
 handed the providers, its sealed values, and, where it is exposed, its
-`Exposure` and both reads, as one value
-(`kluster.components.apps.exposure.Fronts`). The reads:
-
--   the addresses of a raw port's cloud `internet` fronts, which are
-    `physical`'s outputs -- the `internet` pool's members -- each read so that
-    anything but an address stops the run (`kluster.lib.stack_addresses`,
-    rfc-008 §4.1); a `SiteForward` front's runtime addresses are maintained
-    in-cluster by `worker-gua-sync` instead;
--   each zone's Cloudflare identifier, the `dns` stack's `zone_ids`, which an
-    application's public records are declared in (rfc-007 §3.1, dns.md §1),
-    read so that its absence stops the run naming it, and a zone a record is
-    in and the mapping lacks stops it naming the zone
-    (`kluster.components.apps.exposure.public_records`).
+`Exposure` and that read. The read is of the addresses of a raw port's cloud
+`internet` fronts, which are `physical`'s outputs -- the `internet` pool's
+members, as `k8s-base` reads them -- each read so that anything but an address
+stops the run (`kluster.lib.stack_addresses`, rfc-008 §4.1). A `SiteForward`
+front's runtime addresses are maintained in-cluster by `worker-gua-sync`
+instead.
 
 The applications wired are Wave A1's, the mail relay and the portal
 (rfc-008 §5.2), and Wave A2's: the blog, the expense splitter, the
@@ -80,7 +73,6 @@ import pulumi_random as random
 
 from kluster import conventions
 from kluster.components.apps import (
-    Fronts,
     authelia,
     blog,
     doors,
@@ -233,7 +225,7 @@ async def main() -> None:
     generator = random.Provider(f'{conventions.CLUSTER_NAME}-random')
     opts = pulumi.ResourceOptions(providers=[kubernetes, zones, generator])
 
-    fronts = _fronts(stacks.reference(conventions.STACK_NAMES.physical), stacks.reference(conventions.STACK_NAMES.dns))
+    fronts = internet_pool_members(stacks.reference(conventions.STACK_NAMES.physical))
 
     # Each sealed value is read so that an absent one stops the run, naming it.
     sealed = config.get_object(conventions.sealed.CONFIG_KEY)
@@ -452,21 +444,3 @@ def _writer_key(
 ) -> Ciphertext:
     """The ciphertext of `namespace`'s sealed writer key of `family`, as the stack holds it."""
     return sealed_ciphertext(conventions.sealed.writer_key(namespace, family), sealed)
-
-
-def _fronts(physical: pulumi.StackReference, dns: pulumi.StackReference) -> Fronts:
-    """What an exposure reads of other stacks: the cloud `internet` fronts' addresses out of `physical`, and `dns`'s zone identifiers.
-
-    The addresses are the only outputs this program reads across the physical
-    stack's reference, each refused unless it is an address, and each is a
-    machine fact a Service is declared at (style/pulumi.md, "Layering"): the
-    `internet` pool's members, as `k8s-base` reads them. `SiteForward`
-    Services receive the worker's IPv4 and live GUA from `worker-gua-sync` via
-    Server-Side Apply. The zone identifiers are a plain output, which every
-    stack sharing the stack passphrase decrypts; each record reads the zone it
-    is in out of them.
-    """
-    return Fronts(
-        internet=internet_pool_members(physical),
-        zone_ids=dns.require_output(conventions.DNS_OUTPUTS.zone_ids),
-    )

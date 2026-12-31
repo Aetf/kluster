@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from exposure_fronts import fronts
+from exposure_fronts import FRONTS
 
 from kluster.components.apps.doors import doors
 from kluster.conventions.routes import PROXIED, Apex, Exposure, Held, Route
@@ -26,8 +26,6 @@ LAND = Exposure(
 )
 
 SERVER = ImagePin('registry.example.invalid/static', 'v9.9.9', f'sha256:{"d" * 64}')
-
-FRONTS = fronts(APEX, COHOST)
 
 
 def declared() -> Sequence[Component]:

@@ -39,15 +39,35 @@ other names are rows that `apps` publishes beside their application
 publishes no name of the primary's applications and is not going to
 (§2). None of the rest has an app to co-locate with — so it gets its
 own stack with its own (rare) change cadence, and non-cluster DNS edits
-never touch a cluster stack. Ordering:
-`physical → dns → k8s-base → apps`, with `k8s-base` and `apps` each
-after `dns` whatever its result. A migration's cut hands a name from
-`dns` to a cluster stack in one run, and neither stack can adopt the
-other's record while Cloudflare refuses a CNAME beside another record of
-the same name, so the delete has to come first; a failed `dns` stops
-neither (framework/ci.md §3). `apps` references `dns` for zone IDs, as
-`k8s-base` does where Grafana's roll publishes a name, and `dns`
-references `physical` for anchor IPs.
+never touch a cluster stack. Ordering: `dns` applies after `physical`,
+which it references for anchor IPs, and beside `k8s-base → apps`. No
+stack references `dns`, so neither waits for the other, and a failed `dns`
+stops neither (framework/ci.md §3). So a name does not pass from `dns` to
+a cluster stack in one push: Cloudflare refuses a CNAME beside another
+record of the same name, and nothing orders the delete ahead of the
+create. The delete is a push of its own, ahead of it.
+
+**A record beside its app names its zone by the identifier Cloudflare gave
+it**, which the zone's row in `conventions.ZONES` holds. Cloudflare never
+changes it while the zone stands, and every zone is protected, so it is a
+convention and no output (README.md §2). `dns` declares each zone and stops
+where the identifier that the zone's resource has is not the row's
+(`kluster.components.dns.zone.ManagedZone`), with nothing declared in that
+zone. **A new zone's row has no identifier**, and the first apply that
+creates the zone prints the one to record there. Until it is recorded, a
+record of `apps` or `k8s-base` in that zone is refused, and the preview of a
+pull request that adds one shows the refusal. So a new zone and its first
+record beside an app are two pushes. The base records of the zone itself come
+with it.
+
+**A push that replaces a zone, or makes a lost one again, sets its row to
+`None`**, and the next push records the identifier that its apply prints.
+With the old identifier still in the row, the preview is green, since the new
+one is not known there. The apply then deletes the zone with its records,
+makes the new zone and stops, and the zone stays empty, its mail records
+included, until another push. From the first of the two pushes until the
+second has landed, `apps` and `k8s-base` are refused where they have a record
+in that zone.
 
 The `dns` stack owns: zone resources, the base records above, the
 **anchors** (§2), a reusable per-zone mail component
@@ -713,9 +733,8 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     apex and `www` are served: the primary and the website co-host.
     `PARKED_ZONES` is the pair whose apex and `www` are held and not
     served (below).
-    `ZONE_FAMILY` is the family pair, taxonomy only, so that
-    `ALL_ZONES` — every zone the stack declares, which is what the
-    program loops over — can be written as a union of named sets. A zone
+    `ALL_ZONES` is every zone the stack declares, which is what the
+    program loops over: the names of the rows of `ZONES` (§1). A zone
     set only one block names is declared beside that block instead:
     `MAIL_ZONES`, the two Google Workspace domains, is in `base.py`. An
     application's row is published in the primary unless it names
@@ -1452,8 +1471,8 @@ name through a `PortRedirect` to it (above).
 For each name the exposure publishes (`public_names` over that
 exposure alone) it declares one CNAME in the name's zone, to the front
 its row is at, proxied exactly where the row is, through the Cloudflare
-provider of the program that declares the exposure and in the zone
-whose identifier the `dns` stack exports as `zone_ids`
+provider of the program that declares the exposure and by the
+identifier in the zone's row (`conventions.ZONES`, §1)
 (`public_records`). Each application's
 exposure declares its own, so two exposures one program wires never
 publish one name: the program refuses them, naming it
@@ -1461,7 +1480,7 @@ publish one name: the program refuses them, naming it
 `route`'s, which sees a row with its `Held` wrapper taken off and never
 a raw port's `Host`. Every component that declares an exposure, in
 whichever stack, does so through `expose`, and its program builds a
-Cloudflare provider and reads `zone_ids` wherever the exposure
+Cloudflare provider wherever the exposure
 publishes a name. It never writes a rewrite, which is the split §3
 describes.
 
@@ -1505,10 +1524,10 @@ deploy the application and give it the name.
 -   **The cut** deletes every legacy declaration of the name — its
     block in `legacy.py`, the web origin's address for an apex, a rule
     on the resolvers' declared list — and takes the row out of `Held`,
-    so `apps` publishes the record and `dns` the rewrite. The record
-    changes hands in one run of the deploy chain: `dns` deletes before
-    `apps` creates (§1). A window's applications cut together, in one
-    pull request. A row of the gateway proxy's `LEGACY_VHOSTS` goes after
+    so `apps` publishes the record and `dns` the rewrite. Where `dns` holds
+    a record of the name, its delete is a push of its own ahead of the cut,
+    since nothing orders the two stacks in one run (§1). A window's
+    applications cut together, in one pull request. A row of the gateway proxy's `LEGACY_VHOSTS` goes after
     it, in a change of its own behind `physical`'s gate
     (physical/gateway.md §1.5).
 

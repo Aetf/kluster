@@ -52,8 +52,7 @@ no route at all, so they are `public_names` over the exposure, which is the
 derivation the `dns` stack's records are held against too. `public_records`
 is that one function, which `expose` calls. Every component that declares an
 exposure, in whichever stack, does so through `expose`, and its program builds
-a Cloudflare provider and reads the `dns` stack's zone identifiers wherever
-the exposure publishes a name (rfc-008 §5.5).
+a Cloudflare provider wherever the exposure publishes a name (rfc-008 §5.5).
 
 The namespace the component installs into is `kluster.lib.k8s.application_namespace`,
 whose default-deny admits the Gateways' identity and the namespace's own
@@ -115,7 +114,6 @@ __all__ = (
     'PORTAL',
     'WORLD_ENTITY',
     'Backend',
-    'Fronts',
     'Portal',
     'check_allow',
     'dialed_names',
@@ -585,24 +583,6 @@ _IPV4: _Families = ('IPv4',)
 
 
 @dataclass(frozen=True, kw_only=True)
-class Fronts:
-    """What an exposure needs from other stacks: the addresses of a raw port's cloud `internet` fronts, and each zone's identifier.
-
-    The addresses are machine facts `physical` publishes, and the identifiers
-    the `dns` stack's; the home fronts' VIPs are conventions, and a
-    `SiteForward` front's runtime addresses are maintained in-cluster by
-    `worker-gua-sync`.
-    """
-
-    internet: InternetPoolMembers
-    """The `internet` pool's members: the node addresses and the balancer's
-    two for a `Balancer` front, the dedicated VIP's node's private address for
-    a `Dedicated` one."""
-    zone_ids: pulumi.Input[Mapping[str, str]]
-    """Each zone's Cloudflare identifier, by the zone's name."""
-
-
-@dataclass(frozen=True, kw_only=True)
 class _Front:
     """The addresses a raw port's Service asks for at one Gateway, and their families (`addresses=None` for SSA handoff)."""
 
@@ -610,7 +590,7 @@ class _Front:
     families: _Families
 
 
-def _front(row: Port, gateway: str, fronts: Fronts) -> _Front:
+def _front(row: Port, gateway: str, fronts: InternetPoolMembers) -> _Front:
     """Where a row is served at `gateway`: at its one VIP, or at the addresses the row's `internet` value names."""
     vip = conventions.GATEWAYS[gateway].vip
     if vip is not None:
@@ -619,10 +599,10 @@ def _front(row: Port, gateway: str, fronts: Fronts) -> _Front:
         return _Front(addresses=[str(vip.v4), str(vip.v6)], families=_DUAL)
     match row.internet:
         case Balancer():
-            return _Front(addresses=async_output(lambda: gateway_addresses(fronts.internet)), families=_DUAL)
+            return _Front(addresses=async_output(lambda: gateway_addresses(fronts)), families=_DUAL)
         case Dedicated():
             return _Front(
-                addresses=pulumi.Output.from_input(fronts.internet.node_private_ips).apply(
+                addresses=pulumi.Output.from_input(fronts.node_private_ips).apply(
                     lambda addresses: [addresses[conventions.DEDICATED_VIP_NODE]]
                 ),
                 families=_IPV4,
@@ -656,7 +636,7 @@ def port(
     *,
     namespace: pulumi.Input[str],
     selector: Mapping[str, str],
-    fronts: Fronts,
+    fronts: InternetPoolMembers,
     opts: pulumi.ResourceOptions | None = None,
 ) -> None:
     """A raw port: one LoadBalancer Service for each Gateway the row is on, and one allow for the world.
@@ -842,7 +822,6 @@ def public_records(
     resource_name: str,
     exposure: Exposure,
     *,
-    zone_ids: pulumi.Input[Mapping[str, str]],
     opts: pulumi.ResourceOptions | None = None,
 ) -> None:
     """One CNAME for each name the exposure publishes, in that name's zone, to the name of the front its row is at.
@@ -856,32 +835,24 @@ def public_records(
     `Apex` nothing. Each record is proxied exactly where its row is, `Direct`,
     `SiteForward` and a raw port's host going past the proxy
     (declarative/dns.md §2), and its TTL is Cloudflare's automatic one: the
-    front's records carry the short TTL an address that moves needs.
+    front's records carry the short TTL an address that moves needs. Each is
+    declared by its zone's identifier (`conventions.ZONES`), and one in a zone
+    whose row has none yet is refused, naming the zone.
 
     :param resource_name: The logical name, which carries the declaring
         component's name; each record's is this with its name.
-    :param zone_ids: Each zone's Cloudflare identifier, as the `dns` stack
-        publishes them; a zone the exposure publishes in and the mapping
-        lacks stops the run naming it.
     :param opts: Carries the Cloudflare provider the records are written
         through.
     """
-    ids = pulumi.Output.from_input(zone_ids)
     for name in public_names((exposure,)):
         record = cname(name.host, name.front.name, unproxied=name.unproxied, comment=_record_comment())
         _ = dns_record(
             f'{resource_name}-record-{record.fqdn(name.zone)}',
             record,
             zone=name.zone,
-            zone_id=ids.apply(lambda found, zone=name.zone: _zone_id(found, zone)),
+            zone_id=conventions.ZONES[name.zone].require(),
             opts=opts,
         )
-
-
-def _zone_id(found: Mapping[str, str], zone: str) -> str:
-    if zone not in found:
-        raise ValueError(f'the zone identifiers the program read hold none for {zone!r}, which a public name is in')
-    return found[zone]
 
 
 def published_once(exposures: Iterable[Exposure]) -> None:
@@ -916,7 +887,7 @@ def expose(
     backend: Backend | None,
     parts: Mapping[str, Backend] | None = None,
     selector: Mapping[str, str] | None,
-    fronts: Fronts,
+    fronts: InternetPoolMembers,
     opts: pulumi.ResourceOptions | None = None,
 ) -> None:
     """Everything an application's `Exposure` derives, in its namespace and its zones, from the rows and nothing else.
@@ -934,8 +905,12 @@ def expose(
         one for each path a part is at, and none for any other.
     :param selector: The labels of the pods that serve the raw ports, at
         least one where the exposure has a port (`port`).
-    :param fronts: The addresses of the `internet` fronts and each zone's
-        identifier, as the program read them.
+    :param fronts: The addresses of a raw port's cloud `internet` fronts, as the
+        program read them out of `physical`: the node addresses and the
+        balancer's for a `Balancer` front, the dedicated VIP's node's
+        private address for a `Dedicated` one. The home fronts' VIPs are
+        conventions, and a `SiteForward` front's runtime addresses are
+        maintained in-cluster by `worker-gua-sync`.
     :param opts: Carries the Kubernetes provider the cluster's objects are
         declared through and the Cloudflare provider the records are.
     """
@@ -974,4 +949,4 @@ def expose(
                     _apex(resource_name, row, namespace=namespace, backend=backend, opts=opts)
     for row in exposure.ports:
         port(f'{resource_name}-{row.name}', row, namespace=namespace, selector=selector or {}, fronts=fronts, opts=opts)
-    public_records(resource_name, exposure, zone_ids=fronts.zone_ids, opts=opts)
+    public_records(resource_name, exposure, opts=opts)

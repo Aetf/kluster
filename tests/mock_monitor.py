@@ -65,6 +65,7 @@ from pulumi.runtime.proto import callback_pb2, resource_pb2
 from pulumi.runtime.rpc_manager import RPCManager
 from pulumi.runtime.settings import SETTINGS
 
+from kluster import conventions
 from putils import component as putils_component
 from putils import install_parent_backstop
 
@@ -208,6 +209,11 @@ class Recorder(runtime.Mocks):
         """Outputs the provider would read back beyond the inputs, if any."""
         return {}
 
+    def identifier(self, args: runtime.MockResourceArgs) -> str:
+        """What the provider would identify the resource by: derived from its name, and a Cloudflare zone's as its row has it."""
+        zone = conventions.ZONES.get(args.name) if args.typ == 'cloudflare:index/zone:Zone' else None
+        return f'{args.name}_id' if zone is None or zone.identifier is None else zone.identifier
+
     def answer(self, args: runtime.MockCallArgs) -> dict[str, Any]:
         """What an invoke returns; the empty answer for a token this suite does not serve."""
         return {}
@@ -218,7 +224,7 @@ class Recorder(runtime.Mocks):
         # `MockResourceArgs.inputs` is an untyped dict in the SDK.
         inputs: dict[str, Any] = dict(cast('dict[str, Any]', args.inputs))
         self.declared.append(Declaration(args.typ, args.name, inputs, args.provider or ''))
-        return args.name + '_id', inputs | self.computed(args)
+        return self.identifier(args), inputs | self.computed(args)
 
     def call(self, args: runtime.MockCallArgs) -> tuple[dict[str, Any], list[tuple[str, str]]]:
         self.called.append(Call(args.token, args.provider or ''))

@@ -188,10 +188,11 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Fronts, declared_constraints, expose
+from kluster.components.apps import declared_constraints, expose
 from kluster.components.apps.metrics import Metrics, scraped
 from kluster.components.apps.pod import pod
 from kluster.components.apps.storage import NodeVolumeClaim, node_volume_claim
+from kluster.components.cilium import InternetPoolMembers
 from kluster.components.monitoring.rules import COUNT, TARGET_DOWN_PENDING, AlertRule, chinese, counted
 from kluster.conventions.alert import Citation, Tier
 from kluster.conventions.routes import Dedicated, Exposure, Port
@@ -488,7 +489,7 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
         image: ImagePin,
         exporter: ImagePin,
         login: Ciphertext,
-        fronts: Fronts,
+        fronts: InternetPoolMembers,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         # Refused before anything is registered.

@@ -34,11 +34,11 @@ from apps_static_site import (
     DOCUMENTS,
     DOORS_APEX,
     DOORS_ZONE,
-    FRONTS,
     REPOSITORY,
     SERVER,
     SYNC,
 )
+from exposure_fronts import FRONTS, identified
 from mock_monitor import Autonaming, Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, pinned, pulled, require_podman
 from pod_containers import create, podman
@@ -79,7 +79,8 @@ def declare_blog(**overrides: Any) -> StaticSite:
         'directories': {},
         'documents': DOCUMENTS,
     }
-    return StaticSite('blog', **(arguments | overrides))
+    with identified(*BLOG_ZONES):
+        return StaticSite('blog', **(arguments | overrides))
 
 
 def declare_doors(**overrides: Any) -> StaticSite:
@@ -91,7 +92,8 @@ def declare_doors(**overrides: Any) -> StaticSite:
         'directories': DIRECTORIES,
         'documents': {},
     }
-    return StaticSite('doors', **(arguments | overrides))
+    with identified(DOORS_ZONE):
+        return StaticSite('doors', **(arguments | overrides))
 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module')

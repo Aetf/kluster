@@ -43,9 +43,10 @@ from types import MappingProxyType
 import pulumi
 import pulumi_kubernetes as k8s
 
-from kluster.components.apps import Backend, Fronts, declared_constraints, expose
+from kluster.components.apps import Backend, declared_constraints, expose
 from kluster.components.apps.pod import pod
 from kluster.components.apps.storage import NasClaim, nas_claim
+from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions.routes import Exposure
 from kluster.lib.k8s import (
     ApplicationNamespace,
@@ -124,7 +125,7 @@ class Library(Component, pulumi_type='kluster:apps:Library'):
         *,
         exposure: Exposure,
         image: ImagePin,
-        fronts: Fronts,
+        fronts: InternetPoolMembers,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         if whole := [root for root, path in ROOTS.items() if not path]:

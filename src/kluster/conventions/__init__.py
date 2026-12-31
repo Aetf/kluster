@@ -4,13 +4,15 @@ Conventions are code, not stack outputs (declarative/README.md §2): a
 cross-stack-referenced singleton gets an explicit name from this package with
 autonaming disabled, so `apps` can address a `k8s-base` gateway (or a
 `physical` bucket layout) without a StackReference. StackReferences carry only
-machine facts — node IPs, zone IDs — and only plain ones: a secret such as the
+machine facts — node IPs, volume OCIDs — and only plain ones: a secret such as the
 kubeconfig is elided across `physical`'s passphrase, and reaches `k8s-base` and
 `apps` as a copy in their own configuration (credentials.md §3).
 
-What belongs here: a value the program must agree on with itself. What does
-not: machine facts (OCIDs, generated names, IPs the cloud hands out) — those
-are stack outputs — and per-app values, which live with their app.
+What belongs here: a value the program must agree on with itself, an
+identifier that a provider assigns once and never changes among them (`ZONES`).
+What does not: machine facts that an apply can change (a node's or a volume's
+OCID, a generated name, an IP the cloud hands out) — those are stack outputs —
+and per-app values, which live with their app.
 
 One module per subject, and values that are only correct together are one
 structure rather than a flat namespace, so using one without its siblings does
@@ -418,9 +420,11 @@ from kluster.conventions.dns import (
     WAN_ZONE,
     WEB_ZONES,
     ZONE_EXTERNALLY_ISSUED,
-    ZONE_FAMILY,
     ZONE_PRIMARY,
     ZONE_SHORT,
+    ZONES,
+    Zone,
+    ZoneUnidentified,
 )
 from kluster.conventions.homelab import (
     HOMELAB_BRIDGE,
@@ -454,7 +458,7 @@ from kluster.conventions.identity import (
     STATE_BACKEND,
     StateHome,
 )
-from kluster.conventions.outputs import BOOT_VOLUME, DNS_OUTPUTS, PHYSICAL_OUTPUTS
+from kluster.conventions.outputs import BOOT_VOLUME, PHYSICAL_OUTPUTS
 from kluster.conventions.providers import (
     B2_ACCOUNT,
     CLOUDFLARE_ACCOUNT,
@@ -527,7 +531,6 @@ __all__ = (
     'DEDICATED_VIP_NODE',
     'DELEGATED_PREFIX_LEN',
     'DKIM_K8S',
-    'DNS_OUTPUTS',
     'DRILL',
     'DURATION_UNITS',
     'ETCD_BACKUP_NAMESPACE',
@@ -665,8 +668,8 @@ __all__ = (
     'WRITER_KEY_FIELDS',
     'XPS_WIFI',
     'XPS_WIRED',
+    'ZONES',
     'ZONE_EXTERNALLY_ISSUED',
-    'ZONE_FAMILY',
     'ZONE_PRIMARY',
     'ZONE_SHORT',
     'AddressPool',
@@ -692,6 +695,8 @@ __all__ = (
     'TalosGrant',
     'Transports',
     'Vip',
+    'Zone',
+    'ZoneUnidentified',
     'alert',
     'delegated_subnet',
     'duration',

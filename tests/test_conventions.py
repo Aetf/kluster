@@ -688,12 +688,7 @@ def _unknown_zones(exposures: Iterable[routes.Exposure]) -> set[str]:
 
 
 def test_every_zone_a_row_names_is_one_the_installation_declares() -> None:
-    """A misspelled zone is silent in both directions.
-
-    `dns` writes rewrites for a domain nobody serves, and `apps` finds no zone
-    id to declare the public record against -- neither is an error anything
-    else reports.
-    """
+    """A misspelled zone is silent in `dns`, which writes rewrites for a domain nobody serves."""
     assert _unknown_zones(_census()) == set()
     assert _unknown_zones(_census(_of(routes.Route('photos', internet=routes.PROXIED, zones=('ucw.pdh',))))) == {
         'ucw.pdh'

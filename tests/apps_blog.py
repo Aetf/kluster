@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from exposure_fronts import fronts
+from exposure_fronts import FRONTS, identified
 
 from kluster import conventions
 from kluster.components.apps.blog import blog
@@ -36,17 +36,16 @@ CLIENT = Client(
 SERVER = ImagePin('registry.example.invalid/static', 'v9.9.9', f'sha256:{"a" * 64}')
 SYNC = ImagePin('registry.example.invalid/git-sync', 'v9.9.9', f'sha256:{"b" * 64}')
 
-FRONTS = fronts(*ZONES)
-
 
 def declare(exposure: Exposure = EXPOSURE) -> StaticSite:
-    return blog(
-        exposure=exposure,
-        matrix=CLIENT,
-        image=SERVER,
-        sync=SYNC,
-        fronts=FRONTS,
-    )
+    with identified(*ZONES):
+        return blog(
+            exposure=exposure,
+            matrix=CLIENT,
+            image=SERVER,
+            sync=SYNC,
+            fronts=FRONTS,
+        )
 
 
 def declared() -> Sequence[Component]:

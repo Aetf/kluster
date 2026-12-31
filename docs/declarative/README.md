@@ -58,6 +58,17 @@ labels, storage-class names and the ZeroTier roster live in a shared
 names have autonaming disabled, so the literal in the module is the real
 name ([cluster-infra.md](cluster-infra.md) §0).
 
+**An identifier that a provider assigns once, to a thing that no
+operation here replaces, is a convention, where more than one stack names
+it.** A program cannot know it before the first apply, and after that it is
+as fixed as a name. A node or a volume is replaced in the course of its
+life, and its successor has another identifier, so theirs cross as outputs
+(below). Such a convention is recorded in the row of the thing it names, and
+the stack that declares the thing stops where the provider's answer is
+another. A row whose thing does not exist yet holds none, and what needs it
+is refused as it is declared. A zone's Cloudflare identifier is one
+(`conventions.ZONES`, [dns.md](dns.md) §1).
+
 **A census lives with the programs that read it.** Count them — a
 stack program or a script alike, and regardless of whether each
 declares a resource from the table. One: the table is data in that
@@ -80,8 +91,8 @@ nothing else (AGENTS.md's import contract), which is what makes this
 package the only shared home.
 
 A `StackReference` therefore carries only machine facts — values no
-program can know until an apply produces them. Nearly all of them are
-the `physical` stack's outputs, enumerated in
+program can know until an apply produces them, and that a later apply may
+change. All of them are the `physical` stack's outputs, enumerated in
 [physical.md](physical.md) §0: the `dns` stack reads the cluster front's
 addresses; `k8s-base` and `apps` read the addresses the `internet` pool
 is made of, each read so that anything but an address stops the run,
@@ -93,12 +104,7 @@ of each cloud node's volume and of its primary VNIC
 IPv6 address and the home's live delegated IPv6 prefixes do not cross a
 `StackReference` into the cluster; `worker-gua-sync` reconciles both
 directly from the worker's host interface over `AF_NETLINK`
-([cluster-infra.md](cluster-infra.md) §2). The exception is `dns`'s
-zone IDs, which it exports for the records declared beside each
-application ([dns.md](dns.md) §1); `apps` reads them, and so does
-`k8s-base` where Grafana's roll of route rows publishes a name
-([cluster-infra.md](cluster-infra.md) §3), and a zone a record is in
-that the mapping lacks stops the run naming it ([dns.md](dns.md) §5). A resource that deliberately keeps autonaming publishes its
+([cluster-infra.md](cluster-infra.md) §2). A resource that deliberately keeps autonaming publishes its
 generated name the same way, because a generated name is a machine
 fact too.
 

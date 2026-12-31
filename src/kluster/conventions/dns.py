@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 ZONE_PRIMARY = 'unlimited-code.works'
@@ -68,12 +69,56 @@ PARKED_ZONES = ('peifeng.phd', ZONE_SHORT)
 #: to rename.
 ZONE_EXTERNALLY_ISSUED = 'jiahui.id'
 
-#: Family zones — taxonomy only, so that `ALL_ZONES` reads. Nothing is
-#: declared against this set.
-ZONE_FAMILY = (ZONE_EXTERNALLY_ISSUED, 'jiahui.love')
 
-#: Every zone the `dns` stack declares, which is what the program loops over.
-ALL_ZONES = (*WEB_ZONES, *PARKED_ZONES, *ZONE_FAMILY)
+class ZoneUnidentified(LookupError):
+    """A record is declared in a zone whose identifier is not recorded."""
+
+
+@dataclass(frozen=True)
+class Zone:
+    """A zone under both of its names: the DNS one, and the identifier Cloudflare gave it.
+
+    Cloudflare assigns the identifier when the zone is created and never
+    changes it, and a record is declared against it, in whichever stack. It
+    names the zone and opens nothing, so it is here in the clear, as the
+    account's is (`CLOUDFLARE_ACCOUNT`). The `dns` stack declares the zone and
+    holds this to the identifier that the zone's resource has
+    (`kluster.components.dns.zone.ManagedZone`).
+
+    A zone that has not been created has no identifier. That is a state rather
+    than a gap: the apply that creates the zone prints the identifier to record
+    here, and until then `require` refuses, so a zone's first record beside an
+    application is a push after the zone's own.
+    """
+
+    name: str
+    identifier: str | None
+
+    def require(self) -> str:
+        """The identifier, or a refusal naming the zone."""
+        if self.identifier is None:
+            raise ZoneUnidentified(
+                f'the row of {self.name} in `conventions.ZONES` has no identifier, so no record can be declared in '
+                'it: the apply of `dns` that creates the zone prints the one to record there'
+            )
+        return self.identifier
+
+
+#: Every zone the `dns` stack declares, by its name.
+ZONES: Mapping[str, Zone] = {
+    zone.name: zone
+    for zone in (
+        Zone(ZONE_PRIMARY, '5871e95620ff2784c4e902f8398e51bd'),
+        Zone('unlimitedcodeworks.xyz', '4d6f37d858493398dedf40661b864b21'),
+        Zone('peifeng.phd', '3136fd3d295a233dde7bb22a2b498712'),
+        Zone(ZONE_SHORT, '98518c537f1e910bff3910f9b279bea5'),
+        Zone(ZONE_EXTERNALLY_ISSUED, '1c5dcc0eb7edf0659ad3a3c0a6a1957e'),
+        Zone('jiahui.love', '762be9e89e3fa3b237e48b565503674a'),
+    )
+}
+
+#: The names of `ZONES`, which is what the `dns` program loops over.
+ALL_ZONES = tuple(ZONES)
 
 #: An anchor is a name that exists to hold a public address, with a low TTL.
 #: Apps are CNAMEs to one, so an address that moves touches no application's

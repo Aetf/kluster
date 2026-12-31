@@ -274,8 +274,8 @@ import pulumi_kubernetes as k8s
 import pulumi_random as random
 
 from kluster import conventions
-from kluster.components.apps.exposure import Fronts, expose
-from kluster.components.cilium import worker_gua_sync
+from kluster.components.apps.exposure import expose
+from kluster.components.cilium import InternetPoolMembers, worker_gua_sync
 from kluster.components.monitoring import (
     backup_sizes,
     custom_resources,
@@ -1046,7 +1046,7 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
         freshness_key: Ciphertext,
         address_reader_key: Ciphertext,
         routes: Sequence[grafana.GrafanaRoute],
-        fronts: Fronts,
+        fronts: InternetPoolMembers,
         client: grafana.PortalClient | None,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:

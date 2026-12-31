@@ -77,11 +77,12 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Backend, Fronts, declared_constraints, expose, issuer_aliases
+from kluster.components.apps import Backend, declared_constraints, expose, issuer_aliases
 from kluster.components.apps.pod import pod
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
 from kluster.components.apps.startup import SignInPortal, starts_after
 from kluster.components.apps.storage import Claim, backed, claim
+from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions.routes import Exposure
 from kluster.lib import templates
 from kluster.lib.k8s import (
@@ -408,7 +409,7 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
         image: ImagePin,
         oidc: Ciphertext,
         writer_key: Ciphertext,
-        fronts: Fronts,
+        fronts: InternetPoolMembers,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         configuration = server_configuration(client, issuer=portal.issuer.url)

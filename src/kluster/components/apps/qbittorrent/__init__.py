@@ -98,7 +98,7 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Backend, BulkEgress, Fronts, declared_constraints, expose
+from kluster.components.apps import Backend, BulkEgress, declared_constraints, expose
 from kluster.components.apps.pod import pod
 from kluster.components.apps.qbittorrent import board
 from kluster.components.apps.qbittorrent import seedwatch as seedwatch_app
@@ -106,6 +106,7 @@ from kluster.components.apps.qbittorrent.seedwatch import Policy, Seedwatch
 from kluster.components.apps.qbittorrent.settings import FromEnvironment, OwnedSetting
 from kluster.components.apps.startup import Store
 from kluster.components.apps.storage import Claim, NasClaim, backed, claim, nas_claim
+from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions.routes import Exposure, Held, Port, Route, SiteForward
 from kluster.lib import templates
 from kluster.lib.k8s import (
@@ -373,7 +374,7 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
         seedwatch_image: ImagePin,
         api_key: Ciphertext,
         writer_key: Ciphertext,
-        fronts: Fronts,
+        fronts: InternetPoolMembers,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         # Refused before anything is registered.

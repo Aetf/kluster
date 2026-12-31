@@ -2969,6 +2969,10 @@ own rather than the application's.
     **Verified** by a sign-in to Grafana through its client at the
     balancer and at the LAN VIP. **Cut**: `mon`.
 
+    > **Updated:** 2026-12-31. `k8s-base` builds the provider and makes no
+    > StackReference to `dns`: each zone's identifier is in its row of
+    > `conventions.ZONES` ([declarative/dns.md](../declarative/dns.md) §1).
+
 **The legacy monitoring keeps running until Wave C's head**, because it
 is what alerts on the legacy applications that have not moved — immich
 and jellyfin — and on the legacy node they run on. It

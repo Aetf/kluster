@@ -127,7 +127,6 @@ import pulumi_kubernetes as k8s
 from kluster import conventions
 from kluster.components.apps import (
     Backend,
-    Fronts,
     declared_constraints,
     exim,
     expose,
@@ -138,6 +137,7 @@ from kluster.components.apps.pod import pod
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
 from kluster.components.apps.startup import Store, starts_after
 from kluster.components.apps.storage import Claim, NasClaim, claim, nas_claim, off
+from kluster.components.cilium import InternetPoolMembers
 from kluster.components.gpu import GpuRequest, gpu_request
 from kluster.conventions.routes import Exposure
 from kluster.conventions.sso import Client, Issuer
@@ -817,7 +817,7 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
         redis: Ciphertext,
         config: Ciphertext,
         writer_key: Ciphertext,
-        fronts: Fronts,
+        fronts: InternetPoolMembers,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         # Refused before anything is registered.

@@ -1,8 +1,7 @@
 """The `k8s-base` program's stand-ins and its whole run: what `physical` has published, the pins, the fetched manifest.
 
 Every suite that runs `k8s_base.main` whole needs the same three things the
-program reads besides its kubeconfig, and a suite that runs `apps.main` the
-zone identifiers `dns` publishes as well, so they are here rather than in any one
+program reads besides its kubeconfig, so they are here rather than in any one
 of those suites (framework/testing.md §2): `test_stack_programs.py` runs it for
 its providers, `test_cilium.py` for what Cilium declares, and every suite that
 takes an `applied` fixture for what the other components install. `applied`
@@ -66,12 +65,6 @@ PUBLISHED: dict[str, object] = {
     OUTPUTS.vnic_ids: {node: f'ocid1.vnic.oc1.phx.{node}' for node in conventions.CLOUD_NODES},
     OUTPUTS.kubeconfig: {},
 }
-
-#: Each zone's identifier, as an applied `dns` publishes them, and everything
-#: it publishes: the identifiers, under the output name the `apps` program
-#: reads.
-ZONE_IDS = {zone: f'the-id-of-{zone}' for zone in conventions.ALL_ZONES}
-DNS_PUBLISHED: dict[str, object] = {conventions.DNS_OUTPUTS.zone_ids: ZONE_IDS}
 
 DIGEST = f'sha256:{"d" * 64}'
 
@@ -250,19 +243,14 @@ GATEWAY_API_DEFINITIONS = '# the Gateway API definitions the pin names\n'
 
 
 class Physical(Recorder):
-    """A `physical` whose StackReference hands out `published`, beside a `dns` whose StackReference hands out `dns_published`."""
+    """A `physical` whose StackReference hands out `published`."""
 
-    def __init__(
-        self, published: dict[str, object] | None = None, dns_published: dict[str, object] | None = None
-    ) -> None:
+    def __init__(self, published: dict[str, object] | None = None) -> None:
         super().__init__()
         self.published = PUBLISHED if published is None else published
-        self.dns_published = DNS_PUBLISHED if dns_published is None else dns_published
 
     def computed(self, args: pulumi.runtime.MockResourceArgs) -> dict[str, Any]:
         if args.typ == 'pulumi:pulumi:StackReference':
-            if args.name.endswith(f'/{conventions.STACK_NAMES.dns}'):
-                return {'outputs': self.dns_published}
             return {'outputs': self.published}
         return {}
 

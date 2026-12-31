@@ -35,9 +35,9 @@ from __future__ import annotations
 import pulumi
 
 from kluster import conventions
-from kluster.components.apps import Fronts
 from kluster.components.apps.matrix import SERVER_NAME, delegation
 from kluster.components.apps.static_site import GitSource, StaticSite
+from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions.routes import Apex, Exposure, unwrapped
 from kluster.lib.versions import ImagePin
 
@@ -72,7 +72,7 @@ def blog(
     matrix: conventions.sso.Client,
     image: ImagePin,
     sync: ImagePin,
-    fronts: Fronts,
+    fronts: InternetPoolMembers,
     opts: pulumi.ResourceOptions | None = None,
 ) -> StaticSite:
     """Declare the blog: its static site, pulling `BRANCH` of `REPOSITORY`, with Matrix's delegation at its apex.

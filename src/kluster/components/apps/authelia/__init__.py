@@ -225,7 +225,7 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Backend, Fronts, declared_constraints, expose
+from kluster.components.apps import Backend, declared_constraints, expose
 from kluster.components.apps.exim import HOST as SMTP_HOST
 from kluster.components.apps.exim import PORT as SMTP_PORT
 from kluster.components.apps.exposure import PORTAL, Portal, check_allow, gate_filter
@@ -233,6 +233,7 @@ from kluster.components.apps.metrics import Metrics, scraped
 from kluster.components.apps.pod import pod
 from kluster.components.apps.startup import Store, starts_after
 from kluster.components.apps.storage import Claim, backed, claim
+from kluster.components.cilium import InternetPoolMembers
 from kluster.components.monitoring.operator_objects import operator_object
 from kluster.components.monitoring.rules import (
     COUNT,
@@ -1321,7 +1322,7 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
         storage_key: Ciphertext,
         writer_key: Ciphertext,
         gated: Sequence[str],
-        fronts: Fronts,
+        fronts: InternetPoolMembers,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         portal = portal_url(exposure)

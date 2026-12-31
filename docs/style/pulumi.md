@@ -170,20 +170,15 @@ above, and neither moves with the other.
 **Cross-component facts flow through parameters; cross-stack decisions
 flow through `conventions`.** StackReference is the exception and each
 use needs a recorded reason. Today's uses each read a machine fact
-that another stack publishes and that a program declares something
-from. Two read `dns`, each zone's Cloudflare identifier, `zone_ids`,
-which the cloud assigns when the zone is created and a public record
-of a route row is declared in: `apps`, for an application's, and
-`k8s-base`, for Grafana's where its roll of route rows publishes a
-name (`kluster.stacks.k8s_base`). The rest read `physical`:
-the `dns` stack reading the addresses of the cluster's front
+that `physical` publishes and that a program declares something
+from: the `dns` stack reading the addresses of the cluster's front
 ([dns.md](../declarative/dns.md) §2); `k8s-base` reading the
 addresses its `internet` pool is made of
 (rfc-007 §4.4), and the OCID of each
 cloud node's volume and of its primary VNIC, which the pull of OCI's volume
 and VNIC series is configured with, since OCI names a volume or a VNIC in
-those series by its OCID alone and the cloud assigns the OCID at the apply,
-so no convention can carry it (`kluster.lib.stack_volumes`,
+those series by its OCID alone, and a replaced volume or a rebuilt node has
+another, so no convention can carry it (`kluster.lib.stack_volumes`,
 `kluster.lib.stack_vnics`, `kluster.components.monitoring.oci_metrics`);
 and `apps` reading the same `internet` pool members, which a
 cloud-side raw port's Service is declared at (rfc-008 §4.1). `k8s-base` and `apps` read those members through one

@@ -64,11 +64,12 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Fronts, declared_constraints, expose
+from kluster.components.apps import declared_constraints, expose
 from kluster.components.apps.exposure import dialed_names
 from kluster.components.apps.pod import pod
 from kluster.components.apps.storage import Claim, backed, claim
 from kluster.components.certificates import ISSUER
+from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions.routes import Exposure, Port
 from kluster.lib import templates
 from kluster.lib.k8s import (
@@ -264,7 +265,7 @@ class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
         image: ImagePin,
         config: Ciphertext,
         writer_key: Ciphertext,
-        fronts: Fronts,
+        fronts: InternetPoolMembers,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         # Refused before anything is registered.

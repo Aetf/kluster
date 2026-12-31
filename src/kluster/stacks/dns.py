@@ -76,16 +76,14 @@ async def main() -> None:
     # the block's own first column, so this loop has no zone in it but the one
     # it is building.
     blocks = (*base.blocks(anchors=_anchor_addresses(physical)), *LEGACY)
-    zones = {
-        zone: ManagedZone(
+    for zone in conventions.ALL_ZONES:
+        _ = ManagedZone(
             zone,
-            zone=zone,
+            zone=conventions.ZONES[zone],
             account_id=conventions.CLOUDFLARE_ACCOUNT.account_id,
             records=zone_records(zone, blocks),
             opts=on_cloudflare,
         )
-        for zone in conventions.ALL_ZONES
-    }
 
     # One configuration, handed whole to one component per AdGuard instance:
     # the instances differ in no setting. Nothing here reads the instances'
@@ -105,9 +103,6 @@ async def main() -> None:
             after=previous,
         )
         previous = (component.configuration,)
-
-    # Machine facts: each zone's Cloudflare identifier.
-    pulumi.export(conventions.DNS_OUTPUTS.zone_ids, {zone: managed.zone.id for zone, managed in zones.items()})
 
 
 def resolver_configuration() -> Configuration:

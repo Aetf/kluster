@@ -31,8 +31,8 @@ from collections.abc import Mapping
 
 import pulumi
 
-from kluster.components.apps import Fronts
 from kluster.components.apps.static_site import NasSource, StaticSite
+from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions.routes import Apex, Exposure, Route, unwrapped
 from kluster.lib.versions import ImagePin
 
@@ -79,7 +79,7 @@ def doors(
     *,
     exposure: Exposure,
     image: ImagePin,
-    fronts: Fronts,
+    fronts: InternetPoolMembers,
     opts: pulumi.ResourceOptions | None = None,
 ) -> StaticSite:
     """The doors' static site: `CONTENT` from the NAS, each name reading its own directory, and no documents.

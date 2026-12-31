@@ -821,7 +821,7 @@ def test_the_canary_requests_its_route_and_is_held_to_the_portal_it_is_sent_to(p
 
 def test_the_canary_is_handed_the_home_gateways_address_and_none_of_the_clusters_front(portal: Recorder) -> None:
     """A request at the front's address is answered on the canary's own node, by an Envoy no visitor to the front reaches; at home that Envoy is the visitors' own."""
-    internet = FRONTS.internet
+    internet = FRONTS
     front = {
         *cast('Mapping[str, str]', internet.node_private_ips).values(),
         *cast('Mapping[str, str]', internet.node_guas).values(),

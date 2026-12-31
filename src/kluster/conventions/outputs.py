@@ -110,18 +110,3 @@ class _PhysicalOutputs(Name):
 
 
 PHYSICAL_OUTPUTS = _PhysicalOutputs
-
-
-@unique
-class _DnsOutputs(Name):
-    """The `dns` stack's exports, under the names every reader asks for them by; bound as `DNS_OUTPUTS`.
-
-    What `PHYSICAL_OUTPUTS` is for `physical`, for `dns`. One member per
-    export, and no two share a name: `unique` refuses that at import.
-    """
-
-    zone_ids = 'zone_ids'
-    """Zone name → the identifier Cloudflare assigned it, which a public record is declared in (dns.md §1)."""
-
-
-DNS_OUTPUTS = _DnsOutputs

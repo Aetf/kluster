@@ -364,7 +364,7 @@ def test_a_seed_in_another_account_mints_nothing_at_all(api: FakeApi, monkeypatc
 
 def test_a_zone_that_names_no_account_is_refused(api: FakeApi) -> None:
     zones = _installation(api)
-    api.zones[conventions.ZONE_FAMILY[0]]['account'] = {}
+    api.zones[conventions.ZONE_EXTERNALLY_ISSUED]['account'] = {}
     session = cloudflare.Session.authorize(_seed(api))
 
     # Read as an empty string it would satisfy "the zones are all in one
@@ -377,12 +377,12 @@ def test_a_zone_that_names_no_account_is_refused(api: FakeApi) -> None:
 
 def test_a_zone_the_seed_cannot_see_is_refused_before_anything_is_minted(api: FakeApi) -> None:
     zones = _installation(api)
-    del api.zones[conventions.ZONE_FAMILY[0]]
+    del api.zones[conventions.ZONE_EXTERNALLY_ISSUED]
     session = cloudflare.Session.authorize(_seed(api))
 
     # A token scoped to five of six zones would manage records everywhere but
     # one and say nothing about it, so resolution is where the run stops.
-    with pytest.raises(CredentialRejected, match=conventions.ZONE_FAMILY[0]):
+    with pytest.raises(CredentialRejected, match=conventions.ZONE_EXTERNALLY_ISSUED):
         _ = cloudflare.mint_zone_token(session, role=STACK_ROLE, zones=list(zones))
     assert not _named(api, STACK_TOKEN)
 

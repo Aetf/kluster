@@ -123,18 +123,15 @@ def _extensions() -> dict[str, str]:
 EXTENSIONS = _extensions()
 
 #: What each program reads across a StackReference, by stack: the pools'
-#: outputs; the `dns` stack's zone identifiers, which `apps` declares its
-#: records in and `k8s-base` the records of Grafana's roll; and for
-#: `k8s-base`, the volumes' and the VNICs' OCIDs the pull of OCI's volume and
-#: VNIC series is configured with.
+#: outputs; and for `k8s-base`, the volumes' and the VNICs' OCIDs the pull of
+#: OCI's volume and VNIC series is configured with.
 READS: dict[str, frozenset[str]] = {
     conventions.STACK_NAMES.k8s_base: POOL_OUTPUTS
     | {
         conventions.PHYSICAL_OUTPUTS.volume_ids,
         conventions.PHYSICAL_OUTPUTS.vnic_ids,
-        conventions.DNS_OUTPUTS.zone_ids,
     },
-    conventions.STACK_NAMES.apps: POOL_OUTPUTS | {conventions.DNS_OUTPUTS.zone_ids},
+    conventions.STACK_NAMES.apps: POOL_OUTPUTS,
 }
 
 #: Stack name → the program it runs, asked of the dispatch, so a case
@@ -177,10 +174,10 @@ PUBLISHED_KUBECONFIG = 'the-kubeconfig-physical-published-which-no-registration-
 
 
 class Run(Physical):
-    """One program's run against a fully applied `physical`, a `dns` that publishes `dns_outputs`, and every output it read across a StackReference by name."""
+    """One program's run against a fully applied `physical`, and every output it read across a StackReference by name."""
 
-    def __init__(self, dns_outputs: dict[str, object] | None = None) -> None:
-        super().__init__(PUBLISHED | {conventions.PHYSICAL_OUTPUTS.kubeconfig: PUBLISHED_KUBECONFIG}, dns_outputs)
+    def __init__(self) -> None:
+        super().__init__(PUBLISHED | {conventions.PHYSICAL_OUTPUTS.kubeconfig: PUBLISHED_KUBECONFIG})
         #: The output names asked of any StackReference, in the order asked.
         self.read_across: list[str] = []
 
@@ -192,7 +189,6 @@ async def declare(
     zones_token: str | None = ZONES_TOKEN,
     preview: bool = False,
     sealed: dict[str, object] | None = None,
-    dns_outputs: dict[str, object] | None = None,
     grafana_routes: tuple[grafana.GrafanaRoute, ...] | None = None,
 ) -> Run:
     """One program, declared once, with `kubeconfig` and `zones_token` in its configuration, or either absent.
@@ -200,8 +196,7 @@ async def declare(
     The configuration holds every sealed value the census has the stack
     declare (`sealed_values`), as the committed stack files do, unless
     `sealed` is given.
-    `dns_outputs` is what the `dns` stack publishes, its zone identifiers
-    unless given. `grafana_routes` is the roll `k8s-base` hands the
+    `grafana_routes` is the roll `k8s-base` hands the
     monitoring component, the program's own unless given; given, the
     component is handed no client, whose address is the program's own row.
 
@@ -221,7 +216,7 @@ async def declare(
     plain = {f'kluster:{conventions.sealed.CONFIG_KEY}': json.dumps(sealed_values(name) if sealed is None else sealed)}
     pulumi.runtime.set_all_config(secrets | plain, secret_keys=list(secrets))
     set_pins(VERSIONS_CONFIG)
-    monitor = await run_under_backstop(Run(dns_outputs), stack=name, preview=preview)
+    monitor = await run_under_backstop(Run(), stack=name, preview=preview)
 
     def recording(read: Callable[..., Any]) -> Callable[..., Any]:
         def read_by_name(reference: pulumi.StackReference, output: str) -> Any:
@@ -282,8 +277,7 @@ def test_no_program_reads_the_kubeconfig_across_a_stack_reference(applied: dict[
     What does cross is plain machine facts a program declares something
     from: the pools' members, which `k8s-base` builds its pools from and
     `apps` hands a raw port's Service (rfc-007 §3.1, §4.4; rfc-008 §4.1);
-    the `dns` stack's zone identifiers, which a program declares its
-    records in (rfc-007 §3.1); and the volumes' and the VNICs' OCIDs, which
+    and the volumes' and the VNICs' OCIDs, which
     `k8s-base` configures the pull of OCI's volume and VNIC series with
     (`READS`).
 
@@ -423,7 +417,7 @@ async def test_k8s_base_builds_a_cloudflare_provider_from_the_zones_token_only_f
     Declared with no zones token configured where the roll publishes no name,
     so a token read regardless stops the run, and a provider built from some
     other read is counted. Where it publishes one, the provider is opened
-    with the configured token, and the zones are the `dns` stack's.
+    with the configured token.
     """
     run = await declare(
         conventions.STACK_NAMES.k8s_base, zones_token=ZONES_TOKEN if publishes else None, grafana_routes=roll
@@ -431,7 +425,6 @@ async def test_k8s_base_builds_a_cloudflare_provider_from_the_zones_token_only_f
     built = run.of_type(CLOUDFLARE_PROVIDER)
 
     assert [it.inputs['apiToken']['value'] for it in built] == ([ZONES_TOKEN] if publishes else [])
-    assert (conventions.DNS_OUTPUTS.zone_ids in run.read_across) == publishes
 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
@@ -871,29 +864,3 @@ async def test_a_ported_secret_the_apps_stack_does_not_hold_stops_its_run_at_its
         _ = await declare(conventions.STACK_NAMES.apps, sealed=held)
 
     assert f'{ported.name!r} ({ported.namespace})' in str(refused.value)
-
-
-@pytest.mark.asyncio
-async def test_apps_with_no_zone_identifiers_published_stops_its_run_naming_the_output() -> None:
-    """A `dns` stack that publishes none has not run, and a record declared without its zone goes nowhere."""
-    with pytest.raises(KeyError, match=conventions.DNS_OUTPUTS.zone_ids):
-        _ = await declare(conventions.STACK_NAMES.apps, dns_outputs={})
-
-
-@pytest.mark.asyncio
-async def test_the_dns_stack_publishes_each_zones_identifier_under_the_name_apps_reads() -> None:
-    """The producer and the reader of one output name it alike, and every zone a record of `apps` is in is there."""
-    from kluster.stacks import dns
-
-    exported: dict[str, Any] = {}
-    pulumi.runtime.set_all_config({f'kluster:{conventions.CLOUDFLARE_API_TOKEN}': ZONES_TOKEN})
-    _ = await run_under_backstop(Physical(), stack=conventions.STACK_NAMES.dns)
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(pulumi, 'export', exported.__setitem__)
-        async with declaring():
-            with invented_hosts.standing_in():
-                await dns.main()
-
-    zone_ids = await pulumi.Output.from_input(exported[conventions.DNS_OUTPUTS.zone_ids]).future()
-    assert zone_ids is not None
-    assert {name.zone for name in conventions.routes.public_names()} <= set(zone_ids)

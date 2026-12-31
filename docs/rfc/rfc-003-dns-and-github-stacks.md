@@ -914,6 +914,12 @@ facts govern the seam:
 1.  `dns` exports the zone identifiers and `apps` reads them across the
     StackReference — machine facts, the one crossing dns.md §1 allows. Nothing
     else crosses but the census row itself.
+
+    > **Updated:** 2026-12-31. The identifiers are a convention, in each
+    > zone's row of `conventions.ZONES`, because no operation replaces a zone.
+    > `dns` exports none and `apps` reads none
+    > ([declarative/dns.md](../declarative/dns.md) §1).
+
 2.  **Cloudflare refuses a second CNAME at a name**, so a migrated name cannot
     be created by `apps` while `dns` still holds the legacy row. The order is a
     delete in `dns` and then a create in `apps`, which is the pipeline's order
@@ -1180,6 +1186,10 @@ After §4.2, §7 and §9 the program is wiring and nothing else: it builds the
 zones provider at the line that reads its token, composes the blocks, builds
 one `ManagedZone` per zone from `zone_records`, builds one `ResolverRewrites`
 per resolver, and exports the zone identifiers in one block.
+
+> **Updated:** 2026-12-31. It exports nothing. A zone's identifier is in its
+> row of `conventions.ZONES`, and `ManagedZone` stops the run where the zone
+> has another ([declarative/dns.md](../declarative/dns.md) §1).
 
 One thing it keeps, and one it loses. The private helpers that turn the one
 StackReference this stack is allowed into three addresses stay in the program:

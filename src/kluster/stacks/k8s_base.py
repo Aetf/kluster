@@ -44,10 +44,10 @@ rows, the census's exposure of Grafana's application (`conventions.sso.GRAFANA_A
 and its client with the ciphertext of the client's values
 (`GRAFANA_ROUTES`, `GRAFANA_SSO_CLIENT`). Where the roll
 publishes a name, its records are declared through a Cloudflare provider
-opened with the zones token and in the zones the `dns` stack identifies, read
-across a StackReference, as `apps` declares its own; a roll that publishes
-none builds no provider and reads neither. Grafana's client's values are read
-only where it is handed a client. The addresses the `internet` pool is made of
+opened with the zones token, as `apps` declares its own; a roll that publishes
+none builds no provider and does not read the token. Grafana's client's
+values are read only where it is handed a client. The addresses the
+`internet` pool is made of
 are plain machine facts, and they do cross by StackReference: the cloud nodes'
 private IPv4s and GUAs and the balancer's two public ones (rfc-007 §4.4,
 `kluster.components.cilium.internet_pool_members`), each read so that anything
@@ -96,7 +96,6 @@ import pulumi_random as random
 
 from kluster import conventions
 from kluster.components.actions_runners import RunnerController
-from kluster.components.apps.exposure import Fronts
 from kluster.components.backup.etcd import EtcdRestoreVerify, EtcdSnapshots
 from kluster.components.backup.snapshots import SnapshotController, SnapshotDefinitions
 from kluster.components.backup.volsync import VolSync
@@ -104,7 +103,6 @@ from kluster.components.certificates import CertManager
 from kluster.components.cilium import (
     BgpSession,
     Cilium,
-    InternetPoolMembers,
     NodeCheck,
     WorkerGuaSync,
     internet_pool_members,
@@ -291,7 +289,7 @@ async def main() -> None:
         after=[cert_manager, snapshots, held],
         opts=opts,
     )
-    grafana_fronts, zones = _grafana_fronts(config, internet=internet_pool)
+    zones = _grafana_zones(config)
     _ = Monitoring(
         STACK_RELEASE,
         stack_chart=versions.chart[STACK_CHART],
@@ -322,7 +320,7 @@ async def main() -> None:
         freshness_key=sealed_ciphertext(conventions.sealed.B2_FRESHNESS_DUMPS, sealed),
         address_reader_key=sealed_ciphertext(conventions.sealed.OCI_ADDRESS_READER, sealed),
         routes=GRAFANA_ROUTES,
-        fronts=grafana_fronts,
+        fronts=internet_pool,
         client=_grafana_client(sealed),
         opts=opts if zones is None else pulumi.ResourceOptions(providers=[provider, generator, zones]),
     )
@@ -377,29 +375,22 @@ async def main() -> None:
     )
 
 
-def _grafana_fronts(
-    config: pulumi.Config, *, internet: InternetPoolMembers
-) -> tuple[Fronts, cloudflare.Provider | None]:
-    """What Grafana's routes are declared with: the fronts `expose` reads, and the Cloudflare provider of their records.
+def _grafana_zones(config: pulumi.Config) -> cloudflare.Provider | None:
+    """The Cloudflare provider Grafana's records are declared through, where its roll publishes a name.
 
-    A roll that publishes a name declares its records through one Cloudflare
-    provider opened with the zones token, the credential `dns` and `apps`
-    open theirs with, in the zones the `dns` stack identifies (rfc-008 §5.5).
-    A roll that publishes none, an empty one or a held row's, builds no
-    provider and reads neither the token nor the identifiers: its fronts hold
-    no zone.
+    It is opened with the zones token, the credential `dns` and `apps` open
+    theirs with (rfc-008 §5.5). A roll that publishes none, an empty one or a
+    held row's, builds no provider and does not read the token.
     """
     published = GRAFANA_ROUTES and conventions.routes.public_names(
         (conventions.routes.Exposure(routes=GRAFANA_ROUTES),)
     )
     if not published:
-        return Fronts(internet=internet, zone_ids={}), None
-    zones = cloudflare.Provider(
+        return None
+    return cloudflare.Provider(
         f'{conventions.CLUSTER_NAME}-cloudflare',
         api_token=config.require_secret(conventions.CLOUDFLARE_API_TOKEN),
     )
-    zone_ids = stacks.reference(conventions.STACK_NAMES.dns).require_output(conventions.DNS_OUTPUTS.zone_ids)
-    return Fronts(internet=internet, zone_ids=zone_ids), zones
 
 
 def _grafana_client(sealed: object) -> grafana.PortalClient | None:

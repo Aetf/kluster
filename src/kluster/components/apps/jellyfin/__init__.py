@@ -146,7 +146,7 @@ import pulumi
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Backend, Fronts, declared_constraints, expose, issuer_aliases
+from kluster.components.apps import Backend, declared_constraints, expose, issuer_aliases
 from kluster.components.apps.jellyfin import iptv as iptv_app
 from kluster.components.apps.jellyfin.iptv import Iptv
 from kluster.components.apps.pod import pod
@@ -157,6 +157,7 @@ from kluster.components.apps.storage import (
     claim,
     nas_claim,
 )
+from kluster.components.cilium import InternetPoolMembers
 from kluster.components.gpu import GpuRequest, gpu_request
 from kluster.conventions.routes import Exposure, Port
 from kluster.conventions.sso import Client, Issuer
@@ -417,7 +418,7 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
         image: ImagePin,
         iptv_image: ImagePin,
         writer_key: Ciphertext,
-        fronts: Fronts,
+        fronts: InternetPoolMembers,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         # Refused before anything is registered.

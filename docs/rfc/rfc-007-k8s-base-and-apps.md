@@ -492,6 +492,10 @@ builds its providers, and calls one component per unit.
     ([credentials.md](../credentials.md) §3); the slot map gains the
     `apps` target when the stack exists (slice 3).
 
+    > **Updated:** 2026-12-31. `apps` reads nothing of `dns`. Each zone's
+    > identifier is in its row of `conventions.ZONES`, because no operation
+    > replaces a zone ([declarative/dns.md](../declarative/dns.md) §1).
+
 **The kubeconfig is a config secret of each stack's own**, under the key
 `kubeconfig`, because a StackReference cannot carry it: `physical` is
 encrypted under a passphrase of its own (rfc-005 §5.1), and a
@@ -1617,6 +1621,10 @@ publish raw ports, and emits the Service alone, under `Cluster` (§4.4,
 §5.3). Each is written
 when an application first needs it: M2's needs `route` and not
 `public_port`.
+
+> **Updated:** 2026-12-31. A stack that declares a public row's record reads
+> nothing of `dns`: `public_records` takes each zone's identifier from its row
+> of `conventions.ZONES` ([declarative/dns.md](../declarative/dns.md) §1).
 
 ### 9.2 The front-door check
 

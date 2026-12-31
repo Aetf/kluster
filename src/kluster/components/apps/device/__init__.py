@@ -45,7 +45,8 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Backend, Fronts, declared_constraints, expose
+from kluster.components.apps import Backend, declared_constraints, expose
+from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions import Transports
 from kluster.conventions.routes import Device, Exposure
 from kluster.lib.k8s import (
@@ -176,7 +177,7 @@ class DeviceRelay(Component, pulumi_type='kluster:apps:DeviceRelay'):
         *,
         exposure: Exposure,
         image: ImagePin,
-        fronts: Fronts,
+        fronts: InternetPoolMembers,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         # Refused before anything is registered.

@@ -56,10 +56,11 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Backend, Fronts, declared_constraints, expose
+from kluster.components.apps import Backend, declared_constraints, expose
 from kluster.components.apps.exposure import identity_stripped
 from kluster.components.apps.pod import Mounted, pod
 from kluster.components.apps.storage import NasClaim, nas_claim
+from kluster.components.cilium import InternetPoolMembers
 from kluster.components.cilium.gateways import apex_listener
 from kluster.conventions.routes import Apex, Exposure, Held, Passthrough, PortRedirect, Route
 from kluster.lib import templates
@@ -602,7 +603,7 @@ class StaticSite(Component, pulumi_type='kluster:apps:StaticSite'):
         exposure: Exposure,
         source: Source,
         image: ImagePin,
-        fronts: Fronts,
+        fronts: InternetPoolMembers,
         directories: Mapping[str, str],
         documents: Mapping[str, str],
         opts: pulumi.ResourceOptions | None = None,

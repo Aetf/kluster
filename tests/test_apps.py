@@ -17,13 +17,13 @@ fields of a Cloudflare record.
 from __future__ import annotations
 
 import pkgutil
-from dataclasses import replace
 from ipaddress import IPv4Address, IPv6Address
 from typing import Any
 
 import grimp
 import pytest
 import pytest_asyncio
+from exposure_fronts import identified, zone_id
 from mock_monitor import Recorder, declaring, run_with
 from rendered_pods import in_namespace, the_one
 
@@ -31,7 +31,6 @@ from kluster import conventions
 from kluster.components.apps import (
     Backend,
     BulkEgress,
-    Fronts,
     declared_constraints,
     expose,
 )
@@ -91,18 +90,11 @@ BALANCER_V4 = '203.0.113.10'
 BALANCER_V6 = '2001:db8::10'
 
 
-#: Each zone's identifier, as the program reads them from the `dns` stack:
-#: the primary, and the zone the website's `www` is published in.
-ZONE_IDS = {conventions.ZONE_PRIMARY: 'the-primary-zones-id', 'a.example': 'a-examples-zone-id'}
-
-FRONTS = Fronts(
-    internet=InternetPoolMembers(
-        node_private_ips=NODE_PRIVATE_IPS,
-        node_guas=NODE_GUAS,
-        balancer_v4=BALANCER_V4,
-        balancer_v6=BALANCER_V6,
-    ),
-    zone_ids=ZONE_IDS,
+FRONTS = InternetPoolMembers(
+    node_private_ips=NODE_PRIVATE_IPS,
+    node_guas=NODE_GUAS,
+    balancer_v4=BALANCER_V4,
+    balancer_v6=BALANCER_V6,
 )
 
 #: The applications this suite exposes, one per shape, by the namespace each
@@ -149,19 +141,20 @@ async def exposed() -> Recorder:
             gateway_class='cilium',
             exposures=(),
             pools={
-                conventions.POOL_INTERNET: async_output(lambda: gateway_addresses(FRONTS.internet)),
+                conventions.POOL_INTERNET: async_output(lambda: gateway_addresses(FRONTS)),
             },
             after=(),
         )
-        for application, exposure in EXPOSURES.items():
-            expose(
-                application,
-                exposure,
-                namespace=application,
-                backend=Backend(service=application, port=8080),
-                selector=selector(application),
-                fronts=FRONTS,
-            )
+        with identified('a.example'):
+            for application, exposure in EXPOSURES.items():
+                expose(
+                    application,
+                    exposure,
+                    namespace=application,
+                    backend=Backend(service=application, port=8080),
+                    selector=selector(application),
+                    fronts=FRONTS,
+                )
     return monitor
 
 
@@ -886,18 +879,21 @@ def test_a_record_is_proxied_exactly_where_its_row_is(exposed: Recorder, name: s
     assert records(exposed)[name]['proxied'] is proxied
 
 
-def test_each_record_is_declared_in_its_zone_by_the_identifier_the_program_read(exposed: Recorder) -> None:
+def test_each_record_is_declared_in_its_zone_by_the_identifier_of_its_row(exposed: Recorder) -> None:
     found = {name: record['zoneId'] for name, record in records(exposed).items()}
 
-    assert found[f'shop.{conventions.ZONE_PRIMARY}'] == ZONE_IDS[conventions.ZONE_PRIMARY]
-    assert found['www.a.example'] == ZONE_IDS['a.example']
+    assert found[f'shop.{conventions.ZONE_PRIMARY}'] == conventions.ZONES[conventions.ZONE_PRIMARY].identifier
+    assert found['www.a.example'] == zone_id('a.example')
 
 
 @pytest.mark.asyncio
-async def test_a_zone_the_identifiers_lack_stops_the_run_naming_it() -> None:
-    """The mapping is the `dns` stack's, and a zone it lacks would put the record nowhere."""
+async def test_a_record_in_a_zone_with_no_identifier_is_refused_as_it_is_declared(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """So the preview of a pull request that publishes in a zone nobody has created yet shows it."""
+    monkeypatch.setattr(conventions, 'ZONES', {'a.example': conventions.Zone('a.example', None)})
     _ = await run_with(Recorder(), stack='apps')
-    with pytest.raises(ValueError, match=r"none for 'a\.example'"):
+    with pytest.raises(conventions.ZoneUnidentified, match=r'a\.example'):
         async with declaring():
             expose(
                 'site',
@@ -905,7 +901,7 @@ async def test_a_zone_the_identifiers_lack_stops_the_run_naming_it() -> None:
                 namespace='site',
                 backend=Backend(service='site', port=8080),
                 selector=None,
-                fronts=replace(FRONTS, zone_ids={conventions.ZONE_PRIMARY: ZONE_IDS[conventions.ZONE_PRIMARY]}),
+                fronts=FRONTS,
             )
 
 

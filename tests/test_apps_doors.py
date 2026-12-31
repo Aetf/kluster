@@ -20,7 +20,8 @@ from pathlib import Path
 import process_sessions
 import pytest
 import pytest_asyncio
-from apps_doors import APEX, COHOST, FRONTS, LAND, SERVER
+from apps_doors import APEX, COHOST, LAND, SERVER
+from exposure_fronts import FRONTS
 from mock_monitor import Autonaming, Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, pinned, pulled, require_podman
 from pod_containers import create, podman

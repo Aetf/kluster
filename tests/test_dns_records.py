@@ -590,9 +590,25 @@ async def _rendered(record: Record) -> dict[str, Any]:
     """What the zone component declares for a zone holding `record` alone."""
     monitor = await run_under_backstop(Recorder(), stack='dns')
     async with declaring():
-        ManagedZone('one', zone='one.test', account_id='an-account', records=(record,))
+        ManagedZone('one', zone=conventions.Zone('one.test', None), account_id='an-account', records=(record,))
     (inputs,) = monitor.by_name(RECORD).values()
     return inputs
+
+
+@pytest.mark.asyncio
+async def test_a_zone_identified_otherwise_than_its_row_stops_the_run_with_nothing_declared_in_it() -> None:
+    """The other stacks declare their records by the row, which would then be in a zone that is not this one."""
+    monitor = await run_under_backstop(Recorder(), stack='dns')
+    with pytest.raises(ValueError, match=r'one\.test'):
+        async with declaring():
+            ManagedZone(
+                'one',
+                zone=conventions.Zone('one.test', 'another'),
+                account_id='an-account',
+                records=(txt('@', 'text'),),
+            )
+
+    assert not monitor.by_name(RECORD)
 
 
 @pytest.mark.asyncio
