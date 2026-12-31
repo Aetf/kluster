@@ -2107,13 +2107,18 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     carries an `encryptionsalt` before the program runs, with
     `error: getting stack configuration: get stack secrets manager:
     incorrect passphrase`. A job that reached a `pulumi` command
-    therefore had a complete bundle. `no stack named` says that the
-    backend it reached holds no such stack: it is not the appliance,
-    the stack was never created in it, or its state is gone. A bundle
-    that resolves but cannot reach the appliance fails with `unable to
-    open bucket ...: failed to ping PostgreSQL` instead. The runner
+    therefore had a complete bundle. A job that gets no answer from the
+    appliance fails after the connect timeout (§1) with `unable to open
+    state database "...": failed to ping PostgreSQL: ...`. `no stack
+    named '<stack>' found` has two readings. Either the backend it
+    reached holds no such stack: it is not the appliance, the stack was
+    never created in it, or its state is gone. Or a connection after the
+    first did not open while the CLI looked the stack up, an error it
+    drops. So on a stack that exists, run the job again before looking
+    for lost state; where it is a job of `deploy`, dispatch the workflow
+    from `main` instead (§3.4). The runner
     prints each step's inherited environment, and in it `PULUMI_BACKEND_URL`,
-    `PULUMI_CONFIG_PASSPHRASE` and the three `PGSSL*` variables are
+    `PULUMI_CONFIG_PASSPHRASE` and the `PGSSL*` variables are
     blank in every job, the ones that reach the backend included. That
     listing is a snapshot `mise-action` took before the bundle was
     materialized, frozen into the job's environment; `mise x`
