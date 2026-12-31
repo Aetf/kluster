@@ -1692,23 +1692,26 @@ All decided behavior from architecture.md §3, expressed as config:
     this sets the Cilium version floor**: the filter arrives in 1.20, and
     only from 1.20.2 does it fail closed on a target that is not
     declared, below)
-    pointing at Authelia's Envoy `ext_authz` endpoint. This is how
-    apps without native auth (qbittorrent Web UI, spoolman, …) get
-    SSO-gated from the internet — the legacy traefik forward-auth
-    middleware's successor. The gate is declared on the row, as the
-    `gate` of a `Route`, whichever way the row's name is published, behind
-    Cloudflare's proxy or past it (dns.md §5), and it applies to the
-    row's `internet` side alone: the home has no gate, so a gated name's
-    home side is answered ungated. Each form of the gate asks the portal
-    at an endpoint of its own (`kluster.components.apps.exposure.PORTAL`): the session
-    form, which redirects a browser to sign in, and the Basic form, which
-    answers a challenge for a client that cannot follow a redirect. What
-    the filter names — Authelia's namespace, Service, port and each
-    form's path — is served by Authelia's component in `apps`, with the
-    `ReferenceGrant` that lets a route in an application's namespace name
-    that Service, each such namespace named in it. The namespace is the
-    legacy server's, `serving-system`, where its ported ciphertexts open
-    (workloads.md §5). **Below Cilium 1.20.2 a target that is not declared
+    pointing at Authelia's Envoy `ext_authz` endpoint. This is how apps
+    without native auth (syncthing's interface, the WebDAV server, …)
+    get SSO-gated — the legacy traefik forward-auth middleware's
+    successor. The gate is declared on the row, as the `gate` of a
+    `Route`, whichever way the row's name is published, behind
+    Cloudflare's proxy or past it, and it stands on every Gateway the
+    row is on, the home's among them, but for a home side whose row
+    says why it is open (`Ungated`, dns.md §5). At home the worker's
+    Envoy asks the portal, whose pod is on the same node, by the same
+    filter and through the same grant. Each form of the gate asks the
+    portal at an endpoint of its own
+    (`kluster.components.apps.exposure.PORTAL`): the session form,
+    which redirects a browser to sign in, and the Basic form, which
+    answers a challenge for a client that cannot follow a redirect.
+    What the filter names — Authelia's namespace, Service, port and
+    each form's path — is served by Authelia's component in `apps`,
+    with the `ReferenceGrant` that lets a route in an application's
+    namespace name that Service, each such namespace named in it. The
+    namespace is the legacy server's, `serving-system`, where its
+    ported ciphertexts open (workloads.md §5). **Below Cilium 1.20.2 a target that is not declared
     drops the gate rather than closing it**: a filter whose Service is
     missing, or whose reference no grant allows, is left out of the
     route, which is programmed with its backend and serves
@@ -1745,45 +1748,60 @@ All decided behavior from architecture.md §3, expressed as config:
     the filter every session-gated row carries (`gate_filter`), asking
     the portal across namespaces through the grant as a gated route
     does, and which an access rule admits the administrators alone to.
-    The CronJob `auth-canary` requests that path every five minutes with
-    no credential, at the portal's public name. The portal is published
-    behind the proxy, so the request goes out of the cluster to
-    Cloudflare's edge, and back through the balancer to a cloud node's
-    Envoy, where the visitor of a gated route at the cluster's front
-    arrives whichever way the route's name is published, and whose check
-    crosses to the portal at home. At an address the cluster holds, it
-    would be answered on the caller's own node (cluster/architecture.md
-    §3.2), whose Envoy answers no visitor to that front, so Authelia's
-    component refuses a portal published past the proxy. A gated route at
-    the home site's front, on `wan-gw`, is answered by the worker's
-    Envoy, and no run asks there: its filter comes from the function the
-    canary's does, so a release that stops gating shows at the canary,
-    and a gate missing from that route alone does not. The CronJob's
-    pod is held at the home site, where a lost uplink is silence; from a
-    cloud node it would be the `403` of a gate whose portal does not
-    answer. A run asks again for half a minute while nothing answers, so
-    a loss of a few seconds fails no run. It passes on a refusal alone,
-    a 401 or a 302 to the portal: the target's own answer is the gate
-    failing open, and an error status is the gate failing closed without
-    the portal, or a fault on the way to the gate. The scheduled-job
-    family's rules over the CronJob are its alerts, both `routine`, the
-    failed one firing on any run that was not refused. **An open gate is
-    an alert of its own**, `GateOpen`, `urgent`, which Authelia's
-    component declares beside them. A run reads a status, which does not
-    say what answered: a `200` is the portal's own page where the
-    canary's route does not take the request, and a `502` can be
-    Cloudflare's. So the alert reads the gateway instead, where Envoy's
-    router takes a request for the target only once the gate has let it
-    through: any such request vmagent reads within the last hour fires
-    it, whatever came back, and a refusal, a failed check or a request
-    that never reached the gate does not. vmagent reads the Envoys from
-    the home site, so an open gate on a node whose path home is cut goes
-    unseen while the cut lasts (operations.md §10.2). So a Cilium upgrade
-    regressing to fail-open pages instead of silently exposing every
-    gated app, and Cilium bumps merge only with the canary green.
-    The gate's check is held to rule 6's bounds on it
-    ([cluster/migration.md](../cluster/migration.md) §0), its errors and
-    its latency, and the workload family alerts on both (§1 item 6).
+    That route is on `internet-gw` and on `lan-gw`, as the portal's own
+    is, and every five minutes the CronJob `auth-canary` requests the
+    path at both with no credential, at once. **From outside**, it asks
+    at the portal's public name. The portal is published behind the
+    proxy, so the request goes out of the cluster to Cloudflare's edge,
+    and back through the balancer to a cloud node's Envoy, where the
+    visitor of a gated route at the cluster's front arrives whichever
+    way the route's name is published, and whose check crosses to the
+    portal at home. At an address the cluster holds, it would be
+    answered on the caller's own node (cluster/architecture.md §3.2),
+    whose Envoy answers no visitor to that front, so Authelia's
+    component refuses a portal published past the proxy. **At home**,
+    it asks under the same name at the `lan` VIP, as a browser there
+    does, and the worker's Envoy answers it, the one that answers every
+    visitor at home. A gated route on `media-gw`, or at the home site's
+    front on `wan-gw`, is answered by that Envoy too, and no run asks
+    at either: its filter comes from the function the canary's does, so
+    a release that stops gating shows at the canary, and a gate missing
+    from that route alone does not. The CronJob's pod is held at the
+    home site, where a lost uplink is silence on the road from outside;
+    from a cloud node it would be the `403` of a gate whose portal does
+    not answer. A run asks again for half a minute while nothing
+    answers, so a loss of a few seconds fails no run. It passes where
+    both requests are refused, by a 401 or a 302 to the portal: the
+    target's own answer is the gate failing open, and an error status
+    is the gate failing closed without the portal, or a fault on the
+    way to the gate. The scheduled-job family's rules over the CronJob
+    are its alerts, both `routine`, the failed one firing on any run
+    that was not refused on both roads. **An open gate is an alert of
+    its own for each road**, `GateOpen` from outside and
+    `GateOpenAtHome` at home, both `urgent`, which Authelia's component
+    declares beside them, since a gate open to the internet and one
+    open at home are not the same loss. A run reads a status, which
+    does not say what answered: a `200` is the portal's own page where
+    the canary's route does not take the request, and a `502` can be
+    Cloudflare's. So each alert reads the gateway instead, where
+    Envoy's router takes a request for the target only once the gate
+    has let it through: any such request vmagent reads within the last
+    hour fires it, whatever came back, and a refusal, a failed check or
+    a request that never reached the gate does not. vmagent reads the
+    Envoys from the home site, so an open gate on a node whose path
+    home is cut goes unseen while the cut lasts (operations.md §10.2).
+    So a Cilium upgrade regressing to fail-open pages instead of
+    silently exposing every gated app, and Cilium bumps merge only with
+    the canary green. **While the worker is down nothing asks the gate
+    and nothing reads it**: the canary, the portal and the monitoring
+    are all held there. Neither road serves a gated name then, since
+    the `lan` pool is announced by the worker alone and a cloud node's
+    check finds no portal, and what tells of the loss is the cluster's
+    missed check-in (operations.md §4). The gate's check is held to
+    rule 6's bounds on it
+    ([cluster/migration.md](../cluster/migration.md) §0), its errors
+    and its latency, and the workload family alerts on both (§1 item
+    6).
     (Per-app fallback auth layers were considered and rejected: N app
     configs guarding against one mechanism's failure is the wrong
     layer — harden and monitor the mechanism.) Apps with

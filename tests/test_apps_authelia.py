@@ -84,6 +84,7 @@ from kluster.components.apps.authelia import (
     CONFIGURATION,
     CONNECTOR_ACCESS_TOKEN,
     CONNECTOR_REFRESH_TOKEN,
+    GATE_RULES,
     NAMESPACE,
     SECRETS,
     AccessRule,
@@ -773,6 +774,10 @@ def canary_route(monitor: Recorder) -> dict[str, Any]:
     return found
 
 
+def canary_gateways(monitor: Recorder) -> set[str]:
+    return {parent['name'] for parent in canary_route(monitor)['spec']['parentRefs']}
+
+
 def test_the_canarys_path_is_guarded_by_the_gate_every_session_gated_row_carries(portal: Recorder) -> None:
     """The canary watches the mechanism the gated rows ride: its filter is the one `route` emits for the session form."""
     (rule,) = canary_route(portal)['spec']['rules']
@@ -792,9 +797,9 @@ def test_the_canarys_route_serves_its_path_on_the_portals_name_from_the_target(p
     target = service(portal, backend['name'])
 
     assert found['spec']['hostnames'] == [PORTAL_HOST]
-    assert found['spec']['parentRefs'] == [
-        {'name': conventions.GATEWAY_INTERNET, 'namespace': conventions.GATEWAY_NAMESPACE}
-    ]
+    assert {parent['namespace'] for parent in found['spec']['parentRefs']} == {conventions.GATEWAY_NAMESPACE}
+    # The Gateways the portal's name answers at.
+    assert canary_gateways(portal) == {conventions.GATEWAY_INTERNET, conventions.GATEWAY_LAN}
     assert rule['matches'] == [{'path': {'type': 'PathPrefix', 'value': CANARY_PATH}}]
     assert found['metadata']['namespace'] == target['metadata']['namespace'] == CANARY_NAMESPACE
     assert backend['port'] in {port['port'] for port in target['spec']['ports']}
@@ -813,19 +818,22 @@ def test_the_canary_requests_its_route_and_is_held_to_the_portal_it_is_sent_to(p
     assert variables['CANARY_PORTAL'] == cookie['authelia_url']
 
 
-def test_the_canary_is_handed_no_address_the_cluster_answers_itself(portal: Recorder) -> None:
-    """A request at a Gateway's address is answered on the canary's own node, by an Envoy no visitor to the cluster's front reaches."""
+def test_the_canary_is_handed_the_home_gateways_address_and_none_of_the_clusters_front(portal: Recorder) -> None:
+    """A request at the front's address is answered on the canary's own node, by an Envoy no visitor to the front reaches; at home that Envoy is the visitors' own."""
     internet = FRONTS.internet
-    answered = {
+    front = {
         *cast('Mapping[str, str]', internet.node_private_ips).values(),
         *cast('Mapping[str, str]', internet.node_guas).values(),
         internet.balancer_v4,
         internet.balancer_v6,
-        *(str(vip) for vip in conventions.sso.issuer(EXPOSURE).addresses),
     }
-    pod = json.dumps(canary_pod(portal))
+    pod = canary_pod(portal)
+    (container,) = pod['spec']['containers']
 
-    assert [address for address in answered if str(address) in pod] == []
+    assert [address for address in front if str(address) in json.dumps(pod)] == []
+    assert env(container)['CANARY_HOME']['value'] in {
+        str(address) for address in conventions.sso.issuer(EXPOSURE).addresses
+    }
 
 
 def test_a_portal_published_past_the_proxy_is_refused() -> None:
@@ -880,38 +888,44 @@ def test_the_canarys_rules_watch_the_cronjob_declared_beside_them_and_their_play
         assert section in sections((ROOT / document).read_text())
 
 
-def test_the_open_gates_alert_reads_the_cluster_the_canarys_route_forwards_to(portal: Recorder) -> None:
-    """Every series the rule selects is of the one cluster the declared route forwards to, by the name Cilium gives a backend.
+def test_an_open_gate_is_an_alert_of_its_own_for_each_cluster_the_canarys_route_forwards_to(portal: Recorder) -> None:
+    """Every series a rule selects is of the one cluster the declared route forwards to at a Gateway, by the name Cilium gives a backend.
 
     A name that is off by a word selects no series, and the alert is silent
     for good. The cluster is the backend's namespace, Service and port, under
-    the Gateway's own configuration object.
+    the Gateway's own configuration object. The alerts differ in name, since
+    two of one name reach the phone as one push under one title.
     """
     found = canary_route(portal)
-    (parent,) = found['spec']['parentRefs']
     (backend,) = found['spec']['rules'][0]['backendRefs']
-    cluster = (
-        f'{parent["namespace"]}/cilium-gateway-{parent["name"]}/'
-        f'{found["metadata"]["namespace"]}_{backend["name"]}_{int(backend["port"])}'
-    )
     rules = [
         rule
         for it in portal.of_type(VMRULE)
         for group in it.inputs['spec']['groups']
+        if group['name'] == GATE_RULES.name
         for rule in group['rules']
-        if rule['alert'] == 'GateOpen'
     ]
-    (rule,) = rules
-    selected = re.findall(r'(\w+)\{([^}]*)\}', rule['expr'])
+    read: list[str] = []
+    for rule in rules:
+        selected = [
+            (metric, dict(it.split('=', 1) for it in matchers.split(', ')))
+            for metric, matchers in re.findall(r'(\w+)\{([^}]*)\}', rule['expr'])
+        ]
+        assert {metric for metric, _ in selected} == {
+            'envoy_cluster_upstream_rq_total',
+            'envoy_cluster_upstream_rq_pending_total',
+            'envoy_cluster_upstream_cx_none_healthy',
+        }
+        assert {matchers['job'] for _, matchers in selected} == {f'"{CILIUM_ENVOY_JOB}"'}
+        (cluster,) = {matchers['envoy_cluster_name'] for _, matchers in selected}
+        read.append(cluster.strip('"'))
 
-    assert {metric for metric, _ in selected} == {
-        'envoy_cluster_upstream_rq_total',
-        'envoy_cluster_upstream_rq_pending_total',
-        'envoy_cluster_upstream_cx_none_healthy',
-    }
-    for _, matchers in selected:
-        assert f'envoy_cluster_name="{cluster}"' in matchers.split(', ')
-        assert f'job="{CILIUM_ENVOY_JOB}"' in matchers.split(', ')
+    assert sorted(read) == sorted(
+        f'{conventions.GATEWAY_NAMESPACE}/cilium-gateway-{gateway}/'
+        f'{found["metadata"]["namespace"]}_{backend["name"]}_{int(backend["port"])}'
+        for gateway in canary_gateways(portal)
+    )
+    assert len({rule['alert'] for rule in rules}) == len(rules)
 
 
 def test_the_canarys_run_is_the_script_the_cronjob_mounts(portal: Recorder) -> None:
@@ -1582,40 +1596,62 @@ def test_the_trailing_slash_of_a_form_path_is_what_keeps_the_requests_path(serve
 
 
 #: A stand-in for `curl` laid ahead of the image's on `PATH`: it prints the
-#: arguments it was called with, then answers `--write-out` as the gate would,
-#: from `FAKE_ANSWER`, exiting with `FAKE_STATUS`.
+#: arguments it was called with, then answers `--write-out` as the gate would.
+#: A call that pins the name to an address is the one at home, which
+#: `HOME_ANSWER` and `HOME_STATUS` answer; any other is the one from outside.
 FAKE_CURL = b"""#!/bin/sh
 echo "called: $*" >&2
-printf %s "$FAKE_ANSWER"
-exit "$FAKE_STATUS"
+case " $* " in
+*" --resolve "*) printf %s "$HOME_ANSWER"; exit "$HOME_STATUS" ;;
+esac
+printf %s "$OUTSIDE_ANSWER"
+exit "$OUTSIDE_STATUS"
 """
 
-#: What the gate answers with a refusal, by the run's name.
+#: The two roads a run asks on, as it names them.
+ROADS = ('outside', 'home')
+
+#: What the gate answers with a refusal, by the run's name: the status and the
+#: address it redirects to, if any.
 REFUSALS = {
-    'unauthorized': '401 ',
-    'redirect-to-the-portal': f'302 https://{PORTAL_HOST}/?rd=https%3A%2F%2F{PORTAL_HOST}%2Fcanary&rm=GET',
+    'unauthorized': ('401', ''),
+    'redirect-to-the-portal': ('302', f'https://{PORTAL_HOST}/?rd=https%3A%2F%2F{PORTAL_HOST}%2Fcanary&rm=GET'),
 }
 #: Its other answers, by the run's name.
 OTHER_ANSWERS = {
-    'served': '200 ',
-    'not-found': '404 ',
-    'forbidden': '403 ',
-    'error': '500 ',
-    'redirect-elsewhere': '302 https://elsewhere.example/',
-    'redirect-to-a-lookalike': f'302 https://{PORTAL_HOST}.elsewhere.example/',
+    'served': ('200', ''),
+    'not-found': ('404', ''),
+    'forbidden': ('403', ''),
+    'error': ('500', ''),
+    'redirect-elsewhere': ('302', 'https://elsewhere.example/'),
+    'redirect-to-a-lookalike': ('302', f'https://{PORTAL_HOST}.elsewhere.example/'),
 }
-#: The run nothing answers: what `curl` writes and its status, for a connection refused.
+#: The run nothing answers, and `curl`'s error for a connection refused.
 UNANSWERED = 'unanswered'
-#: Every run of the canary's, by name: the stand-in's answer and its status.
-GATES = {**{name: (answer, 0) for name, answer in (REFUSALS | OTHER_ANSWERS).items()}, UNANSWERED: ('000 ', 7)}
+CURL_ERROR = 'Failed to connect to the address after 0 ms'
+#: Every answer of a gate, by name: what `curl` writes for it, an error last where there is one, and its status.
+GATES = {
+    **{name: (f'{code} {address} ', 0) for name, (code, address) in (REFUSALS | OTHER_ANSWERS).items()},
+    UNANSWERED: (f'000  {CURL_ERROR}', 7),
+}
 
 #: The bound on a case that reads a run of the canary's.
-CANARY_CASE_TIMEOUT = case_timeout(len(GATES))
+CANARY_CASE_TIMEOUT = case_timeout(len(ROADS) * len(GATES))
+
+
+def _gate_answers(road: str, gate: str) -> dict[str, str]:
+    """The stand-in's variables for a run where the gate on `road` answers as `gate`, and the other road's refuses."""
+    answers = {it: GATES[gate] if it == road else GATES['unauthorized'] for it in ROADS}
+    return {
+        f'{it.upper()}_{part}': str(value)
+        for it, pair in answers.items()
+        for part, value in zip(('ANSWER', 'STATUS'), pair, strict=True)
+    }
 
 
 @pytest.fixture(scope='module')
 def canary_runs(portal: Recorder) -> Runs:
-    """The canary's run, in the pinned curl image as the CronJob's pod, against a gate that answers each of `GATES`."""
+    """The canary's run, in the pinned curl image as the CronJob's pod, against a gate that answers each of `GATES` on each of `ROADS`."""
     pod = canary_pod(portal)
     (container,) = pod['spec']['containers']
     script_path = container['command'][-1]
@@ -1624,8 +1660,9 @@ def canary_runs(portal: Recorder) -> Runs:
     return in_turn(
         AsPod.of(pod),
         {
-            name: Scenario(container['command'], env={'FAKE_ANSWER': answer, 'FAKE_STATUS': str(status)})
-            for name, (answer, status) in GATES.items()
+            f'{road}-{gate}': Scenario(container['command'], env=_gate_answers(road, gate))
+            for road in ROADS
+            for gate in GATES
         },
         {script_path: Placed(script.encode()), '/fake/curl': Placed(FAKE_CURL, 0o755)},
         env={name: it['value'] for name, it in env(container).items()},
@@ -1633,40 +1670,49 @@ def canary_runs(portal: Recorder) -> Runs:
     )
 
 
-def canary_run(runs: Runs, gate: str) -> tuple[int, str, str]:
-    """The status and output of the canary's run against `gate`, and the one call it made, which the stand-in took."""
-    status, out = runs.of(gate)
-    called = [line for line in out.splitlines() if line.startswith('called: ')]
-    assert len(called) == 1, out
-    return status, out, called[0]
+def canary_run(runs: Runs, road: str, gate: str) -> tuple[int, str]:
+    """The status and output of the canary's run where the gate on `road` answers as `gate`."""
+    return runs.of(f'{road}-{gate}')
 
 
 @pytest.mark.timeout(CANARY_CASE_TIMEOUT)
+@pytest.mark.parametrize('road', ROADS)
 @pytest.mark.parametrize('gate', REFUSALS)
-def test_the_canary_passes_on_a_refusal(canary_runs: Runs, gate: str) -> None:
-    status, out, called = canary_run(canary_runs, gate)
+def test_the_canary_passes_on_a_refusal_of_both_its_requests(
+    portal: Recorder, canary_runs: Runs, road: str, gate: str
+) -> None:
+    """Both ask for the canary's path at the portal's name, which only the one at home is pinned to an address."""
+    status, out = canary_run(canary_runs, road, gate)
+    called = [line for line in out.splitlines() if line.startswith('called: ')]
+    pinned = [found[1] for line in called if (found := re.search(r'--resolve (\S+)', line))]
+    (container,) = canary_pod(portal)['spec']['containers']
 
     assert status == 0, out
-    assert called.endswith(f' https://{PORTAL_HOST}{CANARY_PATH}')
-    assert not re.search(r'--(resolve|connect-to)\b', called), 'the name is pinned to an address'
+    assert len(called) == len(ROADS), out
+    assert all(line.endswith(f' https://{PORTAL_HOST}{CANARY_PATH}') for line in called)
+    assert pinned == [f'{PORTAL_HOST}:443:{env(container)["CANARY_HOME"]["value"]}']
 
 
 @pytest.mark.timeout(CANARY_CASE_TIMEOUT)
+@pytest.mark.parametrize('road', ROADS)
 @pytest.mark.parametrize('gate', OTHER_ANSWERS)
-def test_the_canary_fails_on_anything_but_a_refusal(canary_runs: Runs, gate: str) -> None:
+def test_the_canary_fails_on_anything_but_a_refusal_on_either_road(canary_runs: Runs, road: str, gate: str) -> None:
     """The target's own answer is the gate failing open; a 403 or a 5xx is the gateway's, without the portal's answer."""
-    status, out, _ = canary_run(canary_runs, gate)
+    status, out = canary_run(canary_runs, road, gate)
 
     assert status == 1, out
-    assert 'auth-canary: FAILED' in out
+    assert [line for line in out.splitlines() if 'FAILED' in line and f' {road}: ' in line], out
 
 
 @pytest.mark.timeout(CANARY_CASE_TIMEOUT)
-def test_the_canary_fails_when_nothing_answers(canary_runs: Runs) -> None:
-    status, out, _ = canary_run(canary_runs, UNANSWERED)
+@pytest.mark.parametrize('road', ROADS)
+def test_the_canary_fails_when_nothing_answers_on_either_road(canary_runs: Runs, road: str) -> None:
+    status, out = canary_run(canary_runs, road, UNANSWERED)
 
     assert status == 1, out
-    assert 'auth-canary: FAILED — no answer' in out
+    assert [
+        line for line in out.splitlines() if f' {road}: FAILED — no answer' in line and line.endswith(CURL_ERROR)
+    ], out
 
 
 @pytest.mark.parametrize('pod, user', [('authelia-redis', 'redis'), (None, 'curl_user')])

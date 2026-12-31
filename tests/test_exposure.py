@@ -2,8 +2,8 @@
 
 What `expose` emits for an application is held by `tests/test_apps.py`, and
 what the portal's component declares by `tests/test_apps_authelia.py`. Here is
-what those leave: a refusal that no correct declaration reaches, and a row that
-names its paths.
+what those leave: a refusal that no correct declaration reaches, the sides a
+row's gate stands on, and a row that names its paths.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from mock_monitor import Recorder, declaring, run_with
 
 from kluster import conventions
 from kluster.components.apps.exposure import PORTAL, Backend, check_allow, route
-from kluster.conventions.routes import BARE, PROXIED, Gate, Route
+from kluster.conventions.routes import BARE, PROXIED, REWRITE, Direct, Gate, Route, SiteForward, Ungated
 
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 
@@ -36,6 +36,51 @@ async def _rules(row: Route) -> dict[str, dict[str, Any]]:
         (rule,) = it.inputs['spec']['rules']
         rules[it.inputs['metadata']['name'].removeprefix(f'{row.host}-')] = rule
     return rules
+
+
+#: A row, the Gateways its gate stands at, and the ones it is served at with none.
+_SIDES: dict[str, tuple[Route, set[str], set[str]]] = {
+    'home': (
+        Route('it', internet=PROXIED, lan=REWRITE, gate=Gate.SESSION),
+        {conventions.GATEWAY_INTERNET, conventions.GATEWAY_LAN},
+        set(),
+    ),
+    'bare-home': (
+        Route('it', internet=Direct('the case'), lan=BARE, gate=Gate.SESSION),
+        {conventions.GATEWAY_INTERNET, conventions.GATEWAY_LAN},
+        set(),
+    ),
+    'media': (
+        Route('it', internet=SiteForward(), media=REWRITE, gate=Gate.BASIC),
+        {conventions.GATEWAY_WAN, conventions.GATEWAY_MEDIA},
+        set(),
+    ),
+    'ungated-media': (
+        Route('it', internet=PROXIED, media=Ungated('a printer'), gate=Gate.SESSION),
+        {conventions.GATEWAY_INTERNET},
+        {conventions.GATEWAY_MEDIA},
+    ),
+    'ungated-lan': (
+        Route('it', internet=PROXIED, lan=Ungated('a printer'), gate=Gate.SESSION),
+        {conventions.GATEWAY_INTERNET},
+        {conventions.GATEWAY_LAN},
+    ),
+    'home-alone': (Route('it', lan=REWRITE, gate=Gate.SESSION), {conventions.GATEWAY_LAN}, set()),
+}
+
+
+@pytest.mark.parametrize(('row', 'gated', 'open_'), _SIDES.values(), ids=_SIDES)
+@pytest.mark.asyncio
+async def test_a_rows_gate_stands_on_each_of_its_sides_but_one_that_says_it_is_ungated(
+    row: Route, gated: set[str], open_: set[str]
+) -> None:
+    """A side that forwards with no gate has the portal's identity headers taken off, since a client could write them there."""
+    rules = await _rules(row)
+    kinds = {name: [it['type'] for it in rule['filters']] for name, rule in rules.items() if 'backendRefs' in rule}
+
+    assert {name for name, found in kinds.items() if found == ['ExternalAuth']} == gated
+    assert {name for name, found in kinds.items() if found == ['RequestHeaderModifier']} == open_
+    assert set(kinds) == gated | open_
 
 
 @pytest.mark.asyncio

@@ -6,7 +6,8 @@ that says how it is reached, and its component makes one call for it,
 (declarative/dns.md §5, rfc-008 §4.1):
 
 -   for each `Route`, its `HTTPRoute`s (`route`): one per Gateway the row
-    is on, the gate on `internet`'s alone, and the redirect of a bare name;
+    is on, each behind the row's gate but a home side that is `Ungated`, and
+    the redirect of a bare name;
 -   for each `PortRedirect`, one `HTTPRoute` per Gateway the row is on, which
     answers every request on its name with a redirect to its raw port and
     forwards to nothing (`redirect_routes`);
@@ -33,7 +34,7 @@ port, so a pod that terminates its own TLS is reached at a raw port instead,
 and a client that names it with no port at a `PortRedirect` to that port, as
 the discovery server is (Aetf/kluster-ops#723,
 `kluster.components.cilium.gateways.refuse_passthrough`). A gated row's
-`internet` route asks the portal first (`gate_filter`, `PORTAL`), and every
+routes ask the portal first (`gate_filter`, `PORTAL`, `_gate_at`), and every
 route that forwards a request without a gate removes the portal's identity
 headers from it, since nothing but the client writes them there
 (`identity_stripped`, `Portal`).
@@ -99,6 +100,7 @@ from kluster.conventions.routes import (
     Proxied,
     Route,
     SiteForward,
+    Ungated,
     Vip,
     public_names,
     unwrapped,
@@ -148,13 +150,13 @@ class Backend:
 class Portal:
     """Where a gate asks for its authorization: the portal's Service, and the path each form of the gate asks at.
 
-    The authentication filter on a gated row's `internet` route (`route`)
-    sends each request it holds to `paths[gate]` on this Service first, and
-    passes the request on only on a `200` (cluster-infra.md §2). Each form
-    asks at its own endpoint, because each form is the portal's answer to a
-    different client: the session form redirects a browser to the portal to
-    sign in, and the Basic form answers `401` with a challenge, for a client
-    that cannot follow a redirect.
+    The authentication filter on a gated row's routes (`route`) sends each
+    request it holds to `paths[gate]` on this Service first, and passes the
+    request on only on a `200` (cluster-infra.md §2). Each form asks at its
+    own endpoint, because each form is the portal's answer to a different
+    client: the session form redirects a browser to the portal to sign in, and
+    the Basic form answers `401` with a challenge, for a client that cannot
+    follow a redirect.
 
     Authelia's component serves what this names (rfc-008 slice 7 and its
     Wave A1): its Service under this namespace, name and port, an `ExtAuthz`
@@ -247,10 +249,16 @@ def row_gateways(row: Route | Passthrough | PortRedirect | Port) -> tuple[str, .
     return tuple(gateways)
 
 
+def _gate_at(row: Route, gateway: str) -> Gate | None:
+    """The form of the gate `row` stands behind at `gateway`, one of the Gateways it is on: the row's own, or none on a side that is `Ungated`."""
+    sides = {'internet': row.internet, 'lan': row.lan, 'media': row.media}
+    return None if isinstance(sides[conventions.GATEWAYS[gateway].audience], Ungated) else row.gate
+
+
 def gate_filter(gate: Gate) -> crds.gateway.v1.HTTPRouteSpecRulesFiltersArgs:
     """The authentication filter of one form of the gate: ask `PORTAL` at the form's path, and pass on its identity headers.
 
-    `route` puts it on a gated row's `internet` route; a component whose route
+    `route` puts it on a gated row's routes; a component whose route
     guards one path of its own, the portal's canary, puts it there itself, so
     the canary's route carries the filter every gated row does.
     """
@@ -437,16 +445,15 @@ def route(
 
     Each route names the row's host in each of its zones and attaches to its
     Gateway by hostname, which picks out that zone's wildcard listener
-    (rfc-007 §5.2). **The gate is `internet`'s alone**: a gated row puts the
-    authentication filter ahead of the backend on the route at the Gateway
-    of that audience, whichever of them the row is on, and on no other, since
-    the home has no gate (dns.md §5), so a gated name's home side is answered
-    ungated. Every route that forwards a request without a gate removes the
-    portal's identity headers from it (`identity_stripped`). A `Bare` home side
-    adds one more route on `lan-gw`: the row's bare label alone, at that
-    Gateway's plain HTTP listener for it (`bare_listener`), answered with a
-    redirect to the name in the row's first zone over HTTPS, since a bare
-    name has no certificate.
+    (rfc-007 §5.2). **The gate is the row's**: a gated row puts the
+    authentication filter ahead of the backend on each of these routes, the
+    home's as the internet's, but the one of a side that is `Ungated`
+    (`_gate_at`, dns.md §5). Every route that forwards a request without a
+    gate removes the portal's identity headers from it (`identity_stripped`).
+    A `Bare` home side adds one more route on `lan-gw`: the row's bare label
+    alone, at that Gateway's plain HTTP listener for it (`bare_listener`),
+    answered with a redirect to the name in the row's first zone over HTTPS,
+    since a bare name has no certificate.
 
     **A row that names its paths is answered at those alone**, matched whole,
     on each of its Gateways alike, gated or not; the Gateway answers `404` at
@@ -473,7 +480,7 @@ def route(
         for path in row.paths
     ] or None
     for gateway in row_gateways(row):
-        gate = row.gate if conventions.GATEWAYS[gateway].audience == 'internet' else None
+        gate = _gate_at(row, gateway)
         _ = crds.gateway.v1.HTTPRoute(
             f'{resource_name}-{gateway}',
             metadata=k8s.meta.v1.ObjectMetaArgs(name=f'{row.host}-{gateway}', namespace=namespace),

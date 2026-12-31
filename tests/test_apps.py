@@ -186,15 +186,14 @@ def service(monitor: Recorder, namespace: str, side: str) -> dict[str, Any]:
     [('shop', conventions.GATEWAY_INTERNET), ('files', conventions.GATEWAY_WAN)],
     ids=['the-clusters-front', 'the-homes-front'],
 )
-def test_route_attaches_each_gateway_the_row_is_on_and_the_gate_to_internets_alone(
+def test_route_attaches_each_gateway_the_row_is_on_and_the_gate_to_each(
     exposed: Recorder, application: str, front: str
 ) -> None:
-    """One route per Gateway, every zone's name on each, and the filter only on the route the internet reaches.
+    """One route per Gateway, every zone's name on each, and the filter on each.
 
-    That route is at the one Gateway the row's `internet` value names, the
-    cluster's front or the home site's, and is gated at either. The home has
-    no gate, so the gated row's `lan` route forwards to the backend with no
-    question asked of the portal.
+    The internet's route is at the one Gateway the row's `internet` value
+    names, the cluster's front or the home site's, and is gated at either, as
+    the home's is.
     """
     routes = {parents(it)[0]: it for it in in_namespace(exposed, HTTP_ROUTE, application)}
 
@@ -204,8 +203,7 @@ def test_route_attaches_each_gateway_the_row_is_on_and_the_gate_to_internets_alo
         assert [ref['namespace'] for ref in route['spec']['parentRefs']] == [conventions.GATEWAY_NAMESPACE]
         (rule,) = route['spec']['rules']
         assert rule['backendRefs'] == [{'name': application, 'port': 8080}]
-    assert [item['type'] for item in filters(routes[front])] == ['ExternalAuth']
-    assert 'ExternalAuth' not in [item['type'] for item in filters(routes[conventions.GATEWAY_LAN])]
+        assert [item['type'] for item in filters(route)] == ['ExternalAuth']
 
 
 def removed_headers(route: dict[str, Any]) -> set[str]:

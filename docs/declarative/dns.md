@@ -1200,7 +1200,7 @@ mean something. *How* is the row's type:
 
 | Row | What it is | `internet` | `lan` | `media` |
 | --- | --- | --- | --- | --- |
-| a `Route` | HTTPS by name, in each zone it names, with an optional gate on `internet` | `Proxied`, `Direct` with its reason, or `SiteForward` | `Rewrite`, or `Bare` | `Rewrite` |
+| a `Route` | HTTPS by name, in each zone it names, with an optional gate | `Proxied`, `Direct` with its reason, or `SiteForward` | `Rewrite`, `Bare`, or `Ungated` with its reason | `Rewrite`, or `Ungated` with its reason |
 | a `Passthrough` | TLS the pod terminates, on 443, by name, in the primary | `Direct` | `Rewrite` | `Rewrite` |
 | a `PortRedirect` | HTTPS on 443, by name, in the primary, answered with a redirect to the same name at a raw port of its exposure | `Direct` | `Rewrite` | `Rewrite` |
 | an `Apex` | a website's apex, in each zone it names | set by the type, its address the web origin's (§2) | none | none |
@@ -1211,7 +1211,8 @@ A field that is set puts the row on one Gateway of that audience
 `internet` on the one its value names. The field's type carries what
 only that audience and that way of reaching it mean, so a combination
 that means nothing cannot be written: a reason to publish direct is a
-value of `internet` alone, a gate a field of a `Route` alone, a bare
+value of `internet` alone, a gate a field of a `Route` alone, a reason to
+leave it off a value of a home field on a `Route`, a bare
 name a value of `lan` on a `Route`, a heard
 side a value of a home field on a `Port`, and a row at the cluster's
 front and the home's at once is two values of one field. The rule
@@ -1238,8 +1239,8 @@ answered at every path.
 
 **What a type cannot say is refused where the row is constructed**, so
 the module holding a census that breaks it does not load: a row that sets
-no audience, and an `Exposure` with nothing in it; a gate on a `Route`
-that is not on `internet`, since the home has none; `lan` and `media` on
+no audience, and an `Exposure` with nothing in it; an `Ungated` side on a
+`Route` with no gate, or whose gate would then stand nowhere; `lan` and `media` on
 one row, since a name has one rewrite and the media VIP already answers
 every home network the LAN VIP does; two `Route`s in one `Exposure`, one
 on `internet` alone and one on a home Gateway alone, held or not, which
@@ -1297,17 +1298,26 @@ The row stands in for a `Passthrough`, which Cilium cannot serve beside
 the zone's wildcard listener, and becomes one when the pinned Cilium can
 (the comment on its pin in `versions/k8s-base.yaml`).
 
-**A gate belongs to `internet`, since the home has none.** It is the
-`gate` of a `Route` — the portal's session, or HTTP Basic for a client
-that cannot follow a redirect — declared on the row, so the census says
-which names are gated, and a gated name's home side is answered ungated
-(cluster-infra.md §2). **Whether a name is gated and how its record is
-published are independent**: the gate is a filter on the row's route,
-which asks the portal whichever way a request reached the Gateway, so a
-row published `Direct` or at the home's front takes a gate as a `Proxied`
-one does, and what reads the one never asks the other. The gate goes with
-the audience and not with a Gateway: `internet-gw` and `wan-gw` both
-serve `internet`, and a gated row's route on either asks the portal.
+**A gate is the row's, and stands on every Gateway the row is on.** It is
+the `gate` of a `Route` — the portal's session, or HTTP Basic for a
+client that cannot follow a redirect — declared on the row, so the census
+says which names are gated (cluster-infra.md §2). A browser at home signs
+in at the portal's own name, whose row has a home side, so signing in there
+needs no uplink. A row at home alone may have a gate,
+which is what a page there with no sign-in of its own takes.
+
+**A home side that stays open says why.** Its value is then `Ungated`, with
+the reason, as `Direct` holds the reason a name is published past the
+proxy. It is for a client that can neither follow a redirect nor present
+an account: `spool`'s is open to the printer, which has none, and `bt`'s to
+the applications that sign in at the server itself, until the gate admits
+them. `internet` takes no such value, so a gated row is gated there always.
+
+**Whether a name is gated and how its record is published are
+independent**: the gate is a filter on each of the row's routes, which
+asks the portal whichever way a request reached the Gateway, so a row
+published `Direct` or at the home's front takes a gate as a `Proxied` one
+does, and what reads the one never asks the other.
 
 **A held row is the legacy VPS's until its cut.** `Held` wraps a
 `Route`, a `Passthrough`, a `PortRedirect`, or a raw port's `Host` while a
@@ -1373,9 +1383,9 @@ re-exports), and it takes the application's `Exposure`
 from the census, not a host string a reader would have to match against
 the census by eye — so an application publishing a name `dns` never
 rewrites cannot be written. From that it emits the coherent set: an
-`HTTPRoute` per Gateway each `Route` is on (`route`),
-the gate on `internet`'s alone, and a redirect for a bare name at
-the bare-label listener of `lan-gw`; an
+`HTTPRoute` per Gateway each `Route` is on (`route`), each behind the
+row's gate but that of a home side that is `Ungated`, and a redirect for a
+bare name at the bare-label listener of `lan-gw`; an
 `HTTPRoute` per Gateway each `PortRedirect` is on (`redirect_routes`),
 whose one rule redirects to its port, with no backend;
 an `HTTPRoute` at `internet-gw`'s apex listeners for an `Apex`;

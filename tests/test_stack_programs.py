@@ -59,6 +59,7 @@ from kluster.conventions.routes import (
     Passthrough,
     PortRedirect,
     Route,
+    Ungated,
 )
 from kluster.lib.k8s import KUBECONFIG_KEY, PortedSecret
 from kluster.lib.stack_addresses import UnusableAddressOutput
@@ -659,15 +660,21 @@ def test_every_gated_route_apps_declares_may_name_the_portal_across_namespaces(a
     assert _ungranted_gates(applied[conventions.STACK_NAMES.apps]) == []
 
 
-def _gated_names() -> list[tuple[str, Gate]]:
-    """Each name a row of the census publishes behind a gate, held or not, with the form of its gate."""
+def _gated_names() -> list[tuple[str, str, Gate]]:
+    """Each name a row of the census serves behind a gate, held or not, for each audience its gate stands before, with the form of its gate."""
     return [
-        (f'{row.host}.{zone}', row.gate)
+        (f'{row.host}.{zone}', audience, row.gate)
         for exposure in conventions.routes.EXPOSURES.values()
         for row in map(conventions.routes.unwrapped, exposure.routes)
         if isinstance(row, Route) and row.gate is not None
+        for audience, side in _sides(row)
+        if side is not None and not isinstance(side, Ungated)
         for zone in row.zones
     ]
+
+
+def _sides(row: Route) -> tuple[tuple[str, object], ...]:
+    return ('internet', row.internet), ('lan', row.lan), ('media', row.media)
 
 
 def _takes(hostnames: Sequence[str], name: str) -> bool:
@@ -708,8 +715,8 @@ def _is_node_check(rule: dict[str, Any], listener: dict[str, Any], namespace: st
     )
 
 
-def _forwarding(applied: dict[str, Run], name: str) -> list[tuple[str, dict[str, Any]]]:
-    """Each rule of either program that forwards a request for `name` to a backend at a Gateway that serves `internet`, after the route it is in.
+def _forwarding(applied: dict[str, Run], name: str, audience: str) -> list[tuple[str, dict[str, Any]]]:
+    """Each rule of either program that forwards a request for `name` to a backend at a Gateway that serves `audience`, after the route it is in.
 
     A route is read at each listener its parent reference picks: every one of
     the Gateway's where it names no section and no port. Whether the listener
@@ -720,7 +727,7 @@ def _forwarding(applied: dict[str, Run], name: str) -> list[tuple[str, dict[str,
         (it.inputs['metadata']['namespace'], it.inputs['metadata']['name']): it.inputs['spec']['listeners']
         for run in applied.values()
         for it in run.of_type(GATEWAY)
-        if conventions.GATEWAYS[it.inputs['metadata']['name']].audience == 'internet'
+        if conventions.GATEWAYS[it.inputs['metadata']['name']].audience == audience
     }
     found: list[tuple[str, dict[str, Any]]] = []
     for program, run in applied.items():
@@ -758,11 +765,13 @@ def _carries(rule: dict[str, Any], gate: Gate) -> bool:
     )
 
 
-@pytest.mark.parametrize(('name', 'gate'), _gated_names(), ids=[name for name, _ in _gated_names()])
+@pytest.mark.parametrize(
+    ('name', 'audience', 'gate'), _gated_names(), ids=[f'{name}-{audience}' for name, audience, _ in _gated_names()]
+)
 def test_every_route_that_forwards_a_gated_name_where_its_gate_stands_carries_the_gate(
-    applied: dict[str, Run], name: str, gate: Gate
+    applied: dict[str, Run], name: str, audience: str, gate: Gate
 ) -> None:
-    """A gated name is served to the internet, and at no Gateway of that audience by a rule that leaves out the gate its row states.
+    """A gated name is served to each audience its gate stands before, and at no Gateway of it by a rule that leaves out the gate its row states.
 
     A gate is a filter on a rule, not on a name, so any other route that
     takes the name is a way around it. One that names the hostname takes
@@ -771,12 +780,12 @@ def test_every_route_that_forwards_a_gated_name_where_its_gate_stands_carries_th
     or a query parameter beside it, and on a full tie by being the older
     route. One under a wildcard, or with no hostname, ranks below the gated
     route and takes the name once that route is gone. A `GRPCRoute` has no
-    such filter, so none may take a gated name. The home Gateways have no
-    gate (`kluster.components.apps.exposure.route`) and are not read.
+    such filter, so none may take a gated name. A home side whose row says
+    that it is `Ungated` is not read.
     """
-    forwarding = _forwarding(applied, name)
+    forwarding = _forwarding(applied, name, audience)
 
-    assert forwarding, f'no route of either program serves {name} to the internet'
+    assert forwarding, f'no route of either program serves {name} on {audience}'
     assert [f'{route} serves {name} without its gate' for route, rule in forwarding if not _carries(rule, gate)] == []
 
 

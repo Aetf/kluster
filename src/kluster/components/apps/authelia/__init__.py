@@ -128,44 +128,56 @@ namespace: its route reaches the portal across namespaces, as a gated route
 does. Its target is a static responder behind that route on the portal's
 name, whose path `CANARY_PATH` the session form of the gate guards
 (`kluster.components.apps.exposure.gate_filter`), and an access rule admits the
-administrators alone to it. The CronJob `auth-canary` requests that path with
-no credential at the portal's public name. The name's answer is the proxy's
-edge, so the request leaves the cluster and comes back through the balancer
-to a cloud node's Envoy, as a visitor's of a gated route at the cluster's
-front does whichever way the route's name is published, and that Envoy's check
-crosses to the portal at home. So a portal published past the proxy is refused.
-Its name leads to the balancer's own addresses, which Cilium answers on the
-caller's own node (cluster/architecture.md §3.2), or to the home site's front.
-Either way a request from home is answered at home, by the worker's Envoy,
-which answers no visitor to the cluster's front. A run passes on a refusal
-alone, a 401 or a redirect to the portal, and a request that nothing answers is
-made again within the run (`templates/auth-canary.sh`). Its alerts are declared
-beside it, each read in operations.md §10.2:
+administrators alone to it. The route is on `internet-gw` and on `lan-gw`, and
+each run of the CronJob `auth-canary` requests that path at both, with no
+credential:
 
--   The scheduled-job family's rules over `AUTH_CANARY`: a run that was not
-    refused fails, and a canary that stops running goes stale. Neither says
-    the gate is open, since a run reads a status alone, which the portal's own
-    page and the proxy's errors give too.
--   `GateOpen` (`GATE_RULES`) reads the open gate where it happens, at the
-    gateway: it fires when any Envoy's router takes a request for the target,
-    whatever answers it, and for no run the gate refused, no check that
-    failed and no request that never reached the gate. The one request the
-    gate lets through rightly is an administrator's, signed in, from outside
-    the home, and it fires for that one too. It sees only the Envoys vmagent
-    reads from the home site: an open gate on a cloud node whose path home
-    is cut goes unseen while the cut lasts, and the canary's run fails there.
+-   **From outside**, at the portal's public name. The name's answer is the
+    proxy's edge, so the request leaves the cluster and comes back through
+    the balancer to a cloud node's Envoy, as a visitor's of a gated route at
+    the cluster's front does whichever way the route's name is published, and
+    that Envoy's check crosses to the portal at home. So a portal published
+    past the proxy is refused. Its name leads to the balancer's own
+    addresses, which Cilium answers on the caller's own node
+    (cluster/architecture.md §3.2), or to the home site's front. Either way a
+    request from home is answered at home, by the worker's Envoy, which
+    answers no visitor to the cluster's front.
+-   **At home**, under the same name at the `lan` VIP. The worker's Envoy
+    answers it, as it answers every client at home, and its check stays on
+    the worker.
+
+A run passes where both are refused, by a 401 or a redirect to the portal, and
+a request that nothing answers is made again within the run
+(`templates/auth-canary.sh`). Its alerts are declared beside it, each read in
+operations.md §10.2:
+
+-   The scheduled-job family's rules over `AUTH_CANARY`: a run with a request
+    that was not refused fails, and a canary that stops running goes stale.
+    Neither says the gate is open, since a run reads a status alone, which the
+    portal's own page and the proxy's errors give too.
+-   `GateOpen` for the cluster's front and `GateOpenAtHome` for the home's
+    (`GATE_RULES`) read the open gate where it happens, at the gateway: each
+    fires when any Envoy's router takes a request for the target at its
+    Gateway, whatever answers it, and for no run the gate refused, no check
+    that failed and no request that never reached the gate. The one request
+    the gate lets through rightly is an administrator's, signed in, and they
+    fire for that one too. They see only the Envoys vmagent reads from the
+    home site: an open gate on a cloud node whose path home is cut goes unseen
+    while the cut lasts, and the canary's run fails there.
 
 **The portal keeps working while the uplink is down**, which it declares
 (`kluster.components.apps.UPLINK_DOWN`): a client at home signs in through an
 outage of the home uplink, so every pod here runs at the home site, the
-canary's included, at the held priority and through its node's
-unreachability. The canary's place there also tells two faults apart: from
-home a lost uplink is silence, and from a cloud node it would be the 403 of a
-gate whose portal does not answer, which is what the canary reports. The
-portal's route has a home side on `lan`, which the component refuses an
-exposure without (`conventions.sso.portal_row`): the `dns` stack rewrites the
-portal's name to the `lan` VIP for a browser at home, and an OpenID Connect
-client's pod dials the name at the same address (`conventions.sso.issuer`).
+canary's included, at the held priority and through its node's unreachability.
+While the worker is down neither the canary nor its alerts run
+(declarative/cluster-infra.md §2). The canary's place there also tells two
+faults apart: from home a lost uplink is silence, and from a cloud node it
+would be the 403 of a gate whose portal does not answer, which is what the
+canary reports. The portal's route has a home side on `lan`, which the
+component refuses an exposure without (`conventions.sso.portal_row`): the
+`dns` stack rewrites the portal's name to the `lan` VIP for a browser at home,
+and an OpenID Connect client's pod dials the name at the same address
+(`conventions.sso.issuer`).
 Each pod carries CPU and memory limits. The server's claim binds where its pod
 is placed, so at home, and the claim's movers run beside it (`claim`); the
 server runs in the claim's blockio class.
@@ -591,10 +603,10 @@ _TARGET = f'{AUTH_CANARY.cronjob}-target'
 _TARGET_LABELS: Mapping[str, str] = {'app.kubernetes.io/name': _TARGET}
 _TARGET_PORT = 8080
 
-#: How long `GateOpen` stays firing after the last reading that holds a
-#: request let through. One open gate among the cloud nodes answers only the
-#: runs that reach its node, and the window is what keeps the alert up between
-#: them.
+#: How long an alert of the open gate stays firing after the last reading that
+#: holds a request let through. One open gate among the cloud nodes answers
+#: only the runs that reach its node, and the window is what keeps the alert up
+#: between them.
 GATE_WINDOW = dt.timedelta(hours=1)
 
 #: The window each reading of the counts is taken over, and how long after an
@@ -603,8 +615,8 @@ GATE_WINDOW = dt.timedelta(hours=1)
 _GATE_READING = dt.timedelta(minutes=5)
 
 
-def _let_through() -> str:
-    """The most requests the router took for the canary's target in any `_GATE_READING` of the last `GATE_WINDOW`; no value where it took none.
+def _let_through(gateway: str) -> str:
+    """The most requests the router took at `gateway` for the canary's target in any `_GATE_READING` of the last `GATE_WINDOW`; no value where it took none.
 
     The gate's filter stands ahead of the router
     (`operator/pkg/model/translation/envoy_http_connection_manager.go` L108-128
@@ -625,31 +637,63 @@ def _let_through() -> str:
     of the counts, so the value is the first of them that grew rather than
     their sum, and may be short of the requests taken.
     """
-    cluster = readings.route_cluster(conventions.GATEWAY_INTERNET, CANARY_NAMESPACE, _TARGET, _TARGET_PORT)
+    cluster = readings.route_cluster(gateway, CANARY_NAMESPACE, _TARGET, _TARGET_PORT)
     over = conventions.duration(_GATE_READING)
     counts = (readings.series(metric, cluster, job=CILIUM_ENVOY_JOB) for metric in readings.ROUTER_TOOK)
     grew = ' or '.join(f'sum(increase({count}[{over}]) and {count} offset {over}) > 0' for count in counts)
     return f'max_over_time(({grew})[{conventions.duration(GATE_WINDOW)}:{conventions.duration(SCRAPE_INTERVAL)}])'
 
 
-#: The open gate's alert (the module's docstring, under the canary), `urgent`
-#: (cluster/architecture.md §4.3). It is a group apart from the scheduled-job
-#: family's rules over `AUTH_CANARY`, since it reads the gateway rather than
-#: the CronJob.
+@dataclass(frozen=True)
+class _OpenGate:
+    """The alert that the gate is open at one Gateway the canary asks it at, and what that means to whoever reads it."""
+
+    alert: str
+    gateway: str
+    title: str
+    meaning: str
+
+
+#: An alert for each Gateway the canary's route is on and each run asks: the
+#: cluster's front, which the cloud nodes' Envoys answer, and the home's,
+#: which the worker's does. That Envoy answers the home site's front on the
+#: internet too, which is why the second speaks of both. Each has a name of
+#: its own, since several alerts of one name are pushed as one, under one
+#: title (operations.md §4).
+_OPEN_GATES = (
+    _OpenGate(
+        'GateOpen',
+        conventions.GATEWAY_INTERNET,
+        '外网的登录保护可能失效',
+        '有请求不该通过却通过了外网入口的登录检查，所有需要登录的应用现在可能从外网谁都能打开。',
+    ),
+    _OpenGate(
+        'GateOpenAtHome',
+        conventions.GATEWAY_LAN,
+        '家里的登录保护可能失效',
+        '有请求不该通过却通过了家里入口的登录检查，要登录的应用在家里网络上可能谁都能打开，直连家里的那些从外网也可能打开。',
+    ),
+)
+
+#: The open gate's alerts (the module's docstring, under the canary), each
+#: `urgent` (cluster/architecture.md §4.3). They are a group apart from the
+#: scheduled-job family's rules over `AUTH_CANARY`, since they read the
+#: gateway rather than the CronJob.
 GATE_RULES = RuleGroup(
     'gate',
-    (
+    tuple(
         AlertRule(
-            alert='GateOpen',
-            expr=_let_through(),
+            alert=opened.alert,
+            expr=_let_through(opened.gateway),
             tier=Tier.URGENT,
             subject=None,
-            title='登录保护可能失效',
-            meaning='有请求不该通过却通过了登录检查，所有需要登录的应用现在可能谁都能打开。',
+            title=opened.title,
+            meaning=opened.meaning,
             first_step='如果刚才不是你自己在测试，马上停掉这些应用。',
             reading=f'放行 {COUNT} 个请求（近 {chinese(GATE_WINDOW)}最多的 {chinese(_GATE_READING)}）',
             playbook=AUTH_CANARY.playbook,
-        ),
+        )
+        for opened in _OPEN_GATES
     ),
 )
 
@@ -823,7 +867,7 @@ def portal_url(exposure: Exposure) -> str:
 
 
 def _canary_host(exposure: Exposure) -> str:
-    """The name the canary asks at, the portal's, which resolves to the proxy's edge; refused where the portal is published past the proxy."""
+    """The name the canary asks at, the portal's, which resolves to the proxy's edge for a pod; refused where the portal is published past the proxy."""
     host = _portal_host(exposure)
     if not isinstance(conventions.sso.portal_row(exposure).internet, Proxied):
         raise ValueError(
@@ -1129,15 +1173,16 @@ def _target(image: ImagePin) -> k8s.core.v1.ContainerArgs:
 
 
 def _canary_job(
-    image: ImagePin, *, run: pulumi.Input[str], host: str, portal: str, constraints: Constraints
+    image: ImagePin, *, run: pulumi.Input[str], host: str, home: str, portal: str, constraints: Constraints
 ) -> k8s.batch.v1.JobTemplateSpecArgs:
-    """The canary's run in curl's `image`: the script the ConfigMap `run` holds, asking `host` for the canary's path, a redirect held to `portal`."""
+    """The canary's run in curl's `image`: the script the ConfigMap `run` holds, asking `host` for the canary's path, where the name resolves and at the address `home`, a redirect held to `portal`."""
     container = k8s.core.v1.ContainerArgs(
         name='canary',
         image=str(image),
         command=['sh', f'{_CANARY_DIRECTORY}/{_CANARY_SCRIPT}'],
         env=[
             k8s.core.v1.EnvVarArgs(name='CANARY_HOST', value=host),
+            k8s.core.v1.EnvVarArgs(name='CANARY_HOME', value=home),
             k8s.core.v1.EnvVarArgs(name='CANARY_PATH', value=CANARY_PATH),
             k8s.core.v1.EnvVarArgs(name='CANARY_PORTAL', value=portal),
         ],
@@ -1401,8 +1446,9 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
             spec=crds.gateway.v1.HTTPRouteSpecArgs(
                 parent_refs=[
                     crds.gateway.v1.HTTPRouteSpecParentRefsArgs(
-                        name=conventions.GATEWAY_INTERNET, namespace=conventions.GATEWAY_NAMESPACE
+                        name=opened.gateway, namespace=conventions.GATEWAY_NAMESPACE
                     )
+                    for opened in _OPEN_GATES
                 ],
                 hostnames=[_portal_host(exposure)],
                 rules=[
@@ -1445,11 +1491,13 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
                     canary_image,
                     run=self.canary_run.metadata.name,
                     host=canary_host,
+                    home=str(conventions.LAN_POOL.default_vip.v4),
                     portal=portal,
                     constraints=self.constraints,
                 ),
             ),
-            opts=self.child_opts(depends_on=[self.canary_run]),
+            # A run asks the route at each of its Gateways.
+            opts=self.child_opts(depends_on=[self.canary_run, self.canary_route]),
         )
         self.canary_rules = operator_object(
             f'{name}-canary',

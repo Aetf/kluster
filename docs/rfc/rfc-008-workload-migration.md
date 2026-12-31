@@ -1417,6 +1417,10 @@ passthrough's is the pod's own at either Gateway.
 their gate is all that guards them and the home has none: a device at
 home takes the cloud path to each.
 
+> **Updated:** 2026-12-30. A gate stands on a row's home side too, as the
+> note on the gate below records. Neither row has a home side, and the
+> home having no gate is no longer what keeps one off.
+
 **A name with no public side needs a service that is home-only by
 intention.** Each of these is, by what the code declares: `go` and
 `imap`, each "LAN-only"; `shoko` and seedwatch, which have a LAN address
@@ -1445,6 +1449,15 @@ without one. So `bt` is gated from the internet and not from the home.
 That narrows cluster-infra.md §2's list of applications behind the gate
 to their `internet` row. `route` emits one `HTTPRoute` per Gateway the
 row sets.
+
+> **Updated:** 2026-12-30. A gate stands on every Gateway its row is on, at
+> home too, and a home side that stays open says why in the row, by the
+> value `Ungated`. With the gate on `internet` alone, a home side nobody
+> had to answer for was open to every device at home and to every pod of
+> the cluster, and `bt`'s interface can run a program. `spool`'s stays open
+> for the printer, which has no account, and `bt`'s until the gate admits
+> the applications that dial it. A row at home alone may have a gate
+> ([declarative/dns.md](../declarative/dns.md) §5).
 
 **A gate is declared on the row, not at the call**, so the census says
 which names are gated. Three route details stay in the component that

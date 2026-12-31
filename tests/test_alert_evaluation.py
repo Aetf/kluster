@@ -5115,9 +5115,14 @@ def _portal(group: Group) -> Iterator[Case]:
     )
 
 
-#: The cluster Envoy forwards the canary's route to, its target's, as Envoy
-#: names it; `tests/test_apps_authelia.py` holds the rule to the route.
-CANARY_CLUSTER = f'{conventions.GATEWAY_NAMESPACE}/cilium-gateway-internet-gw/auth-canary_auth-canary-target_8080'
+#: The cluster each Gateway's Envoy forwards the canary's route to, its
+#: target's, as Envoy names it; `tests/test_apps_authelia.py` holds the rules
+#: to the route.
+CANARY_CLUSTERS = {
+    gateway: f'{conventions.GATEWAY_NAMESPACE}/cilium-gateway-{gateway}/auth-canary_auth-canary-target_8080'
+    for gateway in ('internet-gw', 'lan-gw')
+}
+CANARY_CLUSTER = CANARY_CLUSTERS['internet-gw']
 
 #: Envoy's counts, on a cluster, of the requests its router takes, by what
 #: becomes of one: sent on a connection, waiting for one, and with no endpoint
@@ -5163,6 +5168,17 @@ def _gate(group: Group) -> Iterator[Case]:
         ('waits for a connection and is then sent, and counts once', {WAITING: once, SENT: once}),
     ):
         yield Case(f'a request {name}', _taken(counts, until), fires)
+    # The other Gateway's runs are refused at the same time: each road's alert is its own.
+    home = group.rule('GateOpenAtHome')
+    yield Case(
+        'a request is let through at home alone',
+        [*_taken({}, until), *_taken({SENT: once}, until, CANARY_CLUSTERS['lan-gw'])],
+        [
+            Check(at - MARGIN, home['alert']),
+            Check(at + MARGIN, home['alert'], [Alert(home, count=1)]),
+            Check(at + MARGIN, alert),
+        ],
+    )
 
     def silent(name: str, inputs: Sequence[Series], end: dt.timedelta) -> Case:
         return Case(name, inputs, [Check(_minutes(minute), alert) for minute in range(1, end // _minutes(1))])

@@ -802,11 +802,16 @@ REFUSED: dict[str, tuple[Callable[[], object], Callable[[], object]]] = {
         lambda: routes.Port('cast', 8009, conventions.Transports.TCP, lan=routes.Vip('cast'), media=routes.Vip('cast')),
         lambda: routes.Port('cast', 8009, conventions.Transports.TCP, media=routes.Vip('cast')),
     ),
-    'a gate off internet': (
-        lambda: routes.Route('photos', lan=routes.REWRITE, gate=routes.Gate.SESSION),
-        lambda: routes.Route('photos', internet=REASON, lan=routes.REWRITE, gate=routes.Gate.SESSION),
+    'an ungated home side with no gate to leave off': (
+        lambda: routes.Route('photos', internet=REASON, lan=routes.Ungated('a printer')),
+        lambda: routes.Route('photos', internet=REASON, lan=routes.Ungated('a printer'), gate=routes.Gate.SESSION),
+    ),
+    'a gate that stands on no side': (
+        lambda: routes.Route('photos', media=routes.Ungated('a printer'), gate=routes.Gate.SESSION),
+        lambda: routes.Route('photos', media=routes.REWRITE, gate=routes.Gate.SESSION),
     ),
     'an empty reason': (lambda: routes.Direct(''), lambda: routes.Direct('a reason')),
+    'an ungated side with an empty reason': (lambda: routes.Ungated(''), lambda: routes.Ungated('a reason')),
     'a route in no zone': (
         lambda: routes.Route('photos', internet=routes.PROXIED, zones=()),
         lambda: routes.Route('photos', internet=routes.PROXIED, zones=conventions.PRIMARY_ONLY),

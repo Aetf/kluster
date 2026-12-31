@@ -89,6 +89,7 @@ __all__ = (
     'Route',
     'RouteRow',
     'SiteForward',
+    'Ungated',
     'Vip',
     'apex_zones',
     'ports',
@@ -157,6 +158,17 @@ class Bare:
     """On `lan`: rewritten as `Rewrite` is, with the bare label and `<label>.h.ucw.phd` rewritten to the LAN VIP and the bare label redirected to the full name on `lan-gw`."""
 
 
+@dataclass(frozen=True)
+class Ungated:
+    """On `lan` or `media`: rewritten as `Rewrite` is, with the row's gate left off this side, and why."""
+
+    reason: str
+
+    def __post_init__(self) -> None:
+        if not self.reason:
+            raise ValueError("a home side the row's gate is left off says why")
+
+
 #: The plain values: published behind the proxy, and the two home sides.
 PROXIED = Proxied()
 REWRITE = Rewrite()
@@ -205,13 +217,12 @@ class Route:
     host: str
     """The label, relative to each zone it is published in."""
     internet: Proxied | Direct | SiteForward | None = None
-    lan: Rewrite | Bare | None = None
-    media: Rewrite | None = None
+    lan: Rewrite | Bare | Ungated | None = None
+    media: Rewrite | Ungated | None = None
     gate: Gate | None = None
-    """What the gate asks the portal for, on `internet`; `None` for no gate.
-    It is independent of the value of `internet`: either front of that
-    audience asks the portal, whichever way a request came (declarative/dns.md
-    §5)."""
+    """What the gate asks the portal for; `None` for no gate. It stands on
+    every side the row sets, whichever way a request came, but a home side
+    that is `Ungated` (declarative/dns.md §5)."""
     zones: tuple[str, ...] = PRIMARY_ONLY
     """Which zones serve the application. The default is the primary alone: a
     name costs a certificate in every zone it is published in, so a row names
@@ -236,8 +247,8 @@ class Route:
         if self.internet is None and self.lan is None and self.media is None:
             raise ValueError(f'{what} sets none of `internet`, `lan` and `media`, so nobody reaches it')
         _refuse_sides(self.lan, self.media, what=what)
-        if self.gate is not None and self.internet is None:
-            raise ValueError(f'{what} has a gate and is not on `internet`; the home has no gate')
+        if isinstance(self.lan or self.media, Ungated) and (self.gate is None or self.internet is None):
+            raise ValueError(f'{what} says why its home side is open and has no gate on another side')
         if not self.zones:
             raise ValueError(f'{what} is published in no zone')
         for path in self.paths:
@@ -588,12 +599,20 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
             ports=(Port('stdiscosrv', 8443, Transports.TCP, internet=Balancer(), lan=Vip('syncapi')),),
         ),
         # The torrent server's interface (rfc-008 §5.7), through the proxy
-        # behind the portal's session and at home on `lan`; it polls the
+        # behind the portal's session and at home on `lan`, open there to the
+        # applications that sign in at the server itself; it polls the
         # server with short requests, and holds none open. And its peer port,
         # through the site's forward and pinhole: inbound peer traffic lands
         # where its outbound traffic leaves, the worker's own address.
         'qbittorrent': Exposure(
-            routes=(Route('bt', internet=PROXIED, lan=REWRITE, gate=Gate.SESSION),),
+            routes=(
+                Route(
+                    'bt',
+                    internet=PROXIED,
+                    lan=Ungated('until the gate admits the applications that dial it'),
+                    gate=Gate.SESSION,
+                ),
+            ),
             ports=(Port('qbittorrent-peer', 53363, Transports.TCP_AND_UDP, internet=SiteForward()),),
         ),
         # seedwatch, the reaper beside that server, at home on `lan` alone,
@@ -656,12 +675,20 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
         # browser at home (`go/<link>`); emailproxy, a raw port at the LAN
         # VIP dialed at `imap`, on TLS it serves itself; and spoolman, through
         # the proxy behind the portal's session and at home on `media`,
-        # ungated, which is how the printer on the IoT VLAN reaches it,
-        # holding the printer's socket open until there is news.
+        # open there to the printer on the IoT VLAN, whose socket it holds
+        # open until there is news.
         'golinks': Exposure(routes=(Route('go', lan=BARE),)),
         'emailproxy': Exposure(ports=(Port('imap', 1993, Transports.TCP, lan=Vip('imap')),)),
         'spoolman': Exposure(
-            routes=(Route('spool', internet=PROXIED, media=REWRITE, gate=Gate.SESSION, answers=Answers.HELD_OPEN),)
+            routes=(
+                Route(
+                    'spool',
+                    internet=PROXIED,
+                    media=Ungated('the printer, which has no account at the portal'),
+                    gate=Gate.SESSION,
+                    answers=Answers.HELD_OPEN,
+                ),
+            )
         ),
         # The memory service, a resource server of the portal
         # (declarative/workloads.md §4): through the proxy with no gate, in
@@ -713,7 +740,7 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
         # clients that cannot follow a redirect: at the home site's front,
         # since a film is tens of GB, past the proxy and past every cloud
         # node. A download holds its request open for as long as it lasts.
-        # It has no home side, where nobody would be asked for a password.
+        # It has no home side, since the people it is for are outside.
         'library': Exposure(
             routes=(Route('library', internet=SiteForward(), gate=Gate.BASIC, answers=Answers.HELD_OPEN),)
         ),
