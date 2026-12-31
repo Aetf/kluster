@@ -78,7 +78,7 @@ versions:image-hath-exporter: ghcr.io/fluent/fluent-bit:5.2.1@sha256:8db4e4fc100
 # Wave B, and the device relay that backs every row naming a device.
 versions:image-spoolman: ghcr.io/donkie/spoolman:0.27.0@sha256:7aba565eff774c6dda212d4204de8fa30bf68d513127ef875cc7ef3197a4664e
 versions:image-device-relay: docker.io/alpine/socat:1.8.1.3@sha256:e8a6e8868a8e6e01d9c2c321a8f8d4474d2d741d962462e5c5a124a8e66a0055
-versions:image-golinks: ghcr.io/aetf/golinks:20260821-df12751@sha256:141b0c5c19264b189b43942afd93e54b177d346f287414bf45ade84397f3dbea
+versions:image-golinks: ghcr.io/aetf/golinks:20260821-df12751@sha256:d777510aa77c86f49f41967069c404ef8dc9bfa39b240a0a06720e44b25184e0
 versions:image-emailproxy: ghcr.io/aetf/emailproxy:2026.7.3@sha256:277d838c15aaaf29b4329eee7cce9bf01d6d5110deafad35adc8e8b07c96e4bb
 
 # Wave C. immich's server and its machine-learning service are one release
