@@ -1658,6 +1658,10 @@ fix, and the diff is the only artifact that disagrees.
         else a case runs — a child process's poll loop, the per-case bound —
         keeps the real clock. `oci_clock`, installed as `unhurried` by every
         suite that reaches `oci_iam`'s waits, is the form.
+
+        A wait that polls reads its fake at every poll, some hundreds of
+        times in a simulated hour, so the fake answers such a read without
+        starting a process, as `Remote` in `tests/memory_forge.py` does.
     -   **A wait on something real waits for its condition, not for a
         duration**: a process the case started prints a line, writes a file,
         answers on its port, exits. The case blocks on the event where there

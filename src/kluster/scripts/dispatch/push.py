@@ -29,6 +29,7 @@ import json
 import logging
 from collections.abc import Collection
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 from kluster.lib import Refused
@@ -65,9 +66,13 @@ class Checkout:
     def jj(self, *args: str) -> str:
         return run_local(['jj', '--color=never', *args], self.root, timeout=TIMEOUT)
 
+    @cached_property
+    def store(self) -> str:
+        """The git repository that every workspace shares."""
+        return self.jj('git', 'root').strip()
+
     def git(self, *args: str, answers: Collection[int] = (0,)) -> str:
-        store = self.jj('git', 'root').strip()
-        return run_local(['git', '--git-dir', store, *args], self.root, timeout=TIMEOUT, answers=answers)
+        return run_local(['git', '--git-dir', self.store, *args], self.root, timeout=TIMEOUT, answers=answers)
 
     @property
     def primary(self) -> bool:

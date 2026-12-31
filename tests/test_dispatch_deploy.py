@@ -11,15 +11,15 @@ from __future__ import annotations
 import fcntl
 import json
 import logging
-import sys
+import os
 from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pinned_tools
-import process_sessions
 import pytest
 from memory_forge import SESSION, TAKES, World, run
 
@@ -895,42 +895,33 @@ def test_asking_lock_is_independent_of_merge_lock_and_serializes_concurrent_hold
     assert json.loads(asked_path.read_text(encoding='utf-8')) == {'opening-a': 10}
     assert not asked_path.with_name(f'{merge.ASKED}.new').exists()
 
-    # A concurrent process holding `asking()` blocks another caller on `LOCK_ASK` until it writes and releases.
-    script = (
-        'import sys; from pathlib import Path; '
-        'from kluster.scripts.dispatch.merge import Jj; '
-        'checkout = Jj(Path(sys.argv[1])); '
-        'cm = checkout.asking(); '
-        'asked = cm.__enter__(); '
-        'asked["opening-b"] = 20; '
-        'print("locked", flush=True); '
-        'sys.stdin.read(); '
-        'cm.__exit__(None, None, None)'
-    )
-    with process_sessions.started(
-        [sys.executable, '-c', script, str(world.checkout)],
-        stdin=process_sessions.PIPE,
-        stdout=process_sessions.PIPE,
-        text=True,
-    ) as child:
-        assert child.stdout is not None and child.stdin is not None
-        assert child.stdout.readline().strip() == 'locked'
+    # Another holder of `asking()` blocks this one on `LOCK_ASK` until it writes and releases. The lock is of the open
+    # file, so the two contend in one process as they do in two.
+    with ExitStack() as other:
+        other.enter_context(checkout.asking())['opening-b'] = 20
         contended = False
-        real_flock = fcntl.flock
+        real_flock, real_replace = fcntl.flock, os.replace
+
+        def refused(fd: Any) -> None:
+            with pytest.raises(BlockingIOError):
+                real_flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        def replaces(staged: Path, path: Path) -> None:
+            with ask_lock.open('a') as probe:
+                refused(probe)
+            real_replace(staged, path)
 
         def flock(fd: Any, operation: int) -> None:
             nonlocal contended
-            if operation == fcntl.LOCK_EX:
-                with pytest.raises(BlockingIOError):
-                    real_flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if operation == fcntl.LOCK_EX and not contended:
+                refused(fd)
                 contended = True
-                assert child.stdin is not None
-                child.stdin.close()
+                other.close()
             real_flock(fd, operation)
 
+        monkeypatch.setattr(os, 'replace', replaces)
         monkeypatch.setattr(fcntl, 'flock', flock)
         with checkout.asking() as asked:
             assert contended
             assert asked == {'opening-a': 10, 'opening-b': 20}
-        assert child.wait(timeout=10) == 0
     assert ask_lock.exists()

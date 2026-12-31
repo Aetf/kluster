@@ -518,19 +518,23 @@ class _Lander:
             self._answer(pull, thread, f'No ready record of it stands on #{thread.number}.')
             return None
         self.repository.have(stands.head)
-        refusals = check(self.forge, self.repository, pull, dispatch, stands)
+        # Read after the record, since what that names may stand on a later `main` than this round's: a session of this
+        # machine fetches before it posts one.
+        main = self.repository.main()
+        refusals = check(self.forge, self.repository, pull, dispatch, stands, main)
         why = '\n'.join(f'- {refusal}' for refusal in refusals)
         if any(refusal.precondition in {Precondition.HEAD, Precondition.CLOSED} for refusal in refusals):
             self._answer(pull, thread, why)
             return None
-        on = self.repository.base(stands.head, stands.start, pull.head)
+        start = stands.start or main
+        on = self.repository.base(stands.head, start, pull.head)
         assert on is not None, '`check` refuses a head that is no rebase of the reviewed one'
         member = Member(
             pull=pull,
             dispatch=dispatch,
             stands=stands,
             lower=holds.lower(self.forge, stands),
-            own=tuple(self.repository.own(stands.head, stands.start)),
+            own=tuple(self.repository.own(stands.head, start)),
             on=on,
         )
         if refusals:
@@ -777,10 +781,12 @@ class _Lander:
         carried = f' (for {_numbers(numbers)})' if below else ''
         self._note(f'waiting for the checks of #{top.number} at {commit[:12]}{carried}')
         log.info(
-            'waiting for the checks at %s, the head of #%d, which stand for %s (usually ten to twenty minutes)',
+            'waiting for the checks at %s, the head of #%d, which stand for %s: as long as the slowest of them, and %d '
+            'minutes from their start at most',
             commit[:12],
             top.number,
             _numbers(numbers),
+            self.wait.round // 60,
         )
         while (judged := self._judge(top, commit, past)).verdict is Verdict.PENDING:
             self.failing = None

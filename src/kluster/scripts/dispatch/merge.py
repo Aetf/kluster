@@ -349,12 +349,15 @@ class Repository(Protocol):
         """Whether `ancestor` is `commit` or below it."""
         ...
 
-    def forked_at(self, commit: str) -> datetime:
-        """When the commit was committed at which `commit` leaves the forge's `main`."""
+    def forked_at(self, commit: str, main: str) -> datetime:
+        """When the commit was committed at which `commit` leaves `main`."""
         ...
 
-    def own(self, head: str, start: str | None) -> list[str]:
-        """The commits of `head` after `start`, or that the forge's `main` does not hold, the lowest first.
+    def own(self, head: str, start: str) -> list[str]:
+        """The commits of `head` that `start` does not hold, the lowest first.
+
+        `start` is the head of the pull request that `head` is built on, or
+        the forge's `main` where it is built on that alone.
 
         Raises `NotLinear` where one of them is a merge.
         """
@@ -372,7 +375,7 @@ class Repository(Protocol):
         """
         ...
 
-    def base(self, head: str, start: str | None, there: str) -> str | None:
+    def base(self, head: str, start: str, there: str) -> str | None:
         """What the own commits of `head` after `start` stand on at `there`; None where `there` is no exact rebase of them.
 
         It is one where the same number of commits up to it, rebuilt on what
@@ -380,7 +383,7 @@ class Repository(Protocol):
         """
         ...
 
-    def held_by(self, head: str, start: str | None, branch: str) -> list[str]:
+    def held_by(self, head: str, start: str, branch: str, main: str) -> list[str]:
         """The branches on the forge, `main` and others than `branch`, that hold a commit of `head`'s own, and not `head`.
 
         A commit is told by its change id, which a rebase keeps. A branch that
@@ -544,12 +547,12 @@ class Jj:
     def contains(self, commit: str, ancestor: str) -> bool:
         return self._git('merge-base', ancestor, commit, answers=(0, 1)).strip() == ancestor
 
-    def forked_at(self, commit: str) -> datetime:
-        fork = self._git('merge-base', self.main(), commit).strip()
+    def forked_at(self, commit: str, main: str) -> datetime:
+        fork = self._git('merge-base', main, commit).strip()
         return datetime.fromtimestamp(int(self._git('show', '-s', '--format=%ct', fork)), UTC)
 
-    def own(self, head: str, start: str | None) -> list[str]:
-        listed = self._git('rev-list', '--reverse', '--parents', head, f'^{start or self.main()}').splitlines()
+    def own(self, head: str, start: str) -> list[str]:
+        listed = self._git('rev-list', '--reverse', '--parents', head, f'^{start}').splitlines()
         commits = [line.split() for line in listed]
         merge = next((commit for commit, *parents in commits if len(parents) != 1), None)
         if merge is not None:
@@ -579,7 +582,7 @@ class Jj:
             ).strip()
         return onto
 
-    def base(self, head: str, start: str | None, there: str) -> str | None:
+    def base(self, head: str, start: str, there: str) -> str | None:
         commits = self.own(head, start)
         if not commits:
             return None
@@ -601,9 +604,8 @@ class Jj:
         changes = ((commit, _CHANGE.search(rest)) for commit, rest in zip(raw[::2], raw[1::2], strict=True))
         return {found[1] if found is not None else commit for commit, found in changes}
 
-    def held_by(self, head: str, start: str | None, branch: str) -> list[str]:
-        main = self.main()
-        own, top = self._changes(head, f'^{start or main}'), self._changes('-1', head)
+    def held_by(self, head: str, start: str, branch: str, main: str) -> list[str]:
+        own, top = self._changes(head, f'^{start}'), self._changes('-1', head)
         others = {MAIN: self._changes(main, f'^{head}')}
         listed = self._git('for-each-ref', '--format=%(objectname) %(refname:lstrip=3)', 'refs/remotes/origin')
         for tip, name in map(str.split, listed.splitlines()):
@@ -665,7 +667,7 @@ class Lower:
     head: str
 
 
-def built_on(forge: MergeForge, repository: Repository, pull: PullRequest, head: str) -> Lower | None:
+def built_on(forge: MergeForge, repository: Repository, pull: PullRequest, head: str, main: str) -> Lower | None:
     """The pull request `pull` is built on at `head`; None where it is built on `main` alone.
 
     That is the one whose review read the nearest commit below `head`: the
@@ -676,10 +678,10 @@ def built_on(forge: MergeForge, repository: Repository, pull: PullRequest, head:
     was built on a head of the lower one that no review read. Landed whole,
     they would land that one's too.
     """
-    below = repository.own(head, None)[:-1]
+    below = repository.own(head, main)[:-1]
     if not below:
         return None
-    since = repository.forked_at(head)
+    since = repository.forked_at(head, main)
     log.info("listing the pull requests' comments since %s, for what is under #%d", since.date(), pull.number)
     discussed = forge.discussed(since)
     found = next(
@@ -691,7 +693,7 @@ def built_on(forge: MergeForge, repository: Repository, pull: PullRequest, head:
         ),
         None,
     )
-    others = repository.held_by(head, found.head if found is not None else None, pull.branch)
+    others = repository.held_by(head, found.head if found is not None else main, pull.branch, main)
     if others:
         raise StackUntold(
             f'{head} holds a commit of {", ".join(others)} that no review of a head it is built on names, so nothing '
@@ -701,17 +703,18 @@ def built_on(forge: MergeForge, repository: Repository, pull: PullRequest, head:
     return found
 
 
-def parted(forge: MergeForge, repository: Repository, on: int, start: str) -> str | None:
+def parted(forge: MergeForge, repository: Repository, on: int, start: str, main: str) -> str | None:
     """Why a branch built on `start`, a head of pull request `on`, does not land on what `on` came to; None where it may.
 
-    It may where `on` landed as an exact rebase of `start`, and it waits while `on` is open.
+    It may where `on` landed as an exact rebase of `start`, and it waits while `on` is open. `main` may be
+    older than that landing.
     """
     lower = forge.pull_request(on)
     if lower.state == 'OPEN':
         return None
     if lower.state == MERGED:
         repository.have(lower.landed)
-        if repository.contains(lower.landed, start) or repository.base(start, None, lower.landed) is not None:
+        if repository.contains(lower.landed, start) or repository.base(start, main, lower.landed) is not None:
             return None
     came_to = 'landed as another change' if lower.state == MERGED else 'is closed without a merge'
     return (
@@ -737,7 +740,7 @@ def not_landing(pull: PullRequest) -> str | None:
     return None
 
 
-def strangers(forge: MergeForge, repository: Repository, pull: PullRequest, head: str) -> list[str]:
+def strangers(forge: MergeForge, repository: Repository, pull: PullRequest, head: str, main: str) -> list[str]:
     """What the commits of `head` hold that neither the account that opened `pull` nor a workflow of the repository made.
 
     The committer is read beside the author, since a commit somebody amends
@@ -745,7 +748,7 @@ def strangers(forge: MergeForge, repository: Repository, pull: PullRequest, head
     """
     own = {pull.author, ACTIONS}
     try:
-        commits = repository.own(head, None)
+        commits = repository.own(head, main)
     except NotLinear as exc:
         return [str(exc)]
     found: list[str] = []
@@ -890,12 +893,14 @@ def _refusal(pull: PullRequest, dispatch: Dispatched, standing: Standing) -> Ref
 
 
 def check(
-    forge: MergeForge, repository: Repository, pull: PullRequest, dispatch: Dispatched | None, stands: Ready
+    forge: MergeForge, repository: Repository, pull: PullRequest, dispatch: Dispatched | None, stands: Ready, main: str
 ) -> list[Refusal]:
     """Every precondition `pull`, which has not merged, fails to land by the ready record `stands`.
 
     `dispatch` is what `opener` gives of it. The commits both name are in the
-    store (`Repository.have`).
+    store (`Repository.have`). `main` is the forge's as the caller read it
+    last, after `pull` and `stands`, since either may stand on what landed a
+    moment before.
     """
     refusals: list[Refusal] = []
     unfit = not_landing(pull)
@@ -904,9 +909,9 @@ def check(
     if dispatch is not None:
         refusals += _by_dispatch(forge, pull, dispatch, stands)
     else:
-        others = strangers(forge, repository, pull, stands.head)
+        others = strangers(forge, repository, pull, stands.head, main)
         refusals += [_no_bump(pull, others)] if others else []
-    head = _moved(forge, repository, pull, stands)
+    head = _moved(forge, repository, pull, stands, main)
     if head is not None:
         refusals.append(Refusal(Precondition.HEAD, head))
     unread = unreviewed(pull, dispatch, stands.head)
@@ -981,10 +986,10 @@ def _lacking(dispatch: Dispatched, stands: Ready) -> list[Refusal]:
     ]
 
 
-def _moved(forge: MergeForge, repository: Repository, pull: PullRequest, stands: Ready) -> str | None:
+def _moved(forge: MergeForge, repository: Repository, pull: PullRequest, stands: Ready, main: str) -> str | None:
     """Why what the forge holds of `pull` is not what `stands` names; None where it is."""
     try:
-        if repository.base(stands.head, stands.start, pull.head) is None:
+        if repository.base(stands.head, stands.start or main, pull.head) is None:
             return (
                 f"#{pull.number}'s head on the forge is {pull.head}, neither the reviewed {stands.head} nor an exact "
                 "rebase of it: someone else moved the branch (§2 rule 7), and the forge's timeline names when"
@@ -995,7 +1000,7 @@ def _moved(forge: MergeForge, repository: Repository, pull: PullRequest, stands:
         return None
     if stands.on is None:
         return f'its ready record names {stands.start}, which it is built on, and not the pull request of it'
-    return parted(forge, repository, stands.on, stands.start)
+    return parted(forge, repository, stands.on, stands.start, main)
 
 
 def closing_as_described(pull: PullRequest, dispatch: Dispatched) -> Dispatched:
@@ -1051,6 +1056,7 @@ def queue(forge: MergeForge, repository: Repository, asked: Asked, session: str)
     refusals: list[Refusal] = []
     if dispatch is None or not merged:
         repository.fetch()
+        main = repository.main()
         repository.have(pull.head)
         try:
             repository.have(asked.head)
@@ -1060,14 +1066,14 @@ def queue(forge: MergeForge, repository: Repository, asked: Asked, session: str)
             refusals += _public(asked)
         else:
             try:
-                lower = built_on(forge, repository, pull, asked.head)
+                lower = built_on(forge, repository, pull, asked.head, main)
             except StackUntold as exc:
                 refusals.append(Refusal(Precondition.HEAD, str(exc)))
             except NotLinear:
                 pass  # which `check` refuses
             else:
                 stands = replace(stands, start=lower.head, on=lower.number) if lower is not None else stands
-        refusals += check(forge, repository, pull, dispatch, stands)
+        refusals += check(forge, repository, pull, dispatch, stands, main)
     elif latest is not None and latest.session in dispatch.holders and (asked.remains, asked.word) == (None, None):
         stands = latest
     elif session in dispatch.holders:
@@ -1204,9 +1210,12 @@ def _landed(repository: Repository, name: str, stands: Ready, head: str) -> bool
         return False
     for commit in (stands.head, head):
         repository.have(commit)
-    if any(repository.contains(commit, on) for commit in (stands.head, head, repository.main())):
+    # Read here, since any session of this machine may have fetched, and moved the workspace onto, a later one than
+    # the landing went by.
+    main = repository.main()
+    if any(repository.contains(commit, on) for commit in (stands.head, head, main)):
         return True
-    return repository.base(stands.head, stands.start, on) is not None
+    return repository.base(stands.head, stands.start or main, on) is not None
 
 
 def _remove(

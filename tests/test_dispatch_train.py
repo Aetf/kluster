@@ -48,6 +48,9 @@ BOT = 'renovate[bot]'
 SOMEBODY = 'somebody'
 #: An issue no member has, and the number of none.
 BYSTANDER, NO_ISSUE = 990, 991
+#: The pause between two readings, in seconds, where a landing goes round whole at each: a third of the time for which
+#: it has a call go on failing, which then ends where it does with a shorter pause.
+SELDOM = Wait.head / 3
 
 
 @pytest.fixture(scope='module', autouse=True)
@@ -62,11 +65,18 @@ class Killed(BaseException):
 
 @dataclass(frozen=True)
 class Hooked(Jj):
-    """A checkout that calls `pushed` after a push, and before each fetch and each push the next of its list."""
+    """A checkout that calls `pushed` after a push, and the next of its list before each fetch and push and after `main`."""
 
     pushed: Callable[[str], object] = lambda what: None
     pushing: list[Callable[[], object]] = field(default_factory=list[Callable[[], object]])
     fetching: list[Callable[[], object]] = field(default_factory=list[Callable[[], object]])
+    read: list[Callable[[], object]] = field(default_factory=list[Callable[[], object]])
+
+    def main(self) -> str:
+        main = super().main()
+        if self.read:
+            self.read.pop(0)()
+        return main
 
     def fetch(self) -> None:
         if self.fetching:
@@ -92,6 +102,11 @@ class Otherwise(Jj):
         path = self.root / '.git' / 'otherwise'
         _ = path.write_text(f'{headers}\nbuilt-by another git\n\n{message}')
         return self._git('hash-object', '-t', 'commit', '-w', str(path)).strip()
+
+
+@dataclass(frozen=True)
+class OtherwiseHooked(Hooked, Otherwise):
+    """A checkout of both kinds."""
 
 
 @pytest.fixture
@@ -450,6 +465,7 @@ def test_landers_that_build_the_same_queue_otherwise_land_it_once(world: World, 
         assert not world.land(second(there), ELSEWHERE)
 
     world.forge.clock.in_pause = [starts]
+    world.forge.clock.poll = SELDOM
 
     assert not world.land(first(world.checkout))
 
@@ -459,6 +475,67 @@ def test_landers_that_build_the_same_queue_otherwise_land_it_once(world: World, 
     [(a, b)] = pushed
     assert not {a, b} & set(world.git('rev-list', 'main').split())
     assert world.forge.moves['the-b'][0].at >= world.forge.moves['the-b'][1].at + timedelta(seconds=TAKES)
+
+
+def _withdrawn(world: World) -> None:
+    world.withdraw(C)
+
+
+def _blocked(world: World) -> None:
+    world.forge.add(BYSTANDER, 'area/ops', 'kind/task')
+    world.forge.link(BYSTANDER, world.members[C].issue)
+
+
+def _outrun(world: World) -> None:
+    """`main` moves, so the train that is watched lands no more, and another is pushed."""
+    _ = _moves(world, 'between.txt')()
+
+
+@pytest.mark.parametrize('happens', [_withdrawn, _blocked, _outrun])
+def test_a_landing_that_watches_a_train_built_otherwise_acts_at_once_on_what_happens_meanwhile(
+    world: World, happens: Callable[[World], None]
+) -> None:
+    """The other lander has died, so nothing but the end of its run would end a wait for that alone."""
+    for name in (A, B, C):
+        world.add(name)
+    _ran(world)
+    _moves(world)()
+    world.queue(A, B)
+    with pytest.raises(Killed):
+        _ = world.land(OtherwiseHooked(world.elsewhere(), pushed=_dies), ELSEWHERE)
+    watched = world.head(B)
+    world.queue(C)
+    acted: list[bool] = []
+
+    def next_pause() -> None:
+        acted.append(world.head(B) != watched)
+
+    world.forge.clock.in_pause = [lambda: happens(world), next_pause]
+
+    out = world.land(asked=C)
+
+    if happens is _outrun:
+        assert acted == [True] and not out
+    else:
+        # The landing has ended with the pause in which it happened.
+        assert list(out) == [C] and not acted
+        assert (world.head(B), world.moves()) == (watched, 0)
+
+
+def test_a_landing_from_a_workspace_that_is_no_worktree_lands_on_the_main_that_moved(world: World) -> None:
+    """A fetch there leaves git's own `refs/remotes` as they were, and a lander that goes by them never lands."""
+    world.add(A)
+    world.add(B)
+    _ran(world)
+    world.queue(A, B)
+    _moves(world)()
+    _ = run(world.checkout, 'jj', 'workspace', 'add', '--no-colocate', '-r', 'main', str(world.place('here')))
+    # A round fetches once, or twice where it moves `main`, and one that is refused the move pauses for nothing.
+    rounds: list[Callable[[], object]] = [*[lambda: None] * 8, lambda: pytest.fail('it goes round without end')]
+
+    assert not world.land(Hooked(world.place('here'), fetching=rounds))
+
+    world.ended(A, B)
 
 
 def test_a_lander_that_read_the_queue_earlier_lands_nothing_that_left_it(world: World) -> None:
@@ -699,6 +776,7 @@ def test_a_member_a_call_goes_on_failing_for_keeps_its_place_and_no_other_waits_
     world.add(B)
     world.add(C)
     world.queue(B, A, C)
+    world.forge.clock.poll = SELDOM
     fails(world, monkeypatch)
 
     with pytest.raises(Stopped, match=f'^#{world.members[A].number}: '):
@@ -760,6 +838,32 @@ def test_a_member_built_on_one_that_landed_lands_its_own_commit_alone(world: Wor
 
     world.ended(B, C)
     assert world.git('diff', '--name-only', main, 'main').split() == ['c.txt', 'shared.txt']
+
+
+def test_a_member_queued_again_as_the_one_below_it_lands_is_judged_by_the_main_that_its_record_stands_on(
+    world: World,
+) -> None:
+    """The landing has fetched by then, and reads the new record, which names no lower one any longer.
+
+    Its head was rebased off the lower one before, by its own commit alone.
+    """
+    world.add(B)
+    world.add(C, on='the-b')
+    _ran(world)
+    world.queue(C)
+    repository, c = Jj(world.checkout), world.members[C]
+    alone = repository.rebuild(repository.own(c.reviewed, world.members[B].reviewed), repository.main())
+    assert alone is not None
+    repository.push({c.branch: (c.reviewed, alone)})
+    _ran(world)
+
+    def lands() -> None:
+        world.forge.fast_forward(world.head(B))
+        world.queue(C)
+
+    assert not world.land(Hooked(world.checkout, read=[lands]))
+
+    assert (world.main(), world.queued(), world.answers(C)) == ([B, C], [], [])
 
 
 def _another_round(world: World) -> None:
@@ -1014,6 +1118,7 @@ def test_a_forge_that_goes_on_failing_stops_the_landing_with_the_queue_as_it_is(
     world.add(A)
     _ran(world)
     world.queue(A)
+    world.forge.clock.poll = SELDOM
     world.forge.blocked = True
 
     with pytest.raises(Stopped, match='Branch is protected'):
@@ -1278,7 +1383,11 @@ def test_a_pull_request_of_another_app_is_no_bump(world: World) -> None:
 
 
 def test_a_bump_is_closed_out_as_one_though_an_ended_dispatch_names_its_branch(world: World) -> None:
-    """Renovate names the branch of each version alike, and an issue that such a dispatch left open is claimed anew."""
+    """Renovate names the branch of each version alike, and an issue that such a dispatch left open is claimed anew.
+
+    The bump is made on a `main` that the checkout fetches as it is queued, whose commits are none of the bump's.
+    """
+    _moves(world)()
     _bump(world, A)
     world.forge.add(BYSTANDER, 'area/ops', 'kind/task')
     front = f'issue: {BYSTANDER}\nrole: builder\ndone: It lands.\nowned: [other.md]\ncloses: false\n'

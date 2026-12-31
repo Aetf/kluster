@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pinned_tools
 import pytest
-from memory_forge import Remote, cloned, repositories, run
+from memory_forge import Remote, alone, cloned, made_once, plain, run
 
 from kluster.lib import workstation
 from kluster.scripts.dispatch import cli
@@ -102,32 +102,50 @@ BOTH = pytest.mark.parametrize('worktree', [True, False])
 
 
 @pytest.fixture
-def desk(
+def desks(
     worktree: bool,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     caplog: pytest.LogCaptureFixture,
-) -> Desk:
+) -> Callable[..., Desk]:
+    """Makes the desk of the case, with a commit pushed in a round of its own for each name it is given."""
     pinned_tools.require('jj')
     caplog.set_level(logging.INFO)
-    remote, checkout = repositories(tmp_path, monkeypatch)
-    # Outside the primary, a workspace that is no worktree has no git repository above it to answer in its place.
-    root = tmp_path / 'desk'
-    kind = [] if worktree else ['--no-colocate']
-    _ = run(checkout, 'jj', 'workspace', 'add', *kind, '-r', 'main', str(root))
-    assert (root / '.git').exists() == worktree
-    return Desk(remote, checkout, root, monkeypatch, capsys, caplog)
+    alone(tmp_path, monkeypatch)
+
+    def at(repositories: tuple[Remote, Path]) -> Desk:
+        remote, checkout = repositories
+        return Desk(remote, checkout, checkout.parent / 'desk', monkeypatch, capsys, caplog)
+
+    def empty(directory: Path) -> None:
+        # Outside the primary, a workspace that is no worktree has no git repository above it to answer in its place.
+        desk, kind = at(plain(directory)), [] if worktree else ['--no-colocate']
+        _ = run(desk.checkout, 'jj', 'workspace', 'add', *kind, '-r', 'main', str(desk.root))
+        assert (desk.root / '.git').exists() == worktree
+
+    def made(*rounds: str) -> Desk:
+        def pushed(directory: Path) -> None:
+            desk = at(made_once(directory, f'desk-{worktree}', empty))
+            for name in rounds:
+                desk.commit(name)
+                desk.pushed()
+
+        return at(made_once(tmp_path, f'desk-{worktree}-{"-".join(rounds)}', pushed))
+
+    return made
 
 
 @pytest.fixture
-def standing(desk: Desk) -> Desk:
+def desk(desks: Callable[..., Desk]) -> Desk:
+    """A desk with no work yet."""
+    return desks()
+
+
+@pytest.fixture
+def standing(desks: Callable[..., Desk]) -> Desk:
     """A desk whose branch is on the forge with two rounds of a commit each."""
-    desk.commit('one')
-    desk.pushed()
-    desk.commit('two')
-    desk.pushed()
-    return desk
+    return desks('one', 'two')
 
 
 @BOTH

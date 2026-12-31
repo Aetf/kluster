@@ -18,6 +18,8 @@ members each have an issue, a record, a branch and a review.
 from __future__ import annotations
 
 import os
+import re
+import shutil
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -60,6 +62,11 @@ SESSION = 'session-of-the-dispatcher'
 #: The account that every session of the ledger writes as.
 ACCOUNT = 'operator'
 
+#: What the forge's repository and the dispatcher's checkout are called in a case's directory.
+BARE, CHECKOUT = 'remote.git', 'checkout'
+#: The configuration home in a case's directory, where `jj` keeps what is configured for each repository.
+CONFIG = '.config'
+
 #: The bound on each command `run` starts: a stop-loss, which nothing asserts on.
 TIMEOUT = 60
 
@@ -80,6 +87,8 @@ class Clock:
     """A clock only a pause advances."""
 
     now: datetime = datetime(2026, 12, 24, 12, tzinfo=UTC)
+    #: How long a landing pauses between two readings, in seconds.
+    poll: float = Wait.poll
     #: Each called once, in a pause of its own, the first of them first.
     in_pause: list[Callable[[], object]] = field(default_factory=list[Callable[[], object]])
 
@@ -89,7 +98,7 @@ class Clock:
             self.in_pause.pop(0)()
 
     def wait(self) -> Wait:
-        return Wait(sleep=self.sleep, now=lambda: self.now)
+        return Wait(poll=self.poll, sleep=self.sleep, now=lambda: self.now)
 
 
 @dataclass
@@ -386,9 +395,23 @@ class Remote:
 
     bare: Path
     other: Path
+    #: The paths of the tree of each commit that was read, which never change.
+    _files: dict[str, frozenset[str]] = field(default_factory=dict[str, frozenset[str]])
 
     def ref(self, name: str) -> str:
-        return run(self.bare, 'git', 'rev-parse', f'refs/heads/{name}').strip()
+        """The commit of the branch `name`, read off the file git keeps it in, since every poll of a wait asks for one.
+
+        A branch that git has packed, or that there is none of, is git's to answer for.
+        """
+        ref = f'refs/heads/{name}'
+        loose = self.bare / ref
+        return (loose.read_text() if loose.is_file() else run(self.bare, 'git', 'rev-parse', '--verify', ref)).strip()
+
+    def files(self, commit: str) -> frozenset[str]:
+        """The paths of the tree of `commit`, which is named by its SHA."""
+        if commit not in self._files:
+            self._files[commit] = frozenset(run(self.bare, 'git', 'ls-tree', '-r', '--name-only', commit).split())
+        return self._files[commit]
 
     def commit(self, branch: str, path: str, text: str) -> str:
         """Commit `path` onto the remote's `branch` from the other clone, as another session would."""
@@ -483,6 +506,10 @@ class RemoteForge(MemoryForge):
         assert self.remote is not None
         return run(self.remote.bare, 'git', *args)
 
+    def _files(self, commit: str) -> frozenset[str]:
+        assert self.remote is not None
+        return self.remote.files(commit)
+
     def _holds(self, commit: str, ancestor: str) -> bool:
         assert self.remote is not None
         cmd = ['git', 'merge-base', '--is-ancestor', ancestor, commit]
@@ -532,7 +559,7 @@ class RemoteForge(MemoryForge):
         return Bucket.FAIL if self._red(one.head) else Bucket.PASS
 
     def _red(self, head: str) -> Collection[str]:
-        return self.fails(frozenset(self._git('ls-tree', '-r', '--name-only', head).split()))
+        return self.fails(self._files(head))
 
     def checks(self, number: int) -> list[Check]:
         self._failing('checks-read')
@@ -620,7 +647,7 @@ class RemoteForge(MemoryForge):
                 continue
             one.began = one.began or max(one.made, turn or one.made)
             if one.bucket is Bucket.PENDING:
-                files = set(self._git('ls-tree', '-r', '--name-only', one.head).split())
+                files = self._files(one.head)
                 ends = one.began + timedelta(seconds=self.deploying)
                 if self.stepping & files or self.clock.now < ends:
                     break
@@ -636,8 +663,7 @@ class RemoteForge(MemoryForge):
         ]
 
     def _steps(self, one: _Chained) -> bool:
-        files = self._git('ls-tree', '-r', '--name-only', one.head).split()
-        return one.began is not None and bool(self.stepping & set(files))
+        return one.began is not None and bool(self.stepping & self._files(one.head))
 
     def comment(self, number: int, body: str) -> None:
         ends = body.startswith(record.HEADING) and '"event": "end"' in body
@@ -657,17 +683,42 @@ class RemoteForge(MemoryForge):
         self.closed.append(comment)
 
 
-def repositories(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Remote, Path]:
-    """The forge's repository with one commit on `main`, and the dispatcher's checkout of it, which `jj` colocates.
+def made_once(directory: Path, name: str, make: Callable[[Path], object]) -> tuple[Remote, Path]:
+    """The forge's repository and the dispatcher's checkout in `directory`, a case's own, as `make` leaves them.
 
-    `git` and `jj` read no configuration but the one this sets, for the case.
+    `make` is given a directory beside that one, in the worker's own, and
+    runs once for each `name`: it starts the processes, and the copy that each
+    case works in starts none. What `git` and `jj` write finds the rest by
+    relative paths, but for two things. The `origin` of a clone is written
+    anew in the copy. The configuration that `jj` keeps for each repository is
+    under `CONFIG` in the same directory, so it is copied with the repository
+    that names it, and `jj` makes it the copy's own as it first runs there.
     """
+    kept = directory.parent / f'made-{name}'
+    if not kept.is_dir():
+        kept.mkdir()
+        try:
+            with pytest.MonkeyPatch.context() as making:
+                making.setenv('XDG_CONFIG_HOME', str(kept / CONFIG))
+                _ = make(kept)
+        except BaseException:
+            shutil.rmtree(kept)
+            raise
+    _ = shutil.copytree(kept, directory, symlinks=True, dirs_exist_ok=True)
+    for config in directory.glob('*/.git/config'):
+        _ = config.write_text(re.sub(r'(?m)^\turl = .*$', f'\turl = {directory / BARE}', config.read_text()))
+    return Remote(directory / BARE, directory / 'other'), directory / CHECKOUT
+
+
+def alone(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Have `git` and `jj` read no configuration but the one this sets, and write none outside `home`, for the case."""
     for name in [name for name in os.environ if name.startswith(('GIT_', 'JJ_'))]:
         monkeypatch.delenv(name)
     environment = {
         'GIT_CONFIG_GLOBAL': os.devnull,
         'GIT_CONFIG_NOSYSTEM': '1',
-        'HOME': str(tmp_path),
+        'HOME': str(home),
+        'XDG_CONFIG_HOME': str(home / CONFIG),
         'JJ_CONFIG': os.devnull,
         'JJ_USER': 'merge probe',
         'JJ_EMAIL': 'probe@example.invalid',
@@ -676,17 +727,29 @@ def repositories(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Remot
         environment |= {f'GIT_{role}_NAME': 'merge probe', f'GIT_{role}_EMAIL': 'probe@example.invalid'}
     for name, value in environment.items():
         monkeypatch.setenv(name, value)
-    bare, other, checkout = tmp_path / 'remote.git', tmp_path / 'other', tmp_path / 'checkout'
-    _ = run(tmp_path, 'git', 'init', '-q', '--bare', '-b', 'main', str(bare))
-    _ = run(tmp_path, 'git', 'clone', '-q', str(bare), str(other))
+
+
+def repositories(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Remote, Path]:
+    """The forge's repository with one commit on `main`, and the dispatcher's checkout of it, which `jj` colocates."""
+    alone(tmp_path, monkeypatch)
+    return plain(tmp_path)
+
+
+def plain(directory: Path) -> tuple[Remote, Path]:
+    """What `repositories` gives, for a `make` of `made_once`, which runs with the configuration of its case."""
+    return made_once(directory, 'plain', _plain)
+
+
+def _plain(directory: Path) -> None:
+    bare, other = directory / BARE, directory / 'other'
+    _ = run(directory, 'git', 'init', '-q', '--bare', '-b', 'main', str(bare))
+    _ = run(directory, 'git', 'clone', '-q', str(bare), str(other))
     for path in ('base.txt', 'shared.txt'):
         _ = (other / path).write_text(f'{path} at the base\n')
     _ = run(other, 'git', 'add', '-A')
     _ = run(other, 'git', 'commit', '-q', '-m', 'the base')
     _ = run(other, 'git', 'push', '-q', 'origin', 'HEAD:main')
-    _ = run(tmp_path, 'jj', 'git', 'clone', '--colocate', str(bare), str(checkout))
-    (checkout / '.claude' / 'workspaces').mkdir(parents=True)
-    return Remote(bare, other), checkout
+    _ = cloned(Remote(bare, other), CHECKOUT)
 
 
 def cloned(remote: Remote, name: str) -> Path:
@@ -737,10 +800,14 @@ class World:
         """
         index = len(self.members)
         issue, number, branch, workspace = 900 + index, 4900 + index, f'the-{name}', f'b-{name}'
-        _ = run(self.checkout, 'jj', 'workspace', 'add', '-r', on, str(self.place(name)))
+        place = self.place(name)
+        _ = run(self.checkout, 'jj', 'workspace', 'add', '-r', on, str(place))
         self.members[name] = Member(issue, number, branch, '')
-        self.build(name, {f'{name}.txt': f'the work of {name}\n'} | (files or {}), on)
-        self.push(name)
+        for path, text in ({f'{name}.txt': f'the work of {name}\n'} | (files or {})).items():
+            (place / path).parent.mkdir(parents=True, exist_ok=True)
+            _ = (place / path).write_text(text)
+        _ = run(place, 'jj', 'commit', '-m', f'the work of {name}')
+        _ = run(place, 'jj', 'git', 'push', '--named', f'{branch}=@-')
 
         self.forge.add(issue, 'area/ops', 'kind/task')
         front = f'issue: {issue}\ndone: It lands.\nworkspace: {workspace}\n'

@@ -14,11 +14,12 @@ import shutil
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
 
 import pinned_tools
 import pytest
-from memory_forge import BODY, RUN, TAKES, Remote, RemoteForge, cloned, repositories, run
+from memory_forge import BODY, RUN, TAKES, Remote, RemoteForge, alone, cloned, made_once, plain, run
 
 from kluster.lib import workstation
 from kluster.scripts.dispatch import (
@@ -147,6 +148,19 @@ DESIGN_BY_NUMBER = f'role: design\npr: {PULL}'
 ENTRY = 'shared.txt at the base\nan entry\n'
 
 
+def _pushed(entry: bool, directory: Path) -> None:
+    """The repositories of `_world`: the builder's workspace, its work, and its push, and then the move of `main`."""
+    remote, checkout = plain(directory)
+    workspace = checkout / '.claude' / 'workspaces' / WORKSPACE
+    _ = run(checkout, 'jj', 'workspace', 'add', '-r', 'main', str(workspace))
+    _ = (workspace / 'work.txt').write_text('the work\n')
+    if entry:
+        _ = (workspace / 'shared.txt').write_text(ENTRY)
+    _ = run(workspace, 'jj', 'commit', '-m', 'the work')
+    _ = run(workspace, 'jj', 'git', 'push', '--named', f'{BRANCH}=@-')
+    _ = remote.commit('main', 'base.txt', 'base.txt once main moved\n')
+
+
 def _world(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -161,20 +175,9 @@ def _world(
 
     With `entry`, the builder's work also adds `ENTRY`'s line to `shared.txt`.
     """
-    remote, checkout = repositories(tmp_path, monkeypatch)
-
-    # The builder's workspace, its work, and its push, as AGENTS.md has them.
-    _ = run(checkout, 'jj', 'workspace', 'add', '-r', 'main', f'.claude/workspaces/{WORKSPACE}')
-    workspace = checkout / '.claude' / 'workspaces' / WORKSPACE
-    _ = (workspace / 'work.txt').write_text('the work\n')
-    if entry:
-        _ = (workspace / 'shared.txt').write_text(ENTRY)
-    _ = run(workspace, 'jj', 'describe', '-m', 'the work')
-    _ = run(workspace, 'jj', 'new')
-    _ = run(workspace, 'jj', 'bookmark', 'set', BRANCH, '-r', '@-')
-    _ = run(workspace, 'jj', 'git', 'push', '--bookmark', BRANCH)
-    reviewed = run(workspace, 'jj', 'log', '-r', BRANCH, '--no-graph', '-T', 'commit_id').strip()
-    _ = remote.commit('main', 'base.txt', 'base.txt once main moved\n')
+    alone(tmp_path, monkeypatch)
+    remote, checkout = made_once(tmp_path, f'moved-{entry}', partial(_pushed, entry))
+    reviewed = remote.ref(BRANCH)
 
     forge = RemoteForge(remote=remote)
     forge.add(ISSUE, 'area/ops', 'kind/task')
@@ -1253,6 +1256,28 @@ def test_a_workspace_that_holds_what_has_not_landed_is_left_with_its_directory(
     # The edit is in the repository, whichever commit holds it.
     held = run(world.checkout, 'jj', 'log', '-r', 'files("unlanded.txt")', '--no-graph', '-T', '"held\\n"')
     assert held
+
+
+def test_a_workspace_moved_onto_a_later_main_than_the_landings_is_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its agent has fetched since `main` moved to what it built, and to another landing after that."""
+    world = _world(tmp_path, monkeypatch)
+    world.review(world.reviewed)
+    workspace = world.checkout / '.claude' / 'workspaces' / WORKSPACE
+
+    def moves_on(what: str) -> None:
+        if what.startswith('move main'):
+            world.forge.after_write = None
+            _ = world.remote.commit('main', 'later.txt', 'another landing\n')
+            for command in (['workspace', 'update-stale'], ['git', 'fetch'], ['new', 'main@origin']):
+                _ = run(workspace, 'jj', *command)
+
+    world.forge.after_write = moves_on
+
+    _ = world.merge()
+
+    world.landed()
 
 
 @pytest.mark.parametrize('case', ['open-blocker', 'closed-blocker', 'already-merged'])

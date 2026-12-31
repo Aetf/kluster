@@ -351,7 +351,7 @@ class Wait:
 
     #: For the forge to report what it was sent, and for it to answer again once its answers fail.
     head: float = 5 * 60
-    #: For the required checks, which take ten to twenty minutes.
+    #: For the required checks, several times over what a run of them takes.
     checks: float = 60 * 60
     poll: float = 20
     sleep: Callable[[float], None] = field(default=time.sleep)
