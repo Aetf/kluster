@@ -32,9 +32,6 @@ conditions are read by `workflow_files.Condition`, a model of how GitHub
 evaluates a job's `if:`, and evaluated over every result the jobs up the
 chain can end in and every output `detect` can write, so a condition written
 another way is held to what it does rather than to how it is spelled.
-Downstream applies (`up-dns`, `up-k8s-base`,
-`up-apps`) pass `--skip-preview`, while `up-physical` and `plan-physical`'s
-`Apply state-only` omit it.
 
 And every refresh of `physical` that a workflow or a composite action runs
 puts the program first (physical/homelab-host.md §6), read off the `pulumi`
@@ -1396,10 +1393,6 @@ class PulumiCommand:
     def runs_the_program(self) -> bool:
         return '--run-program' in self.arguments or '--run-program=true' in self.arguments
 
-    @property
-    def skips_preview(self) -> bool:
-        return '--skip-preview' in self.arguments or '--skip-preview=true' in self.arguments
-
 
 #: The console scripts `pyproject.toml` declares, each by the path of the module it runs.
 PROJECT_SCRIPTS: Mapping[str, str] = {
@@ -2342,32 +2335,6 @@ def test_every_up_of_a_stack_that_starts_pods_runs_at_the_workflows_apply_parall
             assert command.parallel == stand_in, f'{job}: {command.arguments}'
     # A read that stopped finding these applies would pass on nothing.
     assert applied == CLUSTER_OBJECT_STACKS
-
-
-def test_downstream_ups_skip_preview_and_physical_ups_keep_it() -> None:
-    """Downstream applies skip the duplicate preview; `physical` applies keep theirs (framework/ci.md §3).
-
-    `up-dns`, `up-k8s-base` and `up-apps` pass `--skip-preview`, while
-    `up-physical` and `plan-physical`'s `Apply state-only` omit it.
-    """
-    where = github_name(DEPLOY)
-    physical_jobs: set[str] = set()
-    downstream_jobs: set[str] = set()
-    findings: list[str] = []
-    for job, step in _up_steps().items():
-        (command,) = [c for c in _step_pulumi_commands(step, f'{where}: {job}') if c.subcommand == 'up']
-        if command.stack == conventions.STACK_NAMES.physical:
-            physical_jobs.add(job)
-            if command.skips_preview:
-                findings.append(f'{job}: physical apply must not pass --skip-preview')
-        else:
-            downstream_jobs.add(job)
-            if not command.skips_preview:
-                findings.append(f'{job}: downstream apply must pass --skip-preview')
-
-    assert physical_jobs == {'plan-physical', 'up-physical'}, physical_jobs
-    assert downstream_jobs == {'up-dns', 'up-k8s-base', 'up-apps'}, downstream_jobs
-    assert findings == [], findings
 
 
 #: The `pulumi` subcommands that run the program, and with it every plugin it

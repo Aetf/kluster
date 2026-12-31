@@ -720,13 +720,8 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     `dns`, `k8s-base` and `apps`, each `Up` step runs `stack-up` with
     `--yes --skip-preview`, skipping a duplicate program run since PR
     previews already ran before merge and an `up` with nothing to do is
-    a fast no-op. `up-physical` and `plan-physical`'s `Apply state-only`
-    keep their previews (the gated apply after `refresh-before-update` and
-    the guarded apply constrained by `--plan`), and
-    `tests/test_workflow_shape.py` holds the downstream applies to
-    `--skip-preview` and `physical`'s applies to omitting it. `physical`
-    differs because its resource changes sit behind
-    the approval gate: **`plan-physical`** runs `stack-plan --stack
+    a fast no-op. `physical` differs because its resource changes sit
+    behind the approval gate: **`plan-physical`** runs `stack-plan --stack
     physical --save-state-only-plan <file>` in the ungated `physical-plan`
     environment first, and its verdict decides which `up` of `physical`
     runs, if any:
@@ -760,6 +755,31 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     resource, and that delete waits. `plan-physical` already runs in
     `physical-plan`, which holds `physical`'s credentials (the
     partitioning bullet below), so applying state-only there moves none.
+
+    **`up-physical` applies without a preview of its own**, by
+    `--skip-preview`, because nothing would rely on one. The approver has
+    read `plan-physical`'s log, the update follows a preview at once with
+    nobody reading it, and the CLI holds an update to its own preview only
+    under `--strict` (`PreviewThenPrompt` in `pkg/backend/apply.go` at
+    3.281.0). What a preview would refuse has been looked for at the same
+    commit. The one in `plan-physical` fails on a program that raises, on
+    a resource whose `check` or `diff` fails, and on a replace or a delete
+    that `protect` forbids, and the job then ends with no verdict and
+    nothing to approve. `refresh-before-update` runs the program once more
+    just ahead of the `Up`, wherever the state holds a resource for it to
+    refresh, and fails on a program that raises.
+
+    **What that gives up** is a refusal with nothing written for what has
+    come to fail since the plan. The update meets such a failure partway,
+    with the steps ahead of it applied. `protect` refuses in the update
+    too, and keeps the resource that carries it: a replace where the
+    resource is planned, and a delete at the resource's own step, after
+    every step of the program and the deletes of what depends on it. The
+    job then fails, the chain stops, and the next run plans from the state
+    as it was left, as after any update that fails. `Apply state-only`
+    keeps its preview, which is held to the saved plan and so refuses a
+    step with nothing written (below).
+
     **A job skips an `up` only on a verdict that the `up` would write
     nothing, and that verdict is `stack-plan`'s, which the Kubernetes
     reading after it only ever turns into `step`; the exit of

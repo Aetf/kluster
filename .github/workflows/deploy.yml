@@ -306,12 +306,14 @@ jobs:
         # deletes the lock that `pulumi` left on the stack, and no other
         # (`kluster.scripts.stack_up`).
         # `--show-replacement-steps`, or the log does not name an old copy the
-        # apply deletes.
+        # apply deletes. `--skip-preview`, because the plan the reviewer read
+        # is `plan-physical`'s, and nothing would hold the update to a second
+        # one (framework/ci.md §3 says what that gives up).
         timeout-minutes: 120
         env:
           # `physical`'s own passphrase, as in `plan-physical`.
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
-        run: mise x -- uv run stack-up --stack physical --yes --diff --show-replacement-steps
+        run: mise x -- uv run stack-up --stack physical --yes --skip-preview --diff --show-replacement-steps
       # The join's reading again, once the job has failed: how each member
       # the run dials was reached at the failure, and not only at the join
       # (framework/ci.md §2). The join kept what its
