@@ -581,25 +581,33 @@ def is_a_webhook_id(key: str) -> Callable[[Mapping[str, str]], None]:
     return verify
 
 
-#: A personal access token by its prefix, a classic one's and a fine-grained
-#: one's (docs.github.com, "About authentication to GitHub", "GitHub's token
-#: formats"). GitHub's other tokens are an App's or an OAuth app's, made for
-#: what that app does.
-PERSONAL_ACCESS_TOKEN = re.compile(r'(ghp_|github_pat_)[A-Za-z0-9_]+')
+#: A fine-grained personal access token, by its prefix (docs.github.com, "About
+#: authentication to GitHub", "GitHub's token formats").
+FINE_GRAINED_TOKEN = re.compile(r'github_pat_[A-Za-z0-9_]+')
+
+#: What a classic personal access token begins with, by the same page.
+CLASSIC_TOKEN_PREFIX = 'ghp_'
 
 
-def is_a_personal_access_token(key: str) -> Callable[[Mapping[str, str]], None]:
-    """A `SealedRecord.verify` refusing the value at `key` unless it has the form of a personal access token, of either kind.
+def is_a_fine_grained_token(key: str) -> Callable[[Mapping[str, str]], None]:
+    """A `SealedRecord.verify` refusing the value at `key` unless it has the form of a fine-grained personal access token.
 
-    What a pipe carries where a field was decoded twice, or not at all, is
-    refused so. Nothing here asks GitHub, so a token that has ended passes. A
-    refusal never prints the value.
+    A classic one is told apart, for the refusal to say what is made in its
+    place: a reader of the row's value takes both, and the classic one reaches
+    every repository of the account (credentials.md §3). Nothing here asks
+    GitHub, so a fine-grained token that has ended, or that reaches more than
+    it should, passes. A refusal never prints the value.
     """
 
     def verify(values: Mapping[str, str]) -> None:
-        if not PERSONAL_ACCESS_TOKEN.fullmatch(values[key]):
+        if values[key].startswith(CLASSIC_TOKEN_PREFIX):
             raise pulumi_config.SlotRefused(
-                f'{key} has not the form of a personal access token of GitHub, `ghp_…` or `github_pat_…`, '
+                f'{key} is a classic token, which reaches every repository of the account; make a fine-grained one, '
+                'as the steps above say. Nothing was sealed'
+            )
+        if not FINE_GRAINED_TOKEN.fullmatch(values[key]):
+            raise pulumi_config.SlotRefused(
+                f'{key} has not the form of a fine-grained personal access token of GitHub, `github_pat_…`, '
                 'so nothing was sealed'
             )
 
@@ -772,32 +780,36 @@ SEALED_RECORDS: dict[str, SealedRecord] = {
             register='GitHub token (runners)',
             title="the runners' registration token",
             console=(
-                "A personal access token of the operator's account, by which GitHub\n"
-                "  registers the neighboring project's runners. The legacy cluster holds\n"
-                '  one: its scale set registers with it, out of the Secret\n'
-                '  pre-defined-secret in arc-runners. Piped straight from it, so it touches\n'
-                '  no file and no terminal:\n'
-                f'    {LEGACY_KUBECTL} \\\n'
-                '      -n arc-runners get secret pre-defined-secret \\\n'
-                "      -o jsonpath='{.data.github_token}' | base64 -d \\\n"
-                '      | credentials derived runner-registration record\n'
-                '  A new one is made on GitHub → Settings → Developer settings → Personal\n'
-                '  access tokens → Fine-grained tokens: Only select repositories, the\n'
-                "  neighboring project's alone, and the repository permission\n"
-                '  Administration, read and write.\n'
-                '  Once, from main, before the merge that wires the runners. What has not\n'
-                '  the form of such a token is refused before anything is sealed.'
+                'A fine-grained personal access token, by which GitHub registers the\n'
+                "  neighboring project's runners. github.com → Settings → Developer\n"
+                '  settings → Personal access tokens → Fine-grained tokens → Generate new\n'
+                '  token.\n'
+                f'  Resource owner: {conventions.forge.ACCOUNT.login}.\n'
+                '  Expiration: No expiration.\n'
+                "  Repository access: Only select repositories, the neighboring project's\n"
+                '  alone.\n'
+                '  Repository permissions: Administration, read and write, and no other\n'
+                '  beside the Metadata that GitHub adds.\n'
+                '  The token is shown once. It is piped in, or put in a file outside the\n'
+                '  checkout that --token-file names and that is deleted afterward; it is\n'
+                '  never typed at a terminal, which would echo it.\n'
+                '  A classic token is refused, since it reaches every repository of the\n'
+                '  account (credentials.md §3).\n'
+                '  The first token and each replacement are made so, and recorded from\n'
+                '  main. Once the ciphertext of a replacement is deployed, the pod of the\n'
+                '  listener is deleted, which starts it on the new token, and then the\n'
+                '  superseded token is deleted on the page it was made on.'
             ),
             fields=(Field('token', 'github_token', 'the personal access token', multiline=True),),
             sealed=conventions.sealed.RUNNER_REGISTRATION,
-            made="made on the account's page, or carried from the legacy cluster's scale set",
+            made="made on the account's page",
             taken='piped in',
             rotation=(
                 "Rotating it is a new token on the account's page and this command again. Once the new ciphertext is "
                 "deployed and the listener's pod has been deleted, which starts it on the new token, the superseded "
                 'one is deleted on that page.'
             ),
-            verify=is_a_personal_access_token('github_token'),
+            verify=is_a_fine_grained_token('github_token'),
         ),
     )
 }
@@ -992,9 +1004,10 @@ def _answered_absent(stack: pulumi_config.Stack, key: str) -> bool:
 
 __all__ = (
     'BGP',
+    'CLASSIC_TOKEN_PREFIX',
     'DEVICES',
+    'FINE_GRAINED_TOKEN',
     'GITHUB_ADMIN',
-    'PERSONAL_ACCESS_TOKEN',
     'SEALED_DRAWS',
     'SEALED_RECORDS',
     'STDIN',
@@ -1007,7 +1020,7 @@ __all__ = (
     'borrow',
     'deliver',
     'generate_sealed',
-    'is_a_personal_access_token',
+    'is_a_fine_grained_token',
     'is_a_webhook_id',
     'matches_published_dkim',
     'qbittorrent_api_key',

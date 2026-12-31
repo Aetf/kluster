@@ -1363,13 +1363,11 @@ def test_grafanas_client_is_refused_unless_both_keys_carry_a_value_and_nothing_i
 
 (RUNNERS,) = [row for row in devices.SEALED_RECORDS.values() if row.sealed == conventions.sealed.RUNNER_REGISTRATION]
 
-#: A classic token and a fine-grained one, of the forms GitHub gives them.
-RUNNERS_TOKENS = ('ghp_q3Zr8tWm2Lx9VbN4kLmP0aRtYw7HsE5cJ1dG', 'github_pat_11ABCDEFG0q3Zr8tWm2Lx9_VbN4kLmP0aRtYw7HsE5c')
+#: A fine-grained token, of the form GitHub gives one.
+RUNNERS_TOKEN = 'github_pat_11ABCDEFG0q3Zr8tWm2Lx9_VbN4kLmP0aRtYw7HsE5c'
 
 
-@pytest.mark.parametrize('token', RUNNERS_TOKENS, ids=['classic', 'fine-grained'])
 def test_the_runners_token_piped_in_opens_as_the_key_the_controller_reads(
-    token: str,
     stacks: Stacks,
     apps: PathPulumi,
     sealer: sealing.Sealer,
@@ -1379,23 +1377,24 @@ def test_the_runners_token_piped_in_opens_as_the_key_the_controller_reads(
 ) -> None:
     """The controller reads a token under GitHub's name for it, and a Secret under any other registers nothing."""
     assert apps.stacks
-    _piped(monkeypatch, f'{token}\n')
+    _piped(monkeypatch, f'{RUNNERS_TOKEN}\n')
     devices.record_sealed(RUNNERS, sealer=sealer, given={'token': None})
 
     value = conventions.sealed.RUNNER_REGISTRATION
-    assert unseal(kubeseal, key_pair, value, written(stacks, value)) == {'github_token': token}
+    assert unseal(kubeseal, key_pair, value, written(stacks, value)) == {'github_token': RUNNERS_TOKEN}
 
 
 @pytest.mark.parametrize(
     'piped',
     [
-        base64.b64encode(RUNNERS_TOKENS[0].encode()).decode(),
-        f'{RUNNERS_TOKENS[0]} {RUNNERS_TOKENS[0]}',
+        'ghp_q3Zr8tWm2Lx9VbN4kLmP0aRtYw7HsE5cJ1dG',
+        base64.b64encode(RUNNERS_TOKEN.encode()).decode(),
+        f'{RUNNERS_TOKEN} {RUNNERS_TOKEN}',
         'ghs_AnAppsTokenOfOneHour',
     ],
-    ids=['still-in-base64', 'two-words', 'an-apps-token'],
+    ids=['a-classic-token', 'still-in-base64', 'two-words', 'an-apps-token'],
 )
-def test_what_is_no_personal_access_token_is_refused_before_anything_is_sealed(
+def test_what_is_no_fine_grained_token_is_refused_before_anything_is_sealed(
     piped: str,
     stacks: Stacks,
     apps: PathPulumi,
@@ -1403,7 +1402,10 @@ def test_what_is_no_personal_access_token_is_refused_before_anything_is_sealed(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Sealed, it would show as runners that never register. The refusal never prints what was piped in."""
+    """Sealed, a classic token would reach every repository of the account, and the rest would register no runner.
+
+    The refusal never prints what was piped in.
+    """
     assert apps.stacks
     sealer, run = recorded
     _piped(monkeypatch, piped)
