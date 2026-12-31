@@ -790,6 +790,13 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     so neither apply of `physical` runs on it; every later job's
     condition admits only `success` or `skipped` for `plan-physical`, so
     the chain stops there, and the `alert` job fires.
+    **A 0 does not see a secret output, of the stack or of a component,
+    whose value alone changed**: the preview shows the same placeholder
+    before and after ([pulumi.md](pulumi.md) §3.3). The chain then runs no
+    `up` of `physical`, dispatched again or not, and the state keeps the
+    old value until the next one, for another change or by hand through
+    `ci-stack` ([pulumi.md](pulumi.md) §3.4). Nothing downstream may count
+    on the new value before then.
     **`plan-physical`'s `Apply state-only` step can make no resource step,
     and refuses one before it runs.** It holds itself to the verdict with
     a guard of two halves. `Plan` runs `stack-plan --save-state-only-plan
@@ -1940,6 +1947,11 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
         or an upgrade that stopped, which operations.md §2.9 answers;
         a refusal or a stop is also a comment on the `kubernetes`
         issue.
+    -   **`up-physical` failed at `Up` with `this config change can't be
+        applied in immediate mode`**: a node refused its configuration,
+        because it holds a change staged for its next boot or was handed
+        one that Talos takes only at boot. operations.md §2.7, "A node
+        that refuses an apply", tells the two apart and says what to do.
     -   **A failure outside the repository** — a tool download, the
         state backend, a provider's API — is gone once the outside is
         back. **A failure in the change** is a merge the chain refuses,

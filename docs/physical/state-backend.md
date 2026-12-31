@@ -2789,9 +2789,9 @@ came to:
     for a lost box, which has no such list, each `up-<stack>` job there has
     been, if any, ended in `no stack named`. `github` has no such job, and
     counts as made on a site that has had its bring-up. Where that leaves a
-    doubt, it was made, and an older dump was restored. For one never made
-    no restore is owed, so go on as after a `0`. `plan` exits 3 until the
-    stack's first `pulumi stack init`.
+    doubt, as a stack applied by hand does, it was made, and an older dump
+    was restored. For one never made no restore is owed, so go on as after
+    a `0`. `plan` exits 3 until the stack's first `pulumi stack init`.
 
 **A `plan-physical` or `up-…` job that was going when the old box went**
 still holds its stack's state, and its `pulumi` can write that into the new
