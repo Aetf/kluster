@@ -5562,7 +5562,7 @@ With the setup above:
         apply, it asks for a terminal, so that run is made in one of its
         own, by the command the question gives, and `again` reads the
         result.
-    -   **`--keep <namespace>/<name>@<timeline>`**, which keeps a database
+    -   **`--keep <namespace>/<name>@<uid>`**, which keeps a database
         that stopped short of its archive as it is.
     -   **`--accept-empty <namespace>/<claim>@<uid>`**, which accepts that a
         claim starts empty, once §3.8 has no way left to bring its data
@@ -5579,8 +5579,8 @@ With the setup above:
 
     The record holds what was accepted, so the step run again does not ask
     again. **An acceptance of a claim is for the making that its `uid`
-    names**: one made again is asked about anew. The drill's summary names
-    each accepted claim that still stands.
+    names, and so is a database's `--keep`**: one made again is asked about
+    anew. The drill's summary names each accepted claim that still stands.
 
     Step 9's gate is then read on the rebuilt cluster: every node
     `Ready` and none reporting `DiskPressure`, no `kube-proxy`
@@ -6839,7 +6839,7 @@ With the setup above:
     | What it says | What that means | What to do |
     | --- | --- | --- |
     | it is whole | The recovery reached the end of the archive, or the archive holds nothing from before it to compare | Nothing: the application has its count, and a base backup is taken |
-    | it stopped `SHORT` | The recovery, or one before it, left a timeline ahead of its end, or did not follow it | The question below. The application stays at zero |
+    | it stopped `SHORT` | The recovery, or one before it, left a timeline ahead of its end, or did not follow it | The question below. The application stays at zero. Nothing where the line ends in `accepted by --keep` |
     | it is `BEHIND` its archive | The archive holds WAL the database never wrote, and what it archives collides with that | "An archive ahead of its database", at once |
     | no reading | A query or a listing failed, and the line says which | The command again, once what failed answers |
     | its recovery gave up | The recovery's Job has spent its tries | "A recovery that gave up" |
@@ -6959,9 +6959,10 @@ With the setup above:
     its owner judges. The screen names the newest timeline that began
     short. A database kept before reads `SHORT` again on each run, until
     its archive's retention has removed the end that was left behind, and
-    the answer is yes for the timeline it was kept on. Of any later
-    timeline the question is asked anew: that recovery stopped short as
-    well, of the history that was kept.
+    the answer is yes for the timeline it was kept on, unless that was
+    hidden since: the next recovery then takes the number again, for a
+    timeline nobody has judged. Of any later timeline the question is asked
+    anew: that recovery stopped short as well, of the history that was kept.
 
     -   **No**: the recovery is taken back. Everything the archive held is
         still in it, on the timeline that was left, but every later
@@ -6996,11 +6997,12 @@ With the setup above:
 
         The store can fail a second recovery as it did the first, so the
         last line can read `SHORT` again.
-    -   **Yes**: the database is kept as it is, on the timeline the screen
-        prints, and a later one that is short holds the application again.
-        A timeline the database has not reached is refused.
+    -   **Yes**: the database is kept as it is, for the recovery that made
+        the `Cluster` with this `metadata.uid`. A later one that is short
+        holds the application again, whatever number its timeline has. The
+        screen prints the command with the `uid` that stands:
 
-            mise x uv -- uv run make-again --keep <namespace>/<name>@<timeline>
+            mise x uv -- uv run make-again --keep <namespace>/<name>@<uid>
 
         What it lacks is read beside it, under "An older point of a
         database", from the base backup and to the timeline the screen

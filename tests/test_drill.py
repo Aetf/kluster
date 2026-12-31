@@ -640,6 +640,7 @@ class Stores:
             spec={'plugins': [{'isWALArchiver': True}]},
             status={'currentPrimary': 'db-1', 'conditions': [{'type': 'Ready', 'status': 'True'}]},
         )
+        self.objects[DB]['metadata']['uid'] = 'first'
 
     def install(self) -> None:
         answers: dict[tuple[str, ...], Reply] = {
@@ -3213,14 +3214,14 @@ def test_a_recovery_that_gave_up_is_named_in_a_run_whose_record_names_no_databas
 
 def test_a_database_is_kept_by_the_name_the_cluster_holds_it_under(drill: Drill) -> None:
     _step_9_after_a_loss(drill)
-    keep = ('--keep', 'ledger/db@00000003')
+    keep = ('--keep', 'ledger/db@first')
     drill.stand.answer('make-again', reply=done('db stopped SHORT of its archive', exit=1))
     drill.stand.answer('make-again', *keep, reply=done())
-    drill.person.answers['make-again left'] = ['--keep ledger/another@00000003', ' '.join(keep)]
+    drill.person.answers['make-again left'] = ['--keep ledger/another@first', ' '.join(keep)]
 
     assert drill.run('9') == cli.DONE
 
-    assert drill.record().fact(steps.KEPT) == {'ledger/db': '00000003'}
+    assert drill.record().fact(steps.KEPT) == {'ledger/db': 'first'}
 
 
 # --------------------------------------------------------------------------
@@ -4916,16 +4917,16 @@ def test_a_metrics_store_whose_first_pod_is_gone_is_held_to_the_bytes_the_operat
 
 
 def test_a_short_recovery_stops_the_close_until_the_database_is_kept(drill: Drill) -> None:
-    """The word holds across a stop of the step, and what the drill read of the chain is not read again."""
+    """The word holds across a stop of the step until the database is recovered again, and what the drill read of the chain is not read again."""
     _step_9_estate(drill)
-    keep = ('--keep', 'ledger/db@00000003')
+    keep = ('--keep', 'ledger/db@first')
     drill.stand.answer('make-again', reply=done('db stopped SHORT of its archive', exit=1))
     drill.stand.answer('make-again', *keep, reply=done())
-    # The database misspelled, then the timeline, then both as `make-again` takes them.
+    # The database misspelled, then the uid left out, then a timeline in its place, then both as `make-again` takes them.
     drill.person.answers['make-again left'] = [
         '',
-        '--keep ledger/bd@00000003',
-        '--keep ledger/db@3',
+        '--keep ledger/bd@first',
+        '--keep ledger/db',
         '--keep ledger/db@00000002',
         ' '.join(keep),
     ]
@@ -4938,6 +4939,9 @@ def test_a_short_recovery_stops_the_close_until_the_database_is_kept(drill: Dril
     assert drill.stand.ran('make-again')[-1].argv[-2:] == keep
     assert _watched(drill) == ['2']
     assert 'stopped SHORT' in (drill.directory / 'step-9.log').read_text()
+
+    drill.stores.objects[DB]['metadata']['uid'] = 'second'
+    assert drill.run('9') == cli.STOPPED
 
 
 #: The claims of `FILES` and `UPLOADS`, and what a restore's log says of one that comes back empty.
@@ -5298,7 +5302,7 @@ def _estate_to_the_close(drill: Drill) -> None:
 def test_a_run_with_a_kept_database_closes_and_says_what_the_database_lacks(drill: Drill) -> None:
     _estate_to_the_close(drill)
     _recovered('2\t0/7000000\tx\n')(drill)
-    keep = ('--keep', 'ledger/db@00000003')
+    keep = ('--keep', 'ledger/db@first')
     drill.stand.answer('make-again', reply=done('db stopped SHORT of its archive', exit=1))
     drill.stand.answer('make-again', *keep, reply=done())
     drill.person.answers |= {

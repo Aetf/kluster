@@ -530,8 +530,10 @@ class _World:
             self.objects[job]['status'] = {'conditions': [{'type': 'Failed', 'status': 'True'}]}
             self.objects[DB]['status'] = {}
             return True
-        self.wal.append('00000002.history')
-        self.answers(TWO)
+        # As PostgreSQL numbers it (`findNewestTimeLine`, src/backend/access/transam/timeline.c).
+        timeline = f'{int(max(it[:8] for it in self.wal), 16) + 1:08X}'
+        self.wal.append(f'{timeline}.history')
+        self.answers(timeline)
         return True
 
     def answers(self, timeline: str) -> None:
@@ -746,9 +748,9 @@ def _kept(world: _World) -> dict[Ref, str]:
     return dict(next(it.keep for it in _printed(world) if it.keep))
 
 
-def test_a_database_is_kept_on_the_timeline_the_screen_named_and_a_later_short_recovery_is_asked_about(
-    world: _World,
-) -> None:
+@pytest.mark.parametrize('hidden', [True, False], ids=['of the same number', 'of the next number'])
+def test_a_database_kept_after_one_recovery_is_asked_about_after_the_next(world: _World, *, hidden: bool) -> None:
+    """Once its timeline is hidden, the recovery made again takes the same number for its own."""
     _lose_everything(world)
     _short(world)
     assert _run(world) == 1
@@ -758,23 +760,17 @@ def test_a_database_is_kept_on_the_timeline_the_screen_named_and_a_later_short_r
     assert live.Live(world.objects).count(APP) == COUNTS[APP]
     assert world.backups[-1].timeline == TWO
 
-    world.wal += [*_segments(TWO, 3, 9), '00000003.history']
-    world.history_file += '2\t0/7000000\tx\n'
-    world.answers(THREE)
-    world.scale(APP, 0)
+    _give_up_the_database(world)
+    if hidden:
+        world.wal = [it for it in world.wal if not it.startswith(TWO)]
+        world.backups = [it for it in world.backups if it.timeline != TWO]
+    else:
+        world.wal += _segments(TWO, 3, 9)
+        world.history_file += '2\t0/7000000\tx\n'
     assert _run(world, keep=first) == 1
+    assert at(world.objects[DB], 'status', 'timeline') == (TWO if hidden else THREE)
     assert live.Live(world.objects).count(APP) == 0
     assert _run(world, keep=_kept(world)) == 0
-    assert world.backups[-1].timeline == THREE
-
-
-def test_a_database_is_not_kept_on_a_timeline_it_has_not_reached(world: _World) -> None:
-    """That would be a yes to every short recovery to come."""
-    _lose_everything(world)
-    _short(world)
-
-    assert _run(world, keep={DB: 'FFFFFFFF'}) == 1
-    assert live.Live(world.objects).count(APP) == 0
 
 
 def test_an_application_that_runs_is_not_stopped_for_a_recovery_that_came_short(world: _World) -> None:
@@ -1239,7 +1235,7 @@ def test_a_short_recovery_with_a_distinct_server_name_splits_cluster_and_archive
     assert _run(world, preview=world.preview('db-pg18', writes='db-pg18')) == 1
     assert live.Live(world.objects).ready(DB)
     assert live.Live(world.objects).count(APP) == 0
-    assert any(f'--keep {LEDGER}/{DB.name}@{TWO}' in line for line in world.said)
+    assert _kept(world).keys() == {DB}
     assert any(f'-n {LEDGER} delete cluster {DB.name} --cascade=foreground' in line for line in world.said)
     assert any(f'backup-bucket hide {LEDGER} --database db-pg18 --timeline {TWO}' in line for line in world.said)
 

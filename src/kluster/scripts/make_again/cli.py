@@ -23,8 +23,9 @@ run again.
     if unread), its source's last run, and its `may_be_empty` declaration.
 
 A recovery that stopped short leaves the application at zero, and the run
-prints the two ways on. `--keep` is one of them, and holds for the timeline it
-names: a recovery that stops short after it is asked about again.
+prints the two ways on. `--keep <namespace>/<name>@<uid>` is one of them, and
+holds for the recovery that made the `Cluster` of that UID: a later one that
+stops short is asked about again, also where it begins the same timeline.
 
 A backed claim left unfinished as emptied prints what to do next, and its
 running workload is not stopped. `--accept-empty <namespace>/<claim>@<uid>`
@@ -68,6 +69,7 @@ import time
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Annotated
 
@@ -102,26 +104,17 @@ PAUSE = 10
 #: object written by two of them refuses a later change (docs/operations.md §3.8).
 TAKING_OVER = {'PULUMI_K8S_UPSERT_EXISTING_OBJECTS': 'true'}
 
-KEPT = re.compile(r'(?P<namespace>[^/@]+)/(?P<name>[^/@]+)@(?P<timeline>[0-9A-F]{8})')
 ACCEPTED = re.compile(r'(?P<namespace>[^/@\s]+)/(?P<name>[^/@\s]+)@(?P<uid>[^/@\s]+)')
 
 
-def kept(value: str) -> tuple[Ref, str]:
-    """The database `value` names and the timeline it is kept on, as `<namespace>/<name>@<timeline>`."""
-    read = KEPT.fullmatch(value)
-    if read is None:
-        raise argparse.ArgumentTypeError(
-            f'{value!r} names no database and the timeline it is kept on, as <namespace>/<name>@<timeline>'
-        )
-    return Ref(read['namespace'], DATABASE, read['name']), read['timeline']
-
-
-def accepted(value: str) -> tuple[Ref, str]:
-    """The claim `value` names and the uid of the making it is accepted for, as `<namespace>/<claim>@<uid>`."""
+def accepted(value: str, *, kind: str) -> tuple[Ref, str]:
+    """The object of `kind` that `value` names and the uid of the making it is accepted for, as `<namespace>/<name>@<uid>`."""
     read = ACCEPTED.fullmatch(value)
     if read is None:
-        raise argparse.ArgumentTypeError(f'{value!r} names no claim and its making uid, as <namespace>/<claim>@<uid>')
-    return Ref(read['namespace'], CLAIM, read['name']), read['uid']
+        raise argparse.ArgumentTypeError(
+            f'{value!r} names no {kind} and the uid of its making, as <namespace>/<name>@<uid>'
+        )
+    return Ref(read['namespace'], kind, read['name']), read['uid']
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -131,11 +124,12 @@ def build_parser() -> argparse.ArgumentParser:
     _ = parser.add_argument(
         '--keep',
         action='append',
-        type=kept,
+        type=partial(accepted, kind=DATABASE),
         default=[],
-        metavar='NAMESPACE/NAME@TIMELINE',
-        help='give the application of this database back although a recovery stopped short of its archive and began '
-        'this timeline, which keeps what was written since; may be given more than once',
+        metavar='NAMESPACE/NAME@UID',
+        help='give the application of this database back although the recovery that made the Cluster with this uid '
+        'stopped short of its archive, which keeps what was written since; a later recovery gets a new uid and is '
+        'asked about anew; may be given more than once',
     )
     _ = parser.add_argument(
         '--rebuilt',
@@ -147,7 +141,7 @@ def build_parser() -> argparse.ArgumentParser:
     _ = parser.add_argument(
         '--accept-empty',
         action='append',
-        type=accepted,
+        type=partial(accepted, kind=CLAIM),
         default=[],
         metavar='NAMESPACE/CLAIM@UID',
         help='accept this backed claim starting empty for the making with this PVC uid; a later making gets a new '
@@ -156,7 +150,7 @@ def build_parser() -> argparse.ArgumentParser:
     _ = parser.add_argument(
         '--accept-unread',
         action='append',
-        type=accepted,
+        type=partial(accepted, kind=CLAIM),
         default=[],
         metavar='NAMESPACE/CLAIM@UID',
         help="accept this backed claim, whose restore's log says nothing of a copy, for the making with this PVC uid, "

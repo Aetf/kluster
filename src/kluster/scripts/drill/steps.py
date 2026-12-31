@@ -48,7 +48,7 @@ import socket
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
-from functools import cache, partial
+from functools import cache
 from pathlib import Path
 from typing import Annotated, Any, Protocol, Self, cast
 
@@ -886,7 +886,7 @@ DATABASES = 'databases'
 LAST_COPIES = 'last copies'
 #: The tag the claims' sources took those copies under.
 LAST_TAG = 'last tag'
-#: The timeline each database is kept on, as the operator told `make-again`.
+#: The uid of the `Cluster` each database is kept as, as the operator told `make-again`.
 KEPT = 'kept databases'
 #: The uid of the making each claim is accepted for as starting empty, as the operator told `make-again`.
 ACCEPTED_EMPTY = 'claims accepted as empty'
@@ -3033,18 +3033,18 @@ def _make_again(ctx: Context) -> Verdict:
 
     It runs with `--rebuilt` each time, so that a claim that came back empty is
     left also where a copy was taken of it since. An answer that is not taken
-    is asked for again, without another run. It is given the acceptances of
-    claims that `_accept` would take now, since it refuses one of a claim that
-    is no longer declared with a backup, and prints each it is given again.
+    is asked for again, without another run. It is given what `_accept` would
+    take now, since it refuses a store that is no longer declared with a
+    backup, and prints each it is given again.
     """
     while True:
         live = ctx.cluster().read()
         told = [
             word
-            for flag, (fact, _) in TOLD.items()
-            for store, value in sorted(_recorded(ctx, fact).items())
-            if fact == KEPT or (store in _standing(ctx, fact, live) and _taken_by(live, store) == flag)
-            for word in (flag, f'{store}@{value}')
+            for flag, (fact, kind) in TOLD.items()
+            for store, uid in sorted(_standing(ctx, fact, live, kind=kind).items())
+            if _taken_by(live, stores.named(kind, store)) == flag
+            for word in (flag, f'{store}@{uid}')
         ]
         command = ['make-again', '--rebuilt', *told]
         if ctx.run(command, mode=Mode.SHOWN).ok:
@@ -3076,10 +3076,9 @@ def _told(ctx: Context, got: str) -> bool:
         if flag not in TOLD:
             ctx.note(f'not taken: `{got}`. Type `{AGAIN}`, or the arguments as make-again printed them')
             return False
-        fact, read = TOLD[flag]
-        if not (named := read(ctx, value)):
+        if not (named := _accept(ctx, value, flag=flag)):
             return False
-        taken.append((fact, named))
+        taken.append((TOLD[flag][0], named))
     for fact, named in taken:
         ctx.record.keep_fact(fact, {**_recorded(ctx, fact), **named})
     return True
@@ -3090,46 +3089,28 @@ def _recorded(ctx: Context, fact: str) -> dict[str, str]:
     return cast('dict[str, str]', ctx.record.fact(fact) or {})
 
 
-def _keep(ctx: Context, value: str) -> dict[str, str]:
-    """The database `value` names, by the timeline it is kept on; none, said, where `make-again` would refuse it."""
-    try:
-        database, timeline = make_again.kept(value)
-    except argparse.ArgumentTypeError as exc:
-        ctx.note(f'not taken: {exc}. Type the argument as make-again printed it')
-        return {}
-    try:
-        held = stores.archived(ctx.cluster().read())
-    except Refused as exc:
-        ctx.note(f'not taken: whether {database} is there is not read: {exc}. Type the same once the cluster answers')
-        return {}
-    if database not in held:
-        ctx.note(f'not taken: {database} is not in the cluster. Type the argument as make-again printed it')
-        return {}
-    return {stores.key(database): timeline}
-
-
 def _accept(ctx: Context, value: str, *, flag: str) -> dict[str, str]:
-    """The claim `value` names, by the uid of the making it is accepted for; none, said, where the claim that stands is not of it, or `flag` is not for what its restore says."""
+    """The store `value` names, by the uid of the making it is accepted for; none, said, where the one that stands is not of it, or `flag` is not for what became of it."""
+    _, kind = TOLD[flag]
     try:
-        claim, uid = make_again.accepted(value)
+        ref, uid = make_again.accepted(value, kind=kind)
     except argparse.ArgumentTypeError as exc:
         ctx.note(f'not taken: {exc}. Type the argument as make-again printed it')
         return {}
-    store = stores.key(claim)
     try:
         live = ctx.cluster().read()
     except Refused as exc:
-        ctx.note(f'not taken: whether {store} has this uid is not read: {exc}. Type the same once the cluster answers')
+        ctx.note(f'not taken: whether {ref} has this uid is not read: {exc}. Type the same once the cluster answers')
         return {}
-    if live.get(claim, 'metadata', 'uid') != uid:
+    if live.get(ref, 'metadata', 'uid') != uid:
         ctx.note(
-            f'not taken: no claim {store} stands with the uid {uid}. Where it was made again since, type `{AGAIN}`, '
+            f'not taken: no {ref} stands with the uid {uid}. Where it was made again since, type `{AGAIN}`, '
             'which judges the new one. Else type the argument as make-again printed it'
         )
         return {}
-    if flag != (takes := _taken_by(live, store)):
+    if flag != (takes := _taken_by(live, ref)):
         ctx.note(
-            f'not taken: `{flag}` is not for what the restore of {store} says. '
+            f'not taken: `{flag}` is not for what became of {ref}. '
             + (
                 f'make-again printed `{takes}` for it: read what stands there, and type that'
                 if takes
@@ -3137,12 +3118,14 @@ def _accept(ctx: Context, value: str, *, flag: str) -> dict[str, str]:
             )
         )
         return {}
-    return {store: uid}
+    return {stores.key(ref): uid}
 
 
-def _taken_by(live: Live, claim: str) -> str | None:
-    """The flag that accepts `claim` as its restore's log has it; None where that names the copy it restored, or there is no restore."""
-    restore = stores.named(DESTINATION, claim)
+def _taken_by(live: Live, ref: Ref) -> str | None:
+    """The flag that accepts `ref`: a database's own, and a claim's as its restore's log has it. None where nothing of it is to be accepted: a database that archives nothing, or a claim whose restore names the copy or is not there."""
+    if ref.kind == DATABASE:
+        return '--keep' if ref in stores.archived(live) else None
+    restore = ref._replace(kind=DESTINATION)
     log = str(live.get(restore, 'status', 'latestMoverStatus', 'logs') or '')
     if restore not in live.objects or RESTORING.search(log):
         return None
@@ -3150,20 +3133,20 @@ def _taken_by(live: Live, claim: str) -> str | None:
 
 
 #: What the operator tells `make-again` of a store it left, by its flag: the fact that holds it, each store's name to the
-#: value behind the `@`, and what reads one that is typed.
-TOLD: Mapping[str, tuple[str, Callable[[Context, str], dict[str, str]]]] = {
-    '--keep': (KEPT, _keep),
-    '--accept-empty': (ACCEPTED_EMPTY, partial(_accept, flag='--accept-empty')),
-    '--accept-unread': (ACCEPTED_UNREAD, partial(_accept, flag='--accept-unread')),
+#: uid behind the `@`, and the kind of object that has the uid.
+TOLD: Mapping[str, tuple[str, str]] = {
+    '--keep': (KEPT, DATABASE),
+    '--accept-empty': (ACCEPTED_EMPTY, CLAIM),
+    '--accept-unread': (ACCEPTED_UNREAD, CLAIM),
 }
 
 
-def _standing(ctx: Context, fact: str, live: Live) -> dict[str, str]:
-    """The claims accepted under `fact` that stand as the making they were accepted for, each by its uid."""
+def _standing(ctx: Context, fact: str, live: Live, *, kind: str = CLAIM) -> dict[str, str]:
+    """The stores of `kind` accepted under `fact` that stand as the making they were accepted for, each by its uid."""
     return {
         it: uid
         for it, uid in _recorded(ctx, fact).items()
-        if live.get(stores.named(CLAIM, it), 'metadata', 'uid') == uid
+        if live.get(stores.named(kind, it), 'metadata', 'uid') == uid
     }
 
 

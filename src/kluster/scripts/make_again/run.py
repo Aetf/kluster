@@ -8,8 +8,7 @@ started again, and what is declared beside its first reading says what is left
 
 **An application returns only behind its databases.** Where one was made
 again, every workload of its namespace is held at zero until each database
-there is read as whole (`verdict`), or was kept by name on the timeline it
-came back on. A later recovery that stops short is asked about again. The
+there is read as whole (`verdict`), or is kept although it stopped short. The
 count a workload gets back is the one `apps` declares. One that already runs
 is never stopped for what the reading says: what it writes is its owner's to
 judge.
@@ -22,10 +21,13 @@ last run, and its `may_be_empty` declaration (`plan.claim_stage`). A bucket
 listing that fails leaves the claim unfinished. A running workload is never
 scaled down for it.
 
-**A claim is accepted for one making and one reading**: `--accept-empty` for
-one that came back empty, `--accept-unread` for one whose restore's log names
-neither a copy nor that there was none, each for the PVC UID it names. Neither
-passes the reading of the other.
+**A person's word is for one making and one reading**: `--keep` for a database
+whose recovery stopped short, `--accept-empty` for a claim that came back empty,
+`--accept-unread` for one whose restore's log names neither a copy nor that
+there was none, each for the uid it names. None passes the reading of another.
+A timeline would not tell one recovery from the next: PostgreSQL takes the
+number after the newest one the archive lists, so a recovery made again once
+its timeline is hidden takes the same number.
 
 **What a line tells a person to run loses nothing that is left.** The delete of
 an emptied claim is printed only where the next making restores the copy from
@@ -125,7 +127,7 @@ class Run:
     buckets: Buckets
     apply: Apply
     keep: Mapping[Ref, str]
-    """The databases whose application returns although a recovery stopped short, each with the newest timeline that began so."""
+    """The databases kept although their recovery stopped short, each mapped to the uid of the `Cluster` it made."""
     say: Callable[[str], None]
     pause: Callable[[], None]
     """What a turn that waits does before the next."""
@@ -332,8 +334,6 @@ class Run:
             # Before the position, so that what the database archives in between is not taken for another's.
             archive = self.buckets.read(database)
             position = self.cluster.position(ref, pod)
-            if (kept := self.keep.get(ref, position.timeline)) > position.timeline:
-                raise Refused(f'--keep names timeline {kept}, and the database is on {position.timeline}')
             verdict = judge(
                 archive,
                 at_making=self.buckets.names_at(database, position.timeline, live.made(ref)),
@@ -348,13 +348,12 @@ class Run:
         match verdict:
             case Whole(said):
                 self.say(f'{ref} is whole: {said}')
-            case Short(said) if verdict.newest <= self.keep.get(ref, ''):
-                self.say(f'{ref} stopped short and is kept: {said}')
             case Short(said):
-                self._leave(f'{ref} stopped SHORT of its archive: {said}')
-                for line in self._ways_on(database, verdict.newest, archive):
-                    self.say(line)
-                return False
+                line = f'{ref} stopped SHORT of its archive: {said}'
+                if not self._is_accepted(ref, live, line, '--keep', self.keep):
+                    for way in self._ways_on(database, live.uid(ref), verdict.newest, archive):
+                        self.say(way)
+                    return False
             case Ahead(said):
                 self._leave(f'{ref} is BEHIND its archive: {said}; {RUNBOOK}, "An archive ahead of its database"')
                 return False
@@ -425,14 +424,14 @@ class Run:
                     self._filled.add(claim.ref)
                     self._leave(f'{claim.ref} is not filled: no pod that mounts it is asked for')
 
-    def _is_accepted(self, claim: Ref, live: Live, line: str, flag: str, accepted: Mapping[Ref, str]) -> bool:
-        """Say `line`, the reading of `claim`; whether `accepted`, which `flag` was given, has the uid the claim stands with. Where it has not, the claim is left."""
-        uid, named = live.uid(claim), accepted.get(claim)
+    def _is_accepted(self, ref: Ref, live: Live, line: str, flag: str, accepted: Mapping[Ref, str]) -> bool:
+        """Say `line`, the reading of `ref`; whether `accepted`, which `flag` was given, has the uid it stands with. Where it has not, `ref` is left."""
+        uid, named = live.uid(ref), accepted.get(ref)
         if named == uid:
             self.say(f'{line}; accepted by {flag}, for uid {uid}')
             return True
         self._leave(
-            line if named is None else f'{line} ({flag} names uid {named}, and the standing claim has uid {uid})'
+            line if named is None else f'{line} ({flag} names uid {named}, and the standing {ref.kind} has uid {uid})'
         )
         return False
 
@@ -455,7 +454,7 @@ class Run:
             words += [f'{flag} {ref.namespace}/{ref.name}@{which}' for ref, which in named.items()]
         return ' '.join(words)
 
-    def _ways_on(self, database: Database, timeline: str, archive: Archive) -> Iterator[str]:
+    def _ways_on(self, database: Database, uid: str, timeline: str, archive: Archive) -> Iterator[str]:
         """What a person is asked of a recovery that stopped short and began `timeline`, and the commands of either answer.
 
         With no completed base backup from before `timeline` there is nothing to
@@ -464,14 +463,15 @@ class Run:
         """
         namespace, _, name = database.ref
         yield (
-            f'Timeline {timeline} may be one kept before: a kept database reads as short until its archive no longer '
-            'holds the end that was left behind, and so does one recovered from it since.'
+            f'Timeline {timeline} may be one kept before, unless it was hidden since: a kept database reads as short '
+            'until its archive no longer holds the end that was left behind, and so does one recovered from it since.'
         )
         yield (
             f'Is anything written to {database.ref} since timeline {timeline} began worth keeping ({RUNBOOK})? '
-            'Where it is, or where it was kept before:'
+            'Where it is, or where that timeline was kept before and not hidden since, keep the database, for this '
+            f'recovery alone (uid {uid}):'
         )
-        yield f'    {self._again(keep={database.ref: timeline})}'
+        yield f'    {self._again(keep={database.ref: uid})}'
         starts = [it for it in archive.backups if it.completed and it.timeline is not None and it.timeline < timeline]
         if not starts:
             yield (
