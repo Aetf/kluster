@@ -29,9 +29,10 @@ description: Kluster configurations
 #
 # One entry, `crds`, is the kubernetes provider's CRD extension: the provider
 # release (`version`) and the CRD manifest it generates the custom resources'
-# classes from (`crd-manifest`, relative to this file). The manifest is the
-# bundle `update_crds` renders from the `versions:` pins under `versions/`, and
-# a run of it ends by running `pulumi install`; the release is the
+# classes from (`crd-manifest`, relative to this file). The manifest holds the
+# definitions that a program declares objects of, which `update_crds` takes out
+# of the bundle it renders from the `versions:` pins under `versions/`, and a
+# run of it ends by running `pulumi install`; the release is the
 # `pulumi-kubernetes` version `pyproject.toml` pins exactly, held equal to it
 # by a test and moved with it by one renovate dependency
 # (framework/pulumi.md §4).
@@ -76,4 +77,4 @@ packages:
     version: 4.35.2
     extensions:
       - name=crds
-      - crd-manifest=packages/crds/crds.yaml
+      - crd-manifest=packages/crds/declared.yaml

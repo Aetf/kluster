@@ -1094,16 +1094,18 @@ restore-verify's, and the state table's upkeep's, as `versions:image-<name>`
 the stack program installs from those pins, and `update_crds` reads the
 same file through the same parser to render the CRD bundle
 `packages/crds/crds.yaml` from exactly this chart set and regenerate the
-SDK the custom resources are declared through, `sdks/crds`, from that
-bundle; the legacy chart list retires with kluster-code. The bundle
+SDK the custom resources are declared through, `sdks/crds`, from the
+definitions of that bundle that a program declares objects of
+(framework/pulumi.md §4); the legacy chart list retires with
+kluster-code. The bundle
 holds one spelling of each property a generated class names in Python:
 where a definition carries two spellings of one field, as the
 definitions of the VictoriaMetrics operator do, the bundle keeps the one
 without an underscore (`update_crds.spellings`). The operator's kinds
-are still the exception in the components: their classes import, but a
-type check of a tree that evaluates them has not been shown to fit under
-the gate's heap, so the monitoring component declares them untyped, in a
-layer of its own that goes once such a check fits
+are the exception in the components: a type check of a tree that
+evaluates their classes has not been shown to fit under the gate's heap,
+so the SDK holds none of them, and the monitoring component declares them
+untyped, in a layer of its own that goes once such a check fits
 (`components.monitoring.operator_objects`).
 A chart pin carries where the chart is served and its version — with the
 digest of its manifest where the chart comes from an OCI registry, which

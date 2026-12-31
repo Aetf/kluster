@@ -4561,7 +4561,7 @@ def test_every_source_the_program_declares_yields_the_series_its_class_reads_its
     The sources kube-state-metrics reads are those the `apps` program
     declares, with the status VolSync writes, whose `lastSyncTime` is "the time
     of the most recent successful synchronization" (the definition's
-    description, `pulumi_crds.volsync.v1alpha1`): a synced source's sync time
+    description, `packages/crds/crds.yaml`): a synced source's sync time
     stands beside its creation, and a source that has never synced has no
     `lastSyncTime`, its creation alone standing for it. A restic source is read
     by its class's rule alone; a source that backs nothing up, a seed's,

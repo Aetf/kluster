@@ -218,8 +218,7 @@ versions:chart-gha-runner-scale-set-controller:
   digest: sha256:c2497a6dedaaa723322abfe9ea2f5a81b9b8fbb90b38e45d7835b6c7629a3aae
   # The chart installs its definitions, from its `crds/` directory. No
   # component declares an object of their kinds, since a scale set is its own
-  # chart's, so the CRD bundle leaves them out: they embed a pod's schema whole
-  # and would add a class for each of its fields to `sdks/crds`.
+  # chart's, so the CRD bundle leaves them out: they embed a pod's schema whole.
   definitions: false
 
 versions:chart-sealed-secrets:

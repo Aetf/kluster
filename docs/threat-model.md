@@ -331,7 +331,7 @@ Each of these carries its reason, and these are accepted residuals:
 -   Cilium's resource definitions, which its chart does not carry and
     `update_crds` reads from Cilium's source tree at the tag of the release
     `chart-cilium` pins: nothing checks what the tag serves. What was read
-    is committed as the bundle the CRD SDK is generated from, so a moved
+    is committed in the CRD bundle, so a moved
     tag arrives as a diff of that file in a pull request. The volume
     snapshot definitions are read the same way, at the tag
     `image-snapshot-controller` pins, and a moved tag is a diff of the

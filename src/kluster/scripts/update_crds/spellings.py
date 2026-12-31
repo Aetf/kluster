@@ -27,12 +27,12 @@ other spelling out costs nothing a declaration uses.
 
 **The layer** is this module and its one call in `sources.select_crds`, with
 the cases of `tests/test_update_crds.py` that name `spellings`. It works on
-the bundle rather than on the generator's input alone because every
-`pulumi install` reads the bundle, the one the `sdk-regenerate` workflow runs
-on a provider bump included.
+the bundle, which the generator's input is cut from (`sources.sdk_definitions`),
+so that a definition reads the same in both files but for its prose, and one
+added to `pins.SDK_DEFINITIONS` needs nothing more to import.
 
 **Removal**: once the generator gives the properties of one schema distinct
-Python names, so that an SDK generated from a bundle that keeps both
+Python names, so that an SDK generated from definitions that keep both
 spellings imports, this module goes with its call and its cases, and the
 next `update_crds` run puts the other spellings back into the bundle.
 """
@@ -44,6 +44,7 @@ from collections import defaultdict
 from typing import Any, cast
 
 from kluster.lib import Refused
+from kluster.scripts.update_crds import schemas
 
 __all__ = ('drop_extra_spellings', 'python_name')
 
@@ -98,45 +99,13 @@ def python_name(name: str) -> str:
 def drop_extra_spellings(document: dict[str, Any], *, definition: str) -> None:
     """Leave out of every schema in `document` each property another one's Python name already takes.
 
-    `definition` names the definition in a refusal. The schemas are each
-    served version's `openAPIV3Schema` and every schema below it: of each
-    property, of `items` and `additionalProperties`, and of each branch of
-    `allOf`, `anyOf`, `oneOf` and `not`.
+    `definition` names the definition in a refusal. Which schemas those are is
+    `schemas.walk`'s.
     """
-    spec = document.get('spec')
-    versions = cast('dict[str, Any]', spec).get('versions') if isinstance(spec, dict) else None
-    if not isinstance(versions, list):
-        return
-    for version in cast('list[object]', versions):
-        if not isinstance(version, dict):
-            continue
-        name = cast('dict[str, Any]', version).get('name')
-        schema = cast('dict[str, Any]', version).get('schema')
-        if isinstance(schema, dict):
-            root = cast('dict[str, Any]', schema).get('openAPIV3Schema')
-            _walk(root, definition=definition, path=f'{name}')
-
-
-#: The keywords of a structural schema whose value is a schema, or a list of them.
-SUBSCHEMAS = ('items', 'additionalProperties', 'allOf', 'anyOf', 'oneOf', 'not')
-
-
-def _walk(node: object, *, definition: str, path: str) -> None:
-    if isinstance(node, list):
-        for index, item in enumerate(cast('list[object]', node)):
-            _walk(item, definition=definition, path=f'{path}[{index}]')
-        return
-    if not isinstance(node, dict):
-        return
-    schema = cast('dict[str, Any]', node)
-    properties = schema.get('properties')
-    if isinstance(properties, dict):
-        properties = cast('dict[str, Any]', properties)
-        _drop(schema, properties, definition=definition, path=path)
-        for name, value in properties.items():
-            _walk(value, definition=definition, path=f'{path}.{name}')
-    for key in SUBSCHEMAS:
-        _walk(schema.get(key), definition=definition, path=f'{path}.{key}')
+    for path, schema in schemas.walk(document):
+        properties = schema.get('properties')
+        if isinstance(properties, dict):
+            _drop(schema, cast('dict[str, Any]', properties), definition=definition, path=path)
 
 
 def _drop(schema: dict[str, Any], properties: dict[str, Any], *, definition: str, path: str) -> None:

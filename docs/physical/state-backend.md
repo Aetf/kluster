@@ -473,6 +473,22 @@ oraclecloud`, x86_64), the qcow2 imports as a custom image
     `state-backend census --ceiling` reports the second, and fails on a
     value larger than the one the cap is derived for, and the cluster's
     daily upkeep runs it every day (below).
+-   **A save moves the checkpoint three times, over a link of 50 megabits a second.**
+    `saveCheckpoint` (`pkg/backend/diy/state.go` at the pinned CLI) reads
+    the old checkpoint, writes it back as its `.bak` and writes the new
+    one, each a value that crosses between the client and the box whole,
+    since the backend copies a row by way of the client (`Copy` in
+    `pkg/backend/diy/postgres/bucket.go`). A resource that is created or
+    updated pays two saves, and the end of an `up` one more, with the
+    copy under `history/` beside it. Oracle gives the box's shape up to 50
+    megabits a second to the internet, and a burst above that lasts for some
+    2.5 MB, while the server's own share of a save is a twentieth of a
+    second. **So what a stack keeps in its state is what its saves cost**:
+    a megabyte of checkpoint is half a second of each save once the burst
+    is spent. The one large part of a checkpoint that is no resource of the
+    stack is the API document of the custom resources' SDK, which is
+    therefore generated from the definitions that programs declare objects
+    of, and from no others ([pulumi.md](../framework/pulumi.md) §4).
 -   **The pooler is the box's one listener, and it caps what runs in
     Postgres.** It is published on 5432 and presents the server
     certificate. It asks each client for a certificate in the handshake

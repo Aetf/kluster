@@ -1,10 +1,10 @@
 """The VictoriaMetrics operator's objects, declared untyped while the type check cannot afford the generated SDK for them.
 
-**The cost.** `pulumi_crds.operator`, the package `sdks/crds` generates for
-`operator.victoriametrics.com`, imports, but it is by far the largest group
-of the SDK, its generated `Args` and output types running to tens of
-megabytes. A tree whose components declare
-the operator's kinds through those classes makes basedpyright evaluate them,
+**The cost.** `sdks/crds` holds nothing of `operator.victoriametrics.com`. With
+the group's definitions in it, its package there, `pulumi_crds.operator`, is by
+far the largest, its generated `Args` and output types running to tens of
+megabytes. A tree whose components declare the operator's kinds through those
+classes makes basedpyright evaluate them,
 which has not been shown to fit under `HEAP_MB` (`kluster.scripts.typecheck`):
 measured under a smaller heap than that, the run emptied its type cache dozens
 of times, which the gate refuses, and it ran clean under 9 to 10 GiB, a need
@@ -18,14 +18,16 @@ object of the group as a `pulumi_kubernetes.apiextensions.CustomResource`,
 whose spec is the definition's own JSON, spelled as the operator reads it, at
 the version the operator serves its kind at (`api_version`). It registers
 under `type_token(kind)`, `kubernetes:operator.victoriametrics.com/<version>:<kind>`:
-the token the SDK's class names as an alias of its own `crds:` one, as every
-class of that SDK does, so a stack's state follows the object to the class
-with nothing added at the call.
+the token the SDK's class would name as an alias of its own `crds:` one, as
+every class of that SDK does, so a stack's state follows the object to the
+class with nothing added at the call.
 
 **Removal**: once a type check of the tree that declares these objects
-through the classes of `pulumi_crds.operator` keeps its cache under `HEAP_MB`, every
-call of `operator_object`, in whichever component, becomes the SDK class of
-its kind, its spec the class's `Args`, and this module goes, with the lookups
+through the classes of `pulumi_crds.operator` keeps its cache under `HEAP_MB`,
+the definitions of these kinds join the SDK's list, which puts their schemas
+in the state of each stack that uses the SDK (docs/framework/pulumi.md §4).
+Every call of `operator_object`, in whichever component, becomes the SDK class
+of its kind, its spec the class's `Args`, and this module goes, with the lookups
 by `type_token` in the tests that read them, and the check in
 `tests/test_monitoring.py` of each spec against its definition, which the
 class's `Args` then make.

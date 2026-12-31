@@ -1313,17 +1313,43 @@ handwritten code holds to — it is not ours to annotate.
 `update_crds` console script (`src/kluster/scripts/update_crds/`)
 renders the pinned chart set to collect the CRD schemas without touching
 a cluster, selects the definitions, writes them as one bundle to
-`packages/crds/crds.yaml` — the path the entry names — and ends by
+`packages/crds/crds.yaml`, writes the SDK's manifest beside it to
+`packages/crds/declared.yaml` — the path the entry names — and ends by
 running `pulumi install`, which regenerates every `sdks/<name>` from the
 block. It is run as `mise x -- uv run update_crds`, which puts the
 pinned `pulumi` and `helm` on `PATH`, and running it is the
-only supported way to change the bundle or the SDK. Around
+only supported way to change the bundle, the manifest or the SDK. Around
 `pulumi install` it puts back
 the `pyproject.toml` the command rewrites and re-locks `uv.lock` with
 the pinned `uv`, and it hands the command an empty `file://` backend of
 its own, because the CLI with no backend logged in signs up a Pulumi
 Cloud account to answer a package lookup when it takes its environment
 for a coding agent's.
+
+**A definition is in the SDK where a program declares an object of it.**
+The bundle holds every definition the script selects, since the tests
+read them there. The SDK's manifest holds those of the bundle that
+`SDK_DEFINITIONS` in `update_crds/pins.py` names, without the
+`description`s of their schemas. The reason is the state. The provider
+makes one API document of the manifest, the SDK carries it whole in its
+`pulumi-plugin.json`, and `pulumi` keeps it in the checkpoint of every
+stack that uses the SDK, so that a later run can serve those resources
+without the program. Every save moves the whole checkpoint, more than once
+([state-backend.md](../physical/state-backend.md) §2), and so each kind
+that no program declares, and each sentence about a field, would be paid
+for in every save of `k8s-base` and `apps`.
+
+-   **The list is written, and nothing infers it.** The first use of a new
+    kind adds its definition there and runs `update_crds --from-bundle
+    packages/crds/crds.yaml`, which fetches no chart. Until then the kind
+    has no class: naming it fails the type check, and fails where the
+    program runs. A name that the bundle does not hold stops the script. A
+    name whose last object is gone costs its space and nothing else, and
+    goes in the same change as the object: `pulumi` still deletes that
+    object, since the state keeps the document it was written with.
+-   **The prose is in the bundle.** The classes, their fields, types and
+    required arguments are the same without it. What a field means is read
+    in `crds.yaml`, or with `kubectl explain`.
 
 **The charts render as the cluster renders them.** The cluster's charts
 are rendered inside the Kubernetes provider, by the Helm SDK its plugin
@@ -1338,25 +1364,28 @@ pins (§3.2), which `helm template` takes as `--kube-version`. The script
 refuses a `helm` that is not the pinned release before it fetches
 anything.
 
-Two tests hold the bundle and the SDK to each
+Tests hold the bundle, the SDK's manifest and the SDK to each
 other. The bundle is a fixed point of the script's own selection, so a
 hand edit the script would not have written fails — definitions
 reordered, a `status` left in, a dropped group restored, text laid out
-other than the dumper lays it out. And the resources the SDK's embedded
-API document has paths for are exactly the served versions the bundle
-defines, so a bundle changed without a regeneration fails by name. A
-value edited inside one schema, in the dumper's own layout, passes both:
+other than the dumper lays it out. The manifest is, byte for byte, what
+the script takes of the bundle, so a list or a bundle that moved without
+it fails. And the resources the SDK's embedded
+API document has paths for are exactly the served versions the manifest
+defines, so a manifest changed without a regeneration fails by name. A
+value edited inside one schema of the bundle and of the manifest alike,
+in the dumper's own layout, passes them all:
 the document normalizes every schema into shared definitions, so a field
-has no offline seam, and what covers it is that the bundle and the SDK
+has no offline seam, and what covers it is that the three
 have one writer.
 
 **A regeneration is committed from a `jj` working copy with the
 snapshot limit raised.** `jj` leaves out of a snapshot any file new to
 the working copy that is larger than `snapshot.max-new-file-size`,
-`1MiB` by default, and says so only in a warning. The bundle and the
-SDK's largest files — `pulumi-plugin.json`, `_utilities.py`, a group's
-`_inputs.py` and `outputs.py` — run to about ten times that, so a
-regeneration that adds one, a new group's modules among them, needs
+`1MiB` by default, and says so only in a warning. The bundle, the
+manifest and the SDK's largest files — `pulumi-plugin.json`,
+`_utilities.py`, a group's `_inputs.py` and `outputs.py` — run past
+that, so a regeneration that adds one, a new group's modules among them, needs
 `jj --config snapshot.max-new-file-size=32MiB` on the command that
 snapshots it. Without it the change carries the rest of the tree and
 not those files, and the tests above go red on the branch rather than
@@ -1368,9 +1397,8 @@ against out of `versions/` (§3.2) — the chart and manifest
 pins, `update_crds/record.py`'s `READ_KINDS` — and, of the other kinds,
 the Kubernetes release, which every render is for, and the snapshot
 controller's image, at whose tag it reads the volume snapshot
-definitions (§3.2). Those it writes beside the bundle, not into it: no
-program declares an object of them through the SDK, so nothing is
-generated from them. It reads the
+definitions (§3.2). Those it writes beside the bundle, not into it: they
+are the file `k8s-base` installs, kept as upstream wrote it. It reads the
 `appVersion` each chart it reads declares and checks the chart's floor
 against it, so no operator version is kept by hand beside a pin, and
 renders the definitions. Beside the bundle it writes

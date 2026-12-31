@@ -1,7 +1,7 @@
 """The pins, the selection rule and the regeneration behind `packages/crds` and `sdks/crds`.
 
 What is worth holding still is which CRDs survive the filter, that the
-committed bundle is the script's own output, that the pins the script reads
+committed bundle and the SDK's manifest are the script's own output, that the pins the script reads
 are `versions/`'s and the bundle was rendered from them, that a chart below its
 floor is refused, that the operator version each chart declares is recorded
 and `kubeseal` is the sealed-secrets one, that renovate's managers read
@@ -12,8 +12,8 @@ leaves behind when it regenerates the SDK. Nothing here reaches the network
 but the provider plugin that one case reads the embedded release out of
 (framework/testing.md §8): the pinned Helm runs against a chart
 the case serves from `127.0.0.1`, and a case that would fetch anything else is
-handed a stand-in. That the SDK was generated from the
-bundle is `test_conventions`', beside the other generated SDKs.
+handed a stand-in. That the SDK was generated from its
+manifest is `test_conventions`', beside the other generated SDKs.
 """
 
 from __future__ import annotations
@@ -984,7 +984,7 @@ def test_a_run_reads_every_source_from_the_pins(tmp_path: Path, monkeypatch: pyt
     }
     assert [call for call in calls if call.startswith('tree')] == ['tree cilium/cilium@v9.9.9']
     assert [call for call in calls if call.startswith('files')] == ['files kubernetes-csi/external-snapshotter@v8.8.8']
-    # Kept out of the bundle, whose definitions the SDK is generated from.
+    # A file of their own, and no part of the bundle.
     texts = [f'{path}\n' for path in pins.SNAPSHOT_FILES]
     assert not set(documents) & set(texts)
     assert snapshots == '\n---\n'.join(texts)
@@ -1622,22 +1622,18 @@ def test_the_kubernetes_provider_rule_outranks_the_python_group() -> None:
 # -- the bundle -------------------------------------------------------------------
 
 
-#: The repository's own bundle, at the path its `packages:` entry names.
+#: The repository's own bundle, beside the manifest its `packages:` entry names.
 BUNDLE = sources.bundle_path(ROOT / 'Pulumi.yaml')
 
 
-def test_the_bundle_is_where_the_packages_entry_names_it() -> None:
-    """The script writes the manifest `pulumi install` reads, so it reads the path from the same entry."""
-    assert BUNDLE.is_file()
-
-
-def test_the_bundle_path_is_the_one_the_entry_names(tmp_path: Path) -> None:
-    """Relative to the project, whatever the entry names: the script holds no path of its own."""
+def test_the_sdks_manifest_is_where_the_entry_names_it_and_the_bundle_beside_it(tmp_path: Path) -> None:
+    """Relative to the project, whatever the entry names: the script writes the manifest `pulumi install` reads."""
     project = tmp_path / 'Pulumi.yaml'
     entry = {'source': 'kubernetes', 'extensions': ['name=crds', 'crd-manifest=elsewhere/definitions.yaml']}
     _ = project.write_text(json.dumps({'name': 'p', 'packages': {'crds': entry}}))
 
-    assert sources.bundle_path(project) == tmp_path / 'elsewhere/definitions.yaml'
+    assert sources.sdk_manifest_path(project) == tmp_path / 'elsewhere/definitions.yaml'
+    assert sources.bundle_path(project) == tmp_path / 'elsewhere/crds.yaml'
 
 
 @pytest.mark.parametrize(
@@ -1654,25 +1650,74 @@ def test_a_project_whose_entry_names_no_one_manifest_is_refused(tmp_path: Path, 
     _ = project.write_text(json.dumps({'name': 'p', 'packages': packages}))
 
     with pytest.raises(Refused):
-        _ = sources.bundle_path(project)
+        _ = sources.sdk_manifest_path(project)
 
 
 def test_the_committed_bundle_is_the_scripts_own_output() -> None:
     """Selecting from the committed bundle and dumping it again gives back the same text.
 
-    The bundle is the one input of the SDK's generation, and what keeps it
+    The SDK's manifest is cut from the bundle, and what keeps the bundle
     honest is that it has one writer: definitions out of the order the
     selection writes them in, a `status` left in, a definition of a dropped
     group restored, or text laid out other than the dumper lays it out, is not
     a fixed point of the selection. A value edited in the dumper's own layout
     is one, and no offline check reaches it: `test_conventions` holds the
-    resources the SDK carries to the bundle's, not their fields.
+    resources the SDK carries to its manifest's, not their fields.
     """
     text = BUNDLE.read_text()
 
-    assert sources.dump_bundle(sources.select_crds([text])) == text, (
+    assert sources.dump_definitions(sources.select_crds([text])) == text, (
         'packages/crds/crds.yaml is not what update_crds writes; run `mise x -- uv run update_crds`'
     )
+
+
+def test_the_committed_manifest_is_what_the_script_takes_of_the_committed_bundle() -> None:
+    """The SDK is generated from the bundle's own definitions, the ones `pins.SDK_DEFINITIONS` names.
+
+    A definition added to the list or taken off it, or a bundle that moved,
+    without a run of the script fails here.
+    """
+    manifest = sources.sdk_manifest_path(ROOT / 'Pulumi.yaml')
+    bundle = sources.select_crds([BUNDLE.read_text()])
+
+    assert sources.dump_definitions(sources.sdk_definitions(bundle)) == manifest.read_text(), (
+        f'{manifest} is not what update_crds writes; run `mise x -- uv run update_crds`'
+    )
+
+
+def test_the_sdks_definitions_lose_their_prose_and_keep_a_property_called_description(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The schema keyword goes at every depth; a field of that name, as Cilium's policies have, is the kind's own.
+
+    The bundle's definition keeps its text, and one the list does not name stays out.
+    """
+    monkeypatch.setattr(pins, 'SDK_DEFINITIONS', frozenset({'widgets.example.com'}))
+    document = _with_spec(
+        """              description: {type: string, description: What the widget is for.}
+              parts:
+                type: array
+                items: {type: string, description: One part.}
+"""
+    )
+    bundle = sources.select_crds([document, CRD.replace('widgets.example.com', 'anvils.example.com')])
+
+    (chosen,) = sources.sdk_definitions(bundle)
+
+    spec = cast('dict[str, Any]', _spec_properties(chosen))
+    assert spec['properties'] == {
+        'description': {'type': 'string'},
+        'parts': {'type': 'array', 'items': {'type': 'string'}},
+    }
+    assert 'One part.' in sources.dump_definitions(bundle)
+
+
+def test_a_definition_the_sdk_needs_and_the_bundle_lacks_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A release that dropped or renamed a kind stops the run by name, before the SDK is generated without it."""
+    monkeypatch.setattr(pins, 'SDK_DEFINITIONS', frozenset({'widgets.example.com', 'gone.example.com'}))
+
+    with pytest.raises(Refused, match=r'gone\.example\.com'):
+        _ = sources.sdk_definitions(sources.select_crds([CRD]))
 
 
 def test_the_bundle_is_parsed_and_emitted_by_libyaml() -> None:
@@ -1748,7 +1793,7 @@ packages:
     version: 1.0.0
     extensions:
       - name=crds
-      - crd-manifest=packages/crds/crds.yaml
+      - crd-manifest=packages/crds/declared.yaml
 """
 
 PYPROJECT = '[project]\nname = "project"\n'
@@ -1844,23 +1889,27 @@ def test_a_run_with_no_pulumi_on_path_is_refused_in_one_line_before_it_reads_any
     assert 'no `pulumi` on PATH' in capsys.readouterr().out
 
 
-def test_a_run_from_a_bundle_writes_the_selection_where_the_entry_names_it_and_regenerates(
+def test_a_run_from_a_bundle_writes_the_selection_and_the_sdks_manifest_and_regenerates(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`--from-bundle` selects, writes the bundle the block names, regenerates from it, and records nothing.
+    """`--from-bundle` selects, writes the bundle and the manifest the block names, regenerates, and records nothing.
 
     No record, because the pins did not produce that bundle: a record written
     beside it would vouch for a render that never ran.
     """
     _, log = stand_ins(tmp_path, monkeypatch)
     project = project_dir(tmp_path)
+    monkeypatch.setattr(pins, 'SDK_DEFINITIONS', frozenset({'widgets.example.com'}))
+    unused = CRD.replace('widgets.example.com', 'anvils.example.com')
     rendered = tmp_path / 'rendered.yaml'
-    _ = rendered.write_text(f'{DEPLOYMENT}---{DROPPED}---{CRD}')
+    _ = rendered.write_text(f'{DEPLOYMENT}---{DROPPED}---{CRD}---{unused}')
 
     assert cli.main(['--project', str(project / 'Pulumi.yaml'), '--from-bundle', str(rendered)]) == 0
 
     written = project / 'packages/crds/crds.yaml'
-    assert written.read_text() == sources.dump_bundle(sources.select_crds([CRD]))
+    assert written.read_text() == sources.dump_definitions(sources.select_crds([CRD, unused]))
+    manifest = project / 'packages/crds/declared.yaml'
+    assert manifest.read_text() == sources.dump_definitions(sources.select_crds([CRD]))
     assert not (written.parent / record.FILE_NAME).exists()
     assert [run['tool'] for run in runs(log)] == ['pulumi', 'uv']
 
@@ -1877,6 +1926,6 @@ def test_a_run_with_bundle_writes_only_there(tmp_path: Path, monkeypatch: pytest
         cli.main(['--project', str(project / 'Pulumi.yaml'), '--from-bundle', str(rendered), '--bundle', str(out)]) == 0
     )
 
-    assert out.read_text() == sources.dump_bundle(sources.select_crds([CRD]))
+    assert out.read_text() == sources.dump_definitions(sources.select_crds([CRD]))
     assert list((project / 'packages/crds').iterdir()) == []
     assert runs(log) == []

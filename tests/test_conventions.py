@@ -3204,11 +3204,11 @@ API_PATH = re.compile(
 )
 
 
-def _bundle_resources(text: str) -> set[tuple[str, str, str]]:
-    """Each served `(group, version, plural)` the CRD bundle defines.
+def _defined_resources(text: str) -> set[tuple[str, str, str]]:
+    """Each served `(group, version, plural)` a CRD manifest defines.
 
     Read by libyaml's safe loader rather than PyYAML's pure-Python one, which
-    takes seconds over a bundle of several megabytes.
+    takes seconds over a manifest of a megabyte.
     """
     return {
         (document['spec']['group'], version['name'], document['spec']['names']['plural'])
@@ -3234,27 +3234,30 @@ def _sdk_resources(plugin: dict[str, object]) -> set[tuple[str, str, str]]:
     return resources
 
 
-def test_the_crd_sdk_was_generated_from_the_committed_bundle() -> None:
-    """The resources the SDK carries are the ones the bundle its entry names defines, both ways.
+def test_the_crd_sdk_was_generated_from_the_committed_manifest() -> None:
+    """The resources the SDK carries are the ones the manifest its entry names defines, both ways.
 
-    The SDK embeds the API document the provider built from the bundle, not
-    the bundle's bytes, and every schema in that document is normalized into
+    The SDK embeds the API document the provider built from the manifest, not
+    the manifest's bytes, and every schema in that document is normalized into
     shared definitions, so a field edited inside one has no offline seam. What
     the document does keep is one path per served version of each definition,
-    and that set read off the SDK has to be the set read off the bundle: a
-    definition or a served version added to or removed from the bundle without
-    a regeneration fails here, by name. That the bundle is the script's own
+    and that set read off the SDK has to be the set read off the manifest: a
+    definition or a served version added to or removed from it without
+    a regeneration fails here, by name. That the manifest is the script's own
     output is `test_update_crds`'.
     """
-    bundle = _bundle_resources((ROOT / 'packages' / CRDS / 'crds.yaml').read_text())
+    (manifest,) = [
+        value for name, _, value in (it.partition('=') for it in _block()[CRDS]['extensions']) if name == 'crd-manifest'
+    ]
+    defined = _defined_resources((ROOT / manifest).read_text())
     plugin = _generated_plugin(SDKS / CRDS)
     assert plugin is not None, f'sdks/{CRDS} carries no pulumi-plugin.json'
     generated = _sdk_resources(plugin)
 
-    assert bundle, 'the bundle defines nothing'
-    stale = f'; sdks/{CRDS} was generated from another bundle than packages/{CRDS}/crds.yaml, run `pulumi install`'
-    assert sorted(bundle - generated) == [], f'in the bundle and not the SDK{stale}'
-    assert sorted(generated - bundle) == [], f'in the SDK and not the bundle{stale}'
+    assert defined, 'the manifest defines nothing'
+    stale = f'; sdks/{CRDS} was generated from another manifest than {manifest}, run `pulumi install`'
+    assert sorted(defined - generated) == [], f'in the manifest and not the SDK{stale}'
+    assert sorted(generated - defined) == [], f'in the SDK and not the manifest{stale}'
 
 
 #: The bridge's repository on GitHub, whose releases renovate reads its version

@@ -24,6 +24,7 @@ import shutil
 import subprocess as sp
 import tomllib
 from collections.abc import Iterable, Mapping, Sequence
+from copy import deepcopy
 from dataclasses import dataclass
 from io import StringIO
 from pathlib import Path
@@ -35,7 +36,7 @@ from tqdm import tqdm
 from kluster.lib import Refused, release_assets, stack_environment, workstation
 from kluster.lib.versions import ChartPin
 from kluster.scripts import manual_run
-from kluster.scripts.update_crds import pins, spellings
+from kluster.scripts.update_crds import pins, schemas, spellings
 from kluster.scripts.update_crds.pins import SourceTree
 from kluster.scripts.update_crds.values import ValuePaths, read_chart
 
@@ -162,19 +163,27 @@ def read_config(path: Path, *, required: bool = True) -> dict[str, object]:
     return cast('dict[str, object]', config)
 
 
-#: The `packages:` entry of `Pulumi.yaml` the bundle is the manifest of, and
-#: the extension parameter of that entry that names the manifest's path.
+#: The `packages:` entry of `Pulumi.yaml` that generates the SDK, and the
+#: extension parameter of that entry that names the manifest's path.
 EXTENSION = 'crds'
 MANIFEST_PARAMETER = 'crd-manifest'
 
+#: The bundle's file name, beside the SDK's manifest.
+BUNDLE_NAME = 'crds.yaml'
+
 
 def bundle_path(path: Path) -> Path:
+    """Where the bundle of the project whose `Pulumi.yaml` is at `path` stands: beside the SDK's manifest."""
+    return sdk_manifest_path(path).with_name(BUNDLE_NAME)
+
+
+def sdk_manifest_path(path: Path) -> Path:
     """The CRD manifest the `packages:` entry of the `Pulumi.yaml` at `path` generates its SDK from.
 
     The entry is the one place that names it: `pulumi install` reads the
-    manifest from there, relative to the project, so the script writes the
-    bundle to that path rather than to one of its own. Refused by name when the
-    entry is missing or names no manifest, or more than one.
+    manifest from there, relative to the project, so the script writes it to
+    that path rather than to one of its own. Refused by name when the entry is
+    missing or names no manifest, or more than one.
     """
     document = _yaml().load(path.read_text())
     packages = document.get('packages') if isinstance(document, dict) else None
@@ -458,12 +467,32 @@ def select_crds(documents: Iterable[str]) -> list[Definition]:
     return [selected[name] for name in sorted(selected)]
 
 
-def dump_bundle(crds: Iterable[Definition]) -> str:
-    """The selected CRDs as one multi-document YAML stream: the manifest the extension is generated from.
+def sdk_definitions(crds: Iterable[Definition]) -> list[Definition]:
+    """The definitions of `crds` that the SDK is generated from, without the prose of their schemas.
+
+    They are the ones `pins.SDK_DEFINITIONS` names, in the order given, and a
+    name that `crds` lacks is refused. Left out of each is the `description`
+    of every schema, which the generator turns into comments and which the
+    state of each stack would keep (`pins.SDK_DEFINITIONS`); the bundle has
+    the text. `crds` is left as it was.
+    """
+    chosen = [deepcopy(crd) for crd in crds if crd.name in pins.SDK_DEFINITIONS]
+    missing = sorted(pins.SDK_DEFINITIONS - {crd.name for crd in chosen})
+    if missing:
+        raise Refused(f'pins.SDK_DEFINITIONS names definitions the bundle does not hold: {", ".join(missing)}')
+    for crd in chosen:
+        for _, schema in schemas.walk(crd.document):
+            _ = schema.pop('description', None)
+    return chosen
+
+
+def dump_definitions(crds: Iterable[Definition]) -> str:
+    """The definitions as one multi-document YAML stream: the text of the bundle, and of the SDK's manifest.
 
     `select_crds` of what this returns selects the same definitions and dumps
     to the same text, so a bundle this wrote is a fixed point of the script; a
-    test holds the committed bundle to that.
+    test holds the committed bundle to that, and the committed manifest to what
+    `sdk_definitions` takes of the bundle.
     """
     yaml = _yaml()
     buffer = StringIO()

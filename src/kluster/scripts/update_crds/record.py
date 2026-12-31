@@ -56,7 +56,7 @@ from kluster.lib.versions import CHART, MANIFEST, NAMESPACE, VersionFiles, Versi
 from kluster.scripts.update_crds import pins, sources
 from kluster.scripts.update_crds.values import ValuePaths
 
-#: Beside the bundle, in the directory the `packages:` entry names it in.
+#: Beside the bundle, in the directory of the manifest the `packages:` entry names.
 FILE_NAME = 'rendered-from.json'
 
 #: The kinds of pin whose artifact the bundle is rendered from, or a chart

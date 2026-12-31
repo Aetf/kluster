@@ -1,17 +1,19 @@
-"""Regenerate the CRD bundle and the SDK generated from it, from the pinned chart set.
+"""Regenerate the CRD bundle and the custom resources' SDK from the pinned chart set.
 
 `mise x -- uv run update_crds`, which puts the `pulumi` CLI and the Helm
-`mise.toml` pins on `PATH`. The bundle (`packages/crds/crds.yaml`)
-and the SDK (`sdks/crds`) are generated, not written, so this is the only
-supported way to change anything under either. The pins live under `versions/`;
-the run reads the operator version each chart it reads declares and checks the
-floors, reads the value paths every pinned chart has, renders the definitions
-for the Kubernetes release pinned there (`versions:kubernetes`), writes the
-bundle to the path `Pulumi.yaml`'s `packages:` entry names, writes beside it the
-volume snapshot definitions, as upstream publishes them at the release of the
-snapshot controller's image, and the record of the pins it read, of the operator
-versions the charts declare and of the charts' value paths (`record`), and
-regenerates the SDK from that entry.
+`mise.toml` pins on `PATH`. The bundle (`packages/crds/crds.yaml`), the
+manifest of the SDK beside it, which holds the definitions
+`pins.SDK_DEFINITIONS` names, and the SDK (`sdks/crds`) are generated, not
+written, so this is the only supported way to change anything in one of them.
+The pins live under `versions/`; the run reads the operator version each chart
+it reads declares and checks the floors, reads the value paths every pinned
+chart has, renders the definitions for the Kubernetes release pinned there
+(`versions:kubernetes`), writes the SDK's manifest to the path `Pulumi.yaml`'s
+`packages:` entry names, writes beside it the bundle, the volume snapshot
+definitions, as upstream publishes them at the release of the snapshot
+controller's image, and the record of the pins it read, of the operator versions
+the charts declare and of the charts' value paths (`record`), and regenerates
+the SDK from that entry.
 """
 
 # `tqdm` is only partially typed.
@@ -141,7 +143,7 @@ def generate(project_file: Path, *, pulumi: Path, workdir: Path) -> None:
     """Regenerate every SDK the `packages:` block of `project_file` declares, `sdks/crds` among them.
 
     `pulumi install` generates each entry into `sdks/<name>`, replacing the
-    tree whole, so a group that left the bundle leaves the SDK with it. The
+    tree whole, so a group that left the manifest leaves the SDK with it. The
     bridged SDKs come out of it byte for byte as they went in, since their
     entries did not move. Two of its effects are not a regeneration, and the
     run undoes them:
@@ -179,7 +181,9 @@ def generate(project_file: Path, *, pulumi: Path, workdir: Path) -> None:
             env=environment,
         )
     except BaseException:
-        log.error('pulumi install failed; the bundle is written and the SDK does not match it until a run succeeds')
+        log.error(
+            "pulumi install failed; the bundle and the SDK's manifest are written, and the SDK does not match them until a run succeeds"
+        )
         raise
     finally:
         _ = pyproject.write_bytes(before)
@@ -255,12 +259,12 @@ def _run(argv: list[str] | None) -> int:
         '--project',
         type=Path,
         default=Path('./Pulumi.yaml'),
-        help='the project file whose `packages:` block names the bundle and whose sibling `versions/` directory pins the chart set (default: %(default)s)',
+        help="the project file whose `packages:` block names the SDK's manifest, with the bundle beside it, and whose sibling `versions/` directory pins the chart set (default: %(default)s)",
     )
     _ = parser.add_argument(
         '--bundle',
         type=Path,
-        help='write the rendered CRD bundle here and stop, touching neither the committed bundle nor the SDK',
+        help='write the rendered CRD bundle here and stop, touching none of the committed files',
     )
     _ = parser.add_argument(
         '--from-bundle',
@@ -304,14 +308,20 @@ def _run(argv: list[str] | None) -> int:
         log.info(f'Selected {len(crds)} CRDs in {len(groups)} groups: {", ".join(groups)}')
 
         if bundle is not None:
-            _ = bundle.write_text(sources.dump_bundle(crds))
+            _ = bundle.write_text(sources.dump_definitions(crds))
             log.info(f'Wrote the bundle to {bundle}')
             return 0
         assert pulumi is not None, 'found before the render whenever no --bundle is given'
 
+        # Asked before either file is written, so a list the bundle does not
+        # answer leaves both as they were.
+        for_sdk = sources.sdk_definitions(crds)
         target = sources.bundle_path(project_file)
-        _ = target.write_text(sources.dump_bundle(crds))
+        _ = target.write_text(sources.dump_definitions(crds))
         log.info(f'Wrote the bundle to {target}')
+        manifest = sources.sdk_manifest_path(project_file)
+        _ = manifest.write_text(sources.dump_definitions(for_sdk))
+        log.info(f"Wrote the SDK's manifest, {len(for_sdk)} of those definitions, to {manifest}")
         if files is not None:
             written = target.parent / snapshot_definitions.FILE_NAME
             _ = written.write_text(snapshots, encoding='utf-8')
@@ -323,7 +333,7 @@ def _run(argv: list[str] | None) -> int:
             written = record.write_chart_values(files, value_paths, target.parent)
             log.info(f'Recorded the value paths the charts have in {written}')
         generate(project_file, pulumi=pulumi, workdir=workdir)
-        log.info('Regenerated the SDK from the bundle')
+        log.info('Regenerated the SDK from its manifest')
     return 0
 
 
