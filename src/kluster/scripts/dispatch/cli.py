@@ -3,7 +3,7 @@
     dispatch status
     dispatch file --title <title> --body-file <file> --label <label>... [--milestone <milestone>] [--blocks <issue>]
     dispatch claim <issue> <brief> [--operator-word <quote>]
-    dispatch abandon <issue> [--dispatch <workspace or branch>] [--note <where the work stands>] [--operator-word <quote>]
+    dispatch abandon <issue> [--dispatch <name>] [--note <where the work stands>] [--operator-word <quote>]
     dispatch audit
     dispatch gates <pr>
     dispatch gates calibrate <gate>
@@ -129,7 +129,7 @@ def build_parser() -> argparse.ArgumentParser:
         'abandon',
         help="end an issue's dispatches, or one of them",
         description=(
-            "Post an end record naming the issue's live dispatches, or those --dispatch names, and take the claim "
+            "Post an end record naming the issue's live dispatches, or the one --dispatch names, and take the claim "
             'label off once none stays live. No workspace is touched. One of another session is ended once that has '
             "given no sign for 24 hours, or on the operator's word (dispatch.md §2.1)."
         ),
@@ -138,7 +138,10 @@ def build_parser() -> argparse.ArgumentParser:
     _ = abandoning.add_argument(
         '--dispatch',
         metavar='NAME',
-        help='a workspace or branch: end only the live dispatches it names, and leave the others live',
+        help=(
+            'end this one live dispatch alone: its workspace or its branch, or, where another has that too, all of '
+            "its name, as 'workspace <workspace> on branch <branch>'"
+        ),
     )
     _ = abandoning.add_argument('--note', help='where the work stands, for the session that goes on with it')
     _ = abandoning.add_argument('--operator-word', help=_WORD_HELP)

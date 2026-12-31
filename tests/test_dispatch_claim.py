@@ -32,6 +32,8 @@ from __future__ import annotations
 import itertools
 import json
 import logging
+import re
+import shlex
 import shutil
 import tomllib
 from collections.abc import Callable, Sequence
@@ -682,7 +684,7 @@ def test_claiming_beside_a_finished_issue_design_warns_without_recording_it(
 
     assert 'workspace d-917' in caplog.text
     assert '2026-12-24 12:15 UTC' in caplog.text
-    assert f'`dispatch abandon {ISSUE} --dispatch d-917`' in caplog.text
+    assert f"`dispatch abandon {ISSUE} --dispatch 'workspace d-917'`" in caplog.text
     posted = forge.thread(ISSUE)[-1]
     data = record.carried(ISSUE, posted, record.HEADING, record.VERSION)
     assert data is not None and 'finished_designs' not in data
@@ -706,3 +708,80 @@ def test_claiming_the_finished_design_again_or_a_review_beside_it_does_not_warn(
     verdict = claim.claim(forge, claim.Dispatch(brief.read(next_brief.encode()), SESSION), ISSUE, now=forge.clock.now)
 
     assert verdict.finished_designs == ()
+
+
+# -- dispatches of one issue that share a workspace or a branch ---------------
+
+#: One issue's live dispatches: a design's workspace built in on two branches, and one of those branches with another
+#: workspace and with none.
+SHARING = [
+    record.Name('d-917', None),
+    record.Name('d-917', 'one'),
+    record.Name('d-917', 'two'),
+    record.Name('b-917', 'one'),
+    record.Name(None, 'one'),
+]
+
+
+def _claim_as(forge: MemoryForge, name: record.Name, **front: object) -> claim.Verdict:
+    """Claim the issue as `name`: a design where it has no branch, and a build otherwise."""
+    fields = {
+        'issue': ISSUE,
+        'role': 'builder' if name.branch else 'design',
+        'done': 'It stands.',
+        'owned': ['x.py'] if name.branch else [],
+        **({'closes': False} if name.branch else {}),
+        **{key: value for key, value in name.as_json().items() if value is not None},
+        **front,
+    }
+    text = ''.join(f'{key}: {json.dumps(value)}\n' for key, value in fields.items())
+    dispatch = claim.Dispatch(brief.read(f'---\n{text}---\n'.encode()), SESSION)
+    return claim.claim(forge, dispatch, dispatch.brief.front.issue, now=forge.clock.now)
+
+
+def _type(forge: MemoryForge, said: str) -> tuple[record.Name, ...]:
+    """Run the one `dispatch abandon` that `said` prints, as a shell reads it, and give what it ended."""
+    (command,) = re.findall(r'`dispatch (abandon [^`]+)`', said)
+    args = cli.build_parser().parse_args(shlex.split(command))
+    return claim.abandon(forge, args.issue, SESSION, None, args.dispatch, now=forge.clock.now).ended
+
+
+@pytest.mark.parametrize('name', SHARING, ids=str)
+def test_the_command_printed_for_a_dispatch_ends_it_and_none_that_shares_its_workspace_or_branch(
+    name: record.Name,
+) -> None:
+    forge = _forge()
+    for one in SHARING:
+        _ = _claim_as(forge, one)
+
+    assert _type(forge, ledger.ending(ISSUE, name)) == (name,)
+
+    assert [d.name for d in ledger.claims(forge).live[ISSUE]] == [one for one in SHARING if one != name]
+
+
+def test_a_workspace_that_several_dispatches_have_ends_none_and_is_told_what_ends_each() -> None:
+    forge = _forge()
+    design, build = record.Name('d-917', None), record.Name('d-917', 'one')
+    for one in (design, build):
+        _ = _claim_as(forge, one)
+
+    with pytest.raises(Refused) as refused:
+        _ = claim.abandon(forge, ISSUE, SESSION, None, 'd-917')
+
+    (refusal,) = refused.value.refusals
+    assert refusal.precondition is Precondition.AMBIGUOUS
+    assert all(ledger.ending(ISSUE, one) in refusal.detail for one in (design, build))
+    assert [d.name for d in ledger.claims(forge).live[ISSUE]] == [design, build]
+
+
+def test_a_session_that_builds_is_told_what_ends_its_build_and_not_the_review_beside_it() -> None:
+    forge = _forge()
+    build = record.Name('b-917', 'one')
+    _ = _claim_as(forge, build, session_builds=True)
+    _ = _claim_as(forge, record.Name('r-917', None), role='review', pr=42)
+    forge.add(918, 'area/cluster', 'kind/task')
+
+    with pytest.raises(Refused) as refused:
+        _ = _claim_as(forge, record.Name('b-918', 'two'), issue=918)
+
+    assert _type(forge, str(refused.value)) == (build,)

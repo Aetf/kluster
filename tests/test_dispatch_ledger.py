@@ -1304,7 +1304,7 @@ def test_the_audit_lists_a_posted_issue_design_left_live_even_beside_a_builder(f
         assert f'workspace d-{number}' in detail
         assert f'session {SESSION}' in detail
         assert when in detail
-        assert f'`dispatch abandon {number} --dispatch d-{number}`' in detail
+        assert f"`dispatch abandon {number} --dispatch 'workspace d-{number}'`" in detail
     assert (audit.Anomaly.CLAIM_WITHOUT_PULL, '#2') in {(f.anomaly, f.about) for f in findings}
 
 

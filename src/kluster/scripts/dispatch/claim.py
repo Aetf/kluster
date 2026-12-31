@@ -99,6 +99,8 @@ class Precondition(enum.StrEnum):
     #: abandonment of a dispatch no live one is named by, or a merge of a pull
     #: request whose live dispatch another dispatcher session holds (§2 rule 3).
     NOT_HELD = 'not-held'
+    #: An abandonment by a workspace or a branch that several live dispatches of the issue have (§2.1).
+    AMBIGUOUS = 'ambiguous'
     #: A brief naming neither a workspace nor a branch, which would leave its
     #: dispatch without a name to amend it or end it by alone (§2.1).
     UNNAMED = 'unnamed'
@@ -255,8 +257,8 @@ def _one_issue(dispatch: Dispatch, number: int, claims: Collection[record.Dispat
             Refusal(
                 Precondition.SESSION_BUILDS,
                 f'this session builds #{building.issue} ({building.name}), and a session that builds holds no second '
-                f'issue: claim #{number} once `dispatch merge` or `dispatch abandon {building.issue}` has ended that '
-                f'dispatch or from another session, or claim #{building.issue} again without `session_builds`, which '
+                f'issue: claim #{number} once `dispatch merge` or '
+                f'{ledger.ending(building.issue, building.name)} has ended that dispatch or from another session, or claim #{building.issue} again without `session_builds`, which '
                 'gives the build to an agent',
             )
         ]
@@ -684,11 +686,12 @@ def abandon(
 ) -> Abandoned:
     """End dispatches of issue `number` with an `end` record naming them. Raises `Refused`.
 
-    With `dispatch`, a workspace or a branch, it ends the live dispatches
-    whose name holds it, and refuses where none does; without, every
-    dispatch live on the issue. The claim label comes off once no dispatch
-    on the issue stays live, and no workspace is touched. `note` says where
-    the work stands, for the session that goes on with it.
+    With `dispatch`, a workspace, a branch or a whole `Name` as it is printed,
+    it ends the live dispatch that this names, and refuses where it names none
+    or several; without, every dispatch live on the issue. The claim label
+    comes off once no dispatch on the issue stays live, and no workspace is
+    touched. `note` says where the work stands, for the session that goes on
+    with it.
 
     Ending a dispatch of another session takes that session's being quiet
     (`quiet`), whose last sign the `end` record names, or the operator's
@@ -708,9 +711,15 @@ def abandon(
         history = None
     own = history.live if history is not None else ()
     left = history is not None and not own and bool(history.ended)
-    ending = own if dispatch is None else tuple(d for d in own if dispatch in (d.name.workspace, d.name.branch))
+    ending = own
+    if dispatch is not None:
+        ending = tuple(d for d in own if dispatch in (d.name.workspace, d.name.branch, str(d.name)))
     if dispatch is not None and not ending and not left:
         raise Refused([Refusal(Precondition.NOT_HELD, f'no live dispatch on #{number} is named {dispatch}')])
+    if dispatch is not None and len(ending) > 1:
+        each = '; '.join(ledger.ending(number, d.name) for d in ending)
+        why = f'#{number} has {len(ending)} live dispatches named {dispatch}, and these end one alone: {each}'
+        raise Refused([Refusal(Precondition.AMBIGUOUS, why)])
     holders = sorted({d.live.session for d in ending})
     holder = ' and '.join(f'dispatcher session {s}' for s in holders) if ending else 'no record'
     if history is None:

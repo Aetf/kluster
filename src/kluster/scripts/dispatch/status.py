@@ -196,7 +196,7 @@ def _design(forge: StatusForge, held: Dispatch, end: str) -> str:
 def _stands(forge: StatusForge, held: Dispatch, issue: Issue, queue: Mapping[int, _Queued]) -> str:
     """Where `held`, on `issue`, stands, and the next command or whom it waits for."""
     front, name = held.front, held.name
-    end = f'`dispatch abandon {held.issue} --dispatch {name.workspace or name.branch}`'
+    end = ledger.ending(held.issue, name)
     if front.role is Role.REVIEW:
         return _review(forge, held, queue, end)
     pull = _opened(forge, held)
@@ -220,7 +220,10 @@ def _stands(forge: StatusForge, held: Dispatch, issue: Issue, queue: Mapping[int
                     'it stands where that one is'
                 )
             return _design(forge, held, end)
-        return 'its brief names no `branch` to open a pull request from: add one, and claim the brief again'
+        return (
+            f'its brief names no `branch` to open a pull request from: {end} ends it, and the brief is then claimed '
+            'with one added'
+        )
     moves = forge.updates(name.branch)
     pushed = f'pushed last at {_at(moves[0].at)}' if moves else f'and {CODE} has no branch of that name'
     return (

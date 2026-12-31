@@ -248,7 +248,7 @@ def dispatched(forge: Issues, pull: PullRequest, *, ended: bool = False, on: int
         raise PullUnreadable(
             f"nothing says which dispatch opened #{pull.number}, on branch {pull.branch}: these dispatches' records "
             f'all name it: {names}. End each live one that did not open it with '
-            '`dispatch abandon <issue> --dispatch <workspace>`'
+            "`dispatch abandon <issue> --dispatch '<name>'`"
         )
     if not candidates:
         which = 'dispatch, live or ended,' if ended else 'live dispatch'

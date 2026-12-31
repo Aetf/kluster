@@ -215,7 +215,10 @@ STATES: dict[str, tuple[Callable[[MemoryForge], object], Sequence[str]]] = {
     'landed-with-its-issue-closed': (_closing(_landed), ['`dispatch land`']),
     'merged-by-hand-with-its-issue-closed': (_closing(_by_hand), [f'`dispatch merge {PULL} {HEAD} --queue`']),
     'at-work-with-its-issue-closed': (_closing(_open), ['-f state=open`', f'`dispatch abandon {ISSUE} ']),
-    'closed': (_closed, ['closed without a merge', f'`dispatch abandon {ISSUE} --dispatch b-900`']),
+    'closed': (
+        _closed,
+        ['closed without a merge', f"`dispatch abandon {ISSUE} --dispatch 'workspace b-900 on branch {BRANCH}'`"],
+    ),
     'at-the-operator': (lambda on: on.relabel(ISSUE, add=['decision/pending']), ['operator', '`decision/pending`']),
 }
 
@@ -257,7 +260,7 @@ def test_a_review_of_another_repositorys_pull_request_is_told_nothing_of_ours(on
     said = _status(on).held[1]
 
     assert f'#{PULL} is no pull request of {CODE} that names this issue' in said
-    assert f'`dispatch abandon {ISSUE} --dispatch r-900`' in said
+    assert f"`dispatch abandon {ISSUE} --dispatch 'workspace r-900'`" in said
 
 
 def _design_forge() -> MemoryForge:
@@ -273,7 +276,7 @@ def test_an_issue_design_is_told_apart_once_its_design_comment_stands(first: str
 
     working = _status(on).held[0]
     assert '2026-12-24 12:00 UTC' in working
-    assert f'`dispatch abandon {ISSUE} --dispatch d-900`' in working
+    assert f"`dispatch abandon {ISSUE} --dispatch 'workspace d-900'`" in working
 
     on.clock.now += timedelta(minutes=15)
     on.comment(ISSUE, f'{first}# Design: split the queue\n\nProposal.')
@@ -282,7 +285,7 @@ def test_an_issue_design_is_told_apart_once_its_design_comment_stands(first: str
     assert posted != working
     assert '2026-12-24 12:15 UTC' in posted
     assert '2026-12-24 12:00 UTC' not in posted
-    assert f'`dispatch abandon {ISSUE} --dispatch d-900`' in posted
+    assert f"`dispatch abandon {ISSUE} --dispatch 'workspace d-900'`" in posted
 
 
 _NON_DESIGN_EVENTS: dict[str, Callable[[MemoryForge], object]] = {
@@ -345,12 +348,12 @@ def test_operator_wait_outranks_a_posted_design_until_the_label_comes_off(wait: 
 
     waiting = _status(on).held[0]
     assert 'operator' in waiting and f'`{wait}`' in waiting
-    assert f'`dispatch abandon {ISSUE} --dispatch d-900`' not in waiting
+    assert f"`dispatch abandon {ISSUE} --dispatch 'workspace d-900'`" not in waiting
 
     on.relabel(ISSUE, remove=[wait], add=(reply,) if reply is not None else ())
     after = _status(on).held[0]
     assert '2026-12-24 12:15 UTC' in after
-    assert f'`dispatch abandon {ISSUE} --dispatch d-900`' in after
+    assert f"`dispatch abandon {ISSUE} --dispatch 'workspace d-900'`" in after
 
 
 @pytest.mark.parametrize('here', [False, True], ids=['no-such-number-here', 'another-work-of-that-number-here'])
@@ -366,7 +369,7 @@ def test_a_design_of_another_repositorys_pull_request_is_told_nothing_of_ours(he
 
     said = _status(on).held[0]
     assert f'#{PULL} is no pull request of {CODE} that names this issue' in said
-    assert f'`dispatch abandon {ISSUE} --dispatch d-900`' in said
+    assert f"`dispatch abandon {ISSUE} --dispatch 'workspace d-900'`" in said
     assert '2026-12-24 12:15 UTC' not in said
 
 

@@ -943,12 +943,17 @@ that did is finished by any session:
     has ended.
 -   **`dispatch abandon <issue>`** ends a claim: an `end` record naming
     every dispatch live on the issue, then `in-flight` off. With
-    `--dispatch <name>`, a workspace or a branch, it ends only the live
-    dispatches whose name holds it, and takes `in-flight` off only
-    once no dispatch on the issue stays live: the way to end a dispatch
-    that has no pull request of its own to merge: a design written on
-    its issue, a builder that died, or the review of a pull request that
-    was superseded.
+    `--dispatch <name>` it ends that one live dispatch, and takes
+    `in-flight` off only once no dispatch on the issue stays live: the way
+    to end a dispatch that has no pull request of its own to merge: a
+    design written on its issue, a builder that died, or the review of a
+    pull request that was superseded. `<name>` is the dispatch's workspace
+    or its branch, or the whole name as `dispatch` prints it, such as
+    `'workspace d-900'` or `'workspace d-900 on branch b-900-work'`, which
+    is one dispatch's alone. Several live dispatches of an issue may have
+    one workspace, as those of two branches that are built in it do, or one
+    branch. A workspace or a branch that several have is refused, and the
+    refusal prints the command that ends each alone.
     Neither form touches a workspace, nor the dispatch's directory off
     its checkout (§1.2): a dispatch ended this way may be claimed again
     under the same workspace, and goes on in the directory it left. An
@@ -1224,7 +1229,7 @@ that did is finished by any session:
     with `dispatch abandon <issue>` on the operator's word. The refusal
     names each such issue and its dispatches; a live dispatch with
     nothing to merge is ended first with
-    `dispatch abandon <issue> --dispatch <name>`, and an issue the pull
+    `dispatch abandon <issue> --dispatch '<name>'`, and an issue the pull
     request only partly addresses is named with `Refs` instead.
 
     **It merges the pull request of a builder and of a design**, an RFC's
@@ -1239,7 +1244,7 @@ that did is finished by any session:
     design, live dispatches of two issues name it, or two designs name
     the number alone, nothing says whose record holds, and the merge is
     refused with each of them named. The one that did not open the pull
-    request is ended with `dispatch abandon <issue> --dispatch <workspace>`.
+    request is ended with `dispatch abandon <issue> --dispatch '<name>'`.
     `dispatch gates` finds the dispatch of a pull request the same way.
 
     Once the pull request has merged, the dispatches an `end` ended are

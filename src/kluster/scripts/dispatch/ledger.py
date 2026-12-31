@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shlex
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC
@@ -57,6 +58,11 @@ def claimed(issue: Issue) -> bool:
     return CLAIMED in issue.labels
 
 
+def ending(issue: int, name: record.Name) -> str:
+    """The command that ends the dispatch `name` of `issue` alone, whatever else is live on it."""
+    return f'`dispatch abandon {issue} --dispatch {shlex.quote(str(name))}`'
+
+
 def is_issue_design(dispatch: record.Dispatch) -> bool:
     """Whether `dispatch` is a design written on its issue, naming neither a `branch` nor a `pr`."""
     return dispatch.front.role is Role.DESIGN and dispatch.name.branch is None and dispatch.front.pr is None
@@ -97,7 +103,7 @@ def designs_left_live(issue: Issue, live: Sequence[record.Dispatch], thread: Seq
         return []
     return [
         f'{one.name}, of session {one.live.session}, has a design posted at {posted.at.astimezone(UTC):%Y-%m-%d %H:%M} '
-        f'UTC: `dispatch abandon {issue.number} --dispatch {one.name.workspace}` ends it'
+        f'UTC: {ending(issue.number, one.name)} ends it'
         for one in live
         if is_issue_design(one) and (posted := design_posted(one, thread)) is not None
     ]

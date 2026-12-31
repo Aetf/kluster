@@ -83,7 +83,7 @@ def branch_dispatch(forge: Forge, branch: str) -> brief.FrontMatter:
         raise Refused(
             f"nothing says which dispatch on #{issue_number} owns branch {branch}: these dispatches' records "
             f'all name it: {names}. End each live one that does not with '
-            '`dispatch abandon <issue> --dispatch <workspace>`'
+            "`dispatch abandon <issue> --dispatch '<name>'`"
         )
     _, front = matches[-1]
     if front.closes is None:

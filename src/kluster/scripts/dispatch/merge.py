@@ -873,7 +873,7 @@ def _refusal(pull: PullRequest, dispatch: Dispatched, standing: Standing) -> Ref
         )
     names = '; '.join(str(d.name) for d in standing.live)
     abandon = (
-        f'End each that has no pull request to merge with `dispatch abandon {issue} --dispatch <workspace or branch>`, '
+        f"End each that has no pull request to merge with `dispatch abandon {issue} --dispatch '<name>'`, "
         'merge the others first, or '
     )
     if issue == dispatch.issue.number and dispatch.front.closes:
