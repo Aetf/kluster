@@ -530,7 +530,7 @@ def test_the_runners_pins_wait_on_no_other_pin() -> None:
     controller = group('versions/k8s-base.yaml', 'gha-runner-scale-set-controller')
     chart = group('versions/apps.yaml', 'gha-runner-scale-set')
     image = group('versions/apps.yaml', 'ghcr.io/aetf/actions-runner')
-    others = {group('versions/k8s-base.yaml', 'reloader'), group('versions/apps.yaml', 'docker.io/devture/exim-relay')}
+    others = {group('versions/k8s-base.yaml', 'reloader'), group('versions/apps.yaml', 'ghcr.io/devture/exim-relay')}
 
     assert controller == chart
     assert len({chart, image, *others}) == 2 + len(others)

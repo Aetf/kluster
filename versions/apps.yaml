@@ -28,10 +28,9 @@
 # digest is, only the build's own tag says, the one that ends in a
 # fingerprint, which no pin names.
 
-# Wave A1. exim's pods are held to amd64 (`on_architecture`), so its image
-# and the exporter's of its queue, which runs beside it, may publish amd64
-# alone.
-versions:image-exim: docker.io/devture/exim-relay:4.94.2-r0-2@sha256:4bafb3a859befd9e4c6c0dfd810588129112e8c97f350030857edd91be3ce38d
+# Wave A1. exim's pods are held to amd64 (`on_architecture`) by the exporter
+# of its queue, which runs beside it and is published for amd64 alone.
+versions:image-exim: ghcr.io/devture/exim-relay:4.100.3-r0-3@sha256:3017c7251bb4dccb4b66cd6b1638a626d655511424b41e98aa2c9e96047b0c3f
 versions:image-exim-exporter: docker.io/gvengel/exim_exporter:v1.6.2@sha256:24bc1d36806f9514f837ca95e1f39b4e91ea163f35c6052df93cb3b43b222715
 versions:image-authelia: ghcr.io/authelia/authelia:4.39.28@sha256:bd97cff4fcbf715b5ff1f9ae286afbe6033afce385302520b0368122d43a6f54
 # authelia's sessions, in a Redis of its own.

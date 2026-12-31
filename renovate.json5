@@ -836,17 +836,29 @@
       enabled: true,
     },
     {
+      // The patches of exim's relay, which no route reaches: exim mends its
+      // faults in the third part of its number (4.99.5, 4.100.3), and the
+      // image's own revisions bring the fixes of its Alpine. The global
+      // `patch: enabled: false` would drop them all.
+      matchDepNames: [
+        'ghcr.io/devture/exim-relay',
+      ],
+      matchUpdateTypes: [
+        'patch',
+      ],
+      enabled: true,
+    },
+    {
       // exim's relay image, tagged `<exim release>-r<Alpine package
       // revision>-<image revision>`, the exim release in two parts or three
-      // (`4.94.2-r0-2`, `4.98-r0-4`). Docker versioning reads everything after
-      // the first hyphen as a suffix a candidate has to repeat exactly, and
-      // the number of release parts likewise, so no later release would be
-      // one it offers. This reads the three numbers apart: an exim release is
-      // a minor or a major, a new revision of one a patch. The
-      // per-architecture tags the image also publishes (`4.96-r1-0-arm64v8`)
-      // do not match, so they are never offered.
+      // (`4.98-r0-4`, `4.100.3-r0-3`). Docker versioning reads everything
+      // after the first hyphen as a suffix a candidate has to repeat exactly,
+      // and the number of release parts likewise, so no later release would be
+      // one it offers. This reads the numbers apart: an exim release is a
+      // major, a minor or a patch by its own number, and a new revision of one
+      // a patch.
       matchDepNames: [
-        'docker.io/devture/exim-relay',
+        'ghcr.io/devture/exim-relay',
       ],
       versioning: 'regex:^(?<major>\\d+)\\.(?<minor>\\d+)(?:\\.(?<patch>\\d+))?-r(?<build>\\d+)-(?<revision>\\d+)$',
     },
@@ -859,7 +871,7 @@
       // message in the spool. The notes join the pull request of the
       // in-cluster group.
       matchDepNames: [
-        'docker.io/devture/exim-relay',
+        'ghcr.io/devture/exim-relay',
         'docker.io/gvengel/exim_exporter',
       ],
       prBodyNotes: [

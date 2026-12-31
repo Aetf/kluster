@@ -961,7 +961,7 @@ Two quiet straight-ports, on record so they aren't forgotten: **exim**
 (the MTA relay behind immich/splitpro outbound mail — a plain small
 app, ClusterIP SMTP; it smarthosts via smtp.gmail.com:587, so port-25
 egress reachability constrains nothing; its pod is held to amd64 nodes,
-since its pinned image is built for amd64 alone
+since the exporter of its queue is built for amd64 alone
 (`kluster.components.apps.exim.CONSTRAINTS`), and the cloud nodes are
 arm64, so the homelab worker is the one node it runs on) and
 **stdiscosrv** (syncthing's discovery server — it terminates its own

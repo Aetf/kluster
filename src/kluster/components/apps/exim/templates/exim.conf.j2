@@ -20,6 +20,12 @@ daemon_smtp_ports = {{ port }}
 # the cluster's pods, and speak to it in the clear.
 tls_advertise_hosts =
 
+# CHUNKING is offered to no sender. A sender can crash the process that receives
+# from it there (EXIM-Security-2026-12-93.1, whose advisory gives this line).
+# exim 4.100.4 mends it, and this goes with a pin at that release or later,
+# where `tests/test_apps_exim.py` is red until it has gone.
+chunking_advertise_hosts =
+
 # What the connection to the smarthost accepts.
 openssl_options = +no_sslv2 +no_sslv3 +no_tlsv1 +no_tlsv1_1 +no_ticket +single_dh_use
 
@@ -91,8 +97,6 @@ begin transports
 
 remote_smtp:
   driver = smtp
-  # A message with a line longer than SMTP allows is refused rather than sent.
-  message_size_limit = ${if > {$max_received_linelength}{998} {1}{0}}
   # The credential crosses an encrypted connection or none.
   hosts_require_tls = *
   hosts_require_auth = *

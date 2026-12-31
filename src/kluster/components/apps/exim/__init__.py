@@ -27,8 +27,8 @@ legacy relay's, which the DKIM key's row names too.
 
 The configuration is `templates/exim.conf.j2`, rendered with the pod ranges,
 the primary zone, the smarthost and the DKIM selector and key path. Its pod is
-held to amd64 nodes (`CONSTRAINTS`), since the pinned images are built for amd64
-alone (rfc-008 §5.2), and holds no data: a queued message lives in the spool,
+held to amd64 nodes (`CONSTRAINTS`), since the queue's exporter beside exim is
+built for amd64 alone, and holds no data: a queued message lives in the spool,
 an `emptyDir`, until it is delivered, so whatever makes a new pod drops the
 queue, a move of either image's pin included. The image's user is a name,
 `exim`, so the pod states its number (rfc-008 §10.2); exim starts its daemon
@@ -274,7 +274,7 @@ def _container(image: ImagePin, smtp_secret: pulumi.Input[str]) -> k8s.core.v1.C
                 window='2026-12-03 21:42Z to 2026-12-05 00:59Z',
                 source="this cluster's metrics store, `vmsingle-monitoring-victoria-metrics-k8s-stack`",
                 start=Start.bounded(
-                    binary=5.3,
+                    binary=10.7,
                     heap=0.6,
                     cpu_limit=500,
                     seconds=0,
@@ -321,10 +321,10 @@ def _exporter(image: ImagePin) -> k8s.core.v1.ContainerArgs:
     )
 
 
-#: What the relay's pod states: amd64 nodes alone, since its pinned images,
-#: exim's and the exporter's, are built for amd64 alone and the scheduler does
-#: not read an image's platforms.
-CONSTRAINTS: Constraints = on_architecture('amd64', 'runs images built for amd64 alone (rfc-008 §5.2)')
+#: What the relay's pod states: amd64 nodes alone, since the exporter's pinned
+#: image is built for amd64 alone and the scheduler does not read an image's
+#: platforms.
+CONSTRAINTS: Constraints = on_architecture('amd64', 'runs an exporter built for amd64 alone')
 
 
 class Exim(Component, pulumi_type='kluster:apps:Exim'):

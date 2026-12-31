@@ -531,14 +531,33 @@ def test_the_relay_refuses_mail_from_outside_the_pod_ranges(sessions: Sessions, 
     assert reply_to_rcpt(sessions.replies_to(client)).startswith('550 ')
 
 
+def offered(sessions: Sessions) -> list[str]:
+    """The keywords the relay's EHLO reply lists to a sender in the pod range."""
+    keywords = [line[4:] for line in sessions.replies_to(inside()[0]) if line.startswith('250')]
+    # They were read: one every exim offers.
+    assert 'PIPELINING' in keywords
+    return keywords
+
+
 @pytest.mark.timeout(SESSIONS_CASE_TIMEOUT)
 def test_the_relay_offers_its_senders_no_starttls(sessions: Sessions) -> None:
     """It serves no certificate, so a sender that asks for TLS is told there is none to ask for."""
-    keywords = [line[4:] for line in sessions.replies_to(inside()[0]) if line.startswith('250')]
+    assert 'STARTTLS' not in offered(sessions)
 
-    # The keywords its EHLO reply lists were read: one every exim offers.
-    assert 'PIPELINING' in keywords
-    assert 'STARTTLS' not in keywords
+
+#: The first exim a sender cannot crash through CHUNKING (EXIM-Security-2026-12-93.1).
+CHUNKING_MENDED = (4, 100, 4)
+
+
+@pytest.mark.timeout(SESSIONS_CASE_TIMEOUT)
+def test_chunking_is_kept_from_senders_for_as_long_as_the_pinned_exim_has_its_fault(sessions: Sessions) -> None:
+    """The tripwire of the line that withholds it, `chunking_advertise_hosts`: a mended exim offers it again, and the line is gone."""
+    tag = pinned('exim').tag
+    release = tuple(int(part) for part in tag.partition('-')[0].split('.'))
+
+    assert ('CHUNKING' in offered(sessions)) == (release >= CHUNKING_MENDED), (
+        f'exim {tag}: `chunking_advertise_hosts` in `templates/exim.conf.j2` stands below 4.100.4 and is removed from there on'
+    )
 
 
 #: The daemon started as the pod's command starts it, and one session over
