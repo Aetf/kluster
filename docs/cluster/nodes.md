@@ -528,16 +528,20 @@ they stay as read, as a diagnostic's reading does.
     in every one where the worker pulls as fast as they do. What the rule
     costs is a roll that takes twice as long, and that a node which is
     down stops the roll (operations.md §2.2).
--   **What that rule does not reach.**
-    -   **The leader's own disk.** Every roll visits it, and its stall
+-   **What that rule does not reach.** For the first three an upgrade's
+    images go to the nodes ahead of its roll, one node at a time, the
+    leader's last and once it has handed the lead over (operations.md §2.2),
+    so that the roll pulls nothing.
+    -   **The leader's own disk**, where a roll pulls on it. Its stall
         alone pauses the API's writes, for the stall or until another
         member is elected (rule 1).
     -   **The two rolls beside each other.** An upgrade moves the agent's
         image, Envoy's, 75 MB compressed and 220 MB unpacked, and the
         operator's, and the three workloads do not wait for each other.
-        So in most upgrades two control planes still pull in the same
-        seconds, by estimate for about as long as one pull of Envoy's
-        image takes, and for longer with the operator's pulls counted.
+        So where the roll pulls, two control planes pull in the same
+        seconds in most upgrades, by estimate for about as long as one pull
+        of Envoy's image takes, and for longer with the operator's pulls
+        counted.
     -   **The operator's Deployment**, which can replace both its replicas
         together, 66 MB compressed and 174 MB unpacked on each of two
         nodes.

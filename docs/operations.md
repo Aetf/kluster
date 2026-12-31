@@ -664,6 +664,27 @@ branch on `main`, which drops every commit renovate did not write.
     starts, since each takes a control plane down beside the one the roll
     is on.
 
+    **Then the new images are pulled to every node, one node at a time.**
+    A DaemonSet stops the old pod before the new one's image is pulled, so
+    a pull during the roll lengthens what closes below, and the agent's and
+    Envoy's can fall on two control planes at once. This prints the three
+    images, the agent's, Envoy's and the operator's, with `<version>` the
+    chart's:
+
+        mise x -- helm template cilium oci://quay.io/cilium/charts/cilium --version <version> | grep -oE 'quay\.io/cilium/[^"]+@sha256:[0-9a-f]{64}' | sort -u
+
+    Each goes to each node by the next command, with `<node>` the address
+    `talosctl` names the node by, and the kubelet then finds it there:
+
+        mise x -- talosctl -n <node> image pull <image>
+
+    A pull writes to the disk etcd syncs to. So before the next control
+    plane has its turn, the one just pulled prints etcd's member list
+    (§2.7 step 1), by `timeout 20 mise x -- talosctl -n <node> etcd members`.
+    The leader comes last, once `mise x -- talosctl -n <node> etcd
+    forfeit-leadership` has moved the lead off it and that step's
+    `etcd status` names another.
+
     **The roll.** `up-k8s-base` updates the agent's DaemonSet, Envoy's
     and the operator's Deployment beside each other. Each DaemonSet
     replaces the pod of one node at a time and goes on once the new pod
@@ -678,16 +699,42 @@ branch on `main`, which drops every commit renovate did not write.
 
     **A node's front closes while its Envoy is replaced.** The old pod is
     killed after 1 s with the connections it carries, and new ones to that
-    node are refused until the new pod has its listeners from the agent,
-    some seconds by estimate. The balancer checks a node every 10 s and
-    takes it out after three failures, OCI's defaults, so on a cloud node
-    visitors meet the gap, and on the worker the home does.
+    node fail until the new pod has its listeners from the agent. With the
+    image on the node, each pod was ready again within 7 to 11 s on
+    2026-12-30. Where the agent of the same node is away as well, Envoy
+    waits for its listeners until that is back. The balancer checks a node
+    every 10 s and takes it out after three failures, OCI's defaults, so on
+    a cloud node visitors meet the gap, and on the worker the home does.
+
+    **It closes to new connections once more as the node's agent is
+    replaced.** A starting agent drops the rules that hand a connection to
+    Envoy, and puts them back once Envoy has confirmed its listeners. Until
+    then a new connection to a Gateway at that node, `wan-gw` on the worker
+    among them, gets no answer, and an open one goes on. In a trial of one
+    node that was about 1 s with one route, and up to 3.6 s with 40 routes
+    and 70 pods. Upstream has seen 32 s on a busy node, and past 30 s the
+    balancer takes a cloud node out. Cilium v1.20.6 lacks the change that
+    ends this, cilium/cilium#50320. A raw port is served on throughout.
+
+    **While the worker's agent is replaced, the home network has no route to
+    any `lan` address** either: `lan-gw`, `media-gw` and the raw ports beside
+    them. The agent holds the BGP session that announces them and withdraws
+    them as it stops. With the image on the node they are back about 10 s
+    later, by a trial of one node against a routing daemon of the gateway's
+    kind.
+
+    **A mover of VolSync on a node whose agent is away does not find the
+    bucket**, since the policy it runs under sends its DNS through the
+    agent. It can fail then, and VolSync runs it again. A roll away from the
+    schedules of `conventions.backup`, 03:00 UTC daily and 04:00 UTC on
+    Sundays, meets none.
 
     **Each control plane's disk takes the images beside etcd, the
     leader's among them.** `EtcdDiskStall` (§8.1) can fire for each, and
     a stall of the leader's disk pauses the API's writes for the stall, or
     until another member is elected (cluster/nodes.md §1.2, rule 1).
-    Either is expected while the roll runs.
+    Either is expected while the images are pulled, before the roll or in
+    it.
 
     **It takes under six minutes over the four nodes, by estimate.** The
     figure it rests on is read: on the rebuild of 2026-12-20 both pods
@@ -695,8 +742,8 @@ branch on `main`, which drops every commit renovate did not write.
     creation, their pulls and a stall of etcd included. Four nodes in
     turn, with a few seconds each for the old pod to stop, are the
     estimate. Of the 81 s, 43 came after the last agent's image was on
-    its disk, so a change of the values that moves no image, and pulls
-    nothing, is estimated at about three minutes.
+    its disk, so a roll that pulls nothing, its images on the nodes
+    already, is estimated at about three minutes.
 
     **The `up` waits ten minutes for each DaemonSet's whole roll**, the
     provider's default (`provider/pkg/await/daemonset.go` in
@@ -719,6 +766,45 @@ branch on `main`, which drops every commit renovate did not write.
         does not start on that node, and the nodes after it keep the old
         one. §13.3 step 2 reads the pod. A pull request that moves the pin
         back replaces only the pods that took the new version.
+
+        **An agent that has not become ready within two minutes goes back
+        by hand first.** On the worker the home has no `lan` address until
+        an agent runs there, and the pull request alone takes 20 minutes or
+        more. Its log is saved, and then the old version is put back. Where
+        the pod hangs in a container that runs before the agent's, the log is
+        empty, and `describe pod` says what it waits for:
+
+            mise x -- kubectl -n kube-system logs <pod> -c cilium-agent > <file>
+            mise x -- kubectl -n kube-system rollout undo daemonset/cilium
+
+        It is asked once: a second `undo` goes forward to the new version. In
+        a trial the front answered again 21 s later, the old agent beside an
+        Envoy and an operator of the new version. The undo puts back the
+        pod's template alone, and `cilium-config` stays the new chart's. The
+        trial's two charts had the same one, so an old agent on changed
+        settings is untried. An `up` that still waits for the roll then ends
+        green, though the pin names the new version.
+
+        **Until the pin is back, no other run of the chain may reach
+        `k8s-base`.** Its `up` makes no preview, takes the fields over from
+        `kubectl` and rolls the new version out again. So `main` is held at
+        once, on the bump's issue, opened again if the merge closed it:
+
+            mise x uv -- uv run dispatch hold <issue> 'Cilium went back by hand, and its pin goes back next'
+
+        The hold stops no run that is made already. This lists the runs that
+        are not over, and each is cancelled except the one with the roll:
+
+            mise x -- gh run list --workflow deploy.yml --repo Aetf/kluster --json databaseId,status,displayTitle --jq '.[] | select(.status != "completed")'
+            mise x -- gh run cancel <id> --repo Aetf/kluster
+
+        The pull request that moves the pin back names that issue and lands
+        under the hold. Until then the preview of any other pull request is
+        red, by a conflict with `kubectl`. A later bump goes as any other.
+
+        None of this passes through a `lan` address: `kubectl` reaches the
+        API at the balancer, the gateway answers the home's DNS, and the
+        chain runs at GitHub.
     -   **A node is down.** Its pod is the one that may be unavailable, so
         the roll replaces no other, and it goes on by itself once the node
         is back. Until then every run of the chain fails in
@@ -13217,6 +13303,12 @@ cannot read Cilium's maps, which answers `500` (§2.2). Where Envoy started
 with the fault, the alert fires about 15 minutes after that start, 5 of
 them for the window to empty of what was forwarded before. It resolves once
 a request is forwarded again, or once 5 minutes pass with no `5xx`.
+
+**Cilium v1.20.6 has that fault.** An Envoy that cannot open the map as its
+listeners are set up answers `500`, and serves again once the map is there
+and its pod is made again (step 3). That the agent of this release keeps
+the address of the node's front over a reboot (cilium/cilium#47360) does not
+end it.
 
 **On the worker, every name with a home side fails at home, and `library`,
 which the worker answers for the internet too, fails for everybody.** On

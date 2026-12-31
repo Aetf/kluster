@@ -297,10 +297,10 @@ class Opening:
 #: metrics endpoints of processes on the host network, Cilium's agent (9962),
 #: operator (9963) and Envoy (9964), Hubble's metrics server (9965), and the
 #: node exporter (9100).
-#: Each is the default of a pinned release (Cilium v1.20.4 `values.yaml`
-#: L1501, L2661, L3077, L3405, and the port table of `system_requirements.rst`
-#: L437–457; `prometheus-node-exporter` 4.55.1 `values.yaml` L131, L382), not
-#: this program's decision (declarative/physical.md §2).
+#: Each is the default of a pinned release (Cilium's `values.yaml` and the
+#: port table of its `system_requirements.rst`; `prometheus-node-exporter`
+#: 4.55.1 `values.yaml` L131, L382), not this program's decision
+#: (declarative/physical.md §2).
 POD_REACHED_PORTS: tuple[int, ...] = (9962, 9963, 9964, 9965, 9100)
 
 #: What terminates in the host network namespace on every node, and who may

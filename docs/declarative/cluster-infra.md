@@ -1705,17 +1705,16 @@ All decided behavior from architecture.md §3, expressed as config:
     host is closed, on every Gateway**: every HTTPS listener names one,
     and the operator makes those hosts the server names Envoy matches a
     connection on (`toFilterChainMatch`,
-    `operator/pkg/model/translation/envoy_listener.go` at the pinned
-    v1.20.4). Cilium refuses two listeners
-    of one protocol on one port only where their hostnames are
+    `operator/pkg/model/translation/envoy_listener.go`). Cilium refuses
+    two listeners of one protocol on one port only where their hostnames are
     identical, which neither kind's ever is. **A `Passthrough` row is
     refused by name, by the Gateways and by `expose` alike**: Cilium
     holds a TLS passthrough listener and an HTTPS listener on one port to
     conflict whenever their hostnames can match one name, and drops both
-    (`listenerPairConflict`, `operator/pkg/gateway-api/status_listener.go`
-    at the pinned v1.20.4), so a passthrough for a name under a served
-    zone would take that zone's wildcard listener, and every name of the
-    zone, off the Gateway. The discovery server, the one such row, is a
+    (`listenerPairConflict`,
+    `operator/pkg/gateway-api/status_listener.go`), so a passthrough for a
+    name under a served zone would take that zone's wildcard listener, and
+    every name of the zone, off the Gateway. The discovery server, the one such row, is a
     raw port instead, with a `PortRedirect` to it on 443
     ([Aetf/kluster-ops#723](https://github.com/Aetf/kluster-ops/issues/723)).
     **One certificate per served zone, for the apex and the wildcard
