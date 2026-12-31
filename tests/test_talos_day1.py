@@ -901,7 +901,10 @@ async def test_an_invoke_is_handed_what_secrets_generated_under_the_names_its_in
         *(configuration.future() for configuration in day1.cluster.configurations.values()),
     )
     received = fake.calls[token][argument]
-    declared_type = declared_input_type(typing.get_type_hints(function)[parameter])
+    # `pulumi.Input` holds a forward reference to names of the module that
+    # defines it, which the module of a generated function does not have.
+    hints = typing.get_type_hints(function, localns=vars(pulumi.output))
+    declared_type = declared_input_type(hints[parameter])
     assert names_in(received) == wire_names(declared_type)
     assert received == fake.generated[output]
 

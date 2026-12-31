@@ -1599,7 +1599,7 @@
       matchDepNames: [
         'docker.io/library/python',
       ],
-      allowedVersions: '/^3\\.12[.-]/',
+      allowedVersions: '/^3\\.14[.-]/',
     },
     {
       // syncthing's Go, the `golang` base of its build stage, held to the

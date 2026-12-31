@@ -64,7 +64,7 @@ class Generations:
         try:
             found = cast('dict[str, str]', json.loads(value))
             return cls({int(number): sealing.SealingKey.parse(key) for number, key in found.items()})
-        except (ValueError, TypeError, AttributeError, Refused):
+        except ValueError, TypeError, AttributeError, Refused:
             raise NotKept('what the holder gave is not the generations of a sealing key') from None
 
 

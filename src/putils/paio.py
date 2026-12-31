@@ -48,18 +48,18 @@ _async_output_ctx: contextvars.ContextVar[_AsyncOutputCtx | None] = contextvars.
 
 
 @overload
-def resolve[T1](output: 'pulumi.Input[T1]', /) -> Awaitable[T1]: ...
+def resolve[T1](output: pulumi.Input[T1], /) -> Awaitable[T1]: ...
 @overload
-def resolve[T1, T2](output1: 'pulumi.Input[T1]', output2: 'pulumi.Input[T2]', /) -> Awaitable[tuple[T1, T2]]: ...
+def resolve[T1, T2](output1: pulumi.Input[T1], output2: pulumi.Input[T2], /) -> Awaitable[tuple[T1, T2]]: ...
 @overload
 def resolve[T1, T2, T3](
-    output1: 'pulumi.Input[T1]', output2: 'pulumi.Input[T2]', output3: 'pulumi.Input[T3]', /
+    output1: pulumi.Input[T1], output2: pulumi.Input[T2], output3: pulumi.Input[T3], /
 ) -> Awaitable[tuple[T1, T2, T3]]: ...
 @overload
-def resolve(*outputs: 'pulumi.Input[Any]') -> Awaitable[Any]: ...
+def resolve(*outputs: pulumi.Input[Any]) -> Awaitable[Any]: ...
 
 
-def resolve(*outputs: 'pulumi.Input[Any]') -> Awaitable[Any]:
+def resolve(*outputs: pulumi.Input[Any]) -> Awaitable[Any]:
     """
     Natively await one or more Pulumi outputs inside an `async_output` coroutine.
 

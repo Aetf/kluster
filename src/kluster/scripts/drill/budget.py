@@ -84,7 +84,7 @@ def stale(feed: Completed, at: dt.datetime) -> NoReading | None:
             if row['num_sth_attempts_1'] == row['num_sth_errors_1']
             or (row['verified_position'] != row['max_sth_size'] and read_to < at - BEHIND)
         ]
-    except (KeyError, ValueError, TypeError):
+    except KeyError, ValueError, TypeError:
         return NoReading('what Cert Spotter printed of the logs it reads is not its list of them')
     if behind:
         return NoReading(f'Cert Spotter is behind in {", ".join(behind)}')
@@ -107,7 +107,7 @@ def page(answer: Completed) -> Reading[list[Issued]]:
             )
             for row in cast('list[dict[str, Any]]', json.loads(answer.out))
         ]
-    except (KeyError, ValueError, TypeError):
+    except KeyError, ValueError, TypeError:
         return NoReading('what Cert Spotter answered is not a list of certificates')
 
 

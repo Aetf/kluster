@@ -187,7 +187,7 @@ def _connects(target: str, bound: float) -> bool:
     try:
         with socket.create_connection((host, int(port)), timeout=bound):
             return True
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return False
 
 

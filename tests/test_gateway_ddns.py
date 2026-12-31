@@ -28,6 +28,7 @@ from typing import Any
 
 import invented_hosts
 import local_server
+import process_sessions
 import pytest
 import pytest_asyncio
 from device_places import DEVICE_DIRECTORY, DEVICE_FILE
@@ -40,6 +41,12 @@ from kluster import conventions
 from kluster.components import gateway
 from kluster.providers.device_files import provider
 from kluster.scripts.credentials import derived
+
+ROOT = Path(__file__).resolve().parent.parent
+
+#: How long the type check of the one program may take: a stop-loss, below the
+#: case bound, over a run of a few seconds.
+CHECK_TIMEOUT = 45
 
 ZONE = conventions.ZONE_SHORT
 ZONE_ID = 'zone-id-short'
@@ -292,6 +299,26 @@ def test_ddns_program_imports_only_the_standard_library() -> None:
         for name in ([alias.name for alias in node.names] if isinstance(node, ast.Import) else [node.module or ''])
     }
     assert imported <= set(sys.stdlib_module_names) | {'__future__'}
+
+
+def test_the_program_uses_nothing_newer_than_the_python_the_device_is_asked_for() -> None:
+    """The program type-checks at `PYTHON_MIN_MINOR`, its syntax and what it takes from the standard library alike.
+
+    The gate's own check reads it at the interpreter the project runs on, which
+    is later than the device's, and so are the cases that run it here.
+    """
+    device = f'3.{gateway.PYTHON_MIN_MINOR}'
+    program = Path(ddns_program.__file__)
+    checked = process_sessions.run(
+        [
+            *(sys.executable, '-m', 'basedpyright', '--pythonpath', sys.executable),
+            *('--pythonversion', device, str(program)),
+        ],
+        cwd=ROOT,
+        text=True,
+        timeout=CHECK_TIMEOUT,
+    )
+    assert checked.returncode == 0, checked.stdout + checked.stderr
 
 
 def test_eui64_derivation_matches_conventions_across_declared_hosts() -> None:

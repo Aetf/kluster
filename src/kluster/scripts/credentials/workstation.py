@@ -140,7 +140,7 @@ def passphrase(slot: Path) -> str | None:
         return slot.read_text().strip() or None
     # A level above it that is a file, rather than a directory, leaves no
     # slot there either.
-    except (FileNotFoundError, NotADirectoryError):
+    except FileNotFoundError, NotADirectoryError:
         return None
     except OSError as exc:
         raise stack_environment.EnvironmentRefused(f'{slot} cannot be read ({exc.strerror})') from exc

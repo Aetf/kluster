@@ -337,7 +337,7 @@ class _Concerns:
                 stands = ready.latest(number, pull.comments, number)
                 return 'which this session queued' if stands and stands.session == self._session else None
             holders = prcheck.dispatched(_Before(self.ledger, mark), pull, ended=True).holders
-        except (prcheck.PullUnreadable, Gone):
+        except prcheck.PullUnreadable, Gone:
             return None
         except record.RecordUnreadable:
             return UNKNOWN

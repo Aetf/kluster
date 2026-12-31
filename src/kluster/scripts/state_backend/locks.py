@@ -144,7 +144,7 @@ def holder(content: str) -> Holder | None:
     """
     try:
         found = cast('object', json.loads(base64.b64decode(content, validate=True)))
-    except (binascii.Error, ValueError):
+    except binascii.Error, ValueError:
         return None
     if not isinstance(found, dict):
         return None

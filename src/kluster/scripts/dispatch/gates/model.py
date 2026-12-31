@@ -207,7 +207,7 @@ def _limit(response: anthropic.APIResponse[Any]) -> tuple[float, str]:
     try:
         body = cast(dict[str, Any], json.loads(http.read()))
         reason = str(cast(dict[str, Any], body['error'])['message'])
-    except (ValueError, KeyError, TypeError):
+    except ValueError, KeyError, TypeError:
         reason = f'{http.status_code} {http.reason_phrase}'
     finally:
         http.close()

@@ -544,7 +544,7 @@ class _Lander:
         """The live dispatch of the open `pull`, or the ended one whose issue is to be answered on; None for a bump."""
         try:
             return merge.opener(self.forge, pull)
-        except (PullUnreadable, RecordUnreadable):
+        except PullUnreadable, RecordUnreadable:
             if pull.by_renovate:
                 raise
             return dispatched(self.forge, pull, ended=True)

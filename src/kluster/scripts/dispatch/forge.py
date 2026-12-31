@@ -536,7 +536,7 @@ class Gh:
         try:
             held = json.loads(kept.read_text())
             tag, answer, after = str(held['tag']), held['answer'], str(held['next'])
-        except (OSError, ValueError, KeyError, TypeError):
+        except OSError, ValueError, KeyError, TypeError:
             tag, answer, after = '', None, ''
         try:
             # `-i` prints the status line and the headers, then an empty line, then the body.

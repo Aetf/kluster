@@ -97,7 +97,7 @@ def build_parser() -> argparse.ArgumentParser:
 def _ask(question: str) -> str | None:
     try:
         return input(f'{question} ')
-    except (EOFError, KeyboardInterrupt):
+    except EOFError, KeyboardInterrupt:
         # An end of input, or a ^C at the prompt, is no answer: the part that
         # asked stops as it stops for any answer it cannot take.
         return None

@@ -8,7 +8,7 @@ authors = [
 readme = "README.md"
 license = "MIT OR Apache-2.0"
 license-files = ["LICENSE-MIT", "LICENSE-APACHE"]
-requires-python = ">= 3.12"
+requires-python = ">= 3.14"
 
 # Every requirement of a package from outside this repository, here and in the
 # dependency groups below, admits one compatible line and no more: it is
@@ -317,13 +317,25 @@ extend-exclude = ["sdks"]
 quote-style = "single"
 docstring-code-format = true
 
+# What a component delivers runs where it is delivered, and so does `table.py`
+# in the state backend's pod: on the gateway, whose firmware brings its own
+# Python, 3.12 or later (docs/physical/gateway.md §1), and in images, which
+# follow `.python-version` only once they are built again and their pins have
+# moved (docs/framework/ci.md §4). Syntax a later Python brought is an error
+# there, and the formatter, which goes by `requires-python` elsewhere, would
+# write it: from 3.14 on it takes the parentheses off `except (A, B):`. By
+# directory and not by program, so a program added there is held too.
+[tool.ruff.per-file-target-version]
+"src/kluster/components/**" = "py312"
+"src/kluster/lib/state_backend/table.py" = "py312"
+
 [tool.ruff.lint]
 # Every family is selected whole, so a rule ruff adds to one runs here on the
 # upgrade that brings it.
 select = [
     "E4", "E7", "E9", "F",  # ruff's defaults: pyflakes, and the pycodestyle checks formatting cannot settle
     "I",    # import order, which docs/style/python.md leaves to ruff
-    "UP",   # the syntax Python 3.12, the floor `requires-python` sets, makes available
+    "UP",   # the syntax Python 3.14, the floor `requires-python` sets, makes available
     "B",    # bugbear: constructs that are likely bugs
     "BLE",  # `except Exception` is an exception to the rule, and carries its reason
     "A",    # a builtin shadowed by a name of ours
@@ -467,7 +479,7 @@ banned-from = [
 
 [tool.basedpyright]
 typeCheckingMode = "strict"
-pythonVersion = "3.12"
+pythonVersion = "3.14"
 # No `venvPath` or `venv`: `typecheck` passes `--pythonpath`, its own
 # interpreter, which `uv run` makes the project environment's wherever uv
 # keeps it, an environment outside the tree included

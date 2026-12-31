@@ -1809,7 +1809,7 @@ def _postgres_tls(credential: pki.Credential, directory: Path) -> Generator[int]
             try:
                 with context.wrap_socket(connection, server_side=True):
                     pass
-            except (ssl.SSLError, OSError):
+            except ssl.SSLError, OSError:
                 pass
 
     server = threading.Thread(target=serve, daemon=True)

@@ -141,7 +141,7 @@ def test_an_option_misspelled_ahead_of_a_subject_is_pointed_at(
 
     # The parser read the option's value as the subject. `kit` was typed and
     # is declared, so the declared subjects alone would contradict the reader.
-    assert '(choose from root, seed, kit, derived); an option ahead of it' in said
+    assert "(choose from 'root', 'seed', 'kit', 'derived'); an option ahead of it" in said
 
 
 @pytest.mark.parametrize(

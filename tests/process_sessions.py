@@ -180,7 +180,7 @@ def members(leader: subprocess.Popen[Any]) -> list[Member]:  # noqa: TID251 -- a
             if os.getsid(pid) != session or process.status() == psutil.STATUS_ZOMBIE:
                 continue
             cmdline = ' '.join(process.cmdline())
-        except (ProcessLookupError, psutil.NoSuchProcess):
+        except ProcessLookupError, psutil.NoSuchProcess:
             continue
         if pid == session and leader.returncode is not None:
             return []

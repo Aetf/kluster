@@ -39,7 +39,7 @@ def _emptied_if_full(checker: int) -> bool:
     for server in psutil.Process(checker).children():
         try:
             log = os.open(f'/proc/{server.pid}/fd/2', os.O_RDWR | os.O_NONBLOCK)
-        except (FileNotFoundError, ProcessLookupError, PermissionError):
+        except FileNotFoundError, ProcessLookupError, PermissionError:
             # It is starting or ending: Linux refuses the files of a process
             # that is past its memory, as it does one that is gone.
             continue

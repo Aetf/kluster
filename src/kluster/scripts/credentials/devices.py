@@ -629,7 +629,7 @@ def matches_published_dkim(published: str, *, key: str) -> Callable[[Mapping[str
     def verify(values: Mapping[str, str]) -> None:
         try:
             private = serialization.load_pem_private_key(values[key].encode(), password=None)
-        except (ValueError, TypeError, UnsupportedAlgorithm):
+        except ValueError, TypeError, UnsupportedAlgorithm:
             # `from None`: what the parser says about the input is the
             # input's business, and the input is the private key.
             raise pulumi_config.SlotRefused(

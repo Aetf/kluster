@@ -477,7 +477,7 @@ def staged(text: str) -> bool | None:
         try:
             documents = loader.load_all(str(resource.get('spec', '')))  # pyright: ignore[reportUnknownMemberType] -- ruamel's load_all is untyped
             specs[str(_at(resource, 'metadata', 'id'))] = list(cast('Iterator[object]', documents))
-        except (YAMLError, ValueError):
+        except YAMLError, ValueError:
             # The constructor raises `ValueError` for a scalar it cannot
             # build, such as a date that is no date.
             return None

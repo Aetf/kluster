@@ -281,7 +281,7 @@ def metrics(exposition: Completed, earliest: Completed) -> Reading[Metrics]:
         answer = cast('dict[str, Any]', json.loads(earliest.out))
         result = cast('list[dict[str, Any]]', cast('dict[str, Any]', answer.get('data') or {}).get('result') or [])
         sample = str(cast('list[object]', result[0]['value'])[1]) if result else None
-    except (ValueError, IndexError, KeyError, TypeError, AttributeError):
+    except ValueError, IndexError, KeyError, TypeError, AttributeError:
         return NoReading("what the history store answered is not an exposition and a query's answer")
     if sample is None:
         return NoReading('the query of the earliest sample found none')

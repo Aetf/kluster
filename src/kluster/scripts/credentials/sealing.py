@@ -426,7 +426,7 @@ class SealingKey:
             )
         try:
             private = serialization.load_pem_private_key(keys[0].encode(), password=None)
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             raise pulumi_config.SlotRefused(
                 'the private key of this sealing key does not load as an unencrypted PEM key'
             ) from None
@@ -603,7 +603,7 @@ class Cluster:
             try:
                 certificate = base64.b64decode(encoded, validate=True).decode()
                 _ = not_before(certificate)
-            except (ValueError, pulumi_config.SlotRefused):
+            except ValueError, pulumi_config.SlotRefused:
                 raise pulumi_config.SlotRefused(
                     f'the sealing key {name} carries no certificate this run can read'
                 ) from None

@@ -2693,7 +2693,7 @@ def _listed(ctx: Context) -> list[chain.Run] | None:
         return None
     try:
         return chain.runs(cast('list[object]', parsed))
-    except (KeyError, TypeError, ValueError):
+    except KeyError, TypeError, ValueError:
         ctx.note("what the list of deploy.yml's dispatched runs printed is not a list of runs")
         return None
 

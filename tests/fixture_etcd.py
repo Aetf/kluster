@@ -62,7 +62,7 @@ def _healthy(port: int) -> bool:
     try:
         connection.request('GET', '/health')
         return connection.getresponse().status == http.client.OK
-    except (OSError, http.client.HTTPException):
+    except OSError, http.client.HTTPException:
         return False
     finally:
         connection.close()

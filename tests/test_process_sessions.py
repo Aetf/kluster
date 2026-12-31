@@ -95,7 +95,7 @@ class Identity:
 def _starttime(pid: int) -> str | None:
     try:
         return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
-    except (FileNotFoundError, ProcessLookupError):
+    except FileNotFoundError, ProcessLookupError:
         return None
 
 

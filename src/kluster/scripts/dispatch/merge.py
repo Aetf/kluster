@@ -222,7 +222,7 @@ def _alive(pid: int) -> bool:
         os.kill(pid, 0)
     except PermissionError:
         return True
-    except (OSError, OverflowError):
+    except OSError, OverflowError:
         return False
     return True
 
@@ -231,7 +231,7 @@ def _read_holder(path: Path) -> Holder | None:
     """Read and validate `Holder` from `path`; None if missing, unreadable, malformed, or dead."""
     try:
         raw: object = json.loads(path.read_text(encoding='utf-8'))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+    except OSError, UnicodeDecodeError, json.JSONDecodeError:
         return None
     if not isinstance(raw, dict):
         return None
@@ -272,7 +272,7 @@ def _read_asked(path: Path) -> dict[str, int]:
     """Read `{opening: issue_number}` from `path`; empty if missing, unreadable, or malformed."""
     try:
         raw: object = json.loads(path.read_text(encoding='utf-8'))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+    except OSError, UnicodeDecodeError, json.JSONDecodeError:
         return {}
     if not isinstance(raw, dict):
         return {}

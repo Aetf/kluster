@@ -677,7 +677,7 @@ def test_a_run_again_finishes_what_was_lost_wherever_the_one_before_was_stopped(
             ended = _run(world)
             stopped = False
             assert not world.stopped, f'the run went on from an apply that was {ends}, at {cut}'
-        except (_Stopped, Refused):
+        except _Stopped, Refused:
             assert world.stopped, f'{cut}: {world.said}'
             stopped = True
             for _ in range(waits):

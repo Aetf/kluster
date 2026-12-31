@@ -1599,8 +1599,9 @@ credential set on the provider in the program would be copied onto
 every resource and rotating it would rewrite all of them. Attributes
 are left unset and `__getstate__` returns an empty bag instead, so what
 lands in state is 55 bytes naming a module and a class: inert,
-identical on every resource, and unchanged by a rotation. The values a
-session needs are read in **`configure`**, which runs inside the
+identical on every resource, and unchanged by a rotation. What does move
+it is another pickle protocol, which the interpreter chooses (§5.3 E16).
+The values a session needs are read in **`configure`**, which runs inside the
 resource-provider process, once per process, before any operation, and
 receives the stack's configuration with **secrets already decrypted**.
 What follows from that is a rule this repository holds itself to
@@ -1823,6 +1824,23 @@ Two more, measured against Pulumi 3.274.1:
     `CheckFailure` printed `[secret]` for an input the program marked
     secret, and for an unmarked one whose value the configuration held as
     a secret.
+
+One more, measured against Pulumi 3.283.0 under Python 3.12.16 and
+3.14.11, on a state that one wrote and the other took over:
+
+-   **E16 — `__provider` moves with the interpreter's pickle protocol.**
+    The SDK pickles at Python's default protocol, 4 up to 3.13 and 5 from
+    3.14 on. For every provider here one byte differs, and either
+    interpreter reads what the other wrote: `preview`, `refresh`, `up`,
+    `up --plan`, `destroy` and the delete of a dropped resource ran on it.
+    A provider whose `diff` names what it compares answers no change, so
+    the preview plans no step and says nothing, and an `up` writes the new
+    pickle among the stored inputs. The stored outputs keep the old one,
+    which a delete reads, until the resource's next update. A provider
+    with no `diff`, here the state backend's readiness, leaves the
+    comparison to the engine, which plans an update,
+    `~ __provider: [secret] => [secret]`. The first `up` makes it, and the
+    next preview is empty.
 
 ## 6. Rendered Configuration
 

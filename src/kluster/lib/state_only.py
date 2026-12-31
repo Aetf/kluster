@@ -51,7 +51,10 @@ step -- in practice an output the stack or a component registers -- whose
 value alone changed: both surfaces carry it as the same placeholder before
 and after, so it compares equal, and `pulumi up` is what writes that secret.
 A secret input is not that change: the provider, or for a component the
-engine, compares its plaintext, and a change to its value alone is a step.
+engine, compares its plaintext, and a change to its value alone is a step. The
+one input that is, is a dynamic resource's pickled provider, `__provider`: a
+provider whose `diff` names what it compares leaves it out, and it moves with
+the interpreter's pickle protocol (framework/pulumi.md §5.3 E16).
 
 **A value prints as the CLI serialized it**, and the CLI serializes a secret
 as the literal `SECRET` unless it is asked to show secrets, which nothing
