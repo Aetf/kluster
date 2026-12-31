@@ -620,8 +620,26 @@
       groupSlug: 'victoriametrics',
       prBodyNotes: [
         'A release of the stack chart may move the operator its `victoria-metrics-operator` dependency installs. If it does, move `VICTORIA_METRICS_OPERATOR` in `tests/pinned_image.py` in this pull request to the tag `packages/crds/app-versions.json` holds under `subcharts` once `update_crds` has run on the branch, and to the digest the registry serves for it; `test_the_operators_pin_names_the_release_the_stack_chart_installs` and `test_the_operator_image_the_tripwire_runs_is_the_release_the_stack_chart_installs` are red until then.',
-        'A release of the stack chart may move Grafana too. No check runs the log store\'s plugin under it: after the apply, open the dashboard `qBittorrent`. A panel that names an error, or a data source that is not found, is the plugin, whose newer release `docker/victorialogs-datasource.conf` pins.',
+        'Grafana runs at a pin of its own, `versions:image-grafana`, for as long as the stack chart names an older one with known vulnerabilities. `test_grafanas_own_pin_is_newer_than_the_one_the_stack_chart_names` is red once `update_crds` has recorded a chart whose Grafana is as new, and the pin goes in that pull request. No check runs the log store\'s plugin under a Grafana that moved: after the apply, open the dashboard `qBittorrent`. A panel that names an error, or a data source that is not found, is the plugin, whose newer release `docker/victorialogs-datasource.conf` pins.',
       ],
+    },
+    {
+      // Grafana's own pin, out of the in-cluster group and in a pull request of
+      // its own, whose merge restarts Grafana alone. The pin is there only
+      // while the stack chart names an older Grafana
+      // (`components/monitoring/grafana.py`), and this rule goes with it. Its
+      // suffix is the flavour the chart runs, which every release repeats, and
+      // `docker` versioning holds the pin to it. It sits *after* the in-cluster
+      // rule, so its group wins.
+      matchFileNames: [
+        'versions/k8s-base.yaml',
+      ],
+      matchDepNames: [
+        'docker.io/grafana/grafana',
+      ],
+      versioning: 'docker',
+      groupName: 'grafana',
+      groupSlug: 'grafana',
     },
     {
       // The log store's VictoriaLogs and its agents' vlagent, out of the
@@ -1765,9 +1783,8 @@
     {
       // Grafana's data source for the log store, the plugin
       // `docker/victorialogs-datasource.Containerfile` holds. It has to fit two
-      // releases that other pins hold, Grafana's, which the stack chart
-      // brings, and the log store's. The build reads neither, so the pull
-      // request says what to compare.
+      // releases that other pins hold, Grafana's and the log store's. The
+      // build reads neither, so the pull request says what to compare.
       matchFileNames: [
         'docker/victorialogs-datasource.conf',
       ],

@@ -92,7 +92,9 @@ SNAPSHOT_FILES: Sequence[str] = (
 RECORDED_SUBCHARTS: Mapping[str, Sequence[str]] = {
     # The operator's image is its chart's default, tagged with that chart's
     # `appVersion`; the tripwire of `tests/test_operator_updates.py` runs it.
-    'victoria-metrics-k8s-stack': ('victoria-metrics-operator',),
+    # Grafana's is what `versions:image-grafana` has to be newer than, for as
+    # long as that pin stands (`components/monitoring/grafana.py`).
+    'victoria-metrics-k8s-stack': ('victoria-metrics-operator', 'grafana'),
 }
 
 #: Groups that reach the renderer but must not reach the bundle.

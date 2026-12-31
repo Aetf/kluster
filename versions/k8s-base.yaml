@@ -50,9 +50,9 @@ versions:image-etcd-verify-bucket: docker.io/rclone/rclone:1.76.0@sha256:7cbeec2
 # publishes its images before the chart takes the release, so that group's
 # pull request is red until a chart release records it, and holds back its
 # own pins alone. Each digest is the image index's.
-versions:image-metrics-history: docker.io/victoriametrics/victoria-metrics:v1.150.0@sha256:54467c7764a3e6579199af1914bb779f01ce32265cd552eb5ae0d4f8a2b80a97
-versions:image-metrics-backup: docker.io/victoriametrics/vmbackup:v1.150.0@sha256:43dc2cb6e36e265ac5f5197c831cf29eed3078f1610f3b04961361a1bc4159db
-versions:image-metrics-restore: docker.io/victoriametrics/vmrestore:v1.150.0@sha256:7d684cfce7c6ab904611582ce6a4ae3929efee5a268bef495771b71f31aac8e0
+versions:image-metrics-history: docker.io/victoriametrics/victoria-metrics:v1.159.0@sha256:96d3d5b7f49e031b9fab57f4972ac792486fa0efa562bcc3b3113dffb6e1ea14
+versions:image-metrics-backup: docker.io/victoriametrics/vmbackup:v1.159.0@sha256:3e533e86008ef80153d987a22b6938975b820d1762bf17479018aa98c314ac19
+versions:image-metrics-restore: docker.io/victoriametrics/vmrestore:v1.159.0@sha256:660909a2de1a18d6fb8f80dd560797f4932ba200192f03fa0332007ee7caa76e
 # The client the stores' backups and restores reach the bucket with beside
 # `vmbackup` and `vmrestore`: rclone's own image, whose busybox runs the
 # scripts that read and write it (`kluster.lib.bucket`). The digest is the
@@ -73,6 +73,13 @@ versions:image-logs-agent: docker.io/victoriametrics/vlagent:v1.56.0@sha256:e23a
 # Grafana's pod that starts nothing itself (`components/monitoring/grafana.py`).
 # The digest is the image index's.
 versions:image-logs-datasource: ghcr.io/aetf/victorialogs-datasource:0.36.1@sha256:2ee0c466d47f5625567133c198f11472e41f9e8a3a44ac549ffa25bbeb62ae15
+# Grafana, laid over the image the stack chart would install
+# (`components/monitoring/grafana.py`, `image_values`): 13.4.1 fixes eight
+# vulnerabilities of the 13.4.0 that chart 0.102.0 names, one of which lets a link
+# run a script in the session of whoever is signed in and opens it
+# (CVE-2026-130389). The pin goes once the chart names a release as new, which a
+# test reads off the record `update_crds` keeps. The digest is the image index's.
+versions:image-grafana: docker.io/grafana/grafana:13.4.1-distroless@sha256:f7c88e29d25c4fa73c4fdce494830fa7141a7ade75d1afcb03df277590eddf4c
 # The runtime the pull of OCI's volume and VNIC series runs in: the interpreter
 # and the `oci` SDK, built by this repository (`docker/oci-sdk.conf`), with
 # the program a ConfigMap of the monitoring component's. The digest is the
@@ -195,8 +202,8 @@ versions:chart-plugin-barman-cloud:
   definitions: true
 versions:chart-victoria-metrics-k8s-stack:
   repository: oci://ghcr.io/victoriametrics/helm-charts
-  version: 0.91.2
-  digest: sha256:9783c9b651fdece12a03ba4c62b84689b6df6c6e7c92d4f4949b3bc4114020a5
+  version: 0.102.0
+  digest: sha256:c513473766f69a0df0f6565d3870f9d1927f99fc27812374e3a643e1aa6f15b9
   definitions: true
 versions:chart-node-feature-discovery:
   repository: oci://registry.k8s.io/nfd/charts

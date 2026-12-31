@@ -21,15 +21,22 @@ authenticates at the token endpoint and whether it sends a PKCE challenge;
 the redirect path and the `groups` scope are needs of Grafana's own
 (`GRAFANA_SIGN_IN`, `kluster.components.apps.sign_in`). The roles are read
 from the groups (`ROLES`), and a subject none of them holds is refused.
-Grafana's generic OAuth logger keeps only its errors while the Grafana the
-stack chart installs prints the portal's access token in that logger's warn
-lines, a workaround whose boundary and removal condition are at its key in
-`sign_in_values`.
 
 A client is refused unless the roll gives Grafana the address the client is
 served at (`Client.served`), since the portal sends a browser back under that
 address and Grafana sends it under its own. Handed no client, Grafana's values
 carry no sign-in and the component reads no sealed value for one.
+
+**Grafana runs at a pin of its own**, laid over the image the stack chart
+names (`image_values`), while the chart's is a release with vulnerabilities a
+newer one fixes. It is a layer: the pin, whose comment in
+`versions/k8s-base.yaml` says which; `image_values` and the component's
+`grafana_image`; the pin's rule and the note on it in `renovate.json5`; the
+chart's Grafana in `update_crds.pins.RECORDED_SUBCHARTS`, with what
+docs/framework/pulumi.md §4 says of it; and in `tests/`, the tripwire
+`test_grafanas_own_pin_is_newer_than_the_one_the_stack_chart_names` and the
+pin's line in `k8s_base_installation`. It goes, whole, once the chart names a
+release as new as the pin, which the tripwire observes.
 
 **Grafana reads the log store through a plugin**, its data source for
 VictoriaLogs, which Grafana does not come with. The plugin is an image of its
@@ -43,15 +50,15 @@ binary as a process of its own, in the same container and within its limits
 (`memory.GRAFANA`).
 
 **The plugin's process runs with what that container holds**, the pod's service
-account among it, whose role is the chart's and reads every ConfigMap and every
-Secret of the cluster. That is accepted under threat-model.md §4 on its second
-clause: the actor is a poisoned release (§2.5), and the operator from the same
-publisher already holds every Secret of the cluster through its `ClusterRole`.
-The dashboards' sidecar needs the ConfigMaps alone, and no value of the chart
-takes the Secrets out of the rule while the sidecar runs: `rbac.namespaced`
-narrows it to one namespace with both kinds, and `rbac.extraClusterRoleRules`
-adds to it (`templates/clusterrole.yaml` and `templates/role.yaml`, grafana
-chart 12.7.3). Only a role of our own in its place would.
+account among it, whose role is the chart's and reads every ConfigMap of the
+cluster, which the dashboards' sidecar needs. It reads no Secret: the chart
+grants the kinds its sidecars collect, and the dashboards' is told to collect
+ConfigMaps alone (`sidecar.dashboards.resource`; `grafana.sidecarResources` in
+`templates/_helpers.tpl`, grafana chart 15.5.1). The container's own
+environment and files hold Grafana's admin password and its client's values.
+That is accepted under threat-model.md §4 on its second clause: the actor is a
+poisoned release (§2.5), and the operator from the same publisher already holds
+every Secret of the cluster through its `ClusterRole`.
 
 **Whoever has a role in Grafana reads every line the store holds**, of every
 container and of the nodes' kernels: Grafana's open-source release gives a
@@ -84,11 +91,11 @@ __all__ = (
     'READER',
     'ROLES',
     'SECRETS_DIR',
-    'TOKEN_FILTER_CHART_LINE',
     'GrafanaRoute',
     'PortalClient',
     'address',
     'backend',
+    'image_values',
     'plugin_values',
     'role_attribute_path',
     'server_values',
@@ -135,11 +142,6 @@ ROLES: tuple[tuple[str, str], ...] = (
     ('dev', 'Admin'),
     ('grafana-users', 'Editor'),
 )
-
-#: The release line of the stack chart (`kluster.lib.monitoring.vmsingle.STACK_CHART`) whose Grafana,
-#: v13.1.1, prints the portal's access token in its generic OAuth logger's warn
-#: lines: the line the token filter of `sign_in_values` was read against.
-TOKEN_FILTER_CHART_LINE = '0.91'
 
 #: Where Grafana's pod mounts the client's Secret, a file per data key.
 SECRETS_DIR = f'/etc/secrets/{conventions.sealed.GRAFANA_CLIENT.name}'
@@ -237,23 +239,6 @@ def sign_in_values(client: PortalClient) -> dict[str, object]:
         # client's Secret; Grafana expands its files only at its start.
         'annotations': {'reloader.stakater.com/auto': 'true'},
         'grafana.ini': {
-            # A workaround for a defect of the Grafana the stack chart installs,
-            # v13.1.1. At each sign-in it reads the access token as a JWT,
-            # whatever its settings, and the portal's is opaque, so the refusal
-            # is a warn line of Grafana's generic OAuth logger,
-            # `oauth.generic_oauth`, holding the token whole
-            # (`extractFromAccessToken` in `pkg/login/social/connectors/
-            # generic_oauth.go`, `retrieveRawJWTPayload` in `social_base.go`);
-            # its warn lines on an ID token that is no JWT print the whole token
-            # response. The filter keeps that logger's errors and drops its warn
-            # lines, the ones that hold no token with them; a refused sign-in is
-            # still logged, by `authn.service`. The layer is this key, this
-            # comment, `TOKEN_FILTER_CHART_LINE`, the sentence of the module
-            # docstring that points here, and the tripwire in
-            # `tests/test_monitoring.py`. It goes once the chart installs a
-            # Grafana whose error no longer holds the token: v13.1.6 on the 13.1
-            # line, v13.2.2 on the 13.2 line, any release from 13.3.
-            'log': {'filters': 'oauth.generic_oauth:error'},
             'auth': {'disable_login_form': True},
             'auth.generic_oauth': {
                 'enabled': True,
@@ -289,6 +274,19 @@ def sign_in_values(client: PortalClient) -> dict[str, object]:
     if aliases := issuer_aliases(issuer):
         values['hostAliases'] = [{'ip': alias.ip, 'hostnames': alias.hostnames} for alias in aliases]
     return values
+
+
+def image_values(image: ImagePin) -> dict[str, object]:
+    """Grafana's values for running `image` rather than the one the chart names: the layer the module's docstring describes."""
+    registry, _, repository = image.repository.partition('/')
+    return {
+        'image': {
+            'registry': registry,
+            'repository': repository,
+            'tag': image.tag,
+            'sha': image.digest.removeprefix('sha256:'),
+        }
+    }
 
 
 def plugin_values(image: ImagePin) -> dict[str, object]:

@@ -54,7 +54,7 @@ the tripwire alone runs beside the server. Today that is:
 -   `tests/test_operator_updates.py`, which holds the layer's own cases, the
     tripwire, and the cases that hold the operator image the tripwire runs to
     the release the chart installs;
--   what records a subchart's version, for those cases alone: in
+-   what records a subchart's version, but for its other readers: in
     `kluster.scripts.update_crds`, `pins.RECORDED_SUBCHARTS`, the reason
     `record.read_charts` takes from it and the refusal `cli.collect_documents`
     makes of it, `sources.subchart_app_versions`, `sources.AppVersions`, which

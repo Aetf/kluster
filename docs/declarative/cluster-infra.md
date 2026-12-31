@@ -444,10 +444,9 @@ classes its objects fall into (§1.2):
     is deleted with its `Node` (storage.md §3.4), the operator makes it
     again, and the store starts empty where it is next placed, with
     nothing done by hand ([operations.md](../operations.md) §15.2). The
-    claim is the `VLSingle`'s, which the operator makes with the object
-    as its owner and does not release when the object is deleted, so a
-    delete or a replacement of the object takes every line the store
-    holds.
+    operator makes the claim with the `VLSingle` as its owner and
+    releases it when the object is deleted, so a delete or a replacement
+    of the object keeps every line the store holds.
     **An agent on every node sends the store each line**: `vlagent`, of
     a `VLAgent` the component declares with its Kubernetes collector,
     which the operator runs as a DaemonSet. It is pinned beside the

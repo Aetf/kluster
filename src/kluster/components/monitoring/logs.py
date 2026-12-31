@@ -113,10 +113,11 @@ still holds the files its kubelet keeps of its pods. **The claim is the
 operator v0.74.0). Of one that exists it changes the size alone, upward
 (`modifyPVC`, `factory/reconcile/statefulset_pvc_expand.go` there), so a class
 or a smaller size declared here reaches the store once its claim is deleted.
-The operator leaves the owner reference in place when the object is deleted
-(`factory/finalize/vlsingle.go` L42-43 there), so Kubernetes deletes the claim
-with the object, and the driver its volume. A delete or a replacement of the
-object takes every line the store holds.
+The operator takes the owner reference off the claim when the object is
+deleted, unless the object sets `removePvcAfterDelete`, which this one does not
+(`factory/finalize/vlsingle.go` L42-43 at operator v0.76.0). So the claim, its
+volume and every line the store holds outlive the object, and an object made
+again under its name takes them up.
 
 **The agents** are one `VLAgent` with its Kubernetes collector, which the
 operator runs as a DaemonSet (`agent_spec`): on each node a `vlagent` reads

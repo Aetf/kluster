@@ -356,7 +356,7 @@ class Store:
         the store had flushed the new series by itself before this call.
         `perf import` never asks a selector twice for that reason.
         """
-        _ = self.request('GET', '/internal/force_flush')
+        _ = self.request('POST', '/internal/force_flush')
 
     def indexed(self) -> None:
         """Every series the store was written made searchable by the store's own flusher, within `STORE_TIMEOUT`."""

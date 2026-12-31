@@ -113,19 +113,19 @@ class Container:
 
 
 _GRAFANA_START = (
-    'a start of Grafana 13.1.1 with the plugin of the log store, 0.36.1, under podman on the i9 host the worker '
-    'runs on, read 2026-12-31 with a database of its own made afresh, its files charged to it, and timed to its '
-    'first `/api/health` 200'
+    'a start of Grafana 13.4.1 with the plugin of the log store, 0.36.1, under podman on the i9 host the worker '
+    'runs on, read 2026-12-31 with a database of its own made afresh, its files charged to it, under a memory limit '
+    'it did not reach, and timed to its first `/api/health` 200'
 )
 
 #: Grafana itself, its Go runtime collecting at `GRAFANA_GOGC`. The chart sets
-#: its `GOMEMLIMIT` to the container's limit (grafana chart 12.7.3,
-#: `templates/_pod.tpl` L1482-1488), which is above the 590 MiB from which the
-#: kernel all but stops it (declarative/physical.md §2). So a query that needs
-#: more meets that threshold first, and the runtime, which collects harder only
-#: as it nears the limit, does not help before it. The readings stay under the
+#: its `GOMEMLIMIT` to nine tenths of the container's limit (`goMemLimit`,
+#: grafana chart 15.5.1, `templates/_pod.tpl` L1636-1650), 691 MiB, which is
+#: under the 713 MiB from which the kernel all but stops it
+#: (declarative/physical.md §2). The runtime counts the memory of its own
+#: process alone, and not the plugins' beside it. The readings stay under the
 #: threshold. Its CPU comes in bursts of queries while a dashboard is open;
-#: between them it idles. A start maps its 487.6 MiB binary and runs the
+#: between them it idles. A start maps its 480.7 MiB binary and runs the
 #: bundled plugins' own processes and that of the log store's plugin
 #: (`grafana.plugin_values`), whose pages the kernel charges to it beside its
 #: heap.
@@ -139,13 +139,23 @@ _GRAFANA_START = (
 #: a request written by hand asks for more: 100,000 lines, 75 MB, took it to
 #: 469 MiB, so several times that is stopped at the limit. That ends the
 #: container, which starts again, and nothing but the pages open in it is
-#: lost: no alert is evaluated here.
+#: lost: no alert is evaluated here. The two answers were read on Grafana
+#: 13.1.1, whose own memory is about 62 MiB less.
 GRAFANA = Container(
     'grafana',
     STACK_CHART,
     ('grafana', 'resources'),
     Resources(
-        Memory(request=160, limit=640),
+        Memory(
+            request=220,
+            limit=768,
+            reason=(
+                f'{_GRAFANA_START}, it peaked at 601 MiB, most of it pages of its binary and of the bundled plugins, where '
+                '13.1.1 peaked at 484 MiB beside it. Under the 640Mi limit its running reading was taken under, that is '
+                'past the 592 MiB from which the kubelet has the kernel reclaim those pages as they are read. 768Mi '
+                'holds the peak with a fifth of it to spare, and puts the threshold at 713 MiB'
+            ),
+        ),
         Cpu(request=15, limit=750),
         Measured(
             working_set=484.7,
@@ -158,21 +168,21 @@ GRAFANA = Container(
             window=_DAY_OVER,
             source=_READ_IN,
             start=Start(
-                memory=554,
+                memory=601,
                 cpu_limit=750,
-                seconds=3.3,
+                seconds=9,
                 window=150,
                 nodes=(NodeClass.WORKER,),
                 source=_GRAFANA_START,
                 note=(
-                    'under a 640Mi and a 750m limit; its liveness probe waits 60 seconds and then allows ten '
-                    'failures ten seconds apart'
+                    'under a 750m limit; its liveness probe waits 60 seconds and then allows ten failures ten seconds apart'
                 ),
             ),
             note=(
-                'its own memory had a median of 141.4 MiB, so most of the working set is page cache. That is without the '
-                "log store's plugin, whose process adds about 15 MiB of its own while it idles, read beside the start, "
-                'so the request is the sum of the two. Its CPU rate had '
+                'the reading is of Grafana 13.1.1, whose own memory had a median of 141.4 MiB, so most of the working set '
+                "is page cache. That is without the log store's plugin, whose process adds about 15 MiB of its own while "
+                'it idles. Read beside the start, idle and with the plugin, 13.4.1 holds 62 MiB more than 13.1.1 does, so '
+                'the request is the sum of the three. Its CPU rate had '
                 f'a 99th percentile of 0.0138 cores. Its pod is held to no node class: over {_READ_OVER} it ran on '
                 'both under the same CPU limit, and its rate peaked at 0.0537 cores'
             ),
@@ -691,7 +701,7 @@ CONTAINERS: tuple[Container, ...] = (
         STACK_CHART,
         ('grafana', 'sidecar', 'resources'),
         Resources(
-            Memory(72, 128),
+            Memory(76, 128),
             Cpu(
                 request=10,
                 limit=200,
@@ -714,6 +724,12 @@ CONTAINERS: tuple[Container, ...] = (
                 window=_READ_OVER,
                 source=_READ_IN,
                 start=Unprobed('the chart gives the dashboard sidecar no probe'),
+                note=(
+                    "the reading is of the sidecar's 2.8.1. Under podman on the i9 host the worker runs on, read "
+                    '2026-12-31 under a 128 MiB and a 0.2 CPU limit and with no reload of Grafana, 2.18.0 held 76 MiB '
+                    'of its own at idle and at a change of a dashboard, where 2.8.1 held 73, and its working set '
+                    'peaked at 110 MiB at its start, where that of 2.8.1 peaked at 113'
+                ),
             ),
         ),
     ),

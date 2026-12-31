@@ -119,8 +119,8 @@ CONTAINER_TIMEOUT = 3600
 #: operator chart's default, at the release the cluster runs.
 VICTORIA_METRICS_OPERATOR = ImagePin(
     'docker.io/victoriametrics/operator',
-    'v0.74.0',
-    'sha256:c4fde419a4f03c7c45d7ee554e7039c12c75af161f7f7e1baef1b343015e3df9',
+    'v0.76.0',
+    'sha256:c0655485e33b4bcac00839f4842778fa807a9344d33729684a14f26e5a1e2755',
 )
 
 #: The image of the sidecar the Barman Cloud plugin puts beside an instance and

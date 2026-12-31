@@ -8,6 +8,16 @@ The *history* store is a second vmsingle the component declares, kept
 VictoriaMetrics' open-source release keeps one retention per instance, so a
 subset kept longer needs an instance of its own.
 
+**Each store writes one index, the one by day, and that choice is final.** From
+1.158 on a vmsingle keeps an index by day or, under `-disablePerDayIndex`, one
+over all days, and a change of the flag leaves some or all of what it holds
+unfound (its release notes). The one by day is upstream's for series that come
+and go, as a Kubernetes cluster's do, and the one over all days is for series
+that stay. Both stores hold series named by their pods, the history too
+(`HISTORY_CLASS`), so neither sets the flag. A query over months asks the index
+of each day and takes longer for it, which nothing here is short of time for.
+Changing it takes a new store and an import.
+
 **What a store's pod carries is written in one place** (`store_pod`), for the
 log store too (`logs`): each store's claim is of `local`, and what such a
 claim asks of its store's pod does not depend on what the store keeps.

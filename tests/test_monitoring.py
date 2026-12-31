@@ -63,6 +63,7 @@ from k8s_quantity import quantity
 from mock_monitor import AUTONAME_SUFFIX, Declaration, Recorder, declaring, run_under_backstop
 from moto.core.models import DEFAULT_ACCOUNT_ID
 from moto.s3.models import s3_backends
+from packaging.version import Version
 from renovate_config import effective, presented, renovate_config
 
 import kluster.conventions.schedule as schedule
@@ -130,6 +131,7 @@ from kluster.lib.monitoring.selectors import JOB_LABEL, Selector, selectors
 from kluster.lib.monitoring.vmsingle import STACK_CHART
 from kluster.lib.state_backend import settings as backend_settings
 from kluster.lib.versions import ImagePin
+from kluster.scripts.update_crds import record as chart_record
 from putils import Component
 
 pytestmark = pytest.mark.images(
@@ -635,24 +637,21 @@ def test_grafana_refuses_a_roll_or_a_client_it_could_not_sign_in_at(
         _ = grafana.values(routes, None if row is None else _portal_client(row))
 
 
-def test_the_stack_chart_still_installs_the_grafana_the_token_filter_answers() -> None:
-    """The stack chart's pin is on the release line the token filter of Grafana's sign-in was read against.
+def test_grafanas_own_pin_is_newer_than_the_one_the_stack_chart_names() -> None:
+    """The pin of the component's own outruns the Grafana of the stack chart, whose release `update_crds` records.
 
-    The filter is a workaround for a Grafana that prints the portal's access
-    token at warn, and the chart's pin is what moves the Grafana it installs.
-    Nothing here records that Grafana's own release, so the case is red on any
-    move off the line, which is when the Grafana the new chart installs is to
-    be read against the removal condition at the filter.
+    The pin is a layer over a chart that names a Grafana with known
+    vulnerabilities, so a chart that names one as new ends the layer.
     """
     from kluster.lib.versions import Versions, read_versions
 
-    pinned = Versions(read_versions(ROOT / 'versions')).chart[STACK_CHART].version
+    pin = Versions(read_versions(ROOT / 'versions')).image['grafana'].tag.removesuffix('-distroless')
+    entry = json.loads(crd_bundle.BUNDLE.with_name(chart_record.APP_VERSIONS_FILE_NAME).read_text())
+    named = cast('str', entry[f'versions:chart-{STACK_CHART}']['subcharts']['grafana'])
 
-    assert pinned.split('.')[:2] == grafana.TOKEN_FILTER_CHART_LINE.split('.'), (
-        f'the stack chart moves to {pinned}, off {grafana.TOKEN_FILTER_CHART_LINE}: where the Grafana it installs is '
-        'v13.1.6 or later on 13.1, v13.2.2 or later on 13.2, or any release from 13.3, the token filter of '
-        "components.monitoring.grafana's sign-in goes, with TOKEN_FILTER_CHART_LINE and this case; otherwise read "
-        "that Grafana's retrieveRawJWTPayload and move TOKEN_FILTER_CHART_LINE to the new line"
+    assert Version(pin) > Version(named), (
+        f'the stack chart names Grafana {named}, as new as versions:image-grafana at {pin}: the pin goes, with the layer '
+        "components.monitoring.grafana's docstring lists"
     )
 
 
@@ -673,12 +672,12 @@ STORE_LABEL_LIMIT = 40
 
 #: The kubelet scrapes at the stack chart's own values, which the component's
 #: values are merged over: one spec every scrape starts from, and each scrape's
-#: own (`values.yaml` L2231-2281 at victoria-metrics-k8s-stack 0.91.2).
+#: own (`values.yaml` L2229-2281 at victoria-metrics-k8s-stack 0.102.0).
 CHART_KUBELET: Mapping[str, Any] = {
     'vmScrapes': {
         'cadvisor': {'enabled': True, 'spec': {'path': '/metrics/cadvisor'}},
         'probes': {'enabled': True, 'spec': {'path': '/metrics/probes'}},
-        'resources': {'enabled': True, 'spec': {'path': '/metrics/resource'}},
+        'resources': {'enabled': False, 'spec': {'path': '/metrics/resource'}},
         'kubelet': {'spec': {}},
     },
     'vmScrape': {
@@ -3990,7 +3989,8 @@ def _imported(port: int, lines: str, at: float) -> None:
         assert response.status < 300, body
     finally:
         connection.close()
-    _ = _got(port, '/internal/force_flush')
+    flushed, answer = _post(port, '/internal/force_flush', {})
+    assert flushed == http.HTTPStatus.OK, answer
 
 
 def _sample(exposition: str, metric: str) -> float:

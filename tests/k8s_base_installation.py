@@ -173,6 +173,7 @@ VERSIONS_CONFIG: dict[str, object] = {
     'versions:image-logs-store': f'registry.example.invalid/victoria-logs:v9.55.0@sha256:{"5" * 32}{"6" * 32}',
     'versions:image-logs-agent': f'registry.example.invalid/vlagent:v9.55.0@sha256:{"6" * 32}{"5" * 32}',
     'versions:image-logs-datasource': f'registry.example.invalid/victorialogs-datasource:9.36.0@sha256:{"6" * 32}{"7" * 32}',
+    'versions:image-grafana': f'registry.example.invalid/grafana/grafana:9.13.0@sha256:{"8" * 32}{"6" * 32}',
     'versions:image-oci-sdk': f'registry.example.invalid/oci-sdk:9.17.0@sha256:{"4" * 64}',
     'versions:image-github-sdk': f'registry.example.invalid/github-sdk:9.11.0@sha256:{"f" * 32}{"5" * 32}',
     'versions:image-backup-sizes': f'registry.example.invalid/oci-sdk:9.17.0@sha256:{"4" * 32}{"5" * 32}',

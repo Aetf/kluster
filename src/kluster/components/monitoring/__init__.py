@@ -407,8 +407,8 @@ KUBE_STATE_METRICS_ENDPOINT: Mapping[str, Any] = {
 }
 
 #: The relabeling of the chart's kubelet scrapes, which the chart builds from
-#: one spec (`kubelet.vmScrape.spec`): the kubelet's own metrics, cAdvisor's,
-#: the probes' and the resource metrics. In place of the chart's, which maps
+#: one spec (`kubelet.vmScrape.spec`): the kubelet's own metrics, cAdvisor's
+#: and the probes'. In place of the chart's, which maps
 #: every node label onto every series. A node carries tens of labels,
 #: node-feature-discovery's most of them, and a series that takes them all
 #: crosses the 40 labels vmsingle accepts (`-maxLabelsPerTimeseries`), which
@@ -812,7 +812,17 @@ def _stack_values(release: str, chart: ChartPin, restore: Sequence[Mapping[str, 
                 # chart's ClusterRole lets it read them all already
                 # (`templates/clusterrole.yaml`, grafana chart 12.7.3).
                 # Secrets, which the default collects as well, it leaves alone.
-                'dashboards': {'defaultFolderName': '', 'searchNamespace': ['ALL'], 'resource': 'configmap'},
+                #
+                # It asks Grafana for no reload, so it is handed no credential
+                # of Grafana's: Grafana reads the directory again every 30
+                # seconds by itself (`updateIntervalSeconds` of the chart's
+                # provider), which is soon enough for a dashboard.
+                'dashboards': {
+                    'defaultFolderName': '',
+                    'searchNamespace': ['ALL'],
+                    'resource': 'configmap',
+                    'skipReload': True,
+                },
             },
             'datasources': {
                 'datasources.yaml': {
@@ -972,7 +982,8 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
     and the steps that take and delete a backup's snapshot run, and
     `logs_image` and `logs_agent_image` the pins the log store and its
     agents run. `logs_datasource_image` is the pin of Grafana's data source for
-    the log store, a volume of Grafana's pod (`grafana`).
+    the log store, a volume of Grafana's pod, and `grafana_image` the pin
+    Grafana itself runs in place of the chart's (`grafana`).
 
     `after` is what the stack is installed behind: Cilium, and the sealing
     controller, whose chart defines the receiver's SealedSecret. It is stated
@@ -1038,6 +1049,7 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
         logs_image: ImagePin,
         logs_agent_image: ImagePin,
         logs_datasource_image: ImagePin,
+        grafana_image: ImagePin,
         oci_metrics_key: Ciphertext,
         volume_ids: pulumi.Output[dict[str, dict[str, str]]],
         vnic_ids: pulumi.Output[dict[str, str]],
@@ -1054,7 +1066,10 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
         behind = self.child_opts(depends_on=list(after))
         recent, history = stores.stores(name, stack_chart.name)
         # Refused, naming what is wrong, before anything is declared.
-        grafana_values = memory.merged(grafana.values(routes, client), grafana.plugin_values(logs_datasource_image))
+        grafana_values = memory.merged(
+            memory.merged(grafana.values(routes, client), grafana.plugin_values(logs_datasource_image)),
+            grafana.image_values(grafana_image),
+        )
 
         self.namespace = namespace(
             f'{name}-namespace',

@@ -1444,12 +1444,14 @@ the record on its branch; a renovate rule moves `kubeseal` into the
 in-cluster group the chart's bump travels in, so the two arrive in one
 pull request.
 
-An operator that comes from a chart the pinned one depends on is of that
+What comes from a chart the pinned one depends on is of that
 dependency's release, not of the pinned chart's. So a chart's entry
 holds, under `subcharts`, the `appVersion` of each dependency that
 something here is held to, and `RECORDED_SUBCHARTS` in
 `update_crds/pins.py` is the census of those. Today that is the
-VictoriaMetrics operator, in the entry of the stack chart.
+VictoriaMetrics operator and Grafana, in the entry of the stack chart.
+Grafana's own pin, `versions:image-grafana`, stands only while it is newer
+than the chart's, which a test holds it to.
 `tests/test_operator_updates.py` holds the operator image it runs to
 that version twice: the tag of its pin in `tests/pinned_image.py`, and
 the release the image at the pin's digest names in its own label, so a

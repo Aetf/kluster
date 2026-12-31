@@ -8400,8 +8400,9 @@ contract the issues and the Home Assistant side are built against:
     vmalert, alertmanager and the issue receiver run in the
     `monitoring` namespace (`mise x -- kubectl -n monitoring get
     pods`); whether the receiver's configuration is in use (`mise x --
-    kubectl -n monitoring get vmalertmanagerconfig`, whose status names
-    a missing Secret); whether the issue receiver's log (`mise x --
+    kubectl -n monitoring get vmalertmanagerconfig`, whose `Sync Error`
+    names a missing Secret, where its `Status` says only that the operator
+    could read the object); whether the issue receiver's log (`mise x --
     kubectl -n monitoring logs deploy/issue-receiver -c issue-receiver`)
     shows GitHub refusing it, which step 4 of alertmanager's playbook for failing
     notifications answers; and, with all of that in order, that
@@ -8739,6 +8740,18 @@ behind, and a rebuild would restore it only as far as its last success
    fewer rows are deliberate, series deleted through the store's keyed
    delete endpoint, the record is hidden instead, in the B2 console, and
    the next run records afresh.
+
+   **After a store went back to a release before 1.158, the claim is
+   kept.** From 1.158 on a store writes one index, by day, and an older
+   release cannot resolve a series that such a store was the first to
+   write in a month. It marks the series deleted once queries have met
+   it, and drops its rows as that month's parts merge
+   (`wasMetricIDMissingBefore`, `lib/storage/index_db.go` and
+   `storage.go`, and `lib/storage/merge.go`, at v1.150.0). So the backup
+   can refuse at any run until that month is over, and a store restored
+   from the bucket loses the same rows again. Each time, the record
+   `vm/monitoring/history.rows` is hidden in the B2 console, and the next
+   run records afresh.
 7. **A store that does not restore** sits in `Init`, one of its two
    restore containers failing: `mise x -- kubectl -n monitoring logs <pod> -c
    restore-check`, then `-c restore`. The first fails where the bucket
@@ -8761,11 +8774,11 @@ behind, and a rebuild would restore it only as far as its last success
    owner, since no key in automation deletes. `vmbackup` hides the
    completion marker, `backup_complete.ignore`, before it changes
    anything, then hides the parts the new snapshot lacks and uploads
-   the new ones. Each partition's `parts.json` and `appliedRetention.txt`
-   are among both, on every run: their contents change, so `vmbackup`
-   never matches them against the destination's copy, and hides that
-   copy and uploads the file again under the same name
-   (`lib/backup/common/part.go`, `key`, at v1.150.0). So under the
+   the new ones. A partition's `parts.json` and `appliedRetention.txt`
+   are among both where what they hold has changed: `vmbackup` compares
+   them with the destination's copy by their MD5, and hides one that
+   differs and uploads the file again under the same name
+   (`lib/backup/common/part.go`, `key`, at v1.159.0). So under the
    store's prefix, `vm/monitoring/history/` or `vm/monitoring/recent/`,
    with file versions shown, the cut-off run is every hide marker and
    every upload from the moment the marker was hidden, and for a name
@@ -8776,8 +8789,8 @@ behind, and a rebuild would restore it only as far as its last success
    1. delete the hide marker of every file the run hid, the completion
       marker among them;
    2. delete every file version the run uploaded, rather than hiding
-      it: a name the run both hid and uploaded, each partition's
-      `parts.json` among them, then shows its earlier version again,
+      it: a name the run both hid and uploaded, such as a partition's
+      `parts.json`, then shows its earlier version again,
       where a hide would take that version back out of the backup;
    3. delete the store's pod; the restore runs again on the lock file
       `vmrestore` left in the data directory, and the store starts on the
@@ -13933,8 +13946,8 @@ whose pool has room.
 The claim goes once no pod holds it, and the operator makes it again, of
 the class and the size the `VLSingle` declares. That is also how a changed
 class or a smaller size reaches the store, since the operator changes
-neither on a claim that stands. The `VLSingle` itself stays: the claim is
-its own, and goes with it.
+neither on a claim that stands. The `VLSingle` itself stays: a delete of
+it leaves the claim, and so empties nothing.
 
 ## 16. Worker IPv6 sync playbooks
 
