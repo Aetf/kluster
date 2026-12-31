@@ -1,16 +1,11 @@
-"""`stack-plan`'s answer from each exit and each record of its previews, against a stand-in `pulumi`.
+"""`stack-plan`'s answer from each exit and each record of its preview, against a stand-in `pulumi`.
 
 The stand-in is an executable first on `PATH` that answers as the pinned CLI
-does, from a scenario the case writes: the JSON preview prints the scenario's
-document, writes its event log (and optional saved plan), and exits with its
-status; the plain `--diff` preview (run on a resource step whose diff the
-event log does not give, or under `--save-plan`) exits with the plain status.
-It replays no event log: the diff printed from one is
-`tests/test_stack_plan_engine.py`'s to hold. Each refuses `--event-log` as an
+does, from a scenario the case writes: the preview saves the scenario's plan,
+writes its event log and exits with its status. It refuses `--event-log` as an
 unknown flag unless `PULUMI_DEBUG_COMMANDS` is `true`, as the pinned CLI does.
-The document and the events are the shapes `pulumi preview --json --show-sames`
-and its event log have at the pinned release; `tests/test_stack_plan_engine.py`
-holds the command to the real ones.
+The plan and the events have the shapes of the pinned release's;
+`tests/test_stack_plan_engine.py` holds the command to the real ones.
 A run the scenario gives a behavior rather than a status runs until it is
 stopped, as the pinned CLI does on a program or a provider call that does
 not return (`BEHAVIORS`), writes its pid and its plugin's beside the
@@ -37,7 +32,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -96,75 +91,23 @@ def behave(behavior):
     sys.exit(1)
 
 
-asked = scenario['json' if '--json' in args else 'plain']
-with open(written + '.calls', 'a') as calls:
-    calls.write(('json' if '--json' in args else 'plain') + '\\n')
 if '--event-log' in args and os.environ.get('PULUMI_DEBUG_COMMANDS') != 'true':
     print('error: unknown flag: --event-log', file=sys.stderr)
     sys.exit(1)
-if isinstance(asked['status'], str):
-    behave(asked['status'])
-if '--save-plan' in args and asked.get('plan') is not None:
+if isinstance(scenario['status'], str):
+    behave(scenario['status'])
+if '--save-plan' in args and scenario['plan'] is not None:
     with open(args[args.index('--save-plan') + 1], 'w') as saved:
-        saved.write(asked['plan'])
-if '--event-log' in args and asked['events'] is not None:
+        saved.write(scenario['plan'])
+if '--event-log' in args:
     with open(args[args.index('--event-log') + 1], 'w') as log:
-        log.writelines(json.dumps(event | {{'sequence': n}}) + '\\n' for n, event in enumerate(asked['events']))
-sys.stdout.write(asked['document'])
-sys.exit(asked['status'])
+        log.writelines(json.dumps(event) + '\\n' for event in scenario['events'])
+sys.exit(scenario['status'])
 """
 
 STACK = 'physical'
 URN = 'urn:pulumi:physical::kluster::pulumi-python:dynamic:Resource::first'
 STACK_URN = 'urn:pulumi:physical::kluster::pulumi:pulumi:Stack::kluster-physical'
-
-#: A resource's state as the JSON preview serializes it, with nothing that
-#: differs between the two sides of a `same` step.
-STATE: dict[str, object] = {
-    'urn': URN,
-    'custom': True,
-    'type': 'pulumi-python:dynamic:Resource',
-    'inputs': {'value': 'as it was', 'token': '[secret]'},
-    'parent': STACK_URN,
-    'provider': 'urn:pulumi:physical::kluster::pulumi:providers:pulumi-python::default::0d0c',
-    'propertyDependencies': {'value': [], 'token': []},
-    'created': '2026-11-17T10:03:00.787207002Z',
-    'modified': '2026-11-17T10:03:00.787207002Z',
-}
-
-
-#: The key the pinned CLI's events mark a secret, an asset or an archive with.
-SIG_KEY = '4dabf18193072939515e22adb298388d'
-
-
-def secret(ciphertext: str = '[secret]') -> dict[str, str]:
-    """A secret as the pinned CLI's event log carries it: the secret signature, and what it shows of the value."""
-    return {SIG_KEY: '1b47061264138c4ac30d75fd1eb44270', 'ciphertext': ciphertext}
-
-
-def outputs_event(urn: str, old: dict[str, object] | None, new: dict[str, object] | None) -> dict[str, object]:
-    return {
-        'resOutputsEvent': {
-            'metadata': {
-                'op': 'same',
-                'urn': urn,
-                'old': None if old is None else {'outputs': old},
-                'new': None if new is None else {'outputs': new},
-            }
-        }
-    }
-
-
-#: The outputs event of the resource `STATE` is, the same on both sides.
-RESOURCE_OUTPUTS = outputs_event(URN, {'value': 'as it was'}, {'value': 'as it was'})
-
-SUMMARY: dict[str, object] = {'summaryEvent': {'resourceChanges': {'same': 2}}}
-
-
-def _unchanged() -> list[dict[str, object]]:
-    """The event log of a preview that finds the resource and the stack as they are."""
-    return [RESOURCE_OUTPUTS, outputs_event(STACK_URN, {'address': '10.0.5.1'}, {'address': '10.0.5.1'}), SUMMARY]
-
 
 #: What a run the scenario gives no status does, as the pinned CLI does. Each
 #: that takes a signal writes `.asked.<n>` beside the scenario as it takes its
@@ -194,56 +137,23 @@ BEHAVIORS = {
 SAVED_PLAN = json.dumps({'resourcePlans': {STACK_URN: {'steps': ['same']}, URN: {'steps': ['same']}}})
 
 
+#: The summary a preview's event log ends with.
+SUMMARY: dict[str, object] = {'summaryEvent': {'resourceChanges': {'same': 2}}}
+
+
 @dataclass
 class Scenario:
-    """What the stand-in answers: the JSON preview's document, events, status and plan, and the plain preview's status."""
+    """What the stand-in answers a preview: its exit, the plan it saves and the event log it writes."""
 
-    #: The plain preview's exit status, or one of `BEHAVIORS`.
-    plain: int | str = 0
-    #: The JSON preview's exit status, or one of `BEHAVIORS`.
+    #: The exit status, or one of `BEHAVIORS`.
     status: int | str = 0
-    old: dict[str, object] = field(default_factory=lambda: dict(STATE))
-    new: dict[str, object] = field(default_factory=lambda: dict(STATE))
-    #: The JSON preview's event log's lines, its summary included; `None` writes no log.
-    events: list[dict[str, object]] | None = field(default_factory=_unchanged)
-    #: The plain preview's, likewise.
-    plain_events: list[dict[str, object]] | None = field(default_factory=_unchanged)
-    #: The JSON preview's document as printed; `None` prints the steps of `old` and `new`.
-    document: str | None = None
-    #: The update plan written when `--save-plan` is passed to the JSON preview; `None` writes no plan file.
+    #: The update plan written; `None` writes no plan file.
     plan: str | None = SAVED_PLAN
-    #: The update plan written when `--save-plan` is passed to the plain preview; `None` writes no plan file.
-    plain_plan: str | None = SAVED_PLAN
+    #: The event log's lines, its summary included.
+    events: list[dict[str, object]] = field(default_factory=lambda: [SUMMARY])
 
     def write(self, path: Path) -> None:
-        document = self.document
-        if document is None:
-            document = json.dumps(
-                {
-                    'steps': [{'op': 'same', 'urn': URN, 'oldState': self.old, 'newState': self.new}],
-                    'changeSummary': {'same': 2},
-                }
-            )
-        path.with_name(f'{path.name}.calls').unlink(missing_ok=True)
-        _ = path.write_text(
-            json.dumps(
-                {
-                    'plain': {
-                        'status': self.plain,
-                        'document': '',
-                        'events': self.plain_events,
-                        'plan': self.plain_plan,
-                    },
-                    'json': {'status': self.status, 'document': document, 'events': self.events, 'plan': self.plan},
-                }
-            )
-        )
-
-
-def _calls(scenario: Path) -> list[str]:
-    """The previews the stand-in ran for `scenario`, each `'json'` or `'plain'`, in order."""
-    path = scenario.with_name(f'{scenario.name}.calls')
-    return path.read_text().splitlines() if path.exists() else []
+        _ = path.write_text(json.dumps({'status': self.status, 'plan': self.plan, 'events': self.events}))
 
 
 @dataclass
@@ -264,7 +174,7 @@ STACK_PLAN = Path(sys.executable).parent / 'stack-plan'
 #: The command as a case that signals it starts it: with SIGHUP at its
 #: default, whatever this process inherited. A suite launched under `nohup`
 #: hands its children SIGHUP ignored, which the command keeps ignoring.
-COMMAND = ['env', '--default-signal=HUP', str(STACK_PLAN), '--stack', STACK]
+COMMAND = ['env', '--default-signal=HUP', str(STACK_PLAN), '--stack', STACK, '--save-plan', os.devnull]
 
 
 @pytest.fixture
@@ -292,226 +202,79 @@ def stand_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
 
 
 @pytest.fixture
-def plan(stand_in: Path, capfd: pytest.CaptureFixture[str]) -> Callable[[Scenario], Plan]:
+def saved(tmp_path: Path) -> Path:
+    """Where the command saves the plan."""
+    return tmp_path / 'physical.plan.json'
+
+
+@pytest.fixture
+def plan(stand_in: Path, saved: Path, capfd: pytest.CaptureFixture[str]) -> Callable[[Scenario], Plan]:
     """Run `stack-plan --stack physical` in this process against the stand-in answering `scenario`."""
 
     def run(scenario: Scenario) -> Plan:
         scenario.write(stand_in)
         _ = capfd.readouterr()
-        status = cli.main(['--stack', STACK])
+        status = cli.main(['--stack', STACK, '--save-plan', str(saved)])
         captured = capfd.readouterr()
         return Plan(status=status, out=captured.out, err=captured.err)
 
     return run
 
 
-def test_a_same_step_whose_copied_and_relocated_fields_alone_differ_would_write_nothing(
-    plan: Callable[[Scenario], Plan], stand_in: Path
+def test_a_plan_that_changes_no_resource_is_held_to_and_saved(
+    plan: Callable[[Scenario], Plan], saved: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`id` and `outputs` are copied from the old state, and a registration's position moves with every edit."""
-    old = STATE | {'id': 'stand-in', 'outputs': {'value': 'as it was'}, 'sourcePosition': 'project:///a.py#1'}
-    new = STATE | {'sourcePosition': 'project:///a.py#9', 'stackTrace': [{'sourcePosition': 'project:///a.py#9'}]}
+    """With no word of the state, whose changes are the `up`'s to find, and nobody asked."""
+    monkeypatch.setenv('GITHUB_ACTIONS', 'true')
 
-    planned = plan(Scenario(old=old, new=new, plain=1))
+    planned = plan(Scenario())
 
-    assert planned.status == cli.NOTHING, planned.out + planned.err
-    assert _calls(stand_in) == ['json']
-
-
-def test_a_state_only_plan_runs_a_single_json_preview(plan: Callable[[Scenario], Plan], stand_in: Path) -> None:
-    """`STATE_ONLY` does not run a second `--diff` preview."""
-    planned = plan(Scenario(new=STATE | {'protect': True}, plain=1))
-
-    assert planned.status == cli.STATE_ONLY, planned.out + planned.err
-    assert _calls(stand_in) == ['json']
+    assert planned.status == cli.HELD, planned.out + planned.err
+    assert saved.read_text() == SAVED_PLAN
+    assert '::notice' not in planned.out
 
 
-def test_a_step_the_event_log_names_otherwise_is_shown_by_a_second_preview(
-    plan: Callable[[Scenario], Plan], stand_in: Path
+def test_a_saved_plan_that_could_change_a_resource_is_a_step_and_is_removed(
+    plan: Callable[[Scenario], Plan], saved: Path
 ) -> None:
-    """What the document does not name is left out of the diff, so a diff printed from that log would lack the step."""
-    document = json.dumps({'steps': [{'op': 'update', 'urn': URN, 'oldState': STATE, 'newState': STATE}]})
+    """The preview's exit counts none of its steps, and an `up` held to the plan would make this one."""
+    allowing = json.dumps({'resourcePlans': {STACK_URN: {'steps': ['same']}, URN: {'steps': ['delete-replaced']}}})
 
-    logged: list[dict[str, object]] = [
-        {kind: {'metadata': {'op': 'changed', 'urn': URN}}} for kind in ('resourcePreEvent', 'resOutputsEvent')
-    ]
-
-    planned = plan(Scenario(status=cli.REFUSED, plain=cli.REFUSED, document=document, events=[*logged, SUMMARY]))
+    planned = plan(Scenario(plan=allowing))
 
     assert planned.status == cli.STEP, planned.out + planned.err
-    assert _calls(stand_in) == ['json', 'plain']
+    assert not saved.exists()
+
+
+#: The CLI's exits other than success and `--expect-no-changes`'s
+#: refusal (sdk/go/common/util/cmdutil/exit.go at v3.281.0): an error, a
+#: configuration error, an authentication error, a resource error, a policy
+#: violation, a stack not found, a cancel, a timeout, an internal error.
+FAILURES = [1, 2, 3, 4, 5, 6, 8, 9, 255]
+
+
+@pytest.mark.parametrize(
+    'scenario',
+    [
+        *(pytest.param(Scenario(status=status), id=f'exit {status}') for status in FAILURES),
+        pytest.param(Scenario(plan=None), id='no plan saved'),
+        pytest.param(Scenario(plan='not-json'), id='a plan that is not JSON'),
+    ],
+)
+def test_a_preview_that_fails_or_saves_no_plan_to_read_is_no_answer(
+    plan: Callable[[Scenario], Plan], monkeypatch: pytest.MonkeyPatch, scenario: Scenario
+) -> None:
+    """Nor is the reviewer asked, who would have nothing to read."""
+    monkeypatch.setenv('GITHUB_ACTIONS', 'true')
+
+    planned = plan(replace(scenario, events=[step_event('update', 'node-a'), SUMMARY]))
+
+    assert planned.status not in (cli.HELD, cli.STEP)
+    assert '::notice' not in planned.out
 
 
 DEFAULT_PROVIDER = 'urn:pulumi:physical::kluster::pulumi:providers:command::default_1_1_0'
 EXPLICIT_PROVIDER = 'urn:pulumi:physical::kluster::pulumi:providers:command::command'
-
-
-def test_default_provider_outputs_are_ignored_while_explicit_provider_outputs_are_state_only(
-    plan: Callable[[Scenario], Plan],
-) -> None:
-    """Pulumi mirrors `Pulumi.yaml` `config:` into default providers' outputs; explicit providers stay compared."""
-    default_only = plan(
-        Scenario(
-            events=[
-                RESOURCE_OUTPUTS,
-                outputs_event(STACK_URN, {'address': '10.0.5.1'}, {'address': '10.0.5.1'}),
-                outputs_event(DEFAULT_PROVIDER, {'versions:other': '1.0'}, {'versions:other': '2.0'}),
-                SUMMARY,
-            ]
-        )
-    )
-    explicit = plan(
-        Scenario(
-            events=[
-                RESOURCE_OUTPUTS,
-                outputs_event(STACK_URN, {'address': '10.0.5.1'}, {'address': '10.0.5.1'}),
-                outputs_event(EXPLICIT_PROVIDER, {'endpoint': 'a'}, {'endpoint': 'b'}),
-                SUMMARY,
-            ]
-        )
-    )
-
-    assert default_only.status == cli.NOTHING, default_only.out + default_only.err
-    assert explicit.status == cli.STATE_ONLY, explicit.out + explicit.err
-    assert EXPLICIT_PROVIDER in explicit.out
-
-
-def test_save_state_only_plan_guards_on_state_only_and_unlinks_otherwise(
-    stand_in: Path, tmp_path: Path, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--save-state-only-plan` keeps a guarded plan on `STATE_ONLY` and removes it on every other outcome."""
-    saved = tmp_path / 'physical.plan.json'
-
-    def run_saved(scenario: Scenario) -> Plan:
-        scenario.write(stand_in)
-        _ = capfd.readouterr()
-        status = cli.main(['--stack', STACK, '--save-state-only-plan', str(saved)])
-        captured = capfd.readouterr()
-        return Plan(status=status, out=captured.out, err=captured.err)
-
-    # NOTHING: unlinks saved plan, runs 1 preview.
-    nothing = run_saved(Scenario(plain=1))
-    assert nothing.status == cli.NOTHING, nothing.out + nothing.err
-    assert not saved.exists()
-    assert _calls(stand_in) == ['json']
-
-    # STATE_ONLY with guarded plan: leaves plan on disk, runs 1 preview.
-    state_only = run_saved(Scenario(new=STATE | {'protect': True}, plain=1))
-    assert state_only.status == cli.STATE_ONLY, state_only.out + state_only.err
-    assert saved.exists()
-    assert _calls(stand_in) == ['json']
-
-    # STEP (counted): unlinks saved plan, runs 2 previews.
-    stepped = run_saved(Scenario(status=cli.REFUSED, plain=cli.REFUSED))
-    assert stepped.status == cli.STEP, stepped.out + stepped.err
-    assert not saved.exists()
-    assert _calls(stand_in) == ['json', 'plain']
-
-    # STEP (uncounted): unlinks saved plan, runs 2 previews.
-    uncounted = run_saved(
-        Scenario(document=json.dumps({'steps': [{'op': 'delete-replaced', 'urn': URN, 'oldState': STATE}]}))
-    )
-    assert uncounted.status == cli.STEP, uncounted.out + uncounted.err
-    assert not saved.exists()
-    assert _calls(stand_in) == ['json', 'plain']
-
-    # STATE_ONLY whose saved plan allows a disallowed step: unlinks, runs --diff, annotates on Actions, returns STEP.
-    monkeypatch.setenv('GITHUB_ACTIONS', 'true')
-    bad_plan = json.dumps({'resourcePlans': {STACK_URN: {'steps': ['same']}, URN: {'steps': ['update']}}})
-    refused = run_saved(
-        Scenario(
-            new=STATE | {'protect': True},
-            plan=bad_plan,
-            events=[RESOURCE_OUTPUTS, step_event('update', 'first'), SUMMARY],
-        )
-    )
-    assert refused.status == cli.STEP, refused.out + refused.err
-    assert not saved.exists()
-    assert _calls(stand_in) == ['json', 'plain']
-    assert f'::notice title=the {STACK} plan::' in refused.out
-    monkeypatch.delenv('GITHUB_ACTIONS', raising=False)
-
-    # STATE_ONLY whose saved plan is missing or unreadable: unlinks, returns NO_ANSWER.
-    missing = run_saved(Scenario(new=STATE | {'protect': True}, plan=None))
-    assert missing.status == cli.NO_ANSWER, missing.out + missing.err
-    assert not saved.exists()
-
-    corrupt = run_saved(Scenario(new=STATE | {'protect': True}, plan='not-json'))
-    assert corrupt.status == cli.NO_ANSWER, corrupt.out + corrupt.err
-    assert not saved.exists()
-
-    # Failed / Unreadable JSON preview: unlinks saved plan, returns NO_ANSWER.
-    failed = run_saved(Scenario(status=255, document='', events=None))
-    assert failed.status == cli.NO_ANSWER, failed.out + failed.err
-    assert not saved.exists()
-
-    unreadable = run_saved(Scenario(document='not-json'))
-    assert unreadable.status == cli.NO_ANSWER, unreadable.out + unreadable.err
-    assert not saved.exists()
-
-
-@pytest.mark.parametrize(
-    'case',
-    [
-        'counted step whose diff preview fails',
-        'uncounted step whose diff preview fails',
-        'guard-refused saved plan whose diff preview fails',
-    ],
-)
-def test_a_failed_diff_preview_after_step_returns_no_answer_without_annotation(
-    stand_in: Path,
-    tmp_path: Path,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-    case: str,
-) -> None:
-    """If the follow-up `--diff` preview fails, return `NO_ANSWER` so the job does not gate with no diff."""
-    monkeypatch.setenv('GITHUB_ACTIONS', 'true')
-    saved = tmp_path / 'physical.plan.json'
-    if case == 'counted step whose diff preview fails':
-        scenario = Scenario(status=cli.REFUSED, events=[step_event('update', 'first'), SUMMARY], plain=255)
-        save_plan_flag = False
-    elif case == 'uncounted step whose diff preview fails':
-        scenario = Scenario(
-            document=json.dumps({'steps': [{'op': 'delete-replaced', 'urn': URN, 'oldState': STATE}]}),
-            events=[step_event('delete-replaced', 'first'), SUMMARY],
-            plain=1,
-        )
-        save_plan_flag = False
-    else:
-        scenario = Scenario(
-            new=STATE | {'protect': True},
-            plan=json.dumps({'resourcePlans': {STACK_URN: {'steps': ['same']}, URN: {'steps': ['update']}}}),
-            events=[RESOURCE_OUTPUTS, step_event('update', 'first'), SUMMARY],
-            plain=255,
-        )
-        save_plan_flag = True
-
-    scenario.write(stand_in)
-    _ = capfd.readouterr()
-    argv = ['--stack', STACK, *(('--save-state-only-plan', str(saved)) if save_plan_flag else ())]
-    status = cli.main(argv)
-    captured = capfd.readouterr()
-
-    assert status == cli.NO_ANSWER, captured.out + captured.err
-    assert '::notice' not in captured.out
-    assert not saved.exists()
-    assert _calls(stand_in) == ['json', 'plain']
-
-
-@pytest.mark.parametrize(
-    'extra',
-    [
-        ['--save-plan', 'a.json', '--save-state-only-plan', 'b.json'],
-        ['--save-state-only-plan', 'b.json', '--refresh'],
-        ['--save-state-only-plan', 'b.json', '--run-program'],
-    ],
-)
-def test_save_state_only_plan_rejects_incompatible_flags(extra: list[str]) -> None:
-    with pytest.raises(SystemExit) as exited:
-        _ = cli.main(['--stack', STACK, *extra])
-
-    assert exited.value.code == 2
 
 
 @pytest.mark.parametrize(
@@ -544,220 +307,6 @@ def test_the_guard_refuses_an_operation_it_does_not_know_to_change_no_resource(
 def test_the_guard_refuses_a_saved_plan_that_does_not_say_what_it_allows(saved: str) -> None:
     with pytest.raises(Refused):
         _ = guard.refused(saved)
-
-
-#: The CLI's exits other than success and `--expect-no-changes`'s
-#: refusal (sdk/go/common/util/cmdutil/exit.go at v3.281.0): an error, a
-#: configuration error, an authentication error, a resource error, a policy
-#: violation, a stack not found, a cancel, a timeout, an internal error.
-FAILURES = [1, 2, 3, 4, 5, 6, 8, 9, 255]
-
-
-@pytest.mark.parametrize('status', FAILURES)
-def test_a_first_preview_that_fails_is_no_answer(plan: Callable[[Scenario], Plan], status: int) -> None:
-    """Whatever it exits with, and whatever a second preview would say."""
-    planned = plan(Scenario(status=status, new=STATE | {'protect': True}))
-
-    assert planned.status not in (cli.NOTHING, cli.STEP, cli.STATE_ONLY)
-
-
-def test_a_step_only_the_json_preview_plans_is_a_step(plan: Callable[[Scenario], Plan]) -> None:
-    planned = plan(Scenario(status=cli.REFUSED))
-
-    assert planned.status == cli.STEP, planned.out + planned.err
-
-
-def test_a_json_preview_that_fails_is_no_answer_and_prints_its_diagnostics(plan: Callable[[Scenario], Plan]) -> None:
-    """The pinned CLI writes such a failure into the document and nothing on standard error."""
-    message = 'error: Program failed with an unhandled exception: RuntimeError: the program raised this'
-    document = json.dumps({'steps': [], 'diagnostics': [{'message': message + '\n', 'severity': 'error'}]})
-
-    planned = plan(Scenario(status=255, document=document, events=None))
-
-    assert planned.status not in (cli.NOTHING, cli.STEP, cli.STATE_ONLY)
-    assert message in planned.out + planned.err
-
-
-@pytest.mark.parametrize(
-    ('old', 'new'),
-    [
-        pytest.param({}, {'protect': True}, id='an option set'),
-        pytest.param({'protect': True}, {}, id='an option cleared'),
-        pytest.param({}, {'aFieldOfALaterRelease': 'anything'}, id='a field no release names today'),
-        pytest.param({'retainOnDelete': 1}, {'retainOnDelete': True}, id='a value equal only in Python'),
-        pytest.param({'deletedWith': None}, {}, id='a null against an absent field'),
-    ],
-)
-def test_a_state_field_the_program_moved_is_a_state_only_rewrite(
-    plan: Callable[[Scenario], Plan], old: dict[str, object], new: dict[str, object]
-) -> None:
-    planned = plan(Scenario(old=STATE | old, new=STATE | new))
-
-    assert planned.status == cli.STATE_ONLY, planned.out + planned.err
-
-
-@pytest.mark.parametrize(
-    ('old', 'new'),
-    [
-        pytest.param({'dependencies': ['a', 'b', 'c']}, {'dependencies': ['c', 'a', 'b']}, id='dependencies'),
-        pytest.param(
-            {'propertyDependencies': {'value': ['a', 'b'], 'token': []}},
-            {'propertyDependencies': {'value': ['b', 'a'], 'token': []}},
-            id='the dependencies of an input',
-        ),
-        pytest.param(
-            {'propertyDependencies': {'value': ['a'], 'token': []}},
-            {'propertyDependencies': {'value': ['a']}},
-            id='an input that depends on nothing, left out',
-        ),
-    ],
-)
-def test_the_same_dependencies_written_another_way_would_write_nothing(
-    plan: Callable[[Scenario], Plan], old: dict[str, object], new: dict[str, object]
-) -> None:
-    """The engine lists a set's members in no fixed order, so a converged stack lists them afresh on every preview.
-
-    Whether an input with no members is listed at all is the release's that
-    wrote the state.
-    """
-    planned = plan(Scenario(old=STATE | old, new=STATE | new))
-
-    assert planned.status == cli.NOTHING, planned.out + planned.err
-
-
-@pytest.mark.parametrize(
-    ('old', 'new'),
-    [
-        pytest.param({'dependencies': ['a', 'b']}, {'dependencies': ['b', 'c', 'a']}, id='a dependency added'),
-        pytest.param({'dependencies': ['a', 'b', 'c']}, {'dependencies': ['c', 'a']}, id='a dependency removed'),
-        pytest.param(
-            {'propertyDependencies': {'value': ['a'], 'token': []}},
-            {'propertyDependencies': {'value': ['b', 'a'], 'token': []}},
-            id='a dependency of an input added',
-        ),
-        pytest.param(
-            {'propertyDependencies': {'value': ['a', 'b'], 'token': []}},
-            {'propertyDependencies': {'value': ['b'], 'token': []}},
-            id='a dependency of an input removed',
-        ),
-    ],
-)
-def test_a_dependency_added_or_removed_is_a_state_only_rewrite(
-    plan: Callable[[Scenario], Plan], old: dict[str, object], new: dict[str, object]
-) -> None:
-    planned = plan(Scenario(old=STATE | old, new=STATE | new))
-
-    assert planned.status == cli.STATE_ONLY, planned.out + planned.err
-
-
-def test_the_plan_names_each_resource_and_each_field_it_rewrites(plan: Callable[[Scenario], Plan]) -> None:
-    """A map field is opened a level, so its line names the key that moved."""
-    planned = plan(
-        Scenario(
-            new=STATE | {'protect': True, 'customTimeouts': {'create': 300}},
-            events=[
-                RESOURCE_OUTPUTS,
-                outputs_event(STACK_URN, {'address': '10.0.5.1'}, {'address': '10.0.5.2'}),
-                SUMMARY,
-            ],
-        )
-    )
-
-    lines = planned.out.splitlines()
-    assert planned.status == cli.STATE_ONLY, planned.out + planned.err
-    stripped = [line.strip() for line in lines]
-    at_resource, at_stack = stripped.index(URN), stripped.index(STACK_URN)
-    under_resource = lines[at_resource + 1 : at_stack] if at_resource < at_stack else lines[at_resource + 1 :]
-    under_stack = lines[at_stack + 1 : at_resource] if at_stack < at_resource else lines[at_stack + 1 :]
-    assert any('protect' in line and 'true' in line for line in under_resource), lines
-    assert any('customTimeouts.create' in line and '300' in line for line in under_resource), lines
-    assert any('outputs.address' in line and '10.0.5.1' in line and '10.0.5.2' in line for line in under_stack), lines
-
-
-def test_an_output_differs_by_the_last_event_of_its_resource(plan: Callable[[Scenario], Plan]) -> None:
-    """The first event of a resource is its registration; the last holds the outputs the program registers."""
-    planned = plan(
-        Scenario(
-            events=[
-                RESOURCE_OUTPUTS,
-                outputs_event(STACK_URN, {'address': '10.0.5.1'}, {'address': '10.0.5.1'}),
-                outputs_event(STACK_URN, {'address': '10.0.5.1'}, {'address': '10.0.5.2'}),
-                SUMMARY,
-            ]
-        )
-    )
-
-    assert planned.status == cli.STATE_ONLY, planned.out + planned.err
-
-
-def test_an_output_that_differed_before_its_last_event_would_write_nothing(plan: Callable[[Scenario], Plan]) -> None:
-    planned = plan(
-        Scenario(
-            events=[
-                RESOURCE_OUTPUTS,
-                outputs_event(STACK_URN, {'address': '10.0.5.1'}, {}),
-                outputs_event(STACK_URN, {'address': '10.0.5.1'}, {'address': '10.0.5.1'}),
-                SUMMARY,
-            ]
-        )
-    )
-
-    assert planned.status == cli.NOTHING, planned.out + planned.err
-
-
-def test_a_secret_prints_as_the_clis_placeholder_whatever_its_event_carries(plan: Callable[[Scenario], Plan]) -> None:
-    carried = 'what-the-event-carried-beside-the-signature'
-
-    planned = plan(
-        Scenario(
-            events=[RESOURCE_OUTPUTS, outputs_event(STACK_URN, {'token': 'plain'}, {'token': secret(carried)}), SUMMARY]
-        )
-    )
-
-    assert planned.status == cli.STATE_ONLY, planned.out + planned.err
-    assert carried not in planned.out + planned.err
-    assert SIG_KEY not in planned.out + planned.err
-    assert any('outputs.token' in line and '[secret]' in line for line in planned.out.splitlines())
-
-
-@pytest.mark.parametrize(
-    'scenario',
-    [
-        pytest.param(Scenario(document='Previewing update (physical):'), id='a document that is not JSON'),
-        pytest.param(Scenario(document=json.dumps({'changeSummary': {'same': 2}})), id='a document with no steps'),
-        pytest.param(Scenario(events=None), id='no event log'),
-        pytest.param(
-            Scenario(document=json.dumps({'steps': [{'op': 'same', 'urn': URN}]})), id='a step with neither state'
-        ),
-        pytest.param(
-            Scenario(events=[outputs_event(STACK_URN, {}, {}), SUMMARY]), id='a step whose outputs event the log lost'
-        ),
-        pytest.param(
-            Scenario(
-                events=[RESOURCE_OUTPUTS, outputs_event(STACK_URN, {'address': '10.0.5.1'}, {'address': '10.0.5.1'})]
-            ),
-            id='an event log cut short of its summary',
-        ),
-    ],
-)
-def test_a_record_that_does_not_say_what_an_up_writes_is_no_answer(
-    plan: Callable[[Scenario], Plan], scenario: Scenario
-) -> None:
-    planned = plan(scenario)
-
-    assert planned.status not in (cli.NOTHING, cli.STEP, cli.STATE_ONLY)
-
-
-def test_a_state_only_plan_annotates_the_run_on_github_actions(
-    plan: Callable[[Scenario], Plan], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A workflow command on a line of its own, which the runner turns into an annotation on the run page."""
-    monkeypatch.setenv('GITHUB_ACTIONS', 'true')
-
-    planned = plan(Scenario(new=STATE | {'protect': True}))
-
-    assert planned.status == cli.STATE_ONLY, planned.out + planned.err
-    assert any(line.startswith('::notice::') for line in planned.out.splitlines())
 
 
 # --------------------------------------------------------------------------
@@ -806,8 +355,8 @@ def digest_of(
 
 
 def _stepped(*events: dict[str, object]) -> Scenario:
-    """A plan whose JSON preview refuses the steps `events` opens."""
-    return Scenario(status=cli.REFUSED, events=[*events, SUMMARY], plain=cli.REFUSED)
+    """A plan whose preview refuses the steps `events` opens."""
+    return Scenario(status=cli.REFUSED, events=[*events, SUMMARY], plan=None)
 
 
 def test_a_digest_counts_and_names_each_resource_the_plan_changes_and_no_other(
@@ -869,7 +418,7 @@ def test_a_step_the_previews_exit_does_not_count_is_said_from_its_log(
 ) -> None:
     digest = digest_of(
         Scenario(
-            document=json.dumps({'steps': [{'op': 'delete-replaced', 'urn': URN, 'oldState': STATE}]}),
+            plan=json.dumps({'resourcePlans': {URN: {'steps': ['delete-replaced']}}}),
             events=[step_event('delete-replaced', 'left-over'), SUMMARY],
         )
     )
@@ -974,7 +523,7 @@ def test_a_forge_that_does_not_answer_leaves_the_commits_their_titles(
 def test_a_log_that_says_no_step_leaves_the_answer_a_step_with_no_digest(
     digest_of: Callable[[Scenario], list[str] | None],
 ) -> None:
-    assert digest_of(Scenario(status=cli.REFUSED, events=[step_event('update', 'node-a')], plain=cli.REFUSED)) is None
+    assert digest_of(Scenario(status=cli.REFUSED, events=[step_event('update', 'node-a')])) is None
 
 
 def test_a_digest_the_output_cannot_carry_leaves_the_answer_a_step(stand_in: Path, tmp_path: Path) -> None:
@@ -1111,11 +660,10 @@ class _Deadlines:
 
 
 def _install(monkeypatch: pytest.MonkeyPatch, *scripts: Iterator[None]) -> _Deadlines:
-    """Put `preview`'s waits on `scripts`, for a run whose output is not captured.
+    """Put `preview`'s waits on `scripts`.
 
     A step is of no length, so a wait that did not hold to its deadline
-    leaves the run no time to answer before the kill. A step of no length
-    never reads a captured run's output, nor sees that run end.
+    leaves the run no time to answer before the kill.
     """
     deadlines = _Deadlines(*scripts)
     monkeypatch.setattr(preview, 'Deadline', deadlines)
@@ -1147,7 +695,7 @@ def test_a_second_signal_does_not_bring_the_kill_forward(stand_in: Path, monkeyp
         yield from _written(_asked(stand_in, 2))
 
     deadlines = _install(monkeypatch, signalled_once_ready(), signalled_again_once_asked(), _never())
-    Scenario(plain='drops the second asking').write(stand_in)
+    Scenario(status='drops the second asking').write(stand_in)
 
     with pytest.raises(preview.Signalled) as signalled:
         _ = preview.run(['preview', '--stack', STACK])
@@ -1213,7 +761,7 @@ def test_a_signal_handled_inside_the_wait_still_lets_the_run_be_reaped(
         'threading',
         SimpleNamespace(Lock=lambda: _SignalInsideTheWaitLock(_ready(stand_in), raised)),
     )
-    Scenario(plain='cancels on one signal').write(stand_in)
+    Scenario(status='cancels on one signal').write(stand_in)
 
     with pytest.raises(preview.Signalled) as signalled:
         _ = preview.run(['preview', '--stack', STACK])
@@ -1234,7 +782,7 @@ def test_a_signal_the_run_does_not_answer_is_sent_again_once_the_grace_has_passe
         yield from _never()
 
     deadlines = _install(monkeypatch, signalled_once_ready(), _written(_asked(stand_in, 1)), _never())
-    Scenario(plain='cancels on the second signal').write(stand_in)
+    Scenario(status='cancels on the second signal').write(stand_in)
 
     with pytest.raises(preview.Signalled) as signalled:
         _ = preview.run(['preview', '--stack', STACK])
@@ -1247,9 +795,7 @@ def test_a_signal_the_run_does_not_answer_is_sent_again_once_the_grace_has_passe
 def test_a_signal_the_command_was_started_ignoring_stays_ignored(stand_in: Path) -> None:
     """As `nohup` starts it: a SIGHUP then a SIGTERM, delivered in that order, and the command dies of the SIGTERM."""
     Scenario(status='cancels on one signal').write(stand_in)
-    with process_sessions.started(
-        ['env', '--ignore-signal=HUP', str(STACK_PLAN), '--stack', STACK], env=os.environ
-    ) as command:
+    with process_sessions.started(['env', '--ignore-signal=HUP', *COMMAND[2:]], env=os.environ) as command:
         hung = _hung(stand_in)
 
         os.kill(command.pid, signal.SIGHUP)
@@ -1259,7 +805,7 @@ def test_a_signal_the_command_was_started_ignoring_stays_ignored(stand_in: Path)
         assert hung.gone()
 
 
-def test_a_signal_during_the_json_run_leaves_no_event_log_behind(stand_in: Path, tmp_path: Path) -> None:
+def test_a_signal_during_the_run_leaves_no_event_log_behind(stand_in: Path, tmp_path: Path) -> None:
     """The command dies of the signal once its temporary directory is gone."""
     temporary = tmp_path / 'tmp'
     temporary.mkdir()
@@ -1287,7 +833,7 @@ def test_a_run_still_going_at_its_bound_is_stopped_and_no_answer(
 ) -> None:
     """Asked twice, `GRACE` apart, so it stops its plugins; killed past the second asking where it answers neither."""
     deadlines = _install(monkeypatch, _written(_ready(stand_in)), *_graces(stand_in, behavior))
-    Scenario(plain=behavior).write(stand_in)
+    Scenario(status=behavior).write(stand_in)
 
     status = cli.main(['--stack', STACK, '--save-plan', str(tmp_path / 'plan.json')])
 
@@ -1324,7 +870,7 @@ def test_an_exception_that_leaves_the_wait_stops_the_run_before_it_goes_on(
         raise _CommandFailed
 
     deadlines = _install(monkeypatch, fails_once_ready(), *_graces(stand_in, behavior))
-    Scenario(plain=behavior).write(stand_in)
+    Scenario(status=behavior).write(stand_in)
 
     with pytest.raises(_CommandFailed):
         _ = preview.run(['preview', '--stack', STACK])

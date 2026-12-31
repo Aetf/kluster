@@ -8,19 +8,20 @@ is this checkout's**, the one the command's own source sits in: its code, its
 (`manual_run.primary`), read by path: a workspace holds none, and
 `mise.toml` gives it none (framework/testing.md §5.1).
 
-The answer is `stack-plan`'s, its output and its exit both: the same previews
+The answer is `stack-plan`'s, its output and its exit both: the same preview
 judged by the same code (`cli.plan`), so what is read here is what the deploy
-chain's gate reads. A refusal before the first preview is no answer,
+chain's gate reads. The plan that the preview saves is in a temporary
+directory and goes with the run. A refusal before the preview is no answer,
 `cli.NO_ANSWER`.
 
 **It previews and nothing else.** It takes a stack and no word for `pulumi`,
-so no spelling of it applies, refreshes or saves a plan.
+so no spelling of it applies, refreshes or keeps a plan.
 
 **What it runs is as trusted as an `up`'s program**: the program runs with
 every credential of the stack in reach. Who runs it, and over what, is
 framework/testing.md §5.1.
 
-Before the first preview, in this order:
+Before the preview, in this order:
 
 1.  the stack is one CI deploys (`ci_stack.require_deployed`);
 2.  the temporary directory is in neither checkout
@@ -50,6 +51,7 @@ import functools
 import logging
 import os
 import shutil
+import tempfile
 from collections.abc import Callable, Generator, Mapping
 from pathlib import Path
 
@@ -67,12 +69,12 @@ def build_parser() -> argparse.ArgumentParser:
         prog='local-stack-plan',
         description=(
             "Print the plan of a stack CI deploys, of this checkout's program under the primary checkout's slots, "
-            "and exit by what an `up` would write, as stack-plan does. The program runs with the stack's "
+            "and exit by whether an `up` could change a resource, as stack-plan does. The program runs with the stack's "
             'credentials in reach: run it over a head you have read.'
         ),
         epilog=(
-            f'exit status: {cli.NOTHING} an up would write nothing; {cli.STEP} an up would make a resource step; '
-            f'{cli.STATE_ONLY} an up would rewrite state and make no step; anything else, no answer.'
+            f'exit status: {cli.HELD} an up would change no resource, whatever it writes to the state; '
+            f'{cli.STEP} it could change one; anything else, no answer.'
         ),
     )
     _ = parser.add_argument('stack', help=f'the stack to preview: one of {", ".join(ci_stack.stacks())}')
@@ -160,8 +162,8 @@ def run(
         log.info("checking the working copy against the forge's main")
         require_main(checkout)
         log.info('previewing %s: the program of %s, under the slots of %s', stack, checkout, primary)
-        with working_files(checkout, primary):
-            return cli.plan(stack, env=env, cwd=checkout)
+        with working_files(checkout, primary), tempfile.TemporaryDirectory(prefix='local-stack-plan-') as saved:
+            return cli.plan(stack, Path(saved) / 'plan.json', env=env, cwd=checkout)
 
 
 def main(argv: list[str] | None = None) -> int:

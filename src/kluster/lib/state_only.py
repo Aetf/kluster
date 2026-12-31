@@ -8,8 +8,7 @@ as well as the stack's. Upstream calls these state-only changes. An
 unrefreshed **JSON preview** reads them (`arguments`, `ENVIRONMENT`):
 `pulumi preview --json --show-sames --show-replacement-steps
 --expect-no-changes --event-log <file>`, with no refresh, the caller adding
-the stack (and any `--save-plan`) in its own form and running it through
-its own runner. `answer` reads what it recorded: the fields an `up` writes
+the stack in its own form and running it through its own runner. `answer` reads what it recorded: the fields an `up` writes
 with no step (`Fields`, none being the answer that it writes nothing), or a
 step that would change a resource (`Stepped`): one the preview refused with
 `REFUSED`, or one its exit does not count. Any other exit is `Failed`,
@@ -47,7 +46,7 @@ entries into engine-managed default providers such as `pulumi:providers:pulumi-p
 hold no user-registered stack, component or resource output; explicit
 providers declared by the program remain fully compared.
 
-**The one change neither caller plans** is a secret an `up` writes with no
+**The one change it does not see** is a secret an `up` writes with no
 step -- in practice an output the stack or a component registers -- whose
 value alone changed: both surfaces carry it as the same placeholder before
 and after, so it compares equal, and `pulumi up` is what writes that secret.
@@ -60,24 +59,23 @@ here asks. A secret in the event log is an object carrying the secret
 signature (`pulumi_engine.SECRET_SIGNATURE`), and it prints as `SECRET`
 whatever it holds beside the signature.
 
+**So nothing unattended goes by this reading.** The operator driver does,
+whose caller is an operator with `operator-stack <stack> pulumi up` at hand
+(framework/pulumi.md §3.3). The deploy chain runs the `up` of every plan that
+changes no resource, and asks nothing of what it would write
+(framework/ci.md §3).
+
 **This module is a layer that stands in for a flag the CLI does not have**
 (style/README.md, "A workaround for an upstream defect is a layer of its
-own"). It has two callers: `stack-plan`, the command the deploy chain reads
-(`kluster.scripts.stack_plan`), which runs this preview first and prints the
-diff of a plan with a step from its event log, and the operator driver
-(`kluster.scripts.operator_stack.driver`), which runs it as its second
-preview after a refreshed preview. **The layer is the reading of this JSON
+own"). Its one caller is the operator driver
+(`kluster.scripts.operator_stack.driver`), which runs this preview as its
+second, after a refreshed one. **The layer is the reading of this JSON
 preview, not the preview**: whatever reads its document or its event log,
-or exists only so that they can be read, in either caller. Today that is:
+or exists only so that they can be read. Today that is:
 
--   this module, but for `REFUSED`, which every route below still reads,
-    `CHANGES_NO_RESOURCE`, `default_provider`, and `ENVIRONMENT`, which the
-    digest's event log needs, each of which moves to the reader that survives;
--   `src/kluster/scripts/stack_plan/`, but for `--save-plan`, whose answer is
-    read from the plan it saves (`kluster.scripts.stack_plan.guard`), and the
-    digest of a plan with a step, which is read off the preview's event
-    log (`kluster.scripts.stack_plan.digest`); and every step that runs
-    `stack-plan` without `--save-plan`;
+-   this module, but for `REFUSED`, `CHANGES_NO_RESOURCE` and
+    `default_provider`, which `stack-plan` reads as well
+    (`kluster.scripts.stack_plan`) and which move there;
 -   in `src/kluster/scripts/operator_stack/driver.py`, how `Run._unrefreshed`
     reads the preview: the document and the event log, the temporary
     directory that holds the log, the section it prints, and the refusal
@@ -88,7 +86,8 @@ or exists only so that they can be read, in either caller. Today that is:
     `doing`), `Run.plan`, `Run.up` and `Run._unrefreshed`;
 -   `src/kluster/scripts/operator_stack/progress.py`'s paragraph on why
     that preview is announced and not narrated;
--   `tests/test_stack_plan.py`, `tests/test_stack_plan_engine.py`, and in
+-   `tests/test_state_only.py`; in `tests/test_stack_plan_engine.py`,
+    `Engine.written` with the cases that read it, and the tripwire; and in
     `tests/test_operator_stack.py` the fake-`pulumi` cases of the second
     preview's fields and of the refusals only its reading makes, the case
     that holds the preview is given no `doing`
@@ -99,11 +98,9 @@ or exists only so that they can be read, in either caller. Today that is:
     `FakePulumi.previewed_without_refresh`), the pass-through of a
     document in `AsTheBox.events`, and the section assertion of the
     real-engine case `test_a_real_change_no_step_carries_is_planned_shown_and_applied`;
--   the paragraph of framework/testing.md §8 naming the engine module, and
-    that module's entry in the section's census; the sentences of
-    framework/pulumi.md §3.3 on how the second preview is read; and the
-    naming in framework/ci.md of `stack-plan` without `--save-plan`,
-    wherever it names it.
+-   the sentences of framework/testing.md §8 on what the engine module holds
+    of this reading, and those of framework/pulumi.md §3.3 on how the second
+    preview is read.
 
 **The driver's second preview itself is the driver's own and outlives the
 layer**: the preview without a refresh, made where the refreshed one plans
@@ -115,37 +112,25 @@ states, that a value only the refresh moved is not planned on its own.
 counts state-only and output-only changes.**
 
 -   Where that is `--expect-no-changes` itself counting them
-    (pulumi/pulumi#5087): every step that runs `stack-plan` runs
-    `pulumi preview --diff --expect-no-changes` in its place, whose 7 then
-    says an `up` would write, a step or state alone; the deploy chain, which
-    routes a step and a state-only rewrite apart, tells them apart after a 7
-    by the steps the preview counts, the `changeSummary` of its `--json`
-    form, which counts what the exit counts today. `stack-plan --save-plan`,
-    which lets a state-only plan through, then runs without the flag, since
-    the CLI writes no plan where the flag refuses one, and reads the counted
-    steps off the same `changeSummary`. The driver's preview
-    without a refresh becomes `pulumi preview --expect-no-changes`, read the
-    same way as today.
-    The refreshed preview is not given the flag: it compares the program
-    with the state after the refresh, where an output the refresh moved
-    differs, and the driver does not plan that (framework/pulumi.md §3.3).
+    (pulumi/pulumi#5087): the driver's preview without a refresh becomes
+    `pulumi preview --expect-no-changes`, whose 7 then says an `up` would
+    write, a step or state alone. The refreshed preview is not given the
+    flag: it compares the program with the state after the refresh, where an
+    output the refresh moved differs, and the driver does not plan that
+    (framework/pulumi.md §3.3). `stack-plan` then drops the flag, since the
+    CLI saves no plan where the flag refuses one, and reads the steps off
+    the saved plan, which its guard does already.
 -   Where it is a new flag (pulumi/pulumi#25303's `--detailed-exitcode`):
-    the same, with that flag on each of those unrefreshed previews in place
-    of `--expect-no-changes`, and each caller's reading of the exit takes in
-    whatever statuses the flag brings: a status of its own for a state-only
-    change is the deploy chain's state-only verdict, with no second run.
+    the same for the driver, with that flag in place of
+    `--expect-no-changes`, and nothing for `stack-plan`.
 
 **Neither route reads a left-over old copy's delete**, which is a step and no
-state-only change: whatever replaces `stack-plan` keeps the judgment by
-`CHANGES_NO_RESOURCE`, until the pinned CLI's exit counts that delete.
+state-only change: that is `stack-plan`'s guard's to see
+(`kluster.scripts.stack_plan.guard`), and the driver's own count's.
 
-pulumi/pulumi#25423, an update plan that constrains `protect` and not
-`retainOnDelete`, is the same gap read from the plan's side.
-
-**The tripwire is the first route's, and covers both callers**:
-`tests/test_stack_plan_engine.py`'s
+**The tripwire is the first route's**: `tests/test_stack_plan_engine.py`'s
 `test_the_bare_preview_still_exits_0_on_a_change_no_step_carries` runs the
-very command both callers' unrefreshed preview becomes, and is red, for each
+very command the driver's unrefreshed preview becomes, and is red, for each
 change it lists, once the pinned preview refuses that change, so the pin
 bump that brings the fix fails on it. It cannot see the second route: a new
 flag changes no exit that exists today, so that half of the condition
@@ -153,43 +138,33 @@ stands in this docstring alone, where a pin bump's reviewer reads it.
 
 **Deleting the layer**, on the bump that meets the condition:
 
--   **deletes** this module, `stack-plan`'s package but for its guard and its
-    digest, its two test modules but for the cases of those two, the driver's
+-   **deletes** this module, `tests/test_state_only.py`, the engine module's
+    cases named above, the driver's
     fake-`pulumi` cases of the second preview's fields and of the refusals
     only its reading makes, with `Unrefreshed` and `SUMMARY`, the case that
     holds the preview is given no `doing`, the
-    `pulumi_engine.DEBUG_COMMANDS_ENV` entry of `SET_BY_THE_DRIVER`,
-    `progress.py`'s paragraph on the preview's narration, and the
-    testing.md §8 paragraph and census entry;
--   **rewrites** the command in every step that runs `stack-plan` without
-    `--save-plan`, which leaves the digest a command of its own, over the
-    event log of the preview that step then runs;
-    `Run._unrefreshed`, to run `pulumi preview --expect-no-changes` with no
-    refresh and read 0, 7 or anything else, keeping `REFUSED`, now its own,
+    `pulumi_engine.DEBUG_COMMANDS_ENV` entry of `SET_BY_THE_DRIVER`, and
+    `progress.py`'s paragraph on the preview's narration;
+-   **rewrites** `Run._unrefreshed`, to run `pulumi preview
+    --expect-no-changes` with no refresh and read 0, 7 or anything else,
     and its refusal of a failed exit; the refusal case of a failed exit; the
     sentences of the driver's docstrings named
     above; `FakePulumi.events`, `_without_refresh` and
     `previewed_without_refresh`, to answer that preview by its exit alone;
     `AsTheBox.events`; the real-engine case's section assertion, to the
-    plan the CLI then prints; pulumi.md §3.3's sentences on how the second
-    preview is read; ci.md's naming of the command; and
-    `tests/test_workflow_shape.py`'s plan-step cases: the exits they take
-    from `stack-plan`'s `cli`, to what the plan step then reads; the
-    `stack-plan` row of `SCRIPT_SUBCOMMANDS`; and the `uv` stand-in of the
-    case that runs the step against the pinned CLI;
+    plan the CLI then prints; and the sentences of pulumi.md §3.3 and of
+    testing.md §8 named above;
 -   **leaves untouched** `kluster.lib.dependency_sets`, which the
     checkpoint's comparison of two deployments reads as well; the driver's
     two previews, `preview.Preview.stepped`, the calls in `Run.plan` and `Run.up`
     and the verdict they combine, the rule of pulumi.md §3.3, the driver's
     exit table and its question, its `up --refresh --yes --skip-preview`,
-    the deploy chain's verdicts and the jobs that act on them, the guard of
-    `plan-physical`'s state-only apply among them, and the real-engine cases' verdicts,
-    which hold what the driver and the chain plan and apply and not how
-    they learn of it.
+    the deploy chain, and the real-engine cases' verdicts, which hold what
+    the driver plans and applies and not how it learns of it.
 
-What the deploy chain's log or an operator shows for a plan that changes no
-resource after the removal is what the CLI then reports: the per-field
-section goes with the layer.
+What an operator is shown for a plan that changes no resource after the
+removal is what the CLI then reports: the per-field section goes with the
+layer.
 """
 
 from __future__ import annotations

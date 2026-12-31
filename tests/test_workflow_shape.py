@@ -42,17 +42,18 @@ And every `up` of `physical` that can update a resource, one held to no
 `--plan`, is preceded in its job by a `refresh-before-update` of that stack
 that writes (framework/ci.md §3).
 
-And the plan behind `physical`'s approval gate is read as four outcomes,
+And the plan behind `physical`'s approval gate is read as three outcomes,
 held by running the plan step against a stand-in for what it runs: an `up`
-that would write nothing, one that would make a resource step, one that would
-rewrite state and make no step, and no answer, which fails the job rather
-than reading as a verdict. The step routes on what an `up` would write rather
-than on the steps a preview counts, and the `up` it routes a state-only plan
-to makes no resource step, both held by running the steps as written against
-the pinned CLI over a scratch stack named `physical`: a `protect` set with no
-other change is applied by that `up` with no reviewer, a changed input waits
-for one, and a changed input that appears after the verdict is refused by
-that `up` with the state as it was. Whether an apply waits for a reviewer is
+that could change a resource, one that could not, and no answer, which fails
+the job rather than reading as a verdict. Each of the first two runs an apply,
+so no chain that plans `physical` leaves it unapplied. The `up` that waits for
+no reviewer makes no resource step and writes whatever state there is to
+write, both held by running the steps as written against the pinned CLI over a
+scratch stack named `physical`: a `protect` set with no other change, and a
+secret output whose value alone changed, are in the state after it; a changed
+input waits for the reviewer; and one that appears after the verdict is
+refused by that `up` with every resource as it was. Whether an apply waits for
+a reviewer is
 read from the Environment its job names, as `kluster.conventions.forge`
 declares it.
 Every job that runs the program installs its plugins first,
@@ -113,7 +114,7 @@ from workflow_files import (
 from kluster import conventions
 from kluster.components.overlay.flow_rules import SSH_PORT
 from kluster.conventions import forge
-from kluster.lib import stack_environment, versions
+from kluster.lib import pulumi_engine, stack_environment, versions
 from kluster.scripts import kubernetes_upgrade, noop_automerge
 from kluster.scripts.credentials import slots
 from kluster.scripts.stack_plan import cli as stack_plan_cli
@@ -1947,17 +1948,15 @@ def _run_plan_job(tmp_path: Path, answer: int, *, behind: bool) -> dict[str, str
 @pytest.mark.parametrize(
     ('answer', 'behind', 'reviewed'),
     [
-        pytest.param(stack_plan_cli.NOTHING, False, set[bool](), id='nothing to write'),
         pytest.param(stack_plan_cli.STEP, False, {True}, id='a resource step'),
-        pytest.param(stack_plan_cli.STATE_ONLY, False, {False}, id='state rewritten with no step'),
-        pytest.param(stack_plan_cli.NOTHING, True, {True}, id='nothing to write, Kubernetes behind its pin'),
-        pytest.param(stack_plan_cli.STATE_ONLY, True, {True}, id='state rewritten with no step, Kubernetes behind'),
+        pytest.param(stack_plan_cli.HELD, False, {False}, id='no resource step'),
+        pytest.param(stack_plan_cli.HELD, True, {True}, id='no resource step, Kubernetes behind its pin'),
     ],
 )
 def test_each_answer_of_the_plan_runs_the_apply_it_calls_for(
     tmp_path: Path, answer: int, behind: bool, reviewed: set[bool]
 ) -> None:
-    """Nothing to write skips both applies of `physical`; a resource step waits for the reviewer; state alone does not.
+    """A resource step waits for the reviewer, and any other plan is applied without one: none is left unapplied.
 
     The job's verdict is the Kubernetes reading's, which is handed the
     preview's: at the pin it is the preview's, and with the cluster behind
@@ -2011,7 +2010,7 @@ def test_a_plan_with_no_answer_fails_its_job_by_name_and_proposes_nothing(tmp_pa
 #: A program of one stand-in resource, a control plane, which it declares
 #: protected while `PROBE_PROTECT` is `true` and whose one input is
 #: `PROBE_VALUE`, `AS_IT_WAS` when that is unset. A changed input is an update,
-#: which its provider applies.
+#: which its provider applies. It exports a secret, `PROBE_SECRET`.
 PROTECTED_PROGRAM = """\
 import os
 
@@ -2040,6 +2039,7 @@ Stand(
     {'value': os.environ.get('PROBE_VALUE', 'as it was')},
     pulumi.ResourceOptions(protect=os.environ.get('PROBE_PROTECT') == 'true'),
 )
+pulumi.export('token', pulumi.Output.secret(os.environ.get('PROBE_SECRET', 'as it was')))
 """
 #: The program's input as the baseline `up` declares it.
 AS_IT_WAS = 'as it was'
@@ -2091,10 +2091,9 @@ PINNED_CLI = pytest.mark.skipif(
 
 @dataclass(frozen=True)
 class Launched:
-    """A scratch stack named `physical` after a baseline `up`: its project, its backend, and how its steps run."""
+    """A scratch stack named `physical` after a baseline `up`: its project, and how its steps run."""
 
     directory: Path
-    backend: Path
     env: dict[str, str]
     stand_ins: dict[str, str]
 
@@ -2109,23 +2108,13 @@ class Launched:
         assert done.returncode == 0, done.stdout + done.stderr
         return done.stdout
 
-    def backend_files(self) -> dict[str, bytes]:
-        """Every file the backend holds, by its path under it: the checkpoint, its history and any lock."""
-        return {
-            str(path.relative_to(self.backend)): path.read_bytes()
-            for path in sorted(self.backend.rglob('*'))
-            if path.is_file()
-        }
-
-    def protected(self) -> bool:
-        """Whether the state holds the control plane protected."""
-        exported = json.loads(self.pulumi('stack', 'export', '--stack', conventions.STACK_NAMES.physical))
-        (resource,) = [
-            resource
-            for resource in cast('list[dict[str, object]]', exported['deployment']['resources'])
-            if str(resource['urn']).endswith('::control-plane')
-        ]
-        return resource.get('protect') is True
+    def resources(self) -> dict[str, dict[str, object]]:
+        """Each resource as the state holds it, its secrets in the clear, by its name."""
+        exported = json.loads(
+            self.pulumi('stack', 'export', '--show-secrets', '--stack', conventions.STACK_NAMES.physical)
+        )
+        resources = cast('list[dict[str, object]]', exported['deployment']['resources'])
+        return {str(resource['urn']).rpartition('::')[2]: resource for resource in resources}
 
 
 def _launched(tmp_path: Path) -> Launched:
@@ -2144,7 +2133,6 @@ def _launched(tmp_path: Path) -> Launched:
     assert uv is not None
     launched = Launched(
         directory=scratch.directory,
-        backend=root / 'state',
         env=scratch.env | stack_environment.state_switches(),
         stand_ins={
             'mise': MISE_STAND_IN,
@@ -2237,25 +2225,22 @@ PROTECT_SET_AND_INPUT_CHANGED = PROTECT_SET | {'PROBE_VALUE': 'changed'}
 @pytest.mark.parametrize(
     ('program', 'reviewed'),
     [
-        pytest.param({}, set[bool](), id='unchanged'),
+        pytest.param({}, {False}, id='unchanged'),
         pytest.param(PROTECT_SET, {False}, id='protect set and no step'),
         pytest.param(PROTECT_SET_AND_INPUT_CHANGED, {True}, id='an input changed'),
     ],
 )
 @PINNED_CLI
 @pytest.mark.timeout(ENGINE_CASE_TIMEOUT)
-def test_the_plan_step_routes_physicals_plan_by_what_an_up_would_write(
+def test_the_plan_step_routes_physicals_plan_by_whether_an_up_could_change_a_resource(
     tmp_path: Path, program: dict[str, str], reviewed: set[bool]
 ) -> None:
-    """The plan step, run as written against the pinned CLI, reads `physical`'s plan as the `up` would write it.
+    """The plan step, run as written against the pinned CLI: a changed input waits for a reviewer, and no other plan does.
 
-    A merge that declares a resource of `physical` protected, and changes
-    nothing else, plans no step, and an `up` writes
-    the `protect` all the same. The step must route it to an apply, or the
-    `protect` is never written and the engine, which reads it from the state,
-    refuses no delete; and since it changes no resource, to the apply that
-    waits for no reviewer. A changed input is a resource step, and waits for
-    one. An unchanged program, after the same baseline, skips both.
+    Every plan is routed to an apply, one that finds the program unchanged
+    too: what an `up` writes with no step, a `protect` or a secret output, is
+    `pulumi`'s to find, and a `protect` never written is one the engine, which
+    reads it from the state, does not enforce.
     """
     launched = _launched(tmp_path)
 
@@ -2266,30 +2251,36 @@ def test_the_plan_step_routes_physicals_plan_by_what_an_up_would_write(
 
 @PINNED_CLI
 @pytest.mark.timeout(ENGINE_CASE_TIMEOUT)
-def test_a_state_only_plan_is_applied_unattended_and_lands_in_the_state(tmp_path: Path) -> None:
-    """`plan-physical`'s plan and state-only apply steps run as written, and the `protect` is in the state after them."""
+def test_a_plan_with_no_resource_step_is_applied_unattended_and_lands_in_the_state(tmp_path: Path) -> None:
+    """`plan-physical`'s plan and apply steps run as written, and what no step carries is in the state.
+
+    A `protect`, and the value of a secret output, which no preview shows.
+    """
     launched = _launched(tmp_path)
     steps = _state_only_steps()
 
-    ran = _run_steps(tmp_path / 'job', launched, steps, [PROTECT_SET] * len(steps))
+    ran = _run_steps(tmp_path / 'job', launched, steps, [PROTECT_SET | {'PROBE_SECRET': 'moved'}] * len(steps))
 
     assert [code for code, _ in ran] == [0] * len(steps), ran
-    assert launched.protected()
+    resources = launched.resources()
+    assert resources['control-plane'].get('protect') is True
+    (stack,) = [resource for resource in resources.values() if resource['type'] == pulumi_engine.STACK_TYPE]
+    secret = mapping(mapping(stack['outputs'], 'the stack outputs')['token'], 'the secret output')
+    assert json.loads(str(secret['plaintext'])) == 'moved'
 
 
 @pytest.mark.parametrize('appears', ['before Plan runs', 'after Plan, before Apply state-only'])
 @PINNED_CLI
 @pytest.mark.timeout(ENGINE_CASE_TIMEOUT)
-def test_a_resource_step_that_appears_after_the_verdict_is_refused_with_the_state_as_it_was(
+def test_a_resource_step_that_appears_after_the_verdict_is_refused_with_every_resource_as_it_was(
     tmp_path: Path, appears: str
 ) -> None:
-    """`plan-physical`'s state-only apply makes no resource step, however late the step appears.
+    """`plan-physical`'s unattended apply makes no resource step, however late the step appears.
 
-    When an input changes before `Plan` runs, `Plan` unlinks the saved plan
-    file and routes to the gated job instead, so `Apply state-only` fails even
-    if invoked; when an input changes between `Plan` and `Apply state-only`,
-    `pulumi up --plan` refuses the step before applying. In both cases the
-    backend holds every file as it was before the job, byte for byte.
+    When an input changes before `Plan` runs, there is no saved plan and the
+    gated job is the one that runs, so `Apply state-only` fails even if
+    invoked; when an input changes between the two, `pulumi up --plan` refuses
+    the step before it runs.
     """
     launched = _launched(tmp_path)
     steps = _state_only_steps()
@@ -2298,12 +2289,12 @@ def test_a_resource_step_that_appears_after_the_verdict_is_refused_with_the_stat
         if appears.startswith('before')
         else [PROTECT_SET, PROTECT_SET_AND_INPUT_CHANGED]
     )
-    before = launched.backend_files()
+    before = launched.resources()
 
     ran = _run_steps(tmp_path / 'job', launched, steps, programs)
 
     assert ran[-1][0] != 0, ran
-    assert launched.backend_files() == before
+    assert launched.resources() == before
 
 
 #: Stand-ins for what a deploy's `Up` step runs: `mise x -- <command>` runs the

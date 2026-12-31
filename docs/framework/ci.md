@@ -383,8 +383,7 @@ PR      preview.yml:        changes ─→ preview (dns | k8s-base | apps)
                                them, start on their own — see the
                                bridged-SDK bullet)
 
-merge   deploy.yml:         detect ─→ plan-physical ──writes nothing──→ (up-physical skipped)
-                              │              ├── state, no step ──────→ Apply state-only [guard, same job]
+merge   deploy.yml:         detect ─→ plan-physical ──no resource step→ Apply state-only [guard, same job]
                               │              └── resource step ───────→ up-physical [gate]
                               │                  or Kubernetes behind its pin
                               ├──→ up-dns
@@ -639,8 +638,8 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     its join where it joins, the `.github/actions/stack-tools` composite
     action, the state-backend action, the wait for that join (§2), and
     then its own steps: the `pulumi` command it runs (`plan-physical`
-    runs its plan and, on state-only, the guarded apply, and
-    `up-physical` runs two, the refresh before its update and the
+    runs its plan and, where that has no resource step, the guarded
+    apply, and `up-physical` runs two, the refresh before its update and the
     apply); in `plan-physical` and `up-physical`, the Kubernetes reading
     (the Kubernetes bullet below); and, in a job that joined, the join's
     reading again on failure. The composite holds what every such job
@@ -803,15 +802,14 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     previews already ran before merge and an `up` with nothing to do is
     a fast no-op. `physical` differs because its resource changes sit
     behind the approval gate: **`plan-physical`** runs `stack-plan --stack
-    physical --save-state-only-plan <file>` in the ungated `physical-plan`
+    physical --save-plan <file>` in the ungated `physical-plan`
     environment first, and its verdict decides which `up` of `physical`
-    runs, if any:
+    runs:
 
-    | What an `up` would write | What the chain does |
+    | What the plan holds | What the chain does |
     |---|---|
-    | nothing (the common case: shared-code and lockfile merges) | both `Apply state-only` and `up-physical` are skipped, and the chain proceeds with **zero clicks** |
     | a resource step | `up-physical` runs in the gated `physical` environment, and the whole chain waits for the approval (correct: downstream layers may depend on the physical change) |
-    | state, with no resource step | `Apply state-only` inside `plan-physical` applies it in `physical-plan`, unattended, and the chain proceeds |
+    | no resource step (the common case: shared-code and lockfile merges) | `Apply state-only` inside `plan-physical` runs the `up`, held to that plan, in `physical-plan`, unattended, and the chain proceeds with **zero clicks** |
 
     Whatever the preview found, a cluster that runs a Kubernetes release
     behind its pin is routed as a resource step is, to `up-physical`,
@@ -858,122 +856,112 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     every step of the program and the deletes of what depends on it. The
     job then fails, the chain stops, and the next run plans from the state
     as it was left, as after any update that fails. `Apply state-only`
-    keeps its preview, which is held to the saved plan and so refuses a
-    step with nothing written (below).
+    has no preview either: the CLI holds the update itself to the saved
+    plan, step by step (below).
 
-    **A job skips an `up` only on a verdict that the `up` would write
-    nothing, and that verdict is `stack-plan`'s, which the Kubernetes
-    reading after it only ever turns into `step`; the exit of
-    `pulumi preview --expect-no-changes` leaves out a step, and an `up`
-    writes more than steps.** The step is the delete of a replaced
-    resource's old copy: an apply that created the new one and was cut
-    before that delete leaves the old one marked in the state, the next
-    preview plans its delete, and the exit, which counts a replacement
-    by its `replace` step, does not count it. `stack-plan` answers 7
-    there. And an `up` whose preview plans no step still rewrites the
-    state the program registers: a resource option on an unchanged
-    resource, `protect` among them, and an output of the stack or of a
-    component. The engine enforces `protect` from the state, so one that
-    never reached it refuses no delete, and a later stack reads the
-    outputs; a skipped `up` would leave both unapplied, which is why a
-    state-only plan is applied rather than
-    skipped. The job reads four outcomes off the command's exit: 0 is
-    an `up` that would write nothing; 7 is one that would make a
-    resource step, the code the CLI's exit-code table gives
-    `--expect-no-changes` refusing a plan
+    **No chain that plans `physical` leaves it unapplied.** An `up` whose
+    preview plans no step still writes the state the program registers: a
+    resource option on an unchanged resource, `protect` among them, and an
+    output of the stack or of a component. The engine enforces `protect`
+    from the state, so one that never reached it refuses no delete, and a
+    later stack reads the outputs. Whether any of it differs is
+    `pulumi`'s to find, and part of it no preview shows: a secret output
+    whose value alone changed prints as the same placeholder before and
+    after ([pulumi.md](pulumi.md) §3.3). So the chain does not ask. Where
+    there is nothing to write, the price is one more run of the program.
+
+    **The job reads three outcomes off the exit of `stack-plan`.** 7 is an
+    `up` that could change a resource, the code the CLI's exit-code table
+    gives `--expect-no-changes` refusing a plan
     ([`ExitNoChanges` at 3.281.0](https://github.com/pulumi/pulumi/blob/v3.281.0/pkg/cmd/pulumi/cmd/exit_codes.go),
-    a table the CLI calls a stable contract); 12, a code that table
-    does not hold, is one that would rewrite state and make no step;
-    and any other exit is no answer: a preview that failed, a plugin it
-    could not install or a provider it could not reach, or a record of
-    the plan the command could not read, which leaves no plan to
-    approve. That one fails `plan-physical` by name and sets no verdict,
-    so neither apply of `physical` runs on it; every later job's
-    condition admits only `success` or `skipped` for `plan-physical`, so
-    the chain stops there, and the `alert` job fires.
-    **A 0 does not see a secret output, of the stack or of a component,
-    whose value alone changed**: the preview shows the same placeholder
-    before and after ([pulumi.md](pulumi.md) §3.3). The chain then runs no
-    `up` of `physical`, dispatched again or not, and the state keeps the
-    old value until the next one, for another change or by hand through
-    `ci-stack` ([pulumi.md](pulumi.md) §3.4). Nothing downstream may count
-    on the new value before then.
-    **`plan-physical`'s `Apply state-only` step can make no resource step,
-    and refuses one before it runs.** It holds itself to the verdict with
-    a guard of two halves. `Plan` runs `stack-plan --save-state-only-plan
-    <file>`, which runs the JSON + event-log preview once with
-    `--expect-no-changes --save-plan <file>`: on nothing-to-write it
-    removes `<file>` and exits 0; on a resource step (whether refused by
-    the exit, an uncounted step, or an operation in `<file>` that changes
-    a resource) it removes `<file>`, prints the plan's diff for the
-    reviewer, and exits 7; on a state-only rewrite it checks `<file>`
-    against the guard and leaves `<file>` on disk in `$RUNNER_TEMP`. A
-    state-only plan holds more than `same`: a default provider's
-    `create` and `delete`, when its package moves to another version,
-    and the operations that only drop an entry from the state, such as
-    the `discard` of a resource the program no longer reads
-    (`CHANGES_NO_RESOURCE` in `kluster.lib.state_only`). The verdict
-    judges a step by the same operations, so what the guard refuses is
-    the reviewer's. After `Read Kubernetes against its pin` (so a cluster
-    behind its pin still upgrades `verdict` to `step` and skips the
-    ungated apply), `Apply state-only` runs `pulumi up --plan <file>`, an
-    update plan the CLI checks every step against before it runs it, for a
-    resource the program registers and for a delete: a resource the plan
-    names may take only the operations the plan planned for it, and a
-    resource it does not name only a `same`. A read, a refresh and an
-    import are not checked, and ask a provider for a reading and for no
-    change (`ConstrainedTo` and its callers in
-    `pkg/resource/deploy/step.go` and `step_generator.go` at 3.281.0).
-    The `up`'s own preview is checked against the same plan before the
-    update starts, and the update against it again, so a step that
-    appears after `Plan` is refused before it runs: in the `up`'s
-    preview, with nothing written, or in its update, where nothing but
-    the state-only rewrites ahead of it has landed. Neither of the CLI's
-    other candidates is a guard: `up --expect-no-changes` checks after
-    the update is applied, as its help says, and `up --strict` constrains
-    an update to its own preview, which may plan a step. The CLI's help
-    marks `--plan` as a preview feature, so it may still change. The
-    scratch-stack cases below run in `checks` on every bump of the
-    pinned CLI, so a release that drops or loosens the flag fails them
-    before it merges. A refusal fails `plan-physical`, the chain stops
-    there and the `alert` job fires; the next run of the chain reads the
-    step in `plan-physical` and routes it to `up-physical`. **What the
-    approver reads** is the plan step's log: on a resource step, `Plan`
-    prints the diff from the event log of the preview that gave the
-    verdict, by the CLI's own `replay-events`. The text is that of a
-    native `--diff` preview, with long values whole, and it dials
-    nothing. It runs under `--show-replacement-steps`, without which the
-    CLI does not print the delete of an old copy; each `Up` of the chain
-    runs under it too, and so names what it deletes. **A property missing
-    from that text is worse than a slower plan**, so the diff is printed
-    only once the log lost no event, names the steps the preview's
-    document names, and reads back through the CLI as it was written: the
-    CLI drops an event it cannot log and a property it cannot read, both
-    without a word. Where one of these fails, or the replay does,
-    a second preview prints its `--diff`, and one that fails is no
-    answer. Every secret is masked in what is replayed
-    (`kluster.scripts.stack_plan.replay`), and
-    `tests/test_stack_plan_engine.py` holds the text to the native one
-    on the pinned CLI, over a scratch stack. A plan that changes no
-    resource prints the command's own section from the same preview, one
-    line per field of the state the `up` would rewrite, with the resource
-    it belongs to and the field's old and new value, a secret printed as
-    the CLI's placeholder, and the run's page carries a notice saying the
-    plan changes no resource and rewrites state; with no approval to ask
-    for, the log and the notice are that rewrite's record. So **one**
-    preview in `plan-physical` gives any of the verdicts and what is
-    printed for it, and a state-only change applies in that same job
+    a table the CLI calls a stable contract), and `verdict` is `step`; 0
+    is one that could not, and `verdict` is `state-only`; and any other
+    exit is no answer: a preview that failed, a plugin it could not
+    install or a provider it could not reach, or a saved plan the command
+    could not read, which leaves no plan to approve. That one fails
+    `plan-physical` by name and sets no verdict, so neither apply of
+    `physical` runs on it; every later job's condition admits only
+    `success` or `skipped` for `plan-physical`, so the chain stops there,
+    and the `alert` job fires. The Kubernetes reading after the plan only
+    ever turns a verdict into `step`.
+
+    **The preview's own exit leaves out one step**, the delete of a
+    replaced resource's old copy: an apply that created the new one and
+    was cut before that delete leaves the old one marked in the state, the
+    next preview plans its delete, and the exit, which counts a
+    replacement by its `replace` step, does not count it. The saved plan
+    lists it, so `stack-plan` reads the plan and answers 7
+    (`kluster.scripts.stack_plan.guard`).
+
+    **`Apply state-only` can change no resource, and refuses a step that
+    would before it runs**, by two halves.
+
+    -   *The guard* reads the plan that `Plan` saved, and lets it through
+        only where every operation in it is one that asks no provider to
+        create, update or delete anything (`CHANGES_NO_RESOURCE` in
+        `kluster.lib.state_only`), a default provider's own entries aside,
+        which stand for no resource. Such a plan holds more than `same`: a
+        default provider's `create` and `delete`, when its package moves
+        to another version, and the operations that only drop an entry
+        from the state, such as the `discard` of a resource the program no
+        longer reads. An operation it does not know is refused. A plan
+        that is refused is removed, so the step after it has none to run.
+    -   *The CLI* holds the `up` to that plan, by `--plan <file>`. It
+        checks each create, update, replacement and delete before it runs
+        it: a resource the plan names may take only the operations planned
+        for it, and one it does not name only a `same`, and neither may
+        take another input than the planned one (`validateSteps`,
+        `GenerateDeletes` and `checkGoal` in `pkg/resource/deploy` at
+        3.283.0).
+
+    So no call that creates, updates or deletes reaches a provider. A step
+    that would make one and appears after `Plan` is refused where only
+    rewrites of the state can have landed ahead of it, and the job fails:
+    the chain stops, the `alert` job fires, and the next run reads the step
+    in `plan-physical` and routes it to `up-physical`. An output that is
+    not the planned one is refused as well, such as a delegated prefix that
+    moved between the two steps. That is no resource step, and the next
+    chain writes it.
+
+    **What the CLI does not check is a read, a refresh and an import.**
+    Each asks a provider for a reading alone, and may still change what the
+    state holds. An import that the plan did not have is adopted into the
+    state, and only then is the `up` refused (`GenerateSteps` returns an
+    `ImportStep` ahead of `validateSteps`). The next plan finds the
+    resource adopted and exits 0, so nobody would read the adoption. The
+    saved plan lists no import either; one that `Plan` meets is a 7 by the
+    preview's own exit. None can appear between the two steps: both run the
+    program of one checkout, under one configuration, and each import of
+    the program takes its id from the declaration or the configuration and
+    not from a reading
+    (`src/kluster/components/gateway/unifi.py`,
+    `src/kluster/components/talos/__init__.py`). An import whose id is read
+    from a provider would break that, and does not belong in `physical`.
+
+    Neither of the CLI's other candidates is a guard: `up
+    --expect-no-changes` checks after the update is applied, as its help says, and `up --strict` constrains an update to
+    its own preview, which may plan a step. The CLI's help marks `--plan`
+    as a preview feature, so it may still change. The scratch-stack cases
+    below run in `checks` on every bump of the pinned CLI, so a release
+    that drops or loosens the flag fails them before it merges.
+
+    **What the approver reads** is the plan step's log: the native
+    `--diff` of the one preview that gave the verdict, under
+    `--show-replacement-steps`, without which the CLI does not print the
+    delete of an old copy. Each `Up` of the chain runs under it too, and
+    so names what it deletes. The unattended apply runs in the same job,
     without spinning up a second runner or re-joining ZeroTier.
     `tests/test_workflow_shape.py` runs the plan step against a
     stand-in for the command for each outcome, then the Kubernetes
     reading as written against a recorded cluster at its pin and one
     behind it, and reads the jobs and steps each verdict runs through
     their conditions. It runs `plan-physical`'s plan and state-only apply
-    steps as written against the pinned CLI over a scratch stack: a
-    `protect` set with no other change routes to `Apply state-only`,
-    which writes it; a changed input routes to the gated job; and a
-    changed input that appears after `Plan` fails `Apply state-only`
-    with every file of the backend as it was. Workflow mechanics on
+    steps as written against the pinned CLI over a scratch stack: an
+    unchanged program and a `protect` set with no other change route to
+    `Apply state-only`, which writes the `protect`, and a secret output
+    whose value alone changed; a changed input routes to the gated job;
+    and a changed input that appears after `Plan` fails `Apply
+    state-only` with every resource as it was. Workflow mechanics on
     record: downstream jobs need skip-tolerant conditions — `always()`,
     `needs.detect.result == 'success'`, their own `detect` output set to
     `'true'`, and the result of each upstream stack job (`plan-physical`,
@@ -1674,8 +1662,8 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     (§3.2). This closes the "hand edits never surface" gap that
     deleting the post-merge preview left open.
     **The comparison is red over any step that would change a resource, and
-    passes every other plan**: `stack-plan` previews with `--expect-no-changes` and
-    then reads the plan that preview saved, by the operations that guard
+    passes every other plan**: `stack-plan` reads the exit of its preview and
+    then the plan that preview saved, by the operations that guard
     `plan-physical`'s state-only apply (above), so a replaced resource's
     left-over old copy is red as well, which the exit alone passes. What a
     clean stack
@@ -2094,8 +2082,8 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     token, `apps` never holds the UDM key or OCI admin credentials,
     and the physical credentials (UDM root SSH, OCI, the overlay identity) are
     **main-only, split across two environments**: ungated
-    `physical-plan` for `plan-physical` (which also applies a state-only
-    plan under `--plan` guard), reviewer-gated `physical` for every apply
+    `physical-plan` for `plan-physical` (which also applies, held to its
+    own plan, one with no resource step), reviewer-gated `physical` for every apply
     that makes a resource step — the one approval door kept, guarding every
     resource change (the merge-side bullet above).
     kluster-code deleted its gate for the *apps* cadence, and apps

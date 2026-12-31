@@ -359,7 +359,7 @@ def finding(live: Live | None, pins: Pins) -> Finding:
 
 
 #: The verdicts of the chain's plan (framework/ci.md §3).
-PREVIEW_VERDICTS = ('nothing', 'step', 'state-only')
+PREVIEW_VERDICTS = ('step', 'state-only')
 
 
 def described(found: Finding, pins: Pins) -> str:

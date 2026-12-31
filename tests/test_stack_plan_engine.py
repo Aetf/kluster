@@ -1,12 +1,13 @@
-"""`stack-plan` against the pinned `pulumi`: a change no step carries reads as one an `up` would write.
+"""`stack-plan` and `kluster.lib.state_only` against the pinned `pulumi`, whose previews both read.
 
-The command's comparison reads two surfaces of a real preview -- the JSON
-document's states and the event log's outputs -- whose shape only the engine
-can produce, so each case runs the CLI `mise.toml` pins over a `file://`
-backend and a `PULUMI_HOME` of the case's own (framework/testing.md §8). A
-state several cases start from is made once, and each runs over a copy of it.
+What the two read has a shape only the engine can produce: the saved plan
+and the event log of a preview for the command, the JSON document's states
+and the event log's outputs for the reading. So each case runs the CLI
+`mise.toml` pins over a `file://` backend and a `PULUMI_HOME` of the case's
+own (framework/testing.md §8). A state several cases start from is made once,
+and each runs over a copy of it.
 
-The changes the command reads are `PROGRAM`'s: one resource, component or
+The changes that no step carries are `PROGRAM`'s: one resource, component or
 stack output for each, and a resource, `gathered`, that depends on several
 `part`s, some through `depends_on` and some through its input, whose state
 therefore lists several members in each of its dependency fields. The
@@ -15,19 +16,18 @@ and the changed program are the same file under two environments.
 
 Each change of `STATE_ONLY` is one an `up` writes and the preview plans no
 step for (the program registers it, the state does not hold it yet), and one
-plan makes them all, each a field the plan names under its own resource.
-After an `up` held to that plan, the command reads nothing to write: a field
-the comparison could never settle would otherwise ask for an approval on every
-run.
+plan makes them all. The command lets that plan through, the reading names
+each field under its own resource, and after an `up` held to the plan the
+reading finds nothing to write: a field the comparison could never settle
+would otherwise have the operator driver ask on every run.
 
 The module also holds the layer's tripwire (style/README.md, "A workaround
 for an upstream defect is a layer of its own"): the bare preview under
 `--expect-no-changes` still exits 0 on those changes, which is the
-defect the command answers. A release that refuses one turns that case red,
+defect the reading answers. A release that refuses one turns that case red,
 and the removal condition in `kluster.lib.state_only`'s docstring is then
-what to read. The tripwire is the operator driver's too: the driver counts
-the steps of its refreshed preview as the engine's `HasChanges` does, which
-is what `--expect-no-changes` refuses on.
+what to read. The driver counts the steps of its refreshed preview as the
+engine's `HasChanges` does, which is what `--expect-no-changes` refuses on.
 
 One case runs another program, `WAITING`, whose provider call never returns,
 and no command: it asks `pulumi` itself to stop, twice, and holds that no
@@ -40,15 +40,6 @@ The cases over `LEAVING` run a program that can leave behind what
 the engine's summary does not count: a replaced resource's old copy, whose
 delete the command reads as a step and its guard refuses, and the operations
 of a state-only plan other than `same`, which the guard lets through.
-
-The cases over `CHANGING`, and over a damaged log, hold the diff a reviewer
-reads, which the command prints from the event log of its one preview
-(`kluster.scripts.stack_plan.replay`). `CHANGING` creates, updates, replaces
-and deletes over properties of each shape, under a provider that says which of
-them differ and one that does not, and what the command prints is held to what
-`pulumi preview --diff` prints, so a release that changes either is red. A
-real log is damaged by an event lost, and by a value the CLI drops as it reads
-it.
 
 The command runs as its console script, the one `pyproject.toml` installs,
 and every command leads a POSIX session of its own that ends with it
@@ -64,9 +55,7 @@ import shutil
 import signal
 import subprocess as sp
 import sys
-from collections.abc import Callable
 from dataclasses import dataclass, replace
-from itertools import pairwise
 from pathlib import Path
 
 import process_sessions
@@ -74,8 +63,8 @@ import pytest
 import waiting
 from scratch_projects import ScratchProject, copied, scratch_project
 
-from kluster.lib import Refused, pulumi_engine, state_only
-from kluster.scripts.stack_plan import cli, replay
+from kluster.lib import state_only
+from kluster.scripts.stack_plan import cli
 
 #: How long one case may take: its project's set-up and every command it runs
 #: against the engine. On 24 cores at a load average of about 16, under the
@@ -212,6 +201,25 @@ class Engine:
     project: Path
     env: dict[str, str]
 
+    @property
+    def saved(self) -> Path:
+        """Where the command saves this stack's plan, outside the project."""
+        return self.project.with_name('saved.plan.json')
+
+    def up_held_to_saved(self, change: str) -> None:
+        """The `up` that the deploy chain runs behind a plan the command let through."""
+        held = self.pulumi(
+            *('up', '--yes', '--skip-preview', '--stack', STACK, '--plan', str(self.saved)), change=change
+        )
+        assert held.returncode == 0, held.stdout + held.stderr
+
+    def written(self, change: str = '') -> state_only.Fields | state_only.Stepped:
+        """What `state_only` reads that an `up` would write, off the preview it asks for."""
+        events = self.project.with_name('events.jsonl')
+        logging = replace(self, env=self.env | state_only.ENVIRONMENT)
+        previewed = logging.pulumi(*state_only.arguments(events), '--stack', STACK, change=change)
+        return state_only.answer(previewed.returncode, previewed.stdout, events)
+
     def pulumi(self, *args: str, change: str = '') -> sp.CompletedProcess[str]:
         return process_sessions.run(
             ['pulumi', '--non-interactive', *args],
@@ -225,17 +233,10 @@ class Engine:
         applied = self.pulumi('up', '--yes', '--skip-preview', '--stack', STACK, change=change)
         assert applied.returncode == 0, applied.stdout + applied.stderr
 
-    def stack_plan(
-        self, change: str = '', *flags: str, saved: Path | None = None, state_only_saved: Path | None = None
-    ) -> sp.CompletedProcess[str]:
-        """The command, saving the plan via `--save-plan` or `--save-state-only-plan` where given."""
-        plan_flags: tuple[str, ...] = ()
-        if saved is not None:
-            plan_flags = ('--save-plan', str(saved))
-        elif state_only_saved is not None:
-            plan_flags = ('--save-state-only-plan', str(state_only_saved))
+    def stack_plan(self, change: str = '', *flags: str) -> sp.CompletedProcess[str]:
+        """The command, its plan saved to `saved`."""
         return process_sessions.run(
-            [str(STACK_PLAN), '--stack', STACK, *plan_flags, *flags],
+            [str(STACK_PLAN), '--stack', STACK, '--save-plan', str(self.saved), *flags],
             cwd=self.project,
             env=self.env | {'PROBE_CHANGE': change},
             text=True,
@@ -275,16 +276,9 @@ def launched(tmp_path: Path, applied: ScratchProject) -> Engine:
     return Engine(project=scratch.directory, env=scratch.env)
 
 
-def test_an_unchanged_program_would_write_nothing_whatever_order_its_dependencies_come_in(
-    launched: Engine, tmp_path: Path
-) -> None:
+def test_an_unchanged_program_would_write_nothing_whatever_order_its_dependencies_come_in(launched: Engine) -> None:
     """`gathered`'s dependencies come in a fresh order on every registration, and are the same members."""
-    saved = tmp_path / 'state-only.plan.json'
-
-    planned = launched.stack_plan(state_only_saved=saved)
-
-    assert planned.returncode == cli.NOTHING, _ran(planned)
-    assert not saved.exists(), 'a NOTHING plan must not leave a saved plan file behind'
+    assert launched.written() == state_only.Fields(())
 
 
 def test_an_input_change_is_a_resource_step_and_named_in_the_digest(launched: Engine) -> None:
@@ -297,42 +291,26 @@ def test_an_input_change_is_a_resource_step_and_named_in_the_digest(launched: En
     assert re.search(r'^::notice title=the probe plan::.*first$', planned.stdout, re.M), _ran(planned)
 
 
-def _fields_named(printed: str) -> set[tuple[str, str]]:
-    """Each field the plan's section says an `up` would rewrite, with the name of the resource it is under."""
-    named: set[tuple[str, str]] = set()
-    resource = None
-    for line in printed.splitlines():
-        if line.startswith('  urn:'):
-            resource = line.rpartition('::')[2]
-        elif resource is not None and line.startswith('      '):
-            named.add((resource, line.strip().partition(':')[0]))
-    return named
+def test_a_change_no_step_carries_is_read_and_let_through_until_an_up_writes_it(launched: Engine) -> None:
+    """Each change is read at its resource, with no secret, and lands by an `up` held to the plan the command saved."""
+    written = launched.written(ALL)
+    planned = launched.stack_plan(ALL)
 
-
-def test_a_change_no_step_carries_is_a_state_only_rewrite_until_an_up_writes_it(
-    launched: Engine, tmp_path: Path
-) -> None:
-    """Each change is named at its resource, with no secret, and lands by an `up` held to the plan saved beside it."""
-    saved = tmp_path / 'state-only.plan.json'
-
-    planned = launched.stack_plan(ALL, state_only_saved=saved)
-
-    assert planned.returncode == cli.STATE_ONLY, _ran(planned)
-    named = _fields_named(planned.stdout)
-    assert {change for change, field in STATE_ONLY.items() if field not in named} == set(), _ran(planned)
+    assert isinstance(written, state_only.Fields)
+    named = {(change.urn.rpartition('::')[2], change.field) for change in written.changes}
+    assert {change for change, field in STATE_ONLY.items() if field not in named} == set(), named
+    assert planned.returncode == cli.HELD, _ran(planned)
     for secret in (SECRET_INPUT, SECRET_OUTPUT, SECRET_COMPONENT_OUTPUT):
+        assert secret not in state_only.section(STACK, written.changes)
         assert secret not in _ran(planned)
 
-    applied = launched.pulumi('up', '--yes', '--stack', STACK, '--plan', str(saved), change=ALL)
-    again = launched.stack_plan(ALL, state_only_saved=saved)
+    launched.up_held_to_saved(ALL)
 
-    assert applied.returncode == 0, _ran(applied)
-    assert again.returncode == cli.NOTHING, _ran(again)
-    assert not saved.exists()
+    assert launched.written(ALL) == state_only.Fields(())
 
 
 def test_the_bare_preview_still_exits_0_on_a_change_no_step_carries(launched: Engine) -> None:
-    """The defect `stack-plan` and the operator driver answer: the preview's own exit counts steps alone.
+    """The defect `kluster.lib.state_only` answers: the preview's own exit counts steps alone.
 
     It exits 0 on every change of `STATE_ONLY` at once, which it could not
     where it refused one. Only where it does not is each asked by itself, for
@@ -349,7 +327,7 @@ def test_the_bare_preview_still_exits_0_on_a_change_no_step_carries(launched: En
         f'the pinned `pulumi preview --expect-no-changes` now refuses {refused}: '
         'read the removal condition in the docstring of kluster.lib.state_only. A release that refuses '
         'every change of STATE_ONLY is the one that removes the layer; one that refuses some of them leaves '
-        'the command answering for the rest, and the tripwire lists only those.'
+        'the reading answering for the rest, and the tripwire lists only those.'
     )
 
 
@@ -504,11 +482,10 @@ def test_a_refreshed_plan_is_refused_for_an_old_copy_or_a_hand_edit_and_for_noth
 ) -> None:
     """An output the provider alone moved is no step, nor is a rewrite of state: neither is a finding every day."""
     whole = copied(left, tmp_path / 'whole')
-    saved = tmp_path / 'plan.json'
 
     def refreshed(engine: Engine, change: str = '', **reads: str) -> sp.CompletedProcess[str]:
         reading = replace(engine, env=engine.env | {'PROBE_READS': json.dumps(reads)})
-        return reading.stack_plan(change, '--refresh', *program, saved=saved)
+        return reading.stack_plan(change, '--refresh', *program)
 
     engine = Engine(project=whole.directory, env=whole.env)
     old_copy = refreshed(left_over)
@@ -527,250 +504,21 @@ def test_a_state_only_plan_of_every_kind_is_let_through_and_lands(left: ScratchP
     An `up` held to it writes the state, after which nothing is left to write.
     """
     engine = _cut(copied(left, tmp_path), 'create', PROBE_DELETE_FIRST='true')
-    saved = tmp_path / 'plan.json'
     change = 'no resource'
 
-    planned = engine.stack_plan(change, state_only_saved=saved)
+    planned = engine.stack_plan(change)
 
-    assert planned.returncode == cli.STATE_ONLY, _ran(planned)
+    assert planned.returncode == cli.HELD, _ran(planned)
     allowed = {
-        step for resource in json.loads(saved.read_text())['resourcePlans'].values() for step in resource['steps']
+        step
+        for resource in json.loads(engine.saved.read_text())['resourcePlans'].values()
+        for step in resource['steps']
     }
     assert allowed == {'same', 'create', 'delete', 'discard', 'remove-pending-replace'}
 
-    applied = engine.pulumi('up', '--yes', '--stack', STACK, '--plan', str(saved), change=change)
-    again = engine.stack_plan(change)
+    engine.up_held_to_saved(change)
 
-    assert applied.returncode == 0, _ran(applied)
-    assert again.returncode == cli.NOTHING, _ran(again)
-
-
-#: A provider plugin that says which properties of a resource differ, each by
-#: its path, down to the key of a map that is no secret. It replaces a resource
-#: whose `generation` moves.
-SAYING = """\
-from pulumi.provider.experimental.property_value import PropertyValueType
-from pulumi.provider.experimental.provider import (
-    CheckResponse,
-    ConfigureResponse,
-    CreateResponse,
-    DiffResponse,
-    PropertyDiff,
-    PropertyDiffKind,
-    Provider,
-)
-from pulumi.provider.experimental.server import main
-
-
-def differing(old, new, at=''):
-    found = {}
-    for key in {*old, *new}:
-        path = f'{at}["{key}"]'
-        before, after = old.get(key), new.get(key)
-        if before is None:
-            found[path] = PropertyDiffKind.ADD
-        elif after is None:
-            found[path] = PropertyDiffKind.DELETE
-        elif not before.is_secret and before.type == after.type == PropertyValueType.MAP:
-            found |= differing(before.value, after.value, path)
-        elif before != after:
-            found[path] = PropertyDiffKind.UPDATE
-    return found
-
-
-class Saying(Provider):
-    async def configure(self, request):
-        return ConfigureResponse(
-            accept_secrets=True, supports_preview=False, accept_outputs=False, accept_resources=True
-        )
-
-    async def check_config(self, request):
-        return CheckResponse(inputs=request.new_inputs)
-
-    async def diff_config(self, request):
-        return DiffResponse(changes=False)
-
-    async def check(self, request):
-        return CheckResponse(inputs=request.new_inputs)
-
-    async def diff(self, request):
-        found = differing(request.old_state, request.new_inputs)
-        return DiffResponse(
-            changes=bool(found),
-            replaces=['generation'] if '["generation"]' in found else [],
-            detailed_diff={path: PropertyDiff(kind, False) for path, kind in found.items()},
-        )
-
-    async def create(self, request):
-        return CreateResponse(resource_id='stand-in', properties=request.properties)
-
-
-main('saying', '1.0.0', Saying())
-"""
-
-#: What every secret of `CHANGING` holds, ahead of its own place in the program.
-UNREADABLE = 'nobody-may-read'
-
-#: A program that creates, updates, replaces and deletes once `PROBE_CHANGE` is
-#: set, under a dynamic provider, which does not say what differs, and under `SAYING`.
-#: Its secrets are at the top of the inputs, inside a map and a list, around a
-#: map, unknown, and in the stack's outputs.
-CHANGING = f"""\
-import os
-
-import pulumi
-from pulumi.dynamic import CreateResult, DiffResult, Resource, ResourceProvider
-
-CHANGED = bool(os.environ.get('PROBE_CHANGE'))
-MOVED = 'changed' if CHANGED else 'as it was'
-
-
-def secret(place):
-    return pulumi.Output.secret(f'{UNREADABLE}-{{place}}-{{MOVED}}')
-
-
-class Silent(ResourceProvider):
-    def create(self, props):
-        return CreateResult(id_='stand-in', outs=dict(props))
-
-    def diff(self, _id, olds, news):
-        moved = [key for key in {{*olds, *news}} if not key.startswith('__') and olds.get(key) != news.get(key)]
-        return DiffResult(changes=bool(moved), replaces=[key for key in moved if key == 'generation'])
-
-
-class Dynamic(Resource):
-    def __init__(self, name, props, opts=None):
-        super().__init__(Silent(), name, props, opts)
-
-
-class Packaged(pulumi.CustomResource):
-    def __init__(self, name, props, opts=None):
-        super().__init__('saying:index:Packaged', name, props, opts)
-
-
-def shapes():
-    return {{
-        'plain': MOVED,
-        'kept': 'as it was',
-        'text': '\\n'.join(['one', 'two', 'three', 'four', MOVED]),
-        'number': 2 if CHANGED else 1.5,
-        'token': secret('top'),
-        'map': {{'token': secret('map'), 'beside': MOVED, 'a.dotted/key': {{'token': secret('deep'), 'on': CHANGED}}}},
-        'list': [secret('list'), MOVED, {{'on': CHANGED}}],
-        'whole': pulumi.Output.secret({{'token': f'{UNREADABLE}-whole-{{MOVED}}', 'on': CHANGED}}),
-        'added' if CHANGED else 'dropped': {{'token': secret('one side'), 'beside': 'x'}},
-    }}
-
-
-for kind in (Dynamic, Packaged):
-    name = kind.__name__.lower()
-    kind(f'{{name}}-updated', shapes())
-    kind(f'{{name}}-replaced', shapes() | {{'generation': MOVED}})
-    kind(f'{{name}}-secret-alone', {{'token': secret('alone')}})
-    # A package that moves to another version brings a default provider of its own, which a preview does not show.
-    version = '1.1.0' if CHANGED and kind is Packaged else None
-    kind(f'{{name}}-protected', {{'kept': 'as it was'}}, pulumi.ResourceOptions(protect=CHANGED, version=version))
-    later = kind(f'{{name}}-created', shapes()).id if CHANGED else 'known'
-    if not CHANGED:
-        kind(f'{{name}}-deleted', shapes())
-    kind(f'{{name}}-unknown', {{'of': later, 'map': {{'of': later}}, 'token': pulumi.Output.secret(later)}})
-
-pulumi.log.warn('what the program says')
-pulumi.export('plain', MOVED)
-pulumi.export('token', secret('output'))
-pulumi.export('map', {{'token': secret('output map'), 'list': [secret('output list'), CHANGED], 'beside': MOVED}})
-pulumi.export('later', later)
-"""
-
-#: Where a part of a printed diff starts: a step, the stack's outputs, or the
-#: counts. A step's line names its operation.
-PART = re.compile(r'^(?: .*: \(([a-z-]+)\)(?: \S+)?| *--outputs:--|Resources:)$', re.MULTILINE)
-
-
-def _parts(printed: str) -> list[str]:
-    """The parts of a printed diff, without the line that opens it, sorted: the engine plans the steps in no fixed order."""
-    starts = [found.start() for found in PART.finditer(printed)]
-    return sorted(printed[start:end].rstrip() for start, end in pairwise([*starts, None]))
-
-
-def test_the_diff_printed_from_the_event_log_is_the_native_one_and_holds_no_secret(tmp_path: Path) -> None:
-    engine = _initialized(scratch_project(tmp_path, CHANGING, providers={'saying': SAYING}))
-    engine.up()
-
-    planned = engine.stack_plan('changed')
-    native = engine.pulumi(
-        *('preview', '--stack', STACK, '--diff', '--show-replacement-steps', '--show-full-output'), change='changed'
-    )
-
-    assert planned.returncode == cli.STEP, _ran(planned)
-    assert native.returncode == 0, _ran(native)
-    # The line that opens what a preview prints: this diff is of no second one.
-    assert 'Previewing' not in planned.stdout, _ran(planned)
-    # The program makes each of these steps, or the comparison below holds less than it says.
-    operations = {found[1] for found in PART.finditer(native.stdout) if found[1] is not None}
-    assert operations == {'same', 'create', 'update', 'delete', 'replace', 'create-replacement', 'delete-replaced'}
-    assert _parts(planned.stdout) == _parts(native.stdout)
-    assert 'what the program says' in planned.stderr
-    assert UNREADABLE not in _ran(planned)
-
-
-def _without_the_stacks_outputs(lines: list[str]) -> list[str]:
-    """The log without the event of the stack's outputs. It has another such event, from the stack's registration."""
-    ends = [
-        line
-        for line in lines
-        if (ended := json.loads(line).get(pulumi_engine.STEP_OUTPUTS)) is not None
-        and ended['metadata']['type'] == pulumi_engine.STACK_TYPE
-    ]
-    assert len(ends) == 2, ends
-    return [line for line in lines if line != ends[1]]
-
-
-def _with_a_value_of_a_later_release(lines: list[str]) -> list[str]:
-    """The log with a property of a kind the CLI does not know: it drops every property beside it, and exits 0."""
-    unknown = json.dumps({pulumi_engine.SIGNATURE_KEY: 'a kind of a later release'})
-    damaged = [line.replace('"as it was"', unknown) for line in lines]
-    assert damaged != lines
-    return damaged
-
-
-@dataclass(frozen=True)
-class Recorded:
-    """What one preview of a step left: its JSON document, its event log, and the stack it was made of."""
-
-    engine: Engine
-    document: str
-    log: str
-
-    def shown(self, directory: Path, log: str) -> None:
-        """Print the diff from `log`, written to `directory`, as the command does."""
-        events = directory / 'events.jsonl'
-        _ = events.write_text(log)
-        replay.show(STACK, self.document, events, env=self.engine.env, cwd=self.engine.project)
-
-
-@pytest.fixture(scope='module')
-def recorded(applied: ScratchProject, tmp_path_factory: pytest.TempPathFactory) -> Recorded:
-    """A preview of `applied` whose input changes, and whose diff the command prints."""
-    root = tmp_path_factory.mktemp('recorded')
-    scratch = copied(applied, root)
-    engine = Engine(project=scratch.directory, env=scratch.env | state_only.ENVIRONMENT)
-    events = root / 'events.jsonl'
-    previewed = engine.pulumi(*state_only.arguments(events), '--stack', STACK, change='input')
-    assert previewed.returncode == state_only.REFUSED, _ran(previewed)
-    made = Recorded(engine=engine, document=previewed.stdout, log=events.read_text())
-    made.shown(root, made.log)
-    return made
-
-
-@pytest.mark.parametrize('damaged', [_without_the_stacks_outputs, _with_a_value_of_a_later_release])
-def test_an_event_log_a_property_would_be_missing_from_is_refused(
-    recorded: Recorded, tmp_path: Path, damaged: Callable[[list[str]], list[str]]
-) -> None:
-    lines = damaged(recorded.log.splitlines(keepends=True))
-
-    with pytest.raises(Refused):
-        recorded.shown(tmp_path, ''.join(lines))
+    assert engine.written(change) == state_only.Fields(())
 
 
 #: A program whose one resource's provider, asked to check it, writes the file

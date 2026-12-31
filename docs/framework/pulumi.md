@@ -667,9 +667,8 @@ through `mise.toml`'s `[env]`, and no `mise` task runs one
     second preview, without a refresh, reads what an `up` would write
     with no step — a resource option moved on a `same` step, `dependsOn`
     and the aliases among them, and an output of a resource, a component
-    or the stack — by the reading `stack-plan` gives the deploy chain
-    (`kluster.lib.state_only`), and the driver prints each such field
-    under its resource, in the section `stack-plan` prints. A field it
+    or the stack (`kluster.lib.state_only`), and the driver prints each
+    such field under its resource. A field it
     finds is planned, and so is a step it plans that the refreshed
     preview did not, which says the stored state is behind what the
     provider reads, and an `up`'s refresh writes it. The fields are not

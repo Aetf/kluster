@@ -809,7 +809,7 @@ def test_the_summary_is_built_from_the_recorded_manifests_and_server_side_diff(t
     """
     recorded = cluster(PIN, moved={'kube-apiserver@cp-1': EARLIER, 'kubelet@cp-1': EARLIER})
 
-    status, outputs = run_command(tmp_path, recorded, 'plan', '--preview', 'nothing', applied=EARLIER)
+    status, outputs = run_command(tmp_path, recorded, 'plan', '--preview', 'state-only', applied=EARLIER)
 
     assert status == 0
     text = outputs['summary']

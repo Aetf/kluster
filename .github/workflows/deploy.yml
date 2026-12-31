@@ -7,13 +7,12 @@ name: deploy
 # Downstream stacks (`dns`, `k8s-base`, `apps`) apply directly with
 # `--skip-preview` because PR previews already ran before merge and an `up`
 # with nothing to do is a fast no-op. `physical` differs: its resource changes
-# sit behind an approval gate, so it gets a plan first: a plan on which an `up`
-# would write nothing (the common case) skips `up-physical` and the chain
-# proceeds with no clicks; one with a resource step stalls the whole chain at
-# the gated job until a human reads it; one that rewrites state with no step
-# is applied inside `plan-physical` by an ungated `up` held to a guarded plan
-# file that can make no resource step; and a plan that failed fails its job
-# and stops the chain.
+# sit behind an approval gate, so it gets a plan first: a plan with a resource
+# step stalls the whole chain at the gated job until a human reads it; on any
+# other (the common case) an ungated `up` runs inside `plan-physical`, held to
+# a guarded plan file that can make no resource step, and the chain proceeds
+# with no clicks; and a plan that failed fails its job and stops the chain.
+# Every chain that plans `physical` applies it, one way or the other.
 
 on:
   push:
@@ -153,18 +152,16 @@ jobs:
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
         # `stack-plan`, not the bare `pulumi preview --expect-no-changes`:
         # the preview's exit leaves out the delete of a replaced resource's
-        # left-over old copy, and an `up` also writes state no step carries, a
-        # `protect` or an output, which a skipped `up` never writes
-        # (framework/ci.md §3). Four outcomes are read off the
-        # command's exit, and each is a `verdict` acted on below: 0 is
-        # an `up` that would write nothing, `nothing`, which skips both
-        # `Apply state-only` and `up-physical`; 7, the code the CLI gives
-        # `--expect-no-changes` refusing a plan, is one that would make a
-        # resource step, `step`, which waits for `up-physical`'s reviewer; 12
-        # is one that would rewrite state and make no step, `state-only`,
-        # saving and guarding the update plan in `$RUNNER_TEMP` for `Apply
-        # state-only` below; anything else is no answer, a preview that failed
-        # or a record of the plan the command could not read, which leaves no
+        # left-over old copy (framework/ci.md §3). Three outcomes are read off
+        # the command's exit, and each of the first two is a `verdict` acted on
+        # below: 7, the code the CLI gives `--expect-no-changes` refusing a
+        # plan, is an `up` that could change a resource, `step`, which waits
+        # for `up-physical`'s reviewer, who reads the diff this step printed;
+        # 0 is one that can write state and nothing else, `state-only`, its
+        # update plan saved and guarded in `$RUNNER_TEMP` for `Apply
+        # state-only` below. Whether there is any state to write is not asked:
+        # `pulumi` finds it. Anything else is no answer, a preview that failed
+        # or a plan the command could not read, which leaves no
         # plan to approve. That one fails this job by name and writes no
         # `verdict`, so neither apply of physical runs on it, and every `up`
         # job after it, each gated on this one's success, stands down. The
@@ -172,11 +169,10 @@ jobs:
         # state-backend step exported and this step's passphrase.
         run: |
           status=0
-          mise x -- uv run stack-plan --stack physical --save-state-only-plan "$RUNNER_TEMP/physical.plan.json" || status=$?
+          mise x -- uv run stack-plan --stack physical --save-plan "$RUNNER_TEMP/physical.plan.json" || status=$?
           case $status in
-            0) echo 'verdict=nothing' >> "$GITHUB_OUTPUT" ;;
+            0) echo 'verdict=state-only' >> "$GITHUB_OUTPUT" ;;
             7) echo 'verdict=step' >> "$GITHUB_OUTPUT" ;;
-            12) echo 'verdict=state-only' >> "$GITHUB_OUTPUT" ;;
             *)
               echo "::error::the physical plan has no answer (exit $status), so there is no plan to approve"
               exit "$status"
@@ -204,18 +200,19 @@ jobs:
       - name: Apply state-only
         # The second half of the guard: `--plan` constrains the update to the
         # operations `Plan` saved and guarded above, none of which changes a
-        # resource. Gated on `steps.kubernetes.outputs.verdict` rather than
-        # `steps.plan.outputs.verdict` so a cluster behind its pin upgrades to
-        # `step` and waits for `up-physical`'s reviewer. The `up`'s own
-        # preview is held to the saved plan before anything is applied, and
-        # its update again, so a step that appears after `Plan` is refused
-        # before it runs (framework/ci.md §3).
+        # resource, so one that would and appears after `Plan` is refused
+        # before it runs (framework/ci.md §3). It runs whether or not there is state to
+        # write, which `pulumi` alone knows. `--skip-preview`, because the
+        # update is held to the plan step by step, and a preview ahead of it
+        # would hold it to the same. Gated on `steps.kubernetes.outputs.verdict`
+        # rather than `steps.plan.outputs.verdict` so a cluster behind its pin
+        # upgrades to `step` and waits for `up-physical`'s reviewer.
         if: steps.kubernetes.outputs.verdict == 'state-only'
         timeout-minutes: 120
         env:
           # `physical`'s own passphrase, as in `Plan`.
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
-        run: mise x -- uv run stack-up --stack physical --yes --diff --show-replacement-steps --plan "$RUNNER_TEMP/physical.plan.json"
+        run: mise x -- uv run stack-up --stack physical --yes --skip-preview --diff --show-replacement-steps --plan "$RUNNER_TEMP/physical.plan.json"
       # The join's reading again, once the job has failed: how each member
       # the run dials was reached at the failure, and not only at the join
       # (framework/ci.md §2). The join kept what its

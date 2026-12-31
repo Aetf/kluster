@@ -1,17 +1,32 @@
 """What a saved update plan lets an `up` change.
 
-`pulumi up --plan <file>` holds every step of a resource the program
-registers, and every delete, to the file, and the file lists each of those
-its preview planned, whether or not the preview's exit counts it
-(`kluster.lib.state_only`). What it does not hold, a read, a refresh and an
-import, asks a provider for a reading and for no change. So what such an `up`
-may change is read from the file, and not from the exit of the preview that
+`pulumi up --plan <file>` holds every create, update, replacement and delete
+to the file, and the file lists each of those its preview planned, whether or
+not the preview's exit counts it. So what such an `up` may change at a
+provider is read from the file, and not from the exit of the preview that
 wrote it.
 
+**What it does not hold is a read, a refresh and an import**, each of which
+asks a provider for a reading and for no change. An import may still change
+the state: one that the plan did not have is adopted before the `up` is
+refused, and the next plan exits 0. The file lists no import, so none is
+refused here. The preview's exit is 7 for one it meets, and framework/ci.md §3
+says why none of the program's can appear after it.
+
+**This module is a workaround** (style/README.md, "A workaround for an
+upstream defect is a layer of its own"). *The fault*: the exit of `pulumi
+preview --expect-no-changes` leaves out a step that changes a resource, the
+delete of a replaced resource's left-over old copy
+(`pulumi_engine.OLD_COPY_DELETE`). An `up` nobody read the plan of would make
+it. *The layer* is this module and what `cli.plan` does where it finds an
+operation. *It goes* once that exit is 7 for such a delete. *The tripwire* is
+`tests/test_stack_plan_engine.py`'s
+`test_a_replaced_resources_left_over_old_copy_is_a_step_the_previews_own_exit_does_not_count`,
+red on the release whose exit counts it.
+
 **A plan is refused for any operation outside `CHANGES_NO_RESOURCE`, on
-anything but a default provider.** The verdict of `stack-plan` goes by the
-same operations, so a plan refused here is a resource step to the next
-verdict, and waits for a reviewer then. A default provider is no resource a
+anything but a default provider.** An operation a later release adds is
+refused until it is known. A default provider is no resource a
 provider holds: the engine makes one entry of it per version of a package,
 so a release of the package creates one and deletes the other, on a plan
 that leaves every resource as it is.

@@ -1250,7 +1250,7 @@ any workspace**, wherever the workspace stands:
 
 The program and its configuration are the workspace's. The slots are the
 primary's: the command asks `jj` where the primary is, reads the slots by
-path, and hands what they hold to the previews it starts. The plan and
+path, and hands what they hold to the preview it starts. The plan and
 the exit are those of `stack-plan`, which the deploy chain's gate reads
 ([ci.md](ci.md) §3). It takes the stack and no word for `pulumi`, so it
 cannot apply: an `up` from a workstation goes through `ci-stack`, from the
@@ -1884,25 +1884,24 @@ misses a dependency fails, the refusal's text or the checkpoint written
 before it ([pulumi.md](pulumi.md) §1.4), is not held: a release may
 change either without changing what a run rests on.
 
-`tests/test_stack_plan_engine.py` holds what `stack-plan` rests on, as
-`kluster.lib.state_only` and the modules of
-`src/kluster/scripts/stack_plan/` state it: the JSON preview's states
+`tests/test_stack_plan_engine.py` holds what `stack-plan` rests on, as the
+modules of `src/kluster/scripts/stack_plan/` state it: a plan that could
+change a resource, by a step the preview's exit does not count too, is told
+from one that could not, and an `up` held to the second lands. Those cases
+run the command as the console script the package installs. It holds what
+`kluster.lib.state_only` rests on as well: the JSON preview's states
 and the event log's outputs, as the pinned CLI writes them, carry each
 change an `up` writes on a `same` step -- a resource option, aliases
 among them, and an output of the stack or of a component -- so the
-command reads each as one an `up` would write, and as nothing once an
-`up` has written it. An unchanged program reads as nothing, and a plan
-that rewrites a secret prints no secret. Those cases run the command as the
-console script the package installs. The operator driver reads the same
-reading, through its second preview, and a real-engine case of its own in
+reading has each as one an `up` would write, and as nothing once an
+`up` has written it. An unchanged program reads as nothing, and the section
+that names a rewritten secret prints no secret. The operator driver takes that
+reading of its second preview, and a real-engine case of its own in
 `tests/test_operator_stack.py` plans, shows and applies one such change from
 each surface of that preview: a state field, a stack output and a
 component's output.
-The diff `stack-plan` prints from the event log is held to the native
-`--diff` of the pinned CLI, and a log that lost an event, or holds a value
-the CLI drops as it reads it, is refused.
 The module also holds the layer's tripwire, a workaround's in the sense
-of the bullet above, for the command and the driver both: the bare
+of the bullet above: the bare
 preview under `--expect-no-changes` still exits 0 on those
 changes. And it holds what the command's stop rests on, by asking the
 pinned CLI itself: a preview that waits on a provider call that never
@@ -1989,10 +1988,10 @@ are:
     `test_the_probes_project_runs_its_program_from_a_checkout`, at its
     `COMMAND_TIMEOUT` and `CASE_TIMEOUT`;
 -   `tests/test_workflow_shape.py`'s
-    `test_the_plan_step_routes_physicals_plan_by_what_an_up_would_write`,
-    `test_a_state_only_plan_is_applied_unattended_and_lands_in_the_state`
+    `test_the_plan_step_routes_physicals_plan_by_whether_an_up_could_change_a_resource`,
+    `test_a_plan_with_no_resource_step_is_applied_unattended_and_lands_in_the_state`
     and
-    `test_a_resource_step_that_appears_after_the_verdict_is_refused_with_the_state_as_it_was`,
+    `test_a_resource_step_that_appears_after_the_verdict_is_refused_with_every_resource_as_it_was`,
     which run `deploy.yml`'s `plan-physical` plan and state-only apply steps
     against a scratch stack, at its `ENGINE_COMMAND_TIMEOUT` and
     `ENGINE_CASE_TIMEOUT`.
