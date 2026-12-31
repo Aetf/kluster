@@ -7232,6 +7232,20 @@ With the setup above:
         kub -n <namespace> delete cluster <name>-drill --cascade=foreground
         kub -n <namespace> patch cronjob <name>-restore-drill -p '{"spec":{"suspend":false}}'
 
+    **splitpro's database takes one grant by hand.** `pg_cron` lets no role
+    change a job's schedule until a superuser has let it, and no field of
+    the operator says so. A recovery to a point from before the grant, or a
+    copy of one, comes without it: the recurring expenses go on, and the app
+    answers a change of one with an error. So after either it is read, and
+    made where the first line prints `f`:
+
+        kub -n splitpro exec splitpro-db-1 -c postgres -- psql -U postgres -d app -tAc "select has_function_privilege('app', 'cron.alter_job(bigint, text, text, text, text, boolean)', 'EXECUTE')"
+        kub -n splitpro exec splitpro-db-1 -c postgres -- psql -U postgres -d app -c 'grant execute on function cron.alter_job to app'
+
+    A land from nothing gives it in the SQL of its `Empty`, with what else
+    the server needs a superuser for ahead of its first start:
+    `application_sql` in `tests/test_apps_splitpro.py` has the statements.
+
     **An archive ahead of its database** is a recovery that did not see the
     archive's newest timeline, took its number again, and archives its own
     segments over that timeline's. The database cannot stay, and every
@@ -11268,6 +11282,28 @@ each request, and a refresh reads less of it** (Authelia v4.39.28):
     good once it has gone unused for `CONNECTOR_REFRESH_TOKEN`. A row
     back under another name is another client to the portal, which the
     grant does not serve.
+
+**A person whom splitpro's policy no longer admits keeps their session there
+and their keys to its API**, which ask the portal nothing (threat-model.md
+§4), and a key made with no expiry never ends. That is an account that is
+disabled or deleted, or that is left in none of the client's groups, which are
+`admins`, `users` and `splitpro-users` today (`conventions.sso.CLIENTS`).
+So once the users file is changed, both are deleted in splitpro's database, by
+the mail address of the account. From the root of the checkout:
+
+    dbi() { mise x -- kubectl -n splitpro exec -i splitpro-db-1 -c postgres -- psql -U postgres -d app -X -v ON_ERROR_STOP=1 "$@"; }
+    dbi <<<'select u.email, k.name, k."createdAt"::date, k."lastUsedAt"::date, k."expiresAt"::date from "ApiKey" k join "User" u on u.id = k."userId" order by 1, 3'
+    dbi -v email=<address> <<'SQL'
+    with gone as (select id from "User" where lower(email) = lower(:'email')),
+      keys as (delete from "ApiKey" where "userId" in (select id from gone) returning 1),
+      sessions as (delete from "Session" where "userId" in (select id from gone) returning 1)
+    select (select count(*) from gone) as people, (select count(*) from keys) as keys, (select count(*) from sessions) as sessions;
+    SQL
+
+The first lists every key, by whose it is, and never the key itself. The
+second counts what it deleted: `people` is `1`, and a `0` there is an address
+that no one signed in with, so nothing was deleted. Each request asks the
+database, so both end at once. The person's expenses and balances stay.
 
 **A group that gives a role in Grafana, `admins`, `dev` or
 `grafana-users`, gives the log of every container and every node's kernel to

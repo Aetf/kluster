@@ -10,7 +10,7 @@ architecture; each is kept to its claim's node once bound, and writes in the
 claim's blockio class. **The database starts from its own archive**
 (`OwnArchive`) whenever its `Cluster` is made.
 
-**The portal is the only way in.** The server signs in through the client the
+**The portal is the only sign-in.** The server signs in through the client the
 program hands it, its row of `conventions.sso.CLIENTS`, and registers no other
 provider: with no mail server configured, NextAuth registers no sign-in by
 mail link, so the client's policy is the one gate on who signs in. A person
@@ -32,11 +32,39 @@ session secret, are the legacy Secret's ciphertext, ported as it is (`AUTH`),
 sealed namespace-wide to `NAMESPACE`, which is why the namespace is the legacy
 one.
 
+**A member's key to the REST API is a way in beside the portal.** Each member
+makes and revokes their own, once signed in. Whoever holds one, from anywhere
+on the internet, reads what that member reads of expenses, balances and
+groups, and of friends with their names and mail addresses; adds expenses, and
+changes any that the member takes part in; and uploads receipts. It deletes
+nothing, makes no other key and does not reach the account (`docs/API.md`
+upstream, at v2.2.1). The keys are on, since a member's own tool has no other
+way to enter an expense, and it gets less than the member's session
+(threat-model.md §4). A key made with no expiry lasts, so taking a person out
+of the client's policy ends neither their keys nor their session: operations.md
+§10.3 ends both.
+
+**A recurring expense comes due by its day, in the household's time zone**
+(`_TIME_ZONE`). Each is a job of `pg_cron`, at midnight, which is the server's
+`RECURRENCE_TIME` where nothing sets it. Whose midnight that is, and whose
+first or last day of a month, is the database's `cron.timezone`, which the
+server reads there, so it is a setting of the database alone (`_PARAMETERS`).
+
+**The server's role owns its database and is no superuser.** PostgreSQL shows
+`cron.timezone` to a superuser and to members of `pg_read_all_settings` alone,
+so the role is one (`_MEMBERSHIPS`). Every run of a recurring expense reads the
+zone, and without the membership none makes its expense, which only
+`cron.job_run_details` says. What the role needs of `pg_cron`'s own objects no
+field of the operator grants: the jobs and their runs, and `cron.alter_job`,
+which a change of a schedule calls. A superuser granted those, and operations.md
+§3.8 says which restore leaves them out.
+
 **The server starts after its database** (`kluster.components.apps.startup`).
-By its source, at the pinned v2.1.5, it queries the database once, for its
-migrations (`src/instrumentation.ts`). Where that fails, it neither exits nor
-tries again, and answers every request with an error until its startup probe
-ends it.
+By its source, at v2.2.1, it tries the database for a minute, migrates it, and
+exits where either fails (`src/instrumentation.ts`, `src/migrations/retry.ts`).
+A recovery keeps the database away for longer than that minute. Where a step
+after the migrations fails, or its environment is refused, the server stays up
+and answers every request with an error until its startup probe ends it.
 
 The image names no user, so the pod states a numeric one, as `restricted`
 requires (rfc-008 §10.2): the image's own `node`. Its root filesystem is
@@ -168,11 +196,25 @@ _DRILL_TABLE = 'Expense'
 #: database, which has to be the application's.
 _PG_CRON = 'pg_cron'
 
+#: The household's time zone, whose calendar a recurring expense goes by. No
+#: change of its clocks falls on midnight, so each day has one.
+_TIME_ZONE = 'America/Los_Angeles'
+
 #: PostgreSQL's settings for `pg_cron`. A job runs in a background worker: run
 #: the default way, `pg_cron` opens a connection to the server as the job's
 #: owner, which CloudNativePG's `pg_hba` admits only with a password the job
-#: does not have, so every run would fail as `connection failed`.
-_PARAMETERS: Mapping[str, str] = {'cron.database_name': DBNAME, 'cron.use_background_workers': 'on'}
+#: does not have, so every run would fail as `connection failed`. PostgreSQL
+#: reads each of them only as it starts, so the operator restarts the instance
+#: to change one.
+_PARAMETERS: Mapping[str, str] = {
+    'cron.database_name': DBNAME,
+    'cron.timezone': _TIME_ZONE,
+    'cron.use_background_workers': 'on',
+}
+
+#: What the owner is a member of: the role that PostgreSQL shows every setting
+#: to, `cron.timezone` among them.
+_MEMBERSHIPS = ('pg_read_all_settings',)
 
 #: Where the image's working directory is, which the server resolves its
 #: receipts and Next.js its cache under, and where Node.js stages uploads.
@@ -252,14 +294,16 @@ _EMPTY_DIRECTORIES: Sequence[tuple[str, str, str]] = (
 )
 
 
-def _probe(*, period_seconds: int, failure_threshold: int | None = None) -> k8s.core.v1.ProbeArgs:
-    """A probe of the server's root.
+def _probe(path: str, *, period_seconds: int, failure_threshold: int | None = None) -> k8s.core.v1.ProbeArgs:
+    """A probe of what the server says of itself at `path`.
 
-    A start runs the jobs the server schedules beside its answers, and an
-    answer waits on them; the timeout clears that wait with room.
+    It says so once the start's migrations are done, and answers with an error
+    where the start failed. A start runs the jobs the server schedules beside its
+    answers, and an answer waits on them; the timeout clears that wait with
+    room.
     """
     return k8s.core.v1.ProbeArgs(
-        http_get=k8s.core.v1.HTTPGetActionArgs(path='/', port='http'),
+        http_get=k8s.core.v1.HTTPGetActionArgs(path=path, port='http'),
         timeout_seconds=30,
         period_seconds=period_seconds,
         failure_threshold=failure_threshold,
@@ -285,8 +329,6 @@ def _server(
         'NEXTAUTH_URL': client.served,
         'OIDC_NAME': OIDC_NAME,
         'OIDC_WELL_KNOWN_URL': f'{issuer.url.rstrip("/")}/.well-known/openid-configuration',
-        # Read as `!!value`, so any value turns it on and only its absence
-        # turns it off.
         'OIDC_ALLOW_DANGEROUS_EMAIL_LINKING': 'true',
         # No `EMAIL_SERVER_HOST`, so NextAuth registers no sign-in by mail
         # link and invitations have no mail to send; this refuses the
@@ -299,7 +341,8 @@ def _server(
         'DEFAULT_HOMEPAGE': '/balances',
         # The rates provider that needs no key.
         'CURRENCY_RATE_PROVIDER': 'frankfurter',
-        # The `pg_cron` job that clears cached rates and bank data.
+        # The `pg_cron` job that clears cached rates and bank data, in the
+        # time zone of every job.
         'CLEAR_CACHE_CRON_RULE': '0 2 * * 0',
         'CACHE_RETENTION_INTERVAL': '2 days',
     }
@@ -318,8 +361,10 @@ def _server(
         ],
         # The schema's migrations run in the server at every start, so a
         # first start after an upgrade can take minutes before it answers.
-        startup_probe=_probe(period_seconds=5, failure_threshold=60),
-        readiness_probe=_probe(period_seconds=10),
+        startup_probe=_probe('/api/healthz', period_seconds=5, failure_threshold=60),
+        # It asks the database, which every page needs, and `/api/healthz`
+        # does not.
+        readiness_probe=_probe('/api/readyz', period_seconds=10),
         # It runs at its resident memory, and its working set rises above
         # that while a receipt is resized. Its CPU is a few millicores at
         # rest, and resizing is its burst: a 12-megapixel receipt takes over
@@ -458,6 +503,7 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
             drill_image=drill_image,
             shared_preload_libraries=(_PG_CRON,),
             parameters=_PARAMETERS,
+            owner_memberships=_MEMBERSHIPS,
             opts=behind,
         )
         # What a receipt annotates is an expense, which the database keeps as

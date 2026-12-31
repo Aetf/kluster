@@ -45,7 +45,7 @@ versions:image-auth-canary-target: docker.io/nginx/nginx-unprivileged:1.31.11@sh
 # and the sidecar that pulls a git source's built branch.
 versions:image-static-site: docker.io/nginx/nginx-unprivileged:1.31.11@sha256:efc9f1357984b0ca81295e7cec993b6d5dd3d9c366a7ef86bf1c5551e020d0b3
 versions:image-static-site-git-sync: registry.k8s.io/git-sync/git-sync:v4.8.0@sha256:a20644562fba94773e594885cb001aadb5a3172175f13ac1215e5b2033c9200e
-versions:image-splitpro: ghcr.io/oss-apps/splitpro:v2.1.5@sha256:efaa52b30d009573c4bf70e5711d6447536914469420db58680e1e6779acde6e
+versions:image-splitpro: ghcr.io/oss-apps/splitpro:v2.2.1@sha256:6dd8c81be608a38658c433a917dc5b37882684dcde7d907d8182be6714d935bf
 # splitpro's database, on the `pg_cron` operand built in `docker/`.
 versions:image-splitpro-database: ghcr.io/aetf/pgcron-cnpg:17.10-standard-trixie@sha256:e8ed81d29bf838af718028acfc0b694eda412f18e23367c47a7658d9d1eb2b39
 versions:image-matrix: ghcr.io/continuwuity/continuwuity:v26.11.1@sha256:85e6ebbd27532cc71c7be3cd41357fb13c03ddf8cffce348eda396caf45e2fc2

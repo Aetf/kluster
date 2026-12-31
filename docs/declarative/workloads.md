@@ -610,6 +610,15 @@ per-app number:
         lowercase alphanumeric, `_` or `-`, starting and ending with
         alphanumeric, at most 59 characters, and unique once `_` is
         mapped to `-`.
+    -   **The owner's memberships (`owner_memberships`)**: the roles the
+        application's own role is a member of, such as PostgreSQL's
+        `pg_read_all_settings`, emitted under `Cluster.spec.managed`. The
+        operator grants them on a running database, and compares them again
+        at each start of the instance and each change of the `Cluster`. An
+        empty list declares no role, which leaves what was granted. So a database made anew has
+        them from any origin. An object inside the database, a function of
+        an extension among them, is beyond it, and a superuser grants that
+        by hand (operations.md §3.8).
     -   **Declarative `Database` resource (`managed_extensions`)**:
         optional `ManagedExtension` entries (`name`, optional
         `version`) reconciled inside `dbname` by CNPG. When

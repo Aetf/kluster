@@ -18,6 +18,7 @@ sealed-secrets controller's scope annotation.
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import json
 import shlex
 import uuid
@@ -26,6 +27,8 @@ from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 import process_sessions
 import pytest
@@ -395,18 +398,22 @@ SESSION_TOKEN = 'stub-session-token'
 ANSWER_TIMEOUT = 10
 
 #: Asks the server, from its own container, each request a line of standard
-#: input holds in JSON, in turn: a `path`, with a `cookie`, and an `upload` of
-#: a file of the container's under the form field SplitPro's upload route
-#: reads. A request is asked again while no answer comes whole, or while the
+#: input holds in JSON, in turn: a `path`, with a `cookie`, and either a `post`
+#: of JSON or an `upload` of a file of the container's under the form field
+#: SplitPro's upload route reads. A request is asked again while no answer comes whole, or while the
 #: answer's cache header is not the `cache` it names, until `within` seconds
 #: have passed; the last answer stands. It is one line: the request's `mark`,
 #: the status, the content type, the cache header, the body's length and a
 #: text body. The status is 0 where no answer came whole, and the body is the
 #: reason.
 ASK = f"""
-const ask = async ({{path, cookie, upload, cache, within}}) => {{
+const ask = async ({{path, cookie, post, upload, cache, within}}) => {{
   const until = Date.now() + within * 1000;
   const init = {{headers: cookie ? {{cookie}} : {{}}}};
+  if (post) {{
+    Object.assign(init, {{method: 'POST', body: JSON.stringify(post)}});
+    init.headers['content-type'] = 'application/json';
+  }}
   if (upload) {{
     const form = new FormData();
     form.append('file', new Blob([require('fs').readFileSync(upload)], {{type: 'image/png'}}), 'receipt.png');
@@ -440,32 +447,48 @@ const ask = async ({{path, cookie, upload, cache, within}}) => {{
 
 
 def application_sql(owner: str) -> list[str]:
-    """What the superuser ran in the application's database when it was first made, which its archive holds since.
+    """What a superuser runs in the application's database ahead of the server's first start, which its archive then holds.
 
     `pg_cron` created, which SplitPro's migration otherwise creates as the
     owner, and `pg_cron` refuses to anyone but a superuser; and the owner
-    allowed the foreign key its schema puts on the jobs, and to read and
-    clear their runs.
+    allowed the foreign key its schema puts on the jobs, to read and clear
+    their runs, and to change a job's schedule.
     """
     return [
         'CREATE EXTENSION IF NOT EXISTS pg_cron;',
         f'GRANT USAGE ON SCHEMA cron TO {owner};',
         f'GRANT SELECT, INSERT, UPDATE, DELETE, REFERENCES ON cron.job TO {owner};',
         f'GRANT SELECT, DELETE ON cron.job_run_details TO {owner};',
+        f'GRANT EXECUTE ON FUNCTION cron.alter_job TO {owner};',
     ]
+
+
+def owner_sql(monitor: Recorder) -> list[str]:
+    """What makes the owner: its bootstrap, which lets it log in, and then the operator, by the role the cluster declares.
+
+    The operator takes the login away from a role that does not state it.
+    """
+    owner, _ = owner_and_database(monitor)
+    statements = [f'CREATE ROLE {owner} LOGIN PASSWORD {PASSWORD!r}']
+    for role in database(monitor)['spec'].get('managed', {}).get('roles', []):
+        if role['name'] == owner:
+            statements.append(f'ALTER ROLE {owner} {"LOGIN" if role.get("login") else "NOLOGIN"}')
+            statements.extend(f'GRANT {group} TO {owner}' for group in role.get('inRoles', []))
+    return statements
 
 
 def stand_in_database(monitor: Recorder) -> str:
     """The database the server is pointed at: one of the declared database's shape, from an empty data directory.
 
     It has the owner, the database and the settings the declared cluster
-    names, and what the superuser ran there (`application_sql`), without
-    which the server's migration cannot create `pg_cron` and the server
-    never answers. `pg_cron`'s preload and its settings are the declared
-    cluster's, under CloudNativePG's client rules, so a setting that puts the
-    extension's jobs in another database stops `CREATE EXTENSION` here, and
-    one that leaves a job to connect fails the job. It listens on the
-    loopback only once it is made.
+    names, the owner as the operator makes it (`owner_sql`), and what the
+    superuser ran there (`application_sql`), without which the server's
+    migration cannot create `pg_cron` and the server never answers.
+    `pg_cron`'s preload and its settings are the declared cluster's, under
+    CloudNativePG's client rules, so a setting that puts the extension's jobs
+    in another database stops `CREATE EXTENSION` here, and one that leaves a
+    job to connect fails the job. It listens on the loopback only once it is
+    made.
     """
     owner, name = owner_and_database(monitor)
     postgresql = database(monitor)['spec']['postgresql']
@@ -482,7 +505,7 @@ def stand_in_database(monitor: Recorder) -> str:
         'initdb -D /tmp/data -U postgres --auth=trust >/dev/null',
         f'printf %s {shlex.quote(CNPG_PG_HBA)} > /tmp/data/pg_hba.conf',
         f'pg_ctl -D /tmp/data -w -o {shlex.quote(f"{options} -c listen_addresses=")} start >/dev/null',
-        f'{psql} -c {shlex.quote(f"CREATE ROLE {owner} LOGIN PASSWORD {PASSWORD!r}")}',
+        *(f'{psql} -c {shlex.quote(statement)}' for statement in owner_sql(monitor)),
         f'{psql} -c {shlex.quote(f"CREATE DATABASE {name} OWNER {owner}")}',
         *(f'{psql} -d {name} -c {shlex.quote(statement)}' for statement in application_sql(owner)),
         'pg_ctl -D /tmp/data -w stop >/dev/null',
@@ -521,7 +544,16 @@ class Running:
     sql: Callable[..., str]
     workdir: str
 
-    def ask(self, path: str, *, cookie: str = '', upload: str = '', cache: str = '', within: int = 0) -> Answer:
+    def ask(
+        self,
+        path: str,
+        *,
+        cookie: str = '',
+        post: Mapping[str, Any] | None = None,
+        upload: str = '',
+        cache: str = '',
+        within: int = 0,
+    ) -> Answer:
         """The server's answer to one request, asked by the one `podman exec` every request goes through (`ASK`).
 
         The answer is the line that carries the request's own mark, so one a
@@ -529,7 +561,9 @@ class Running:
         """
         assert self.asking.stdin is not None and self.asking.stdout is not None
         mark = uuid.uuid4().hex
-        request = {'mark': mark, 'path': path, 'cookie': cookie, 'upload': upload, 'cache': cache, 'within': within}
+        request = {
+            'mark': mark, 'path': path, 'cookie': cookie, 'post': post, 'upload': upload, 'cache': cache, 'within': within,
+        }  # fmt: skip
         # A command that has ended reads nothing and has no answer to read.
         with suppress(BrokenPipeError):
             _ = self.asking.stdin.write(f'{json.dumps(request)}\n')
@@ -593,9 +627,11 @@ def running(declared: Recorder) -> Generator[Running]:
             text=True,
         ) as asking:
             asked = Running(server, asking, sql, workdir)
-            # The server answers once its migrations have run.
-            ready = asked.ask('/api/auth/providers', within=READY_TIMEOUT)
-            assert ready.status, ready.body
+            # The server answers once its migrations have run, and its probes
+            # hold the pod to what it answers here.
+            for probe in ('startupProbe', 'readinessProbe'):
+                ready = asked.ask(container_of(pod)[probe]['httpGet']['path'], within=READY_TIMEOUT)
+                assert ready.status == 200, (probe, ready)
             yield asked
 
 
@@ -627,19 +663,23 @@ def test_the_pinned_server_keeps_its_image_cache_on_a_read_only_root(running: Ru
     assert (answer.status, answer.cache) == (200, 'HIT'), answer
 
 
-@pytest.mark.timeout(SERVER_CASE_TIMEOUT)
-def test_a_receipt_uploaded_to_the_pinned_server_is_read_back(running: Running) -> None:
-    """A signed-in user's receipt is staged in `/tmp`, resized into the receipts directory and served back from it."""
+@pytest.fixture(scope='module')
+def member(running: Running) -> str:
+    """The cookie of a member who has signed in."""
     _ = running.sql(
-        """WITH "user" AS (INSERT INTO "User" (name, email) VALUES ('Receipt', 'receipt@example.invalid') RETURNING id) """
+        """WITH "user" AS (INSERT INTO "User" (name, email) VALUES ('Member', 'member@example.invalid') RETURNING id) """
         'INSERT INTO "Session" (id, "sessionToken", "userId", expires) '
         f"SELECT 'stub-session', '{SESSION_TOKEN}', id, now() + interval '1 day' FROM \"user\""
     )
-    cookie = f'{SESSION_COOKIE}={SESSION_TOKEN}'
+    return f'{SESSION_COOKIE}={SESSION_TOKEN}'
 
-    uploaded = running.ask('/api/upload', cookie=cookie, upload=f'{running.workdir}/public{IMAGE_PATH}')
+
+@pytest.mark.timeout(SERVER_CASE_TIMEOUT)
+def test_a_receipt_uploaded_to_the_pinned_server_is_read_back(running: Running, member: str) -> None:
+    """A signed-in user's receipt is staged in `/tmp`, resized into the receipts directory and served back from it."""
+    uploaded = running.ask('/api/v1/upload', cookie=member, upload=f'{running.workdir}/public{IMAGE_PATH}')
     assert uploaded.status == 200, uploaded.body
-    served = running.ask(f'/api/files/{json.loads(uploaded.body)["key"]}', cookie=cookie)
+    served = running.ask(f'/api/files/{json.loads(uploaded.body)["key"]}', cookie=member)
 
     assert served.status == 200
     assert served.kind == 'image/webp'
@@ -680,3 +720,40 @@ def test_a_job_the_owner_schedules_runs_under_the_operators_client_rules(running
         _ = running.sql("SELECT cron.unschedule('kluster-probe')", as_owner=True)
 
     assert status.split('|')[0] == 'succeeded', status
+
+
+@pytest.mark.timeout(SERVER_CASE_TIMEOUT)
+def test_a_monthly_expense_is_due_as_the_first_begins_in_the_databases_time_zone(
+    declared: Recorder, running: Running, member: str
+) -> None:
+    """The server, connected as the owner, says when a rule for the first comes due, by the zone the jobs run in."""
+    rule = json.dumps({'json': {'cronExpression': '0 0 1 * *'}})
+    answer = running.ask(f'/api/trpc/expense.getRecurrencePreview?input={quote(rule)}', cookie=member)
+    assert answer.status == 200, answer.body
+    due = dt.datetime.fromisoformat(json.loads(answer.body)['result']['data']['json']['nextRun'])
+    zone = ZoneInfo(database(declared)['spec']['postgresql']['parameters']['cron.timezone'])
+
+    assert (due.astimezone(zone).day, due.astimezone(zone).time()) == (1, dt.time())
+
+
+@pytest.mark.timeout(SERVER_CASE_TIMEOUT)
+def test_a_member_changes_the_day_of_a_recurring_expense(running: Running, member: str) -> None:
+    """The change goes through `cron.alter_job`, which `pg_cron` lets no role call that a superuser has not let."""
+    recurrence = running.sql(
+        """WITH job AS (SELECT cron.schedule('0 0 1 * *', 'SELECT 1') AS id), """
+        """recurring AS (INSERT INTO "ExpenseRecurrence" ("jobId") SELECT id FROM job RETURNING id), """
+        """expense AS (INSERT INTO "Expense" (name, category, amount, currency, "splitType", "paidBy", "addedBy", "updatedAt", "recurrenceId") """
+        """SELECT 'Rent', 'general', 100, 'USD', 'EQUAL', "User".id, "User".id, now(), recurring.id FROM recurring, "User" RETURNING *) """
+        'INSERT INTO "ExpenseParticipant" ("expenseId", "userId", amount) SELECT id, "paidBy", 0 FROM expense '
+        'RETURNING (SELECT "recurrenceId" FROM expense)',
+        as_owner=True,
+    )
+    change = {'json': {'recurrenceId': int(recurrence), 'cronExpression': '0 0 15 * *'}}
+
+    answer = running.ask('/api/trpc/expense.updateRecurrence', cookie=member, post=change)
+
+    assert answer.status == 200, answer.body
+    schedule = running.sql(
+        f'SELECT schedule FROM cron.job JOIN "ExpenseRecurrence" ON "jobId" = jobid WHERE id = {int(recurrence)}'
+    )
+    assert schedule.split()[2] == '15'

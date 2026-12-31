@@ -1268,6 +1268,20 @@ database and its autobackups. Whoever opens the configuration, or a root
 shell on the gateway, reads the gateway's ACME token there as well, which
 edits the primary zone. So it fails the second clause.
 
+**That a key to splitpro's API works from the internet without the portal is
+accepted** by the operator's ruling on the third clause. It answers to anyone
+on the internet who holds one (§2.8): whoever a member's key leaks to, and a
+member whom splitpro's policy no longer admits, with an account that is
+disabled or deleted, or left in none of the client's groups (`admins`,
+`users` and `splitpro-users` today). The members make the keys themselves,
+once signed in, and one made with no expiry works until it is deleted. Its
+holder reads the member's expenses, balances and groups, and their friends'
+names and mail addresses, adds expenses, and changes any that the member takes
+part in. It deletes nothing, does not reach the account and opens nothing
+beside splitpro. Closing it is a filter on the application's route that takes
+the keys' headers off, and it would cost the members the one way their own
+tools have to an expense. What ends a person's keys is operations.md §10.3.
+
 **That a key on the operator's phone opens the workstation's account from
 the internet is accepted** by the operator's ruling, and it answers to the
 operator's own devices (§2.1). The key reaches what the workstation holds,

@@ -593,6 +593,7 @@ def database(
     server_name: str | None = None,
     shared_preload_libraries: Sequence[str] = (),
     parameters: Mapping[str, str] | None = None,
+    owner_memberships: Sequence[str] = (),
     extensions: Sequence[ExtensionImage] = (),
     managed_extensions: Sequence[ManagedExtension] = (),
     opts: pulumi.ResourceOptions | None = None,
@@ -638,6 +639,10 @@ def database(
     :param shared_preload_libraries: The libraries every instance preloads,
         which its extensions need.
     :param parameters: PostgreSQL's settings beside the operator's own.
+    :param owner_memberships: The roles that the database's owner is a member
+        of, such as PostgreSQL's own `pg_read_all_settings`, which the
+        operator grants on the running database. The owner is otherwise as
+        `initdb` makes it, its credential included.
     :param extensions: OCI extension images (`ExtensionImage`) mounted into
         every instance — the drill's recovered instance included — via
         CloudNativePG's `ImageVolume` support (`spec.postgresql.extensions`).
@@ -740,6 +745,7 @@ def database(
                 labels=labels, annotations=dict(conventions.ETCD_DISK_WRITER.pod_annotation)
             ),
             postgresql=_postgresql(instance),
+            managed=_owner(dbname, owner_memberships),
             bootstrap=start.bootstrap,
             external_clusters=start.external_clusters,
             plugins=[
@@ -851,6 +857,22 @@ def _affinity(constraints: Constraints) -> dict[str, Any] | None:
         **({'tolerations': fields['tolerations']} if 'tolerations' in fields else {}),
     }
     return affinity or None
+
+
+def _owner(name: str, memberships: Sequence[str]) -> crds.postgresql.v1.ClusterSpecManagedArgs | None:
+    """The owner with its memberships, or `None` where it has none.
+
+    The operator sets every attribute it is given and takes PostgreSQL's
+    default for the rest, so the one that `initdb` gives an owner beside the
+    defaults, the login, is stated. It leaves the password of a role that
+    names no Secret for one as it is.
+    """
+    if not memberships:
+        return None
+    b = crds.postgresql.v1
+    return b.ClusterSpecManagedArgs(
+        roles=[b.ClusterSpecManagedRolesArgs(name=name, ensure='present', login=True, in_roles=list(memberships))]
+    )
 
 
 def _postgresql(instance: _Instance) -> crds.postgresql.v1.ClusterSpecPostgresqlArgs | None:
