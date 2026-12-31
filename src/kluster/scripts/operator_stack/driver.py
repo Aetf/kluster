@@ -653,8 +653,8 @@ class Run:
         """
         # The fields are read off a second preview, without a refresh, and not
         # off the refreshed one. The comparison is the program's registration
-        # against the state the backend holds, and at the pinned 3.281.0 a
-        # refreshed preview's old state is the provider's reading instead:
+        # against the state the backend holds, and a refreshed preview's old
+        # state is the provider's reading instead:
         # `preview --refresh` refreshes the base checkpoint before the program
         # runs (https://github.com/pulumi/pulumi/blob/v3.281.0/pkg/resource/deploy/deployment_executor.go#L180-L184),
         # and a refresh takes the inputs the provider's `Read` hands back

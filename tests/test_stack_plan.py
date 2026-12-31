@@ -538,7 +538,7 @@ def test_the_guard_refuses_a_saved_plan_that_does_not_say_what_it_allows(saved: 
         _ = guard.refused(saved)
 
 
-#: The pinned CLI's exits other than success and `--expect-no-changes`'s
+#: The CLI's exits other than success and `--expect-no-changes`'s
 #: refusal (sdk/go/common/util/cmdutil/exit.go at v3.281.0): an error, a
 #: configuration error, an authentication error, a resource error, a policy
 #: violation, a stack not found, a cancel, a timeout, an internal error.

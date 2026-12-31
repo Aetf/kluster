@@ -1938,13 +1938,11 @@ are:
     against a scratch stack, at its `ENGINE_COMMAND_TIMEOUT` and
     `ENGINE_CASE_TIMEOUT`.
 
-Others start the CLI and run under the suite's bound, short of the rule
-until the issue named beside each gives them bounds of their own:
+One more starts the CLI and runs under the suite's bound, short of the
+rule until the issue named beside it gives it bounds of its own:
 
 -   `tests/test_sealing.py`'s `test_the_write_is_held_to_what_the_real_cli_accepts`
-    (Aetf/kluster-ops#535);
--   `tests/test_pulumi_package_checksums.py`'s `test_the_entry_without_a_map_loads`
-    and `test_an_entry_carrying_a_sum_is_refused` (Aetf/kluster-ops#535).
+    (Aetf/kluster-ops#535).
 
 Their durations grow with the machine's load far more than a mocked case's
 duration does, because each runs the CLI, and most a language host and a

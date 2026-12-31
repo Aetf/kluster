@@ -850,9 +850,8 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     the state-only rewrites ahead of it has landed. Neither of the CLI's
     other candidates is a guard: `up --expect-no-changes` checks after
     the update is applied, as its help says, and `up --strict` constrains
-    an update to its own preview, which may plan a step. The CLI marks
-    `--plan` experimental and leaves it out of its help unless
-    `PULUMI_EXPERIMENTAL` is set; it takes the flag either way. The
+    an update to its own preview, which may plan a step. The CLI's help
+    marks `--plan` as a preview feature, so it may still change. The
     scratch-stack cases below run in `checks` on every bump of the
     pinned CLI, so a release that drops or loosens the flag fails them
     before it merges. A refusal fails `plan-physical`, the chain stops

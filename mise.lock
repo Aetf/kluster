@@ -417,14 +417,14 @@ conda_deps = [
 ]
 
 [[tools.pulumi]]
-version = "3.281.0"
+version = "3.283.0"
 backend = "aqua:pulumi/pulumi"
-specifiers = ["3.281.0"]
+specifiers = ["3.283.0"]
 
 [tools.pulumi."platforms.linux-x64"]
-checksum = "sha256:8518ab4ea43bc32825b4c618d80657e201258e16c32f98b745b51cf8ef28a8da"
-url = "https://github.com/pulumi/pulumi/releases/download/v3.281.0/pulumi-v3.281.0-linux-x64.tar.gz"
-url_api = "https://api.github.com/repos/pulumi/pulumi/releases/assets/887407952"
+checksum = "sha256:4b7eb35ecf9491ef3bb8f61a2c84f28ebdef07b8a04c53140f4550e364039125"
+url = "https://github.com/pulumi/pulumi/releases/download/v3.283.0/pulumi-v3.283.0-linux-x64.tar.gz"
+url_api = "https://api.github.com/repos/pulumi/pulumi/releases/assets/923135005"
 provenance = "cosign"
 
 [[tools.rclone]]

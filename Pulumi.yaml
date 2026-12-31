@@ -36,24 +36,22 @@ description: Kluster configurations
 # by a test and moved with it by one renovate dependency
 # (framework/pulumi.md §4).
 #
-# These pins name releases, not bytes, and no field here can hold a hash of
-# what they download. Pulumi reads a `checksums` map on an entry (`PackageSpec`
-# in its `sdk/go/common/workspace/project.go`), keyed by `<os>-<arch>`, but
-# declares the values as bytes, which its YAML decoder takes from no scalar,
-# while the project schema refuses anything but a string: at the pinned CLI an
-# entry carrying one fails to load, `package must be either a string or a
-# package specification object`. Nor would the map reach a run. A preview or
-# an update fetches the plugin the SDK's `pulumi-plugin.json` names, and that
-# file has no field for a hash; the bridge then fetches the upstream provider
-# from the registry, and its loader installs it with no recorded hash to hold
-# it to.
+# These pins name releases, not bytes. An entry can hold a sum, a `checksums`
+# map of `<os>-<arch>` to the base64 of the plugin archive's sha256, and none
+# does: of the commands CI runs, only `pulumi install` reads it, and only for
+# an archive it downloads. The jobs that hold a stack's credentials run
+# `pulumi plugin install`, then `pulumi preview` or `pulumi up`, which take the
+# plugin from the SDK's `pulumi-plugin.json` and install it past a wrong sum
+# here. Renovate writes no sum, so each bridge bump would stay red until a
+# person did, to guard the regeneration of the SDKs alone.
 #
-# `pulumi plugin install --checksum` is the one route that holds a plugin to a
-# recorded sum: a plugin installed that way, ahead of the engine, is found
-# installed rather than downloaded. Nothing here installs plugins so yet
-# (Aetf/kluster-ops#489), and the same gap holds for the plugins the program's
-# provider SDKs name: `uv.lock` holds each SDK's hashes, not those of the
-# plugin binary the engine downloads for it.
+# `pulumi install` writes no sum into the `pulumi-plugin.json` it generates,
+# either. The bridge then fetches the upstream provider from the registry, and
+# its loader installs it with no recorded hash to hold it to. The same gap
+# holds for the plugins the program's provider SDKs name: `uv.lock` holds each
+# SDK's hashes, not those of the plugin binary the engine downloads for it.
+# `pulumi plugin install --checksum` holds one plugin to a sum it is given, and
+# nothing here installs plugins so.
 packages:
   b2:
     source: terraform-provider
