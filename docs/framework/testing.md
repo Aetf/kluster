@@ -509,9 +509,9 @@ then, so it is the one kind of process that ends by itself however the test
 process ends, and the label is the census of what is left,
 `podman ps --all --filter label=kluster-test=<module>`. The exception is a
 pasta a case has stopped. The tripwire on the pasta workaround in
-`tests/test_state_roles.py` stops its own box's pasta with SIGSTOP and
-resumes it on every way out, and a watchdog resumes it once the test
-process is gone. A SIGKILL that reaches the watchdog before it can, such as
+`tests/test_state_roles.py` stops the pasta of its module's reused box with
+SIGSTOP and resumes it on every way out, and a watchdog resumes it once the
+test process is gone. A SIGKILL that reaches the watchdog before it can, such as
 a SIGKILL of the control group the two share, leaves that pasta stopped, and
 pasta, once stopped, does not end with its container: it keeps the box's
 port, listening and never serving, until something kills it.
@@ -1649,12 +1649,19 @@ fix, and the diff is the only artifact that disagrees.
         is one, and polls where there is not, through `until` in
         `tests/waiting.py`: it reads until the condition holds, and fails
         naming the condition at its stop-loss. The pause between two polls
-        changes how soon the case goes on, never what it finds.
-    -   **A timeline a third party's engine steps is stepped at the coarsest
-        step every instant of the case falls on.** `vmalert-tool` evaluates
-        at one interval and cannot jump, so a case that runs for days sets
-        the interval by what it reads (`tests/test_alert_evaluation.py`,
-        `_clock`).
+        changes how soon the case goes on, never what it finds. Where the
+        pause is a third party's, an operator's between two looks at a
+        workload or an agent's before it sends what it has read, the case
+        sets it as short as that program's own settings allow.
+    -   **A timeline a third party's engine steps holds only the instants its
+        case is about.** `vmalert-tool` evaluates at one interval from the
+        start of its series and cannot jump. So a case about an age of days
+        begins just ahead of that age, with the times its series name counted
+        from there (`_begun` in `tests/test_alert_evaluation.py`), and a rule
+        that carries nothing from one evaluation to the next is evaluated at
+        the times the case reads alone (`_step`, there). A case that has to
+        wait out hours is stepped at the coarsest step every instant of it
+        falls on.
     -   **The date is an input.** Code of this repository that reads the date
         takes it as a parameter, or reads it by a name of its own module, and
         a case hands it one wherever the date decides its outcome: a validity,
@@ -2027,7 +2034,7 @@ rule**, and is named here, since the census above sees only `pulumi`.
 Today's is `tests/test_alert_evaluation.py`'s
 `test_the_groups_alerts_are_what_each_case_says_they_are`, each of whose
 cases runs `vmalert-tool unittest` over one rule group the program
-declares, hours to days of synthesized series, as a process of its own
+declares, with every series synthesized for it, as a process of its own
 started through `tests/process_sessions.py`: the run at the module's
 `COMMAND_TIMEOUT`, and the case at its `CASE_TIMEOUT`, which also covers
 the program's run under mocks that the module's fixture makes, with the

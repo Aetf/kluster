@@ -8,11 +8,12 @@ scheduled-job family's, written out as vmalert reads them, and
 `vmalert-tool unittest` -- vmalert's rule engine, from the pinned `vmutils`
 archive, which is held to the release the stack chart runs vmalert at --
 evaluates each group over series the cases
-synthesize, at the evaluation interval the component gives vmalert and over
-series sampled at the scrape interval it gives vmagent, but for the families
-whose cases run for days: the backup-freshness family's run on a clock of its
-own (`BACKUP_CLOCK`), and each scheduled job's on one its row's times set
-(`_clock`).
+synthesize, sampled at the scrape interval the component gives vmagent. A case
+is evaluated with the rules it reads (`_evaluated`), at the interval the
+component gives vmalert where a rule waits, and otherwise at the times it reads
+(`_step`). A case about an age of days begins just ahead of it, with every time
+in its series named from there (`_begun`), and one that has to wait out hours
+is evaluated on a clock of its own (`COPY_CLOCK`, `_host_root`).
 
 A check states which alerts of one name are firing at one time. Every alert it
 expects carries the declared rule's labels and annotations, which vmalert-tool
@@ -165,13 +166,12 @@ STACK_CHART = 'victoria-metrics-k8s-stack'
 
 ROOT = Path(__file__).resolve().parents[1]
 
-#: The bound of each `vmalert-tool` run. The slowest run, the monthly scheduled
-#: job's, which evaluates a month and a half at its row's clock, took 68 s on
-#: CI's hosted runner under the suite's four workers, and less on a shared
-#: four-core machine with eight busy processes beside them; this is over four
-#: times that. A family whose cases together would run near it is split into
-#: runs (`Family.parts`), and a case that runs for days is evaluated on a
-#: coarser clock (`BACKUP_CLOCK`, `_clock`), rather than the bound raised. A
+#: The bound of each `vmalert-tool` run, some tens of times the slowest
+#: family's, the scrape targets', on a machine of the suite's own four workers.
+#: What a run costs is the rules a case reads, times the length of its timeline
+#: over its step, so a case about an age of days begins just ahead of it
+#: (`_begun`) and one that has to wait out hours is evaluated on a coarser
+#: clock (`COPY_CLOCK`, `_host_root`), rather than the bound raised. A
 #: stop-loss, which nothing asserts on.
 COMMAND_TIMEOUT = 300
 
@@ -179,13 +179,6 @@ COMMAND_TIMEOUT = 300
 #: mocks, which the first case on a worker sets up and which took up to 25 s
 #: on the busy machine. A stop-loss, which nothing asserts on.
 CASE_TIMEOUT = COMMAND_TIMEOUT + 120
-
-#: The step of the backup-freshness family's series and of its evaluation,
-#: whose cases run for one and a half of a retention class's period, days
-#: long. Its rules hold no `for`, so evaluating them less often delays an
-#: alert by at most one step, and each check lies two steps from the time its
-#: alert changes; the sync times its series carry fall on these steps.
-BACKUP_CLOCK = dt.timedelta(minutes=5)
 
 #: The time vmalert-tool's clock starts at, 2000-01-01T00:00:00Z: `time()` at a
 #: case's start, and the offset of every sample value that names a time.
@@ -218,6 +211,8 @@ MOVED = {**KSM, 'instance': '10.0.0.2:8080'}
 #: series the last one held, and no series has a sample again until it serves,
 #: this long after.
 RESTART = dt.timedelta(minutes=2)
+
+SECOND = dt.timedelta(seconds=1)
 
 #: How far to either side of a threshold a check looks: past an evaluation
 #: interval and a scrape interval both, so a check never lands on the step at
@@ -363,11 +358,11 @@ class Case:
     interval: dt.timedelta = SCRAPE_INTERVAL
     samples: Sequence[Sample] = ()
     alone: Sequence[Alone] = ()
-    part: str = ''
-    """The `vmalert-tool` run of its family the case is evaluated in, one of `Family.parts`."""
     evaluation: dt.timedelta = EVALUATION_INTERVAL
-    """How often the run evaluates the group's rules over the case, which every case of a run shares:
-    `vmalert-tool` reads one interval for its whole file."""
+    """How often the case's rules are evaluated where one of them carries state from one evaluation to the next (`_step`)."""
+    among: Sequence[Rule] | None = None
+    """The rules its checks are read among, where they are not every rule of the names it reads: some of a family
+    of one template's rules, where another case holds the rest."""
 
 
 def _number(value: float) -> str:
@@ -448,6 +443,15 @@ def timestamp(at: dt.timedelta) -> float:
     return T0 + at.total_seconds()
 
 
+def _begun(points: Mapping[dt.timedelta, Point], begins: dt.timedelta) -> dict[dt.timedelta, Point]:
+    """`points` as a case that begins at `begins` holds them: from its start, the last one at or ahead of it.
+
+    So a case about an age of days runs for the minutes around it. A point
+    that names a time names it before the start (`timestamp`).
+    """
+    return {max(at - begins, dt.timedelta(0)): points[at] for at in sorted(points)}
+
+
 def rendered(alert: Alert) -> dict[str, str]:
     """The annotations an alert carries: the rule's, with its subject, summary and reading as the case renders them.
 
@@ -505,6 +509,48 @@ def humanized(length: dt.timedelta) -> str:
     if minutes:
         return f'{minutes}m {whole % 60}s'
     return f'{seconds:.4g}s'
+
+
+def _evaluated(case: Case, group: Group) -> list[Rule]:
+    """The group's rules a case is evaluated with: those of the names it reads, and the records they read.
+
+    A check states every alert of its name, so a rule of another name moves no
+    verdict of the case, and evaluating it at every step is time alone.
+    """
+    names = {check.alert for check in case.checks} | {one.record for one in case.samples}
+    names |= {alert for one in case.alone for alert in one.alerts}
+    among = group.rules if case.among is None else case.among
+    read = [rule for rule in among if _name(rule) in names]
+    assert names <= {_name(rule) for rule in read}, f'{case.name}: reads {sorted(names)}, of which some are no rule'
+    while grown := [
+        rule
+        for rule in group.rules
+        if 'record' in rule and rule not in read and any(rule['record'] in one['expr'] for one in read)
+    ]:
+        read += grown
+    return [rule for rule in group.rules if rule in read]
+
+
+def _name(rule: Rule) -> str:
+    return rule['alert'] if 'alert' in rule else rule['record']
+
+
+def _step(case: Case, rules: Sequence[Rule]) -> dt.timedelta:
+    """How often `rules` are evaluated over the case: at the times it reads, unless one of them carries state between.
+
+    An alert with no `for`, over the scraped series alone, fires by what they
+    hold at one evaluation, whatever the evaluations before it found. So its
+    rules are evaluated on the coarsest step every time read falls on. A rule
+    that waits, or that reads what a rule wrote, takes the case's own interval.
+    """
+    if any({'for', 'keep_firing_for'} & set(rule) or _reads_rules(rule, rules) for rule in rules):
+        return case.evaluation
+    times = [one.at for one in (*case.checks, *case.samples, *case.alone)]
+    return SECOND * math.gcd(*(time // SECOND for time in times)) or case.evaluation
+
+
+def _reads_rules(rule: Rule, rules: Sequence[Rule]) -> bool:
+    return 'ALERTS' in rule['expr'] or any(one['record'] in rule['expr'] for one in rules if 'record' in one)
 
 
 def _test(case: Case, group: str) -> dict[str, object]:
@@ -1905,37 +1951,41 @@ def _source(
     name: str,
     retention: conventions.RetentionClass,
     syncs: Sequence[dt.timedelta],
+    begins: dt.timedelta,
     until: dt.timedelta,
-    kind: Labels = REPLICATION_SOURCE,
 ) -> Series:
-    """A backup source of the class, in the namespace `app`, that synced at each of `syncs`."""
-    labels = {'namespace': 'app', 'name': name, CLASS_LABEL: retention.name, **kind, **KSM}
-    return series(BACKUP_SYNC_TIME, labels, {at: timestamp(at) for at in syncs}, until, BACKUP_CLOCK)
+    """A VolSync source of the class, in the namespace `app`, that synced at each of `syncs`, over a case from `begins` to `until`."""
+    labels = {'namespace': 'app', 'name': name, CLASS_LABEL: retention.name, **REPLICATION_SOURCE, **KSM}
+    return _named(BACKUP_SYNC_TIME, labels, syncs, begins, until)
 
 
 def _store(
-    name: str, retention: conventions.RetentionClass, backups: Mapping[str, Sequence[dt.timedelta]], until: dt.timedelta
+    name: str,
+    retention: conventions.RetentionClass,
+    backups: Mapping[str, Sequence[dt.timedelta]],
+    begins: dt.timedelta,
+    until: dt.timedelta,
 ) -> list[Series]:
-    """A database's store of the class, in the namespace `app`, created at the case's start, and its base backups.
+    """A database's store of the class, in the namespace `app`, created at the time ages count from, and its base backups.
 
     kube-state-metrics publishes its creation, and a series per server name
     with a successful base backup, whose value is that backup's time.
     """
     labels = {'namespace': 'app', 'name': name, CLASS_LABEL: retention.name, **OBJECT_STORE, **KSM}
-    start = dt.timedelta(0)
     return [
-        series(BASE_BACKUP_STORE_CREATED, labels, {start: timestamp(start)}, until, BACKUP_CLOCK),
+        _named(BASE_BACKUP_STORE_CREATED, labels, [dt.timedelta(0)], begins, until),
         *(
-            series(
-                BASE_BACKUP_TIME,
-                {**labels, SERVER_LABEL: server},
-                {at: timestamp(at) for at in times},
-                until,
-                BACKUP_CLOCK,
-            )
+            _named(BASE_BACKUP_TIME, {**labels, SERVER_LABEL: server}, times, begins, until)
             for server, times in backups.items()
         ),
     ]
+
+
+def _named(
+    metric: str, labels: Labels, times: Sequence[dt.timedelta], begins: dt.timedelta, until: dt.timedelta
+) -> Series:
+    """A series whose value is each of `times` from that time on, over a case from `begins` to `until`."""
+    return series(metric, labels, _begun({at: timestamp(at - begins) for at in times}, begins), until - begins)
 
 
 def _every(period: dt.timedelta, until: dt.timedelta) -> list[dt.timedelta]:
@@ -1953,20 +2003,25 @@ def backup_freshness(group: Group) -> Iterator[Case]:
     backing up throughout, so a rule that read another class's would fire on
     them. A move of kube-state-metrics leaves a stale backup's alert firing
     through the gap in its series (`_backups_restarted`).
+
+    A case begins just ahead of the class's `max_age`, every time in it
+    counted from the last backup of the ones that stopped.
     """
     yield from _backups_restarted(group)
     for retention in conventions.RETENTION_CLASSES:
         rule = group.rule('BackupStale', **{CLASS_LABEL: retention.name})
         age = conventions.max_age(retention.period)
-        until = age + 2 * BACKUP_CLOCK
-        before, after = age - 2 * BACKUP_CLOCK, age + 2 * BACKUP_CLOCK
+        before, after = age - MARGIN, age + MARGIN
+        begins, until = before - MARGIN, after
         others = [
             one
             for other in conventions.RETENTION_CLASSES
             if other != retention
             for one in (
-                _source(f'{other.name}-data', other, _every(other.period / 2, until), until),
-                *_store(f'{other.name}-db', other, {f'{other.name}-db': _every(other.period / 2, until)}, until),
+                _source(f'{other.name}-data', other, _every(other.period / 2, until), begins, until),
+                *_store(
+                    f'{other.name}-db', other, {f'{other.name}-db': _every(other.period / 2, until)}, begins, until
+                ),
             )
         ]
 
@@ -1983,37 +2038,29 @@ def backup_freshness(group: Group) -> Iterator[Case]:
         yield Case(
             f'{retention.name}: one source stops syncing, another keeps on',
             [
-                _source('stopped', retention, [dt.timedelta(0)], until),
-                _source('syncing', retention, _every(retention.period / 2, until), until),
+                _source('stopped', retention, [dt.timedelta(0)], begins, until),
+                _source('syncing', retention, _every(retention.period / 2, until), begins, until),
                 *others,
             ],
             [
-                Check(before, rule['alert']),
-                Check(after, rule['alert'], [stale_since('stopped', 'ReplicationSource', dt.timedelta(0), after)]),
+                Check(before - begins, rule['alert']),
+                Check(
+                    after - begins, rule['alert'], [stale_since('stopped', 'ReplicationSource', dt.timedelta(0), after)]
+                ),
             ],
-            BACKUP_CLOCK,
-            evaluation=BACKUP_CLOCK,
         )
         stale = [stale_since(name, 'ObjectStore', dt.timedelta(0), after) for name in ('never', 'stopped')]
         yield Case(
             f'{retention.name}: base backups stop on one database, never succeed on another, and keep on on a third',
             [
-                *_store('stopped', retention, {'stopped': [dt.timedelta(0)]}, until),
-                _source('stopped', retention, _every(retention.period / 2, until), until),
-                *_store('never', retention, {}, until),
-                *_store('running', retention, {'running': _every(retention.period / 2, until)}, until),
+                *_store('stopped', retention, {'stopped': [dt.timedelta(0)]}, begins, until),
+                _source('stopped', retention, _every(retention.period / 2, until), begins, until),
+                *_store('never', retention, {}, begins, until),
+                *_store('running', retention, {'running': _every(retention.period / 2, until)}, begins, until),
                 *others,
             ],
-            [Check(before, rule['alert']), Check(after, rule['alert'], stale)],
-            BACKUP_CLOCK,
-            evaluation=BACKUP_CLOCK,
+            [Check(before - begins, rule['alert']), Check(after - begins, rule['alert'], stale)],
         )
-
-
-#: The run of the backup-freshness family that restarts kube-state-metrics,
-#: whose case is evaluated at the evaluation interval rather than on
-#: `BACKUP_CLOCK`, which cannot spell a restart.
-BACKUPS_RESTARTED = 'kube-state-metrics restarts'
 
 
 def _backups_restarted(group: Group) -> Iterator[Case]:
@@ -2060,7 +2107,6 @@ def _backups_restarted(group: Group) -> Iterator[Case]:
                 for at in (moves + EVALUATION_INTERVAL * k,)
             ),
         ],
-        part=BACKUPS_RESTARTED,
     )
 
 
@@ -2071,10 +2117,9 @@ def _backups_restarted(group: Group) -> Iterator[Case]:
 READER = {JOB_LABEL: backup_sizes.JOB, 'instance': '10.0.0.9:8080'}
 REPLACED = {**READER, 'instance': '10.0.0.10:8080'}
 
-
-#: The step of the family's series and of its evaluation: its cases run for
-#: days, and the bridge over a gap in the reader's series is minutes long.
-COPY_CLOCK = _minutes(1)
+#: How often the cases that wait out a copy's day are evaluated, whose series
+#: change on these steps, but for the gap that one of them falls in.
+COPY_CLOCK = _minutes(10)
 
 
 def backup_sizes_family(group: Group) -> Iterator[Case]:
@@ -2084,7 +2129,7 @@ def backup_sizes_family(group: Group) -> Iterator[Case]:
     second copy ends, and stays empty, with an unread one beside it.
     """
     empty, unread = group.rule('BackupEmpty'), group.rule('BackupFilesUnread')
-    start, day, margin = dt.timedelta(0), conventions.STANDARD.period, 2 * MARGIN
+    start, day = dt.timedelta(0), conventions.STANDARD.period
     # When the copy after an empty one has long ended.
     found = day + dt.timedelta(hours=2)
 
@@ -2092,75 +2137,72 @@ def backup_sizes_family(group: Group) -> Iterator[Case]:
         return {'namespace': 'app', 'repository': name}
 
     def files(points: Mapping[dt.timedelta, Point], until: dt.timedelta) -> Series:
-        return series(CLAIM_FILES, {**claim('data'), **READER}, points, until, COPY_CLOCK)
+        return series(CLAIM_FILES, {**claim('data'), **READER}, points, until)
 
     def fires(rule: Rule, name: str) -> list[Alert]:
         return [Alert(rule, claim(name), f'app/{name}')]
 
     yield Case(
         "a claim's first copy is empty, and the next holds files",
-        [files({start: 0, day: 9}, 2 * day)],
-        [Check(at, empty['alert']) for at in (margin, day - margin, day + margin, found, 2 * day)],
-        COPY_CLOCK,
+        [files({start: 0, day: 9}, found)],
+        [Check(at, empty['alert']) for at in (COPY_CLOCK, day - COPY_CLOCK, day + COPY_CLOCK, found)],
         evaluation=COPY_CLOCK,
     )
     shrunk, emptied = _minutes(10), _minutes(20)
     filled = emptied + 2 * day
-    until = filled + margin
+    until = filled + COPY_CLOCK
     yield Case(
         'a copy holds a hundred files, the next one, the next two none, and the last one again',
         [files({start: 100, shrunk: 1, emptied: 0, filled: 1}, until)],
         [
             Check(emptied + day, empty['alert']),
             Check(emptied + found, empty['alert'], fires(empty, 'data')),
-            Check(filled - margin, empty['alert'], fires(empty, 'data')),
-            Check(filled + margin, empty['alert']),
+            Check(filled - COPY_CLOCK, empty['alert'], fires(empty, 'data')),
+            Check(until, empty['alert']),
         ],
-        COPY_CLOCK,
         evaluation=COPY_CLOCK,
     )
-    read = emptied + _minutes(20)
+    failed, read = _minutes(10), _minutes(30)
     yield Case(
         'a sync succeeds and the reader reads no files off it, and the next is read',
         [
-            files({start: 9, emptied: STALE, read: 9}, read + margin),
-            series(
-                CLAIM_UNREAD,
-                {**claim('data'), **READER},
-                {start: 0, emptied: 1, read: 0},
-                read + margin,
-                COPY_CLOCK,
-            ),
+            files({start: 9, failed: STALE, read: 9}, read + MARGIN),
+            series(CLAIM_UNREAD, {**claim('data'), **READER}, {start: 0, failed: 1, read: 0}, read + MARGIN),
         ],
         [
-            Check(emptied - margin, unread['alert']),
-            Check(emptied + margin, unread['alert'], fires(unread, 'data')),
-            Check(read + margin, unread['alert']),
+            Check(failed - MARGIN, unread['alert']),
+            Check(failed + MARGIN, unread['alert'], fires(unread, 'data')),
+            Check(read + MARGIN, unread['alert']),
         ],
-        COPY_CLOCK,
-        evaluation=COPY_CLOCK,
     )
-    back = day + RESTART
-    yield Case(
-        "a claim is empty from its first copy, and another unread, across a gap in the reader's series, its pod replaced",
-        [
+
+    def replaced(gone: dt.timedelta, until: dt.timedelta) -> list[Series]:
+        """A claim empty and another unread, whose reader leaves at `gone` and is replaced `RESTART` after."""
+        return [
             one
             for metric, name, value in ((CLAIM_FILES, 'empty', 0), (CLAIM_UNREAD, 'unread', 1))
             for one in (
-                series(metric, {**claim(name), **READER}, {start: value, day: STALE}, found, COPY_CLOCK),
-                series(metric, {**claim(name), **REPLACED}, {back: value}, found, COPY_CLOCK),
+                series(metric, {**claim(name), **READER}, {start: value, gone: STALE}, until),
+                series(metric, {**claim(name), **REPLACED}, {gone + RESTART: value}, until),
             )
-        ],
-        [
-            Check(day, empty['alert']),
-            Check(found, empty['alert'], fires(empty, 'empty')),
-            *(
-                Check(at, unread['alert'], fires(unread, 'unread'))
-                for at in (day - margin, day + MARGIN, back + margin, found)
-            ),
-        ],
-        COPY_CLOCK,
+        ]
+
+    # An evaluation falls one scrape ahead of the gap's end, and would end the wait of a rule that found nothing at it.
+    yield Case(
+        "a claim is empty from its first copy, across a gap in the reader's series, its pod replaced",
+        replaced(day - RESTART + SCRAPE_INTERVAL, found),
+        [Check(day, empty['alert']), Check(found, empty['alert'], fires(empty, 'empty'))],
         evaluation=COPY_CLOCK,
+    )
+    gone = _minutes(10)
+    back = gone + RESTART
+    yield Case(
+        "a claim is unread, across a gap in the reader's series, its pod replaced",
+        replaced(gone, back + 2 * MARGIN),
+        [
+            Check(at, unread['alert'], fires(unread, 'unread'))
+            for at in (gone, gone + MARGIN, back - SCRAPE_INTERVAL, back, back + 2 * MARGIN)
+        ],
     )
 
 
@@ -2935,28 +2977,25 @@ MONTHLY = drill_job('a-namespace', 'a-database')
 SCHEDULED_ROWS: Sequence[ScheduledJob] = (*schedule.SCHEDULED_JOBS, MONTHLY)
 
 #: How far to either side of a threshold a scheduled job's check looks, in
-#: steps of its row's clock: past the step at which a series changes and the
+#: steps of its case's clock: past the step at which a series changes and the
 #: one after it, at which the alert reading it may change instead.
 MARGIN_STEPS = 2
 
-#: The fewest steps of its clock a scheduled job's deadline is long: the check
-#: a margin ahead of the deadline is then more than a margin past the time the
-#: run is scheduled, and reads the run held rather than not yet read.
-DEADLINE_STEPS = 2 * MARGIN_STEPS + 1
-
 #: How long after its scheduled time a run of a scheduled job succeeds where
-#: it does, in steps of its row's clock: past a margin, so that the check a
+#: it does, in steps of its case's clock: past a margin, so that the check a
 #: margin ahead of a success lies after its run is scheduled.
 RUN_STEPS = 3
 
-SECOND = dt.timedelta(seconds=1)
+#: The clock of the case every row has (`_beside_the_others`), which each row's
+#: deadline is a whole number of steps of.
+ROW_CLOCK = _minutes(1)
 
 #: The row every scenario of the family runs on, kube-state-metrics' restarts
-#: among them (`SCHEDULED_JOB_CASES`, `RESTART_CASES`). Every row's rules are
-#: one template each, which reads a row's times and a gap in its series the
-#: same way whatever the row's numbers are, so one row holds that reading for
-#: every row. Its cases run at the evaluation interval, since a restart and
-#: the bridge the rules read across one (`SERIES_BRIDGE`) are minutes long
+#: among them (`_scenarios`, `_restarted`). Every row's rules are one template
+#: each, which reads a row's times and a gap in its series the same way
+#: whatever the row's numbers are, so one row holds that reading for every
+#: row. Its cases run at the evaluation interval, since a restart and the
+#: bridge the rules read across one (`SERIES_BRIDGE`) are minutes long
 #: whatever the row, and its period is an hour, which keeps them short there.
 RESTARTED_ROW = schedule.OCI_METRICS_PULL
 
@@ -3041,6 +3080,7 @@ def host(group: Group) -> Iterator[Case]:
 
 
 def _host_root(group: Group) -> Iterator[Case]:
+    """The root filesystem at rest and falling, over hours, each case evaluated once a minute: every time in it is a whole one."""
     filling, running_out = group.rule('HostRootDiskFilling'), group.rule('HostRootDiskRunningOut')
     hold = _pending(filling)
     start, rested = dt.timedelta(0), _minutes(8 * 60)
@@ -3052,6 +3092,7 @@ def _host_root(group: Group) -> Iterator[Case]:
             Check(hold + MARGIN, filling['alert'], [Alert(filling, reading='未分配 9%')]),
             Check(rested, running_out['alert']),
         ],
+        evaluation=_minutes(1),
     )
     # Two bytes a scrape, which take the 1080 in four and a half hours. The
     # alert is out with three of them left, however long the filesystem stood.
@@ -3067,6 +3108,7 @@ def _host_root(group: Group) -> Iterator[Case]:
                 [Alert(running_out, reading='未分配 6%')],
             ),
         ],
+        evaluation=_minutes(1),
     )
     # The device has another name after the reboot. The filesystem takes a
     # chunk of 27 bytes in its first minute, stands, and then loses three bytes
@@ -3086,6 +3128,7 @@ def _host_root(group: Group) -> Iterator[Case]:
             *(Check(at, running_out['alert']) for at in (back + _minutes(1), back + _minutes(2), falls)),
             Check(until, running_out['alert'], [Alert(running_out, reading='未分配 6.775%')]),
         ],
+        evaluation=_minutes(1),
     )
     # 9000 bytes in an hour, which the rate alone would take to nothing within
     # the next, and which stop at a quarter of the device.
@@ -3093,6 +3136,7 @@ def _host_root(group: Group) -> Iterator[Case]:
         'a burst that stops above the margin',
         _root({'nvme1n1p2': {start: 12000, **_falling(12000, 75, _minutes(60), _minutes(120))}}, rested),
         [Check(_minutes(at), alert) for at in (110, 130, 300) for alert in (filling['alert'], running_out['alert'])],
+        evaluation=_minutes(1),
     )
 
 
@@ -3278,47 +3322,10 @@ def _host_units(group: Group) -> Case:
     )
 
 
-def _clock(job: ScheduledJob) -> dt.timedelta:
-    """The step of a row's series and of their evaluation, as coarse as the times its cases read.
-
-    `RESTARTED_ROW`'s is the evaluation interval. Any other row's is the
-    coarsest whole number of seconds that divides every time its case names --
-    its period, its deadline, its `max_age`, and the period of each row that
-    runs healthily beside it -- and of which its deadline is `DEADLINE_STEPS`
-    or more. So the period of a row added to the family can make every row's
-    clock finer, and each run longer in proportion: at a period of seven
-    minutes every clock is a minute or less, and the monthly row's run would
-    pass `COMMAND_TIMEOUT`.
-
-    The rules change state at the evaluation their threshold falls on, or the
-    first after it, whatever the step, so a coarser one moves no edge. It
-    widens what a check can tell: a row's own case holds its deadline and its
-    `max_age` to within `MARGIN_STEPS` of its clock. `RESTARTED_ROW` holds the
-    templates to within that many evaluation intervals, and
-    `tests/test_monitoring.py` and `tests/test_apps_database.py` hold each
-    rule's `for` and threshold to its row.
-
-    A step finer than the evaluation interval is refused for the run it would
-    make: times that share no more than a second take over a hundred thousand
-    evaluations of a daily row.
-    """
-    if job == RESTARTED_ROW:
-        return EVALUATION_INTERVAL
-    times = (job.period, job.deadline, conventions.max_age(job.period), *(row.period for row in SCHEDULED_ROWS))
-    shared = math.gcd(*(time // SECOND for time in times))
-    finest, coarsest = EVALUATION_INTERVAL // SECOND, job.deadline // DEADLINE_STEPS // SECOND
-    steps = [step for step in range(finest, coarsest + 1) if shared % step == 0]
-    assert steps, (
-        f'{job.namespace}/{job.cronjob}: no step of {finest} s or more divides its period, its deadline of '
-        f"{job.deadline}, its max_age and the other rows' periods and is a {DEADLINE_STEPS}th of the deadline or less: "
-        f'give it a period of an even number of minutes and a deadline of whole minutes, '
-        f'{EVALUATION_INTERVAL * DEADLINE_STEPS} or longer, or a clock of its own here'
-    )
-    return SECOND * max(steps)
-
-
-def _job_alert(rule: Rule, job: ScheduledJob, at: dt.timedelta, since: dt.timedelta) -> Alert:
-    """The row's alert of `rule` firing at `at`, naming its CronJob by its namespace and name.
+def _job_alert(
+    rule: Rule, job: ScheduledJob, at: dt.timedelta, since: dt.timedelta, begins: dt.timedelta = dt.timedelta(0)
+) -> Alert:
+    """The row's alert of `rule` firing at `at`, naming its CronJob by its namespace and name, in a case from `begins` on.
 
     `since` is what the reading counts from: for the stale alert its last
     success, or its creation where it has none; for the failed one the run
@@ -3328,7 +3335,7 @@ def _job_alert(rule: Rule, job: ScheduledJob, at: dt.timedelta, since: dt.timede
     if rule['alert'].endswith('Stale'):
         reading = f'已 {humanized(at - since)} 没成功，允许 {chinese(conventions.max_age(job.period))}'
     else:
-        scheduled = dt.datetime.fromtimestamp(timestamp(since), dt.UTC)
+        scheduled = dt.datetime.fromtimestamp(timestamp(since - begins), dt.UTC)
         reading = f'{scheduled:%Y-%m-%d %H:%M} UTC 排定的那一次'
     return Alert(rule, kept, f'{job.namespace}/{job.cronjob}', reading)
 
@@ -3342,10 +3349,11 @@ def _cronjob(
     scheduled: Sequence[dt.timedelta] = (),
     succeeded: Sequence[dt.timedelta] = (),
     restarts: Sequence[dt.timedelta] = (),
+    begins: dt.timedelta = dt.timedelta(0),
 ) -> list[Series]:
-    """kube-state-metrics' series for the row's CronJob, one value per `interval`.
+    """kube-state-metrics' series for the row's CronJob from `begins` to `until`, one value per `interval`.
 
-    The CronJob's creation is published from the case's start, which it is at
+    The CronJob's creation is published from the start, which it is at
     or ahead of, and each scheduled run and each success at the time it names.
     kube-state-metrics restarts at each of `restarts`, for `RESTART`: each
     series that has a sample by then gets a stale marker there, and the value
@@ -3355,29 +3363,23 @@ def _cronjob(
 
     def times(at: Mapping[dt.timedelta, dt.timedelta]) -> dict[dt.timedelta, Point]:
         """`at` as points: each time it holds, from the time it is keyed by."""
-        published: dict[dt.timedelta, Point] = {time: timestamp(named) for time, named in at.items()}
+        published: dict[dt.timedelta, Point] = {time: timestamp(named - begins) for time, named in at.items()}
         for start in restarts:
             end = start + RESTART
             assert not [time for time in at if start <= time < end], f'{job.cronjob}: a value inside a restart'
             if any(time < start for time in at):
                 published[start] = STALE
-                published[end] = timestamp(at[max(time for time in at if time <= end)])
-        return published
+                published[end] = timestamp(at[max(time for time in at if time <= end)] - begins)
+        return _begun(published, begins)
 
-    out = [series('kube_cronjob_created', labels, times({dt.timedelta(0): created}), until, interval)]
+    out = [series('kube_cronjob_created', labels, times({dt.timedelta(0): created}), until - begins, interval)]
     for metric, at in (
         ('kube_cronjob_status_last_schedule_time', scheduled),
         ('kube_cronjob_status_last_successful_time', succeeded),
     ):
         if at:
-            out.append(series(metric, labels, times({time: time for time in at}), until, interval))
+            out.append(series(metric, labels, times({time: time for time in at}), until - begins, interval))
     return out
-
-
-def _job_case(job: ScheduledJob, kind: str, inputs: Sequence[Series], checks: Sequence[Check]) -> Case:
-    """A case of the row's on its clock, which is a run of its own (`SCHEDULED_JOB_PARTS`)."""
-    name, clock = f'{job.namespace}/{job.cronjob}: {kind}', _clock(job)
-    return Case(name, inputs, checks, clock, part=name, evaluation=clock)
 
 
 def _healthy(
@@ -3388,10 +3390,13 @@ def _healthy(
     first: dt.timedelta,
     run: dt.timedelta,
     created: dt.timedelta = dt.timedelta(0),
+    begins: dt.timedelta = dt.timedelta(0),
 ) -> list[Series]:
     """The row's CronJob, its runs scheduled from `first` on, a period apart, and each succeeding `run` after it."""
     runs = [first + job.period * k for k in range((until - first) // job.period + 1)]
-    return _cronjob(job, until, clock, created=created, scheduled=runs, succeeded=[at + run for at in runs])
+    return _cronjob(
+        job, until, clock, created=created, scheduled=runs, succeeded=[at + run for at in runs], begins=begins
+    )
 
 
 def scheduled_jobs(group: Group) -> Iterator[Case]:
@@ -3410,9 +3415,6 @@ def scheduled_jobs(group: Group) -> Iterator[Case]:
       run, succeeding late, and failing after a success -- and
       kube-state-metrics' restarts (`_restarted`). On another row each would
       prove the same logic again at other numbers.
-
-    Each case is a run of its own, on its row's clock (`_clock`), so that the
-    workers share them and no run grows with the rows.
     """
 
     def rules(job: ScheduledJob) -> tuple[Rule, Rule]:
@@ -3420,115 +3422,155 @@ def scheduled_jobs(group: Group) -> Iterator[Case]:
         return group.rule(f'{job.alert}Stale', **selected), group.rule(f'{job.alert}Failed', **selected)
 
     for job in SCHEDULED_ROWS:
-        yield _beside_the_others(job, *rules(job))
+        yield from _beside_the_others(job, *rules(job))
     yield from _scenarios(RESTARTED_ROW, *rules(RESTARTED_ROW))
     yield from _restarted(RESTARTED_ROW, *rules(RESTARTED_ROW))
 
 
-def _beside_the_others(job: ScheduledJob, stale: Rule, failed: Rule) -> Case:
-    """The row's first run fails and no other follows, while every other row's CronJob runs healthily.
+def _beside_the_others(job: ScheduledJob, stale: Rule, failed: Rule) -> Iterator[Case]:
+    """The row's first run fails and no other follows, while every other row's CronJob runs healthily: around the run's deadline, and around the row's `max_age`.
 
     Each check reads every row's alerts of its kind, so that a rule reading
     another row's CronJob is seen, also where the two rows share an alert's
-    name. Between the first threshold and the last a check reads the alerts of
-    that threshold's kind alone, since a deadline can end within a margin of
-    `max_age`.
+    name. An alert is a function of the times its CronJob's series name, and
+    of how long it has held for the failed one, so the first case begins just
+    ahead of the failed run and the second just ahead of the `max_age`, and
+    neither runs through the row's period.
 
     Every other row's CronJob was created twice its `max_age` ahead of the
-    case, and its first run is scheduled a step into it. So at every check
+    row's, and its first run is scheduled a step after that. So at every check
     its success alone keeps its alerts silent, and each of its rules is
     held to read it, however long its period is. Each of its runs succeeds a
     step after it is scheduled, the soonest its series spell, so that no
     evaluation finds one late.
     """
-    clock = _clock(job)
+    clock = ROW_CLOCK
     margin = clock * MARGIN_STEPS
     due, old = job.period + job.deadline, conventions.max_age(job.period)
-    until = old + margin * 2
-    stales, faileds = (sorted({f'{row.alert}{kind}' for row in SCHEDULED_ROWS}) for kind in ('Stale', 'Failed'))
 
-    def reads(at: dt.timedelta, names: Sequence[str], *firing: Alert) -> list[Check]:
-        return [Check(at, name, [alert for alert in firing if alert.rule['alert'] == name]) for name in names]
+    def case(kind: str, begins: dt.timedelta, edge: dt.timedelta, rule: Rule, since: dt.timedelta) -> Case:
+        """The names of `rule`'s kind, `margin` to either side of the time `edge` it fires at."""
+        names = sorted({f'{row.alert}{rule["alert"].removeprefix(job.alert)}' for row in SCHEDULED_ROWS})
+        after = edge + margin
+        return Case(
+            f'{job.namespace}/{job.cronjob}: the first run fails, every other CronJob healthy, {kind}',
+            [
+                *_cronjob(job, after, clock, scheduled=[job.period], begins=begins),
+                *(
+                    one
+                    for row in SCHEDULED_ROWS
+                    if row != job
+                    for one in _healthy(
+                        row,
+                        after,
+                        clock,
+                        first=clock,
+                        run=clock,
+                        created=conventions.max_age(row.period) * -2,
+                        begins=begins,
+                    )
+                ),
+            ],
+            [
+                *(Check(edge - margin - begins, name) for name in names),
+                *(
+                    Check(
+                        after - begins,
+                        name,
+                        [_job_alert(rule, job, after, since, begins)] if name == rule['alert'] else [],
+                    )
+                    for name in names
+                ),
+            ],
+            clock,
+            evaluation=clock,
+        )
 
-    return _job_case(
-        job,
-        EVERY_ROW_CASE,
-        [
-            *_cronjob(job, until, clock, scheduled=[job.period]),
-            *(
-                one
-                for row in SCHEDULED_ROWS
-                if row != job
-                for one in _healthy(
-                    row, until, clock, first=clock, run=clock, created=conventions.max_age(row.period) * -2
-                )
-            ),
-        ],
-        [
-            *reads(due - margin, [*stales, *faileds]),
-            *reads(due + margin, faileds, _job_alert(failed, job, due + margin, job.period)),
-            *reads(old - margin, stales),
-            *reads(
-                old + margin,
-                [*stales, *faileds],
-                _job_alert(stale, job, old + margin, dt.timedelta(0)),
-                _job_alert(failed, job, old + margin, job.period),
-            ),
-        ],
-    )
+    yield case('at its deadline', job.period - margin, due, failed, job.period)
+    yield case('at its max_age', old - 2 * margin, old, stale, dt.timedelta(0))
+
+
+def _scenario(
+    job: ScheduledJob,
+    kind: str,
+    inputs: Sequence[Series],
+    checks: Sequence[Check],
+    begins: dt.timedelta = dt.timedelta(0),
+) -> Case:
+    """A case from `begins` on, whose checks are timed from the CronJob's creation as its series' times are."""
+    timed = [replace(check, at=check.at - begins) for check in checks]
+    return Case(f'{job.namespace}/{job.cronjob}: {kind}', inputs, timed, EVALUATION_INTERVAL)
 
 
 def _scenarios(job: ScheduledJob, stale: Rule, failed: Rule) -> Iterator[Case]:
-    """The row's CronJob healthy, never scheduled, failing its first run, succeeding late, and failing after success."""
+    """The row's CronJob healthy, never scheduled, failing its first run, succeeding late, and failing after success.
+
+    A case whose first check is about one run begins just ahead of that run.
+    """
 
     def fire(rule: Rule, at: dt.timedelta, since: dt.timedelta) -> list[Alert]:
-        return [_job_alert(rule, job, at, since)]
+        return [_job_alert(rule, job, at, since, begins)]
 
     def quiet(*at: dt.timedelta) -> list[Check]:
         return [Check(time, rule['alert']) for time in at for rule in (stale, failed)]
 
     period, deadline, age = job.period, job.deadline, conventions.max_age(job.period)
-    clock = _clock(job)
+    clock = EVALUATION_INTERVAL
     margin, run = clock * MARGIN_STEPS, clock * RUN_STEPS
+    begins = dt.timedelta(0)
     until = period * 5
-    yield _job_case(
+    yield _scenario(
         job,
         'every run succeeds',
         _healthy(job, until, clock, first=period, run=run),
         quiet(period / 2, period + deadline + margin, age + margin, period * 2 + deadline + margin),
     )
-    yield _job_case(
+    # Long enough ahead of the `max_age` that a failed alert would have waited out its deadline.
+    begins = age - deadline - 2 * margin
+    yield _scenario(
         job,
         'never scheduled',
-        _cronjob(job, until, clock),
+        _cronjob(job, until, clock, begins=begins),
         [
             *quiet(age - margin),
             Check(age + margin, stale['alert'], fire(stale, age + margin, dt.timedelta(0))),
             Check(age + margin, failed['alert']),
         ],
+        begins,
     )
-    yield _job_case(
+    begins = period - margin
+    yield _scenario(
         job,
         'the first run fails',
-        _cronjob(job, until, clock, scheduled=[period]),
+        _cronjob(job, until, clock, scheduled=[period], begins=begins),
         [
             *quiet(period + deadline - margin),
             Check(period + deadline + margin, failed['alert'], fire(failed, period + deadline + margin, period)),
             Check(age + margin, stale['alert'], fire(stale, age + margin, dt.timedelta(0))),
             Check(age + margin, failed['alert'], fire(failed, age + margin, period)),
         ],
+        begins,
     )
-    yield _job_case(
+    yield _scenario(
         job,
         'the first run succeeds just inside its deadline',
-        _cronjob(job, until, clock, scheduled=[period], succeeded=[period + deadline - margin]),
+        _cronjob(job, until, clock, scheduled=[period], succeeded=[period + deadline - margin], begins=begins),
         quiet(period + deadline - 2 * margin, period + deadline + margin, age + margin),
+        begins,
     )
+    begins = period * 2 - margin
     recovery = period * 3 + run
-    yield _job_case(
+    yield _scenario(
         job,
         'a run fails after one succeeds, and the next succeeds',
-        _cronjob(job, until, clock, scheduled=[period, period * 2, period * 3], succeeded=[period + run, recovery]),
+        _cronjob(
+            job,
+            until,
+            clock,
+            scheduled=[period, period * 2, period * 3],
+            succeeded=[period + run, recovery],
+            begins=begins,
+        ),
         [
             *quiet(period * 2 + deadline - margin),
             Check(
@@ -3545,6 +3587,7 @@ def _scenarios(job: ScheduledJob, stale: Rule, failed: Rule) -> Iterator[Case]:
             Check(recovery - margin, failed['alert'], fire(failed, recovery - margin, period * 3)),
             *quiet(recovery + margin),
         ],
+        begins,
     )
 
 
@@ -3558,44 +3601,66 @@ def _restarted(job: ScheduledJob, stale: Rule, failed: Rule) -> Iterator[Case]:
     not hold back.
     """
     period, deadline, age = job.period, job.deadline, conventions.max_age(job.period)
-    clock = _clock(job)
+    clock = EVALUATION_INTERVAL
     margin = clock * MARGIN_STEPS
+    begins = period - margin
     inside = period + clock * (deadline / 2 // clock)
     after = age + margin * 2
     during = after + RESTART / 2
     until = after + RESTART + margin
-    yield _job_case(
+    yield _scenario(
         job,
         'kube-state-metrics restarts while the first run fails',
-        _cronjob(job, until, clock, scheduled=[period], restarts=[inside, after]),
+        _cronjob(job, until, clock, scheduled=[period], restarts=[inside, after], begins=begins),
         [
             Check(period + deadline - margin, failed['alert']),
             Check(
                 period + deadline + margin,
                 failed['alert'],
-                [_job_alert(failed, job, period + deadline + margin, period)],
+                [_job_alert(failed, job, period + deadline + margin, period, begins)],
             ),
-            Check(during, stale['alert'], [_job_alert(stale, job, during, dt.timedelta(0))]),
-            Check(during, failed['alert'], [_job_alert(failed, job, during, period)]),
+            Check(during, stale['alert'], [_job_alert(stale, job, during, dt.timedelta(0), begins)]),
+            Check(during, failed['alert'], [_job_alert(failed, job, during, period, begins)]),
         ],
+        begins,
     )
     back = period * 2 + clock * (deadline / 2 // clock)
+    # Long enough ahead of the restart that the alert has waited out its deadline.
+    begins = back - RESTART - deadline - margin * 2
     until = back + margin * 2
-    yield _job_case(
+    yield _scenario(
         job,
         'a run fails, and the next succeeds as kube-state-metrics comes back from a restart',
-        _cronjob(job, until, clock, scheduled=[period, period * 2], succeeded=[back], restarts=[back - RESTART]),
+        _cronjob(
+            job,
+            until,
+            clock,
+            scheduled=[period, period * 2],
+            succeeded=[back],
+            restarts=[back - RESTART],
+            begins=begins,
+        ),
         [
             Check(
-                back - RESTART - margin, failed['alert'], [_job_alert(failed, job, back - RESTART - margin, period * 2)]
+                back - RESTART - margin,
+                failed['alert'],
+                [_job_alert(failed, job, back - RESTART - margin, period * 2, begins)],
             ),
-            Check(back - RESTART / 2, failed['alert'], [_job_alert(failed, job, back - RESTART / 2, period * 2)]),
+            Check(
+                back - RESTART / 2, failed['alert'], [_job_alert(failed, job, back - RESTART / 2, period * 2, begins)]
+            ),
             Check(back + margin, failed['alert']),
         ],
+        begins,
     )
 
 
 # -- scrape-targets -----------------------------------------------------------------
+
+#: How often the family's cases are evaluated: a target that fails and one that
+#: answers change nothing between two whole minutes, and the pendings are
+#: minutes long. The family is the widest there is, a rule for each job.
+TARGETS_CLOCK = _minutes(1)
 
 
 def scrape_targets(group: Group) -> Iterator[Case]:
@@ -3603,154 +3668,177 @@ def scrape_targets(group: Group) -> Iterator[Case]:
 
     The jobs are the ones the declared family watches, read off its rules, and
     each has a target of its own, on a cloud node for each of `CLOUD_JOBS`.
-    The cases that need one job of them take the first. `ScraperDown` and the
-    per-job alerts are timed by `TARGET_DOWN_PENDING`, which each is declared
-    to wait out. A job is one alert carrying the job
+    `ScraperDown` and the per-job alerts are timed by `TARGET_DOWN_PENDING`,
+    which each is declared to wait out. A job is one alert carrying the job
     alone, however many of its targets fail and whichever way.
+
+    The per-job alerts are one template over the job's name. So every job's
+    is held to read its own job, and no other's, in the cases where the jobs
+    fail in turn; and a case about what the template does with a job's
+    samples takes one job alone (`_one_target_down`).
     """
-    scraper = group.rule(SCRAPER_DOWN.alert)
-    jobs = sorted(rule['labels'][JOB_LABEL] for rule in group.rules if rule['alert'] == TARGET_DOWN)
+    scraper, cut_off = group.rule(SCRAPER_DOWN.alert), group.rule(CLOUD_NODES_UNREACHABLE.alert)
+    watched = {rule['labels'][JOB_LABEL]: rule for rule in group.rules if rule['alert'] == TARGET_DOWN}
+    # Every cloud job but the last at one end, and the last at the other: with
+    # all of them down at once, the cloud nodes are out of reach.
+    jobs = [*CLOUD_JOBS[:-1], *sorted(set(watched) - set(CLOUD_JOBS)), CLOUD_JOBS[-1]]
     instances = {job: f'10.0.0.{index}:8080' for index, job in enumerate(jobs, start=1)}
     pending = TARGET_DOWN_PENDING
-    until = _minutes(40)
     start = dt.timedelta(0)
-    stops = _minutes(10)
 
-    def up(job: str, points: Mapping[dt.timedelta, Point], instance: str | None = None) -> Series:
+    def up(job: str, points: Mapping[dt.timedelta, Point], until: dt.timedelta, instance: str | None = None) -> Series:
         node = {'node': conventions.CLOUD_NODES[0]} if job in CLOUD_JOBS else {}
         return series('up', {JOB_LABEL: job, 'instance': instance or instances[job], **node}, points, until)
 
-    def healthy(*skip: str) -> list[Series]:
-        return [up(job, {start: 1}) for job in jobs if job not in skip]
+    def down(*names: str) -> list[Alert]:
+        return [Alert(watched[job], {JOB_LABEL: job}, job) for job in names]
 
-    def down(job: str, *, at: dt.timedelta) -> Check:
-        rule = group.rule(TARGET_DOWN, **{JOB_LABEL: job})
-        return Check(at, TARGET_DOWN, [Alert(rule, {JOB_LABEL: job}, job)])
+    # Each job is away long enough that its alert is read twice, and the jobs
+    # go two margins apart, so each check has the alert of the job before last
+    # ended, of the last two firing, and of the next not yet.
+    apart = 2 * MARGIN
+    gone = {job: _minutes(5) + apart * index for index, job in enumerate(jobs)}
+    back = {job: at + pending + 2 * apart for job, at in gone.items()}
+    read = [at + pending + MARGIN for at in gone.values()]
+    until = read[-1] + 2 * apart
+    ways: Mapping[str, Point] = {"each target's scrape fails": 0, 'each target leaves service discovery': STALE}
+    for way, sample in ways.items():
+        yield Case(
+            f'{way}, one after another, and reports again',
+            [up(job, {start: 1, gone[job]: sample, back[job]: 1}, until) for job in jobs],
+            [
+                Check(gone[jobs[0]] + pending - MARGIN, TARGET_DOWN),
+                *(
+                    Check(at, TARGET_DOWN, down(*(job for job in jobs if gone[job] + pending < at < back[job])))
+                    for at in (*read, until)
+                ),
+                *(Check(at, rule['alert']) for at in (*read, until) for rule in (scraper, cut_off)),
+            ],
+            evaluation=TARGETS_CLOCK,
+        )
 
-    def quiet(*at: dt.timedelta) -> list[Check]:
-        return [Check(time, TARGET_DOWN) for time in at]
-
-    in_reach = Check(until - MARGIN, CLOUD_NODES_UNREACHABLE.alert)
+    until = _minutes(40)
+    stops = _minutes(10)
     # The home on the internet until every scrape stops.
     written = series(ISSUE_WRITES, ISSUE_WRITES_LABELS, {**_writes([stops / 2, stops - MARGIN]), stops: None}, until)
-
-    yield Case(
-        'every target reports',
-        healthy(),
-        [*quiet(stops, until - MARGIN), Check(until - MARGIN, scraper['alert']), in_reach],
-    )
-    for job in jobs:
-        yield Case(
-            f"{job}: the target's scrape fails",
-            [*healthy(job), up(job, {start: 1, stops: 0})],
-            [
-                *quiet(stops + pending - MARGIN),
-                down(job, at=stops + pending + MARGIN),
-                Check(stops + pending + MARGIN, scraper['alert']),
-                in_reach,
-            ],
-        )
-        yield Case(
-            f'{job}: the target leaves service discovery',
-            [*healthy(job), up(job, {start: 1, stops: STALE})],
-            [
-                *quiet(stops + pending - MARGIN),
-                down(job, at=stops + pending + MARGIN),
-                Check(stops + pending + MARGIN, scraper['alert']),
-            ],
-        )
-        yield Case(
-            f'{job}: no target ever reports',
-            healthy(job),
-            [*quiet(pending - MARGIN), down(job, at=pending + MARGIN)],
-        )
-    first = jobs[0]
+    in_reach = Check(until - MARGIN, CLOUD_NODES_UNREACHABLE.alert)
     # A series that ends with no marker is read until its last sample is a
     # query step old, five minutes at vmalert's default (`TARGET_DOWN_PENDING`).
     step = _minutes(5)
     yield Case(
-        f"{first}: the target's series ends with no marker",
-        [*healthy(first), up(first, {start: 1, stops: None})],
-        [
-            *quiet(stops + pending, stops + step + pending - MARGIN),
-            down(first, at=stops + step + pending + 2 * MARGIN),
-        ],
-    )
-    yield Case(
         "vmagent stops: every target's series ends with no marker, within one scrape of one another",
         [
-            *(up(job, {start: 1, stops + SCRAPE_INTERVAL * (index % 2): None}) for index, job in enumerate(jobs)),
+            *(
+                up(job, {start: 1, stops + SCRAPE_INTERVAL * (index % 2): None}, until)
+                for index, job in enumerate(jobs)
+            ),
             written,
         ],
         [
-            *quiet(*(stops + _minutes(m) for m in (4, 5, 6, 7, 10, 15, 20))),
+            *(Check(stops + _minutes(m), TARGET_DOWN) for m in (4, 5, 6, 7, 10, 15, 20)),
             Check(stops + step + pending - 2 * MARGIN, scraper['alert']),
             Check(stops + step + pending + 2 * MARGIN, scraper['alert'], [Alert(scraper)]),
             Check(until - MARGIN, scraper['alert'], [Alert(scraper)]),
             in_reach,
         ],
+        evaluation=TARGETS_CLOCK,
     )
     yield Case(
         'every target leaves service discovery at once',
-        [*(up(job, {start: 1, stops: STALE}) for job in jobs), written],
+        [*(up(job, {start: 1, stops: STALE}, until) for job in jobs), written],
         [
-            *quiet(*(stops + _minutes(m) for m in (1, 4, 6, 10))),
+            *(Check(stops + _minutes(m), TARGET_DOWN) for m in (1, 4, 6, 10)),
             Check(stops + pending - MARGIN, scraper['alert']),
             Check(stops + pending + MARGIN, scraper['alert'], [Alert(scraper)]),
             in_reach,
         ],
+        evaluation=TARGETS_CLOCK,
     )
-    yield Case(
-        f"{first}: two targets' scrapes fail",
-        [*healthy(first), up(first, {start: 1, stops: 0}), up(first, {start: 1, stops: 0}, '10.0.0.98:8080')],
-        [*quiet(stops + pending - MARGIN), down(first, at=stops + pending + MARGIN)],
-    )
-    yield Case(
-        f"{first}: one target's scrape fails and another leaves service discovery",
-        [*healthy(first), up(first, {start: 1, stops: 0}), up(first, {start: 1, stops: STALE}, '10.0.0.98:8080')],
-        [*quiet(stops + pending - MARGIN), down(first, at=stops + pending + MARGIN)],
-    )
-    restarted = pending - 2 * MARGIN
-    yield Case(
-        f'{first}: the target restarts, the new one reporting inside the pending after the old one leaves',
-        [
-            *healthy(first),
-            up(first, {start: 1, stops: STALE}),
-            up(first, {stops + restarted: 1}, '10.0.0.99:8080'),
-        ],
-        quiet(stops + MARGIN, stops + restarted - MARGIN, stops + pending + MARGIN, until - MARGIN),
-    )
-    yield Case(
-        f"{first}: the target's scrape fails for less than the pending",
-        [*healthy(first), up(first, {start: 1, stops: 0, stops + pending - MARGIN: 1})],
-        quiet(*(stops + _minutes(m) for m in (2, 4, 5, 6, 10))),
-    )
+
+    yield from _one_target_down(jobs[-2], watched, up)
     yield from _cloud_nodes_cut_off(group, jobs)
+
+
+def _one_target_down(
+    job: str,
+    watched: Mapping[str, Rule],
+    up: Callable[..., Series],
+) -> Iterator[Case]:
+    """What the per-job alert's template does with one job's samples, beside a cloud node's target that reports."""
+    pending, start, stops = TARGET_DOWN_PENDING, dt.timedelta(0), _minutes(5)
+    until = stops + pending + _minutes(10)
+    fails: Mapping[dt.timedelta, Point] = {start: 1, stops: 0}
+    leaves: Mapping[dt.timedelta, Point] = {start: 1, stops: STALE}
+    fires = [Alert(watched[job], {JOB_LABEL: job}, job)]
+
+    def case(name: str, targets: Sequence[Mapping[dt.timedelta, Point]], checks: Sequence[Check]) -> Case:
+        return Case(
+            f'{job}: {name}',
+            [
+                up(CLOUD_JOBS[0], {start: 1}, until),
+                *(up(job, points, until, f'10.0.1.{index}:8080') for index, points in enumerate(targets)),
+            ],
+            checks,
+            among=[watched[job]],
+            evaluation=TARGETS_CLOCK,
+        )
+
+    def fires_from(begins: dt.timedelta, margin: dt.timedelta = MARGIN) -> list[Check]:
+        return [Check(begins + pending - MARGIN, TARGET_DOWN), Check(begins + pending + margin, TARGET_DOWN, fires)]
+
+    yield case('no target ever reports', [], fires_from(start))
+    # Read as the case above reads the vmagent that stops.
+    yield case(
+        "the target's series ends with no marker",
+        [{start: 1, stops: None}],
+        [Check(stops + pending, TARGET_DOWN), *fires_from(stops + _minutes(5), 2 * MARGIN)],
+    )
+    yield case("two targets' scrapes fail", [fails, fails], fires_from(stops))
+    yield case("one target's scrape fails and another leaves service discovery", [fails, leaves], fires_from(stops))
+    restarted = pending - 2 * MARGIN
+    yield case(
+        'the target restarts, the new one reporting inside the pending after the old one leaves',
+        [leaves, {stops + restarted: 1}],
+        [
+            Check(at, TARGET_DOWN)
+            for at in (stops + MARGIN, stops + restarted - MARGIN, stops + pending + MARGIN, until - MARGIN)
+        ],
+    )
+    yield case(
+        "the target's scrape fails for less than the pending",
+        [{**fails, stops + pending - MARGIN: 1}],
+        [Check(stops + _minutes(m), TARGET_DOWN) for m in (2, 4, 5, 6, 10)],
+    )
 
 
 def _cloud_nodes_cut_off(group: Group, jobs: Sequence[str]) -> Iterator[Case]:
     """Every cloud node out of vmagent's reach, with the home on the internet and without it, one of them alone, and all for less than the alert waits.
 
-    Every watched job has a target on each cloud node and one at home, which
+    Every job has a target on each cloud node and one at home, which
     answers throughout, so a job's own alert is due in each case but for what
-    holds it back. The home is on the internet while the issue receiver writes,
+    holds it back, the same in every job's: the cases read it of a cloud job
+    and of another, and the one in which nothing holds it back, of every
+    watched job. The home is on the internet while the issue receiver writes,
     and its writes lie as far apart as they come: the check-in's repeat, the
     group interval after it, and a minute for a second attempt.
     """
     cut_off = group.rule(CLOUD_NODES_UNREACHABLE.alert)
     alert = cut_off['alert']
     pending = _pending(cut_off)
+    two = (jobs[0], jobs[-2])
+    per_job = {job: group.rule(TARGET_DOWN, **{JOB_LABEL: job}) for job in jobs}
+    among = [cut_off, *(per_job[job] for job in two)]
     start = dt.timedelta(0)
     cut = _minutes(14)
     until = cut + _minutes(80)
     apart = ISSUE_LEG_REPEAT + HEARTBEAT_GROUP_INTERVAL + _minutes(1)
 
-    def targets(cloud: Mapping[str, Mapping[dt.timedelta, Point]]) -> list[Series]:
+    def targets(cloud: Mapping[str, Mapping[dt.timedelta, Point]], names: Sequence[str] = two) -> list[Series]:
         nodes = {**{node: {start: 1} for node in conventions.ALL_NODES}, **cloud}
         return [
             series('up', {JOB_LABEL: job, 'instance': f'{node}:{job}', 'node': node}, points, until)
             for node, points in nodes.items()
-            for job in jobs
+            for job in names
         ]
 
     def every(points: Mapping[dt.timedelta, Point]) -> list[Series]:
@@ -3788,6 +3876,8 @@ def _cloud_nodes_cut_off(group: Group, jobs: Sequence[str]) -> Iterator[Case]:
             *firing(cut + pending + MARGIN, back - MARGIN),
             Check(back + MARGIN, alert),
         ],
+        among=among,
+        evaluation=TARGETS_CLOCK,
     )
     unlisted = cut + pending + _minutes(5)
     yield Case(
@@ -3808,30 +3898,37 @@ def _cloud_nodes_cut_off(group: Group, jobs: Sequence[str]) -> Iterator[Case]:
             *firing(cut + pending + MARGIN, unlisted - MARGIN),
             *silent(unlisted + HOME_ONLINE_WINDOW + 2 * MARGIN, until),
         ],
+        among=among,
+        evaluation=TARGETS_CLOCK,
     )
     yield Case(
         'one cloud node is cut off',
-        [*targets({conventions.CLOUD_NODES[0]: {start: 1, cut: 0}}), always],
+        [*targets({conventions.CLOUD_NODES[0]: {start: 1, cut: 0}}, jobs), always],
         [
-            Check(until - MARGIN, alert),
+            Check(cut + pending + MARGIN, alert),
             Check(
                 cut + TARGET_DOWN_PENDING + MARGIN,
                 TARGET_DOWN,
-                [Alert(group.rule(TARGET_DOWN, **{JOB_LABEL: job}), {JOB_LABEL: job}, job) for job in jobs],
+                [Alert(per_job[job], {JOB_LABEL: job}, job) for job in jobs],
             ),
         ],
+        evaluation=TARGETS_CLOCK,
     )
     short = cut + TARGET_DOWN_PENDING + MARGIN
     yield Case(
         'every cloud node is cut off for less than the alert waits',
         [*every({start: 1, cut: 0, short: 1}), always],
         [*held_back(cut), *silent(cut, cut + pending + MARGIN)],
+        among=among,
+        evaluation=TARGETS_CLOCK,
     )
     returns = cut + _minutes(40)
     yield Case(
         'the whole home is offline from the moment of a write on, and KubeSpan is back some minutes after the internet',
         [*every({start: 1, cut: 0, returns + _minutes(6): 1}), online((start, cut), (returns, until))],
         [*held_back(cut), *silent(cut, until)],
+        among=among,
+        evaluation=TARGETS_CLOCK,
     )
     yield Case(
         'the whole home is offline, and the cloud nodes stay cut off once it has the internet again',
@@ -3841,6 +3938,8 @@ def _cloud_nodes_cut_off(group: Group, jobs: Sequence[str]) -> Iterator[Case]:
             *silent(cut, returns + pending - MARGIN),
             *firing(returns + pending + 2 * MARGIN, until - MARGIN),
         ],
+        among=among,
+        evaluation=TARGETS_CLOCK,
     )
     stops, resumes = cut + _minutes(21), cut + _minutes(45)
     yield Case(
@@ -3852,6 +3951,8 @@ def _cloud_nodes_cut_off(group: Group, jobs: Sequence[str]) -> Iterator[Case]:
             *silent(stops + HOME_ONLINE_WINDOW + 2 * MARGIN, resumes + pending - MARGIN),
             *firing(resumes + pending + 2 * MARGIN, until - MARGIN),
         ],
+        among=among,
+        evaluation=TARGETS_CLOCK,
     )
 
 
@@ -4960,22 +5061,8 @@ def api_server(group: Group) -> Iterator[Case]:
     yield Case("the legacy cluster's API server alone", _legacy(inputs), samples=_empty(group, at))
 
 
-@dataclass(frozen=True)
-class Family:
-    """How a declared group is evaluated: its cases, and in how many runs."""
-
-    cases: Callable[[Group], Iterator[Case]]
-    parts: Sequence[str] = ('',)
-    """The runs of `vmalert-tool` the cases are split across, each the cases whose `part` is its own.
-
-    Each run evaluates the whole group, since a case holds every alert of a
-    name, and only the cases are divided: a family whose cases together run
-    long is split so that each run stays well inside `COMMAND_TIMEOUT`, and
-    the runs are cases of their own, which the workers share. A case that
-    alone would run long is evaluated on a coarser clock instead
-    (`BACKUP_CLOCK`, `_clock`), since no split shortens one case, and a case
-    evaluated at an interval the family's others are not is a run of its own,
-    since a run reads one interval."""
+type Family = Callable[[Group], Iterator[Case]]
+"""A declared group's cases."""
 
 
 # -- An application's scrape ---------------------------------------------------------
@@ -5032,7 +5119,7 @@ def scraped_family(own: Callable[[Group], Iterator[Case]]) -> Family:
         yield from _application_targets(group)
         yield from own(group)
 
-    return Family(cases)
+    return cases
 
 
 #: The labels the portal's series carry beside their own, as its scrape writes them.
@@ -5534,28 +5621,6 @@ def _exim(group: Group) -> Iterator[Case]:
 #: The scheduled-job family's group, by the name the program declares it under.
 SCHEDULED_JOBS_GROUP = 'scheduled-jobs'
 
-#: The case `scheduled_jobs` gives every row.
-EVERY_ROW_CASE = 'the first run fails, every other CronJob healthy'
-#: The cases it gives `RESTARTED_ROW` beside that one, and those that restart kube-state-metrics.
-SCHEDULED_JOB_CASES = (
-    'every run succeeds',
-    'never scheduled',
-    'the first run fails',
-    'the first run succeeds just inside its deadline',
-    'a run fails after one succeeds, and the next succeeds',
-)
-RESTART_CASES = (
-    'kube-state-metrics restarts while the first run fails',
-    'a run fails, and the next succeeds as kube-state-metrics comes back from a restart',
-)
-#: The scheduled-job family's runs, one per case, named as the case is.
-SCHEDULED_JOB_PARTS = (
-    *(f'{job.namespace}/{job.cronjob}: {EVERY_ROW_CASE}' for job in SCHEDULED_ROWS),
-    *(f'{RESTARTED_ROW.namespace}/{RESTARTED_ROW.cronjob}: {kind}' for kind in (*SCHEDULED_JOB_CASES, *RESTART_CASES)),
-)
-
-
-#: The labels each series of `worker-gua-sync` carries beside its own.
 WORKER_GUA_SYNC_TARGET = {JOB_LABEL: worker_gua_sync.JOB, 'instance': '192.168.70.10:9966'}
 
 
@@ -5790,34 +5855,34 @@ def _listener(group: Group) -> Iterator[Case]:
 
 #: Each declared group's cases, by the group's name.
 FAMILIES: Mapping[str, Family] = {
-    'alert-channel': Family(alert_channel),
-    'nodes': Family(nodes),
-    'workloads': Family(workloads),
-    'portal': Family(portal),
-    'hath-readings': Family(hath_readings),
-    'backup-freshness': Family(backup_freshness, parts=('', BACKUPS_RESTARTED)),
-    BACKUP_SIZE_GROUP: Family(backup_sizes_family),
-    WORKER_GUA_SYNC_GROUP: Family(worker_gua_sync_family),
-    'volumes': Family(volumes),
-    'certificates': Family(certificates),
-    'metrics-store': Family(metrics_store),
-    'log-store': Family(log_store),
-    'homelab-host': Family(host),
-    SCHEDULED_JOBS_GROUP: Family(scheduled_jobs, parts=SCHEDULED_JOB_PARTS),
-    'scrape-targets': Family(scrape_targets),
-    'kubeconfig-copy': Family(kubeconfig_copy),
-    'etcd': Family(etcd),
-    'cpu': Family(cpu),
-    'memory': Family(memory),
-    'disk': Family(disk),
-    'network': Family(network),
-    'load-classes': Family(load_classes),
-    'apiserver': Family(api_server),
+    'alert-channel': alert_channel,
+    'nodes': nodes,
+    'workloads': workloads,
+    'portal': portal,
+    'hath-readings': hath_readings,
+    'backup-freshness': backup_freshness,
+    BACKUP_SIZE_GROUP: backup_sizes_family,
+    WORKER_GUA_SYNC_GROUP: worker_gua_sync_family,
+    'volumes': volumes,
+    'certificates': certificates,
+    'metrics-store': metrics_store,
+    'log-store': log_store,
+    'homelab-host': host,
+    SCHEDULED_JOBS_GROUP: scheduled_jobs,
+    'scrape-targets': scrape_targets,
+    'kubeconfig-copy': kubeconfig_copy,
+    'etcd': etcd,
+    'cpu': cpu,
+    'memory': memory,
+    'disk': disk,
+    'network': network,
+    'load-classes': load_classes,
+    'apiserver': api_server,
     authelia.METRICS.job: scraped_family(_portal),
-    authelia.GATE_RULES.name: Family(_gate),
+    authelia.GATE_RULES.name: _gate,
     hath.METRICS.job: scraped_family(_hath),
     exim.METRICS.job: scraped_family(_exim),
-    runners.NAME: Family(runners_family),
+    runners.NAME: runners_family,
 }
 
 
@@ -5857,24 +5922,8 @@ async def groups_fixture() -> dict[str, Group]:
     return groups
 
 
-#: Every `vmalert-tool` run, by its family and its part.
-RUNS = [
-    pytest.param(name, part, id=f'{name}[{part}]' if part else name)
-    for name in FAMILIES
-    for part in FAMILIES[name].parts
-]
-
-
 def test_every_declared_group_has_cases(groups: dict[str, Group]) -> None:
     assert set(groups) == set(FAMILIES)
-
-
-@pytest.mark.parametrize('name', FAMILIES)
-def test_every_case_is_in_a_run_and_every_run_has_cases(groups: dict[str, Group], name: str) -> None:
-    """A case whose part names no run would be evaluated by none, and a run with no case passes on nothing."""
-    parts = [case.part for case in FAMILIES[name].cases(groups[name])]
-
-    assert set(parts) == set(FAMILIES[name].parts)
 
 
 @pytest.mark.parametrize('name', FAMILIES)
@@ -5889,7 +5938,7 @@ def test_every_rule_of_the_group_fires_in_a_check_and_every_alert_is_silent_in_o
     value in some case, and with none in another.
     """
     group = groups[name]
-    cases = list(FAMILIES[name].cases(group))
+    cases = list(FAMILIES[name](group))
     checks = [check for case in cases for check in case.checks]
     fired = [alert.rule for check in checks for alert in check.firing]
     alerts = [rule for rule in group.rules if 'alert' in rule]
@@ -5905,38 +5954,46 @@ def test_every_rule_of_the_group_fires_in_a_check_and_every_alert_is_silent_in_o
 
 
 @pytest.mark.timeout(CASE_TIMEOUT)
-@pytest.mark.parametrize(('name', 'part'), RUNS)
+@pytest.mark.parametrize('name', FAMILIES)
 def test_the_groups_alerts_are_what_each_case_says_they_are(
-    groups: dict[str, Group], name: str, part: str, tmp_path: Path
+    groups: dict[str, Group], name: str, tmp_path: Path
 ) -> None:
+    """One run of the tool over the family, each case a file of its own: a file has one set of rules and one interval.
+
+    The tool stops at the first file that fails, and names the case in what it prints.
+    """
     tool = pinned_tools.located(VMALERT_TOOL)
     group = groups[name]
-    rules = tmp_path / 'rules.yaml'
-    rules.write_text(yaml.safe_dump({'groups': [{'name': group.name, 'rules': list(group.rules)}]}, sort_keys=False))
-    cases = [case for case in FAMILIES[name].cases(group) if case.part == part]
-    evaluations = {case.evaluation for case in cases}
-    assert len(evaluations) == 1, f'the cases of one run are evaluated at {sorted(evaluations)}'
-    tests = tmp_path / 'tests.yaml'
-    tests.write_text(
-        yaml.safe_dump(
-            {
-                'rule_files': [rules.name],
-                'evaluation_interval': conventions.duration(evaluations.pop()),
-                'tests': [_test(case, group.name) for case in cases],
-            },
-            sort_keys=False,
-            width=1 << 20,
+    files: list[str] = []
+    for index, case in enumerate(FAMILIES[name](group)):
+        rules = _evaluated(case, group)
+        written = tmp_path / f'rules-{index}.yaml'
+        written.write_text(_yaml({'groups': [{'name': group.name, 'rules': rules}]}))
+        test = tmp_path / f'case-{index}.yaml'
+        test.write_text(
+            _yaml(
+                {
+                    'rule_files': [written.name],
+                    'evaluation_interval': conventions.duration(_step(case, rules)),
+                    'tests': [_test(case, group.name)],
+                }
+            )
         )
-    )
+        files.append(f'--files={test.name}')
     # Its storage is a temporary directory, made under the case's own.
     result = process_sessions.run(
-        [tool, 'unittest', f'--files={tests.name}'],
+        [tool, 'unittest', *files],
         timeout=COMMAND_TIMEOUT,
         cwd=tmp_path,
         env={**os.environ, 'TMPDIR': str(tmp_path)},
         text=True,
     )
     assert result.returncode == 0, f'{result.stdout}\n{result.stderr}'
+
+
+def _yaml(data: object) -> str:
+    # libyaml's emitter, which writes the longest cases in a fraction of the time.
+    return yaml.dump(data, Dumper=yaml.CSafeDumper, sort_keys=False, width=1 << 20)
 
 
 def test_vmalert_tool_is_the_release_of_the_vmalert_the_stack_chart_installs() -> None:
