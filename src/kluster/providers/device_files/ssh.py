@@ -77,7 +77,6 @@ number.
 
 from __future__ import annotations
 
-import asyncio
 import shlex
 from dataclasses import dataclass, field
 from enum import IntEnum, unique
@@ -93,6 +92,8 @@ __all__ = (
     'DEFAULT_TIMEOUT',
     'DIRECTORY',
     'IDENTITY_FORMAT',
+    'KEEPALIVE_COUNT',
+    'KEEPALIVE_INTERVAL',
     'REGULAR_EMPTY_FILE',
     'REGULAR_FILE',
     'SYMBOLIC_LINK',
@@ -121,9 +122,29 @@ __all__ = (
 
 #: How long a single command or the handshake may take. Long enough for the
 #: device's own `skopeo copy` to download a root filesystem image and for
-#: `umoci` to write it out, each of which is one command; short enough that an
-#: unreachable device fails its resource instead of hanging the deployment.
+#: `umoci` to write it out, each of which is one command; short enough that a
+#: command that never ends fails its resource instead of hanging the deployment.
 DEFAULT_TIMEOUT = 600.0
+
+#: After how many seconds without a word `asyncssh` asks the device whether it is
+#: there, and how many such questions may go unanswered before it closes the
+#: connection. The server answers them beside a command that runs, however long
+#: that takes.
+#:
+#: A silence ends in some two minutes, the time that Linux gives a dial that
+#: nobody answers (tcp(7), `tcp_syn_retries`), so a device that goes away under
+#: an operation is given up as one that was not there to begin with. A cut of the
+#: path is outlived for about half of that, since a connection is heard again
+#: only at TCP's next retry, and those come ever further apart. The cut that a
+#: restart of the machine that carries the overlay makes is one of seconds
+#: (physical/gateway.md §1.1).
+KEEPALIVE_INTERVAL = 5.0
+KEEPALIVE_COUNT = 24
+
+#: The sentence of an operation that lost its connection.
+_CONNECTION_LOST = (
+    'the connection to the device was lost before the command answered; whether it took effect is not known'
+)
 
 #: The words `stat`'s `%F` gives for the kinds a caller here asks about. A
 #: resource compares them because existence alone does not say what is at a
@@ -374,7 +395,9 @@ def client_credential(private_key: str) -> asyncssh.SSHKey:
 
 
 class Runner(Protocol):
-    """The one asyncssh method the transport uses, named so a test can stand in."""
+    """What the transport uses of an asyncssh connection, named so a test can stand in."""
+
+    def is_closed(self) -> bool: ...
 
     async def run(
         self,
@@ -502,26 +525,33 @@ class SshTransport:
     async def _sh(self, command: str, *, stdin: bytes | None = None) -> CommandResult:
         # `encoding=None` keeps stdout bytes: an artifact marker is text but a
         # payload is not, and one channel serves both.
-        completed = await self._connection.run(
-            command,
-            input=stdin if stdin is not None else b'',
-            encoding=None,
-            check=False,
-            timeout=self._timeout,
-        )
+        try:
+            completed = await self._connection.run(
+                command,
+                input=stdin if stdin is not None else b'',
+                encoding=None,
+                check=False,
+                timeout=self._timeout,
+            )
+        except asyncssh.TimeoutError as exc:
+            # Whose own text is empty.
+            raise TimeoutError(
+                f'the command did not answer within {self._timeout:g} s; whether it took effect is not known'
+            ) from exc
+        except asyncssh.Error as exc:
+            if self._connection.is_closed():
+                raise RuntimeError(_CONNECTION_LOST) from exc
+            raise
+        if completed.exit_status is None:
+            # A command that was under way when the connection closed comes
+            # back without a status and without an exception.
+            raise RuntimeError(_CONNECTION_LOST)
         stdout = cast('bytes | None', completed.stdout) or b''
         stderr = cast('bytes | None', completed.stderr) or b''
-        status = completed.exit_status
-        return CommandResult(
-            # A process killed by a signal reports no status at all; treating
-            # that as a failure is the only safe reading.
-            exit_status=status if isinstance(status, int) else 1,
-            stdout=stdout,
-            stderr=stderr.decode(errors='replace'),
-        )
+        return CommandResult(exit_status=completed.exit_status, stdout=stdout, stderr=stderr.decode(errors='replace'))
 
 
-async def connect(device: Device, *, timeout: float = DEFAULT_TIMEOUT) -> asyncssh.SSHClientConnection:
+async def connect(device: Device) -> asyncssh.SSHClientConnection:
     """Open one connection to one device, refusing anything but the pinned key.
 
     The caller closes it.
@@ -529,18 +559,18 @@ async def connect(device: Device, *, timeout: float = DEFAULT_TIMEOUT) -> asyncs
     known_hosts = pinned_host_keys(device.host_key)
     client_key = client_credential(device.private_key)
     try:
-        return await asyncio.wait_for(
-            asyncssh.connect(
-                device.host,
-                port=device.port,
-                username=device.username,
-                client_keys=[client_key],
-                known_hosts=known_hosts,
-                x509_trusted_certs=None,
-                agent_path=None,
-                config=None,
-            ),
-            timeout,
+        return await asyncssh.connect(
+            device.host,
+            port=device.port,
+            username=device.username,
+            client_keys=[client_key],
+            known_hosts=known_hosts,
+            x509_trusted_certs=None,
+            agent_path=None,
+            config=None,
+            connect_timeout=DEFAULT_TIMEOUT,
+            keepalive_interval=KEEPALIVE_INTERVAL,
+            keepalive_count_max=KEEPALIVE_COUNT,
         )
     except asyncssh.HostKeyNotVerifiable as exc:
         raise RuntimeError(

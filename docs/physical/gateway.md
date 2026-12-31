@@ -555,21 +555,27 @@ authority, and the very next apply would push the tree the device had
 just rejected.
 
 **One machine is actuated last, and that is a fact about the deployment
-rather than about the device.** The apply reaches the box over
-ZeroTier, and the overlay daemon carrying that session is one of the
-machines being updated, so restarting it severs the session that asked
-for the restart. Three things make that safe. Nothing restarts that did
-not change, without which every apply would cut its own session. The
+rather than about the device.** The apply reaches the box over ZeroTier,
+and the overlay daemon carrying that session is one of the machines
+being updated, so restarting it cuts the path under the session that
+asked for the restart. The session outlives that cut, which is one of
+seconds: it is given up after some two minutes of silence
+(`KEEPALIVE_COUNT` in `providers/device_files/ssh.py`). It may not
+outlive a cut of more than a minute, nor a device that lost its sessions
+in the meantime, as one that rebooted has: an operation then fails,
+whether it was under way or began in the silence, and a second run goes
+on from there. Three things make that safe. Nothing restarts that did
+not change, without which every apply would cut its own path. The
 machine carrying the session is ordered behind **every other child of
 the gateway component** in the deployment graph — not merely behind the
 other machines, because once the device is a member any resource's
 session may ride that tunnel — which is where a push-time constraint
-belongs; the script itself carries no order at all, since at boot
-there is no apply in flight and nothing to protect. And an apply that
-dies there fails its own resource: every step is idempotent and that
+belongs; the script itself carries no order at all, since at boot there
+is no apply in flight and nothing to protect. And an apply that dies
+there fails its own resource: every step is idempotent and that
 machine's stamp has not been written yet, so the retry finds the work
-already done. During a first bring-up there is no overlay to sever —
-the container that will carry it is the thing being delivered — and the
+already done. During a first bring-up there is no overlay to sever — the
+container that will carry it is the thing being delivered — and the
 session runs over the device's LAN address instead (§2.5).
 
 **The resolvers are actuated one at a time, in the order the

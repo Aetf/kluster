@@ -318,8 +318,8 @@ async def test_the_session_asks_no_agent(keys: Keys, pinned: asyncssh.SSHAccepto
 #: What a command says to have the server hang up on it.
 DROP = 'drop'
 
-#: What a command says to have the server hold its answer back.
-HOLD = 'hold'
+#: What a command says to have the server never answer it.
+HANG = 'hang'
 
 
 @final
@@ -348,15 +348,13 @@ class Counted:
     given in production is one text.
 
     `connections` is every one it admitted, and `commands` how often each
-    command was sent. A command that says `HOLD`, or is in `holds`, is answered
-    once the event that `held` hands the case for it is set.
+    command was sent. `hung` is set once a command that hangs has arrived.
     """
 
     device: ssh.Device
     connections: list[asyncssh.SSHServerConnection] = field(default_factory=list[asyncssh.SSHServerConnection])
     commands: Counter[str] = field(default_factory=Counter[str])
-    holds: set[str] = field(default_factory=set[str])
-    held: asyncio.Queue[asyncio.Event] = field(default_factory=asyncio.Queue[asyncio.Event])
+    hung: asyncio.Event = field(default_factory=asyncio.Event)
 
     @property
     def made(self) -> int:
@@ -365,17 +363,15 @@ class Counted:
     def server(self) -> asyncssh.SSHServer:
         return _Admitting(self.connections)
 
-    async def answer(self, process: asyncssh.SSHServerProcess[Any]) -> None:
+    def answer(self, process: asyncssh.SSHServerProcess[Any]) -> None:
         command = process.command or ''
         self.commands[command] += 1
         if DROP in command:
             process.channel.get_connection().abort()
-            return
-        if HOLD in command or command in self.holds:
-            release = asyncio.Event()
-            self.held.put_nowait(release)
-            _ = await release.wait()
-        _answer(process)
+        elif HANG in command:
+            self.hung.set()
+        else:
+            _answer(process)
 
     def fall_silent(self) -> None:
         """Read nothing more of the connections there are, as a device that lost its power does not."""
@@ -411,17 +407,6 @@ async def counted(keys: Keys) -> AsyncGenerator[Counted]:
             connection.abort()
         server.close()
         await server.wait_closed()
-
-
-@final
-class Clock:
-    """The time `Sessions` reads, which moves only when a case moves it."""
-
-    def __init__(self) -> None:
-        self.time: float = 0
-
-    def __call__(self) -> float:
-        return self.time
 
 
 async def _asked(held: sessions.Sessions, device: ssh.Device, command: str = 'true') -> str:
@@ -471,7 +456,7 @@ async def test_a_write_whose_session_is_lost_fails_and_the_next_operation_is_on_
     """Nobody knows whether the write landed, so it is not sent again."""
     held = sessions.Sessions()
 
-    with pytest.raises(RuntimeError, match=DROP):
+    with pytest.raises(RuntimeError):
         async with held.operation(counted.device) as transport:
             _ = await transport.write(f'/data/{DROP}', b'bytes', mode='0644', owner=None)
 
@@ -480,75 +465,62 @@ async def test_a_write_whose_session_is_lost_fails_and_the_next_operation_is_on_
     assert counted.made == 2
 
 
+def _impatient(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Have a silence close a connection as soon as the keepalive can, for the cases that wait for that."""
+    monkeypatch.setattr(ssh, 'KEEPALIVE_INTERVAL', 0.02)
+    monkeypatch.setattr(ssh, 'KEEPALIVE_COUNT', 1)
+
+
 @pytest.mark.asyncio
-async def test_a_session_gone_quiet_that_still_answers_goes_on_being_shared(counted: Counted) -> None:
-    clock = Clock()
-    held = sessions.Sessions(now=clock)
+@pytest.mark.parametrize('silent', [False, True], ids=['under the command', 'before its channel is open'])
+async def test_a_command_that_loses_its_connection_raises_and_reports_no_status(
+    counted: Counted, monkeypatch: pytest.MonkeyPatch, silent: bool
+) -> None:
+    """`asyncssh` has a way of its own for each, and one of them reads as a command that ended."""
+    _impatient(monkeypatch)
+    held = sessions.Sessions()
     _ = await _asked(held, counted.device)
-    clock.time += sessions.QUIET + 1
+    if silent:
+        counted.fall_silent()
 
-    assert await _asked(held, counted.device) == ANSWER
-    assert counted.made == 1
+    with pytest.raises(RuntimeError):
+        _ = await _asked(held, counted.device, DROP)
 
 
 @pytest.mark.asyncio
-async def test_a_device_gone_silent_is_dialed_again_before_anything_is_asked_of_it(
+async def test_a_command_that_runs_out_of_time_has_not_lost_its_connection(
+    keys: Keys, pinned: asyncssh.SSHAcceptor
+) -> None:
+    async with await ssh.connect(keys.device(_port(pinned))) as connection:
+        with pytest.raises(TimeoutError):
+            _ = await ssh.SshTransport(connection, timeout=0).run('true')
+
+
+@pytest.mark.asyncio
+async def test_a_write_whose_device_goes_silent_fails_and_the_next_operation_is_on_a_new_one(
     counted: Counted, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Its connection still looks open. A command sent on it would wait for the bound of a command."""
-    clock = Clock()
-    held = sessions.Sessions(now=clock)
-    _ = await _asked(held, counted.device)
-    clock.time += sessions.QUIET + 1
-    counted.fall_silent()
-    monkeypatch.setattr(sessions, 'ANSWER_TIMEOUT', 0)
-
-    assert await _asked(held, counted.device, 'second') == ANSWER
-    assert counted.commands['second'] == 1
-    assert counted.made == 2
-
-
-@pytest.mark.asyncio
-async def test_an_operation_does_not_begin_on_a_session_retired_while_it_asked(counted: Counted) -> None:
-    """The device answers the question, and by then another operation's command has ended without an answer."""
-    clock = Clock()
-    held = sessions.Sessions(now=clock)
-    counted.holds.add('true')
-    long = asyncio.create_task(_asked(held, counted.device, HOLD))
-    _ = await counted.held.get()
-    clock.time += sessions.QUIET + 1
-    asking = asyncio.create_task(_asked(held, counted.device, 'second'))
-    answered = await counted.held.get()
-
-    _ = long.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        _ = await long
-    answered.set()
-
-    assert await asking == ANSWER
-    assert counted.made == 2
-
-
-@pytest.mark.asyncio
-async def test_a_command_cancelled_midway_leaves_its_neighbor_alone_and_its_session_to_nobody_new(
-    counted: Counted,
-) -> None:
+    """The connection still looks open, and the write would wait out the bound of a command, which is minutes."""
+    _impatient(monkeypatch)
     held = sessions.Sessions()
-    async with held.operation(counted.device) as neighbor:
-        long = asyncio.create_task(_asked(held, counted.device, HOLD))
-        _ = await counted.held.get()
-        _ = long.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            _ = await long
+    async with held.operation(counted.device) as transport:
+        writing = asyncio.create_task(transport.write(f'/data/{HANG}', b'bytes', mode='0644', owner=None))
+        _ = await counted.hung.wait()
+        counted.fall_silent()
+        with pytest.raises(RuntimeError):
+            _ = await writing
 
-        assert await _asked(held, counted.device) == ANSWER
-        assert counted.made == 2
-        assert (await neighbor.run('neighbor')).text == ANSWER
+    assert list(counted.commands.values()) == [1]
+    assert await _asked(held, counted.device) == ANSWER
+    assert counted.made == 2
 
 
 @pytest.mark.asyncio
 async def test_operations_waiting_on_one_dial_share_its_failure_and_outlive_each_other(keys: Keys) -> None:
-    """A gateway that is not there costs those waiting for it one dial, and one that gives up takes none along."""
+    """A gateway that is not there costs those waiting for it one dial, and one that gives up takes none along.
+
+    Whoever comes after the failure dials again.
+    """
     dials: list[asyncio.StreamWriter] = []
     dialed, gone = asyncio.Event(), asyncio.Event()
 
@@ -568,9 +540,12 @@ async def test_operations_waiting_on_one_dial_share_its_failure_and_outlive_each
             _ = await first
         gone.set()
         failures = await asyncio.gather(*others, return_exceptions=True)
+        assert [type(failure) for failure in failures] == [RuntimeError] * 2
+        assert len(dials) == 1
 
-    assert [type(failure) for failure in failures] == [RuntimeError] * 2
-    assert len(dials) == 1
+        with pytest.raises(RuntimeError):
+            _ = await _asked(held, device)
+        assert len(dials) == 2
 
 
 #: How long the process of the case below may take: a stop-loss, which only one

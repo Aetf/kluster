@@ -1599,6 +1599,9 @@ class Shell:
     session's standard input included.
     """
 
+    def is_closed(self) -> bool:
+        return False
+
     async def run(
         self,
         command: str,
@@ -1633,6 +1636,9 @@ class SessionShell:
     neither for an empty input, which `Shell`'s `subprocess` input cannot show:
     an empty one there still closes the pipe.
     """
+
+    def is_closed(self) -> bool:
+        return False
 
     async def run(
         self,
@@ -2758,6 +2764,9 @@ class Connection:
         self.commands: list[str] = []
         self.inputs: list[bytes] = []
 
+    def is_closed(self) -> bool:
+        return False
+
     async def run(
         self,
         command: str,
@@ -2775,7 +2784,7 @@ class Connection:
         return self.answers.pop(0)
 
 
-def answer(*, exit_status: int | None = 0, stdout: bytes = b'', stderr: bytes = b'') -> asyncssh.SSHCompletedProcess:
+def answer(*, exit_status: int = 0, stdout: bytes = b'', stderr: bytes = b'') -> asyncssh.SSHCompletedProcess:
     return asyncssh.SSHCompletedProcess(exit_status=exit_status, stdout=stdout, stderr=stderr)
 
 
@@ -2933,14 +2942,6 @@ def test_an_unreadable_stat_is_a_fault_rather_than_a_guess() -> None:
 
     with pytest.raises(RuntimeError, match='/data/x'):
         _ = asyncio.run(device.stat('/data/x'))
-
-
-def test_a_command_killed_by_a_signal_reports_a_failure() -> None:
-    """A signaled process has no exit status; reading that as success is the
-    one wrong answer available."""
-    device, _ = transport(answer(exit_status=None))
-
-    assert asyncio.run(device.run('true')).ok is False
 
 
 def test_modes_written_two_ways_compare_equal() -> None:
