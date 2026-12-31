@@ -95,6 +95,11 @@ dependencies = [
     # The Postgres client library that reads and deletes state-backend lock rows
     # (`kluster.scripts.state_backend.locks`); the `binary` extra bundles libpq.
     "psycopg[binary]>=3.3.10,<4",
+    # AWS's own client, which `credentials` makes the AWS seed and mints the
+    # archive bucket's keys with (`kluster.scripts.credentials.aws`): the layer
+    # under `boto3`, which adds nothing used here. Nearly all of its 33 MB
+    # installed is the models of every AWS service.
+    "botocore>=1.45.8,<2",
 ]
 
 [project.scripts]

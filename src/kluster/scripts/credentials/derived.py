@@ -45,7 +45,8 @@ escrowed and sealed from the escrow (`authelia_storage_key_seal`,
 the client bundle the state table's daily
 upkeep reaches the state backend with, issued from the escrowed CA
 (`state_backend_upkeep`); the state dumps' freshness key
-(`b2_freshness_dumps`); and the etcd
+(`b2_freshness_dumps`); the archive bucket's writer key
+(`aws_archive_writer`); and the etcd
 restore-verify's age identity, drawn here (below).
 
 The drill age identity is drawn here rather than minted anywhere, as the
@@ -129,7 +130,7 @@ from kluster.lib.state_backend import settings as appliance_settings
 
 from ... import conventions
 from ..state_backend import config as appliance
-from . import age, b2, cloudflare, entries, escrow, oci_iam, pki, pulumi_config, sealing
+from . import age, aws, b2, cloudflare, entries, escrow, oci_iam, pki, pulumi_config, sealing
 from .delivery import Delivery
 from .github_secrets import Forge, Slot
 from .kdbx import KdbxStore
@@ -224,6 +225,10 @@ OCI_PRIVATE_KEY_KEY = 'ociPrivateKey'
 B2_KEY_ID_KEY = 'b2ApplicationKeyId'
 B2_KEY_KEY = 'b2ApplicationKey'
 
+#: The stack the archive bucket is declared by, and so the slot its management
+#: key is delivered into. Fixed, for the reason `PHYSICAL_STACK` is.
+ARCHIVE_STACK = conventions.STACK_NAMES.apps
+
 #: The operator stack that declares the state-backend appliance, and therefore
 #: the slot its own B2 management key, its server key and certificate and its
 #: SSH host key are delivered into. Fixed, for the reason `PHYSICAL_STACK` is.
@@ -275,6 +280,8 @@ DRILL_AGE_IDENTITY_ROW = f'{conventions.DRILL}-age-identity'
 DRILL_CREDENTIALS_ROW = f'{conventions.DRILL}-credentials'
 ETCD_DRILL_AGE_IDENTITY_ROW = f'{conventions.sealed.ETCD_DRILL_IDENTITY.name}-age-identity'
 B2_FRESHNESS_DUMPS_ROW = 'b2-freshness-dumps'
+AWS_ARCHIVE_MANAGEMENT_ROW = 'aws-archive-management'
+AWS_ARCHIVE_WRITER_ROW = 'aws-archive-writer'
 B2_STATE_BACKEND_MANAGEMENT_ROW = f'b2-{conventions.STATE_BACKEND}-management'
 STATE_BACKEND_SERVER_ROW = f'{conventions.STATE_BACKEND}-server'
 STATE_BACKEND_HOST_KEY_ROW = f'{conventions.STATE_BACKEND}-host-key'
@@ -337,6 +344,7 @@ DRILL_HALVES = (DRILL_OCI_HALF, DRILL_B2_HALF)
 CLOUDFLARE_SEED_ENTRY = entries.SEEDS['cloudflare'].entry
 OCI_SEED_ENTRY = entries.SEEDS['oci'].entry
 B2_SEED_ENTRY = entries.SEEDS['b2'].entry
+AWS_SEED_ENTRY = entries.SEEDS['aws'].entry
 
 
 def _stack_in_reach(stack: pulumi_config.Stack) -> None:
@@ -2030,6 +2038,52 @@ def b2_freshness_dumps(kit: KdbxStore, *, sealer: sealing.Sealer, seed_entry: st
     log.info(
         "the cluster's dump-age check lists the dump prefix as %s (%s) from the apply that hands it the sealed %s",
         b2.FRESHNESS_DUMPS_NAME,
+        delivered.key_id,
+        value.name,
+    )
+    return delivered.key_id
+
+
+def aws_archive_management(kit: KdbxStore, *, stack: pulumi_config.Stack, seed_entry: str = AWS_SEED_ENTRY) -> str:
+    """Mint the archive bucket's management key into a stack's config. Returns its key id.
+
+    The bucket's settings and no object in it (`aws.MANAGEMENT`), as the B2
+    management key carries no file capability. Both halves are secrets, for
+    the reason `b2_management`'s are, and the stack's passphrase and backend
+    are found before the seed is read (`_stack_in_reach`).
+    """
+    delivered, _ = Delivery.deliver(
+        open_slot=lambda: _stack_in_reach(stack),
+        mint=lambda: aws.mint_archive_key(kit, seed_entry=seed_entry, role=aws.MANAGEMENT),
+        push=lambda key: stack.fill(
+            secret={conventions.AWS_ACCESS_KEY_ID: key.key_id, conventions.AWS_SECRET_ACCESS_KEY: key.secret},
+            plain={},
+            holds=f'{aws.MANAGEMENT.name} ({key.key_id})',
+        ),
+    )
+    return delivered.key_id
+
+
+def aws_archive_writer(kit: KdbxStore, *, sealer: sealing.Sealer, seed_entry: str = AWS_SEED_ENTRY) -> str:
+    """Mint the archive bucket's writer key and seal it into the stack that declares it. Returns its key id.
+
+    `aws.WRITER`: it lists, reads and writes the bucket's objects and deletes
+    no version of one. Sealed under the row the census gives it
+    (`conventions.sealed.ARCHIVE_WRITER_KEY`), whose stack is held to exist
+    before the seed is read. The predecessor is retired once the ciphertext
+    is written, so a failure before that leaves the key the cluster holds
+    live, but for a run that found two keys and made room by deleting that one
+    (`aws._make_room`).
+    """
+    value = conventions.sealed.ARCHIVE_WRITER_KEY
+    delivered, _ = Delivery.deliver(
+        open_slot=lambda: sealer.stack(value),
+        mint=lambda: aws.mint_archive_key(kit, seed_entry=seed_entry, role=aws.WRITER),
+        push=lambda key: sealer.deliver(value, {'AWS_ACCESS_KEY_ID': key.key_id, 'AWS_SECRET_ACCESS_KEY': key.secret}),
+    )
+    log.info(
+        'the copy into the archive bucket is written as %s (%s) from the apply that hands it the sealed %s',
+        aws.WRITER.name,
         delivered.key_id,
         value.name,
     )

@@ -3684,12 +3684,13 @@ def test_every_sealed_value_is_declared_by_a_stack_of_the_census() -> None:
     assert {value.stack for value in conventions.sealed.VALUES.values()} <= set(conventions.STACK_NAMES)
 
 
-def test_every_value_credentials_seals_but_a_backed_namespaces_writer_key_is_sealed_strict() -> None:
+def test_every_value_credentials_seals_but_a_repository_secrets_writer_key_is_sealed_strict() -> None:
     # Name and namespace bound into the ciphertext: nothing about one of these
     # will be renamed. A backed namespace's writer key is the exception, opened
-    # under every repository Secret's name in its namespace (`test_sealing`);
+    # under every repository Secret's name in its namespace (`test_sealing`),
+    # and the archive bucket's is another, opened under its claim's;
     # the etcd snapshots' writer key, which one Secret reads, is not.
-    writer = set(conventions.sealed.NAMESPACE_WRITER_KEYS)
+    writer = {*conventions.sealed.NAMESPACE_WRITER_KEYS, conventions.sealed.ARCHIVE_WRITER_KEY}
     others = {value.scope for value in conventions.sealed.VALUES.values() if value not in writer}
 
     assert others == {conventions.sealed.SealingScope.STRICT}

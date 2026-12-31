@@ -36,7 +36,7 @@ from pathlib import Path
 
 from kluster.lib import bundle, stack_environment
 
-from . import b2, cloudflare, entries, escrow, masters, oci_iam, pulumi_config, workstation
+from . import aws, b2, cloudflare, entries, escrow, masters, oci_iam, pulumi_config, workstation
 from .kdbx import KdbxError, KdbxStore, kit_stands_at, require_writable
 from .masters import CredentialRejected, Prompt
 
@@ -175,7 +175,7 @@ def create_seed(
     `kdbx.put`, which replaces an existing entry's identifier and its secret
     both, and the OCI key file through `kdbx.attach`, which deletes an
     attachment of the same name first; B2 then retires the seed's other keys
-    at the platform and OCI the user's, so a run against a present row leaves
+    at the platform, and OCI and AWS the user's, so a run against a present row leaves
     one credential standing, the new one (a superseded Cloudflare token stays,
     for the dashboard to delete). That is what makes `seed <member> create`
     the repair for a row that is present in the kit but dead at its platform
@@ -209,6 +209,8 @@ def create_seed(
             _ = cloudflare.adopt_seed(token=_read_console_token(seed), seeds=kit, seed_entry=where)
         case entries.B2:
             _ = b2.create_seed(root=root(masters.B2, prompt), seeds=kit, seed_entry=where)
+        case entries.AWS:
+            _ = aws.create_seed(root=root(masters.AWS, prompt), seeds=kit, seed_entry=where)
         case _ if seed.kind == 'console':
             _record_console_seed(seed, prompt, into=kit, entry=where)
         case _:  # pragma: no cover - every §2 row is one of the above
@@ -489,9 +491,9 @@ def prove_account(kit: KdbxStore, seed: entries.Seed) -> None:
     its own first write, and nothing else**: reachable on its own so that
     `rotate` can make every row's before any row's first write. What it takes
     to answer is the platform's business -- the OCI tenancy is stored on the
-    row, and the B2 account is knowable only by authorizing as the seed -- so
-    what a check happens to catch on the way (a B2 key that no longer
-    authenticates, the network) is incidental, and what falls outside the
+    row, and the B2 and AWS accounts are knowable only by authenticating as
+    the seed -- so what a check happens to catch on the way (a key that no
+    longer authenticates, the network) is incidental, and what falls outside the
     definition lands at the row as it always did: a dead OCI key is met by the
     OCI row's own listing, once the recovery row has re-wrapped -- its repair
     is `credentials --kdbx <successor> seed oci create`, after which the same
@@ -500,8 +502,8 @@ def prove_account(kit: KdbxStore, seed: entries.Seed) -> None:
     neither has an account check.
 
     The row handed in is the live one (`live`): the successor's where it
-    already holds a complete row, the kit's otherwise. A resumed run's B2 row
-    is one the account no longer accepts once the first run retired it, and
+    already holds a complete row, the kit's otherwise. A resumed run's B2 or
+    AWS row is one the account no longer accepts once the first run retired it, and
     the check authorizes as the row it is handed.
 
     A seed family that mints its own successor adds its account check here as
@@ -515,6 +517,8 @@ def prove_account(kit: KdbxStore, seed: entries.Seed) -> None:
             oci_iam.verify_tenancy(oci_iam.load_seed(kit, seed.entry).tenancy)
         case entries.B2:
             b2.verify_account(b2.Session.from_entry(kit, seed.entry).account_id)
+        case entries.AWS:
+            aws.verify_account(aws.Session.from_entry(kit, seed.entry).account_id)
         case _ if seed.mints_own_successor:
             raise KdbxError(
                 f'rotating {seed.member} is in the register (§2) but its account check is not in the pre-flight'
@@ -545,7 +549,7 @@ def holds(store: KdbxStore, seed: entries.Seed) -> bool:
     """Whether `store` holds a complete row for `seed`: its own reader would succeed on it.
 
     Each family that has a reader answers for itself (`escrow.holds_recovery`,
-    `oci_iam.holds_seed`, `b2.holds_seed`); a console-made row is complete
+    `oci_iam.holds_seed`, `b2.holds_seed`, `aws.holds_seed`); a console-made row is complete
     when both halves `put` writes are there. A row that fails this is treated
     as absent and written over, which every writer does on its own.
     """
@@ -556,6 +560,8 @@ def holds(store: KdbxStore, seed: entries.Seed) -> bool:
             return oci_iam.holds_seed(store, seed.entry)
         case entries.B2:
             return b2.holds_seed(store, seed.entry)
+        case entries.AWS:
+            return aws.holds_seed(store, seed.entry)
         case _:
             return (
                 store.has(seed.entry)
@@ -639,7 +645,7 @@ def rotate(
     successor that already holds its row: it mints nothing and asks for
     nothing, and finishes the retirement it owes -- the recovery arm re-wraps
     to the key the successor holds, opening every ciphertext with that key or
-    the retired one; the OCI and B2 arms authorize as the successor's key and
+    the retired one; the OCI, B2 and AWS arms authorize as the successor's key and
     retire every other; the Cloudflare arm re-verifies the stored token
     without a paste; a manual row is skipped. A completed rotation re-run is
     therefore a no-op at every platform, and reports every row. The retired
@@ -705,6 +711,8 @@ def rotate(
                     _ = _adopt_pasted_seed(seed, into=into, rotated=rotated)
             case entries.B2:
                 _ = b2.rotate_seed(kit, seed_entry=seed.entry, into=into)
+            case entries.AWS:
+                _ = aws.rotate_seed(kit, seed_entry=seed.entry, into=into)
             case _ if seed.kind == 'console':
                 # No verifier to run: a row the successor holds is what the
                 # operator pasted, and asking again would replace it.

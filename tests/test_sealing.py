@@ -284,14 +284,13 @@ def written(stacks: Stacks, value: conventions.sealed.SealedValue) -> dict[str, 
 # -- sealing ------------------------------------------------------------------
 
 
-#: Every value but the backed namespaces' writer keys, which open under any
-#: name in their namespace (below); the etcd snapshots' writer key is strict.
-STRICT = {
-    name: value
-    for name, value in conventions.sealed.VALUES.items()
-    if value not in conventions.sealed.NAMESPACE_WRITER_KEYS
+#: The writer keys a repository Secret carries under its claim's name, which
+#: open under any name in their namespace (below); every other value is strict,
+#: the etcd snapshots' writer key among them.
+NAMESPACE_WRITER_KEYS = {
+    value.name: value for value in (*conventions.sealed.NAMESPACE_WRITER_KEYS, conventions.sealed.ARCHIVE_WRITER_KEY)
 }
-NAMESPACE_WRITER_KEYS = {value.name: value for value in conventions.sealed.NAMESPACE_WRITER_KEYS}
+STRICT = {name: value for name, value in conventions.sealed.VALUES.items() if name not in NAMESPACE_WRITER_KEYS}
 
 
 @pytest.mark.parametrize('value', STRICT.values(), ids=STRICT)

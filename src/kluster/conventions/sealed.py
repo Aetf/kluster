@@ -62,6 +62,7 @@ from kluster.conventions.sso import CONNECTORS, Connector, Redirects
 
 __all__ = (
     'ALERT_WEBHOOK',
+    'ARCHIVE_WRITER_KEY',
     'AUTHELIA_STORAGE_KEY',
     'B2_FRESHNESS_DUMPS',
     'BGP_PASSWORD',
@@ -511,6 +512,25 @@ RUNNER_REGISTRATION = SealedValue(
 )
 
 
+#: The archive bucket's writer key: the IAM access key the copy of immich's
+#: library is written with, and read back with for a restore, which can delete
+#: an object and no version of one (credentials.md §3). `credentials derived
+#: aws-archive-writer mint` mints it from the AWS seed and seals it here.
+#: Sealed namespace-wide, as a backed namespace's writer keys are: the Secret
+#: that carries it is a repository Secret, under its claim's name. Its data
+#: keys are the fields a mover reads the key's two halves from
+#: (`WRITER_KEY_FIELDS`).
+ARCHIVE_WRITER_KEY = SealedValue(
+    name='writer-archive',
+    namespace='immich',
+    keys=tuple(sorted(WRITER_KEY_FIELDS)),
+    stack=STACK_NAMES.apps,
+    sealed_by=SealingCommand('aws-archive-writer', 'mint'),
+    scope=SealingScope.NAMESPACE_WIDE,
+    unread="immich's component declares neither the archive bucket nor the claim whose copy the key writes",
+)
+
+
 #: The stack that declares what reads a backed namespace's writer keys, for
 #: each namespace where that is not `apps`: a namespace the platform holds,
 #: whose consumers `k8s-base` declares beside the rest of that namespace -- the
@@ -619,6 +639,7 @@ VALUES: Mapping[str, SealedValue] = MappingProxyType(
             CONNECTOR_SECRETS,
             QBITTORRENT_API_KEY,
             RUNNER_REGISTRATION,
+            ARCHIVE_WRITER_KEY,
             *NAMESPACE_WRITER_KEYS,
         )
     }

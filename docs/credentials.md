@@ -241,7 +241,9 @@ facts about them.
     namespace-wide instead, by their own `seal` out of `physical`'s state,
     so that one ciphertext opens under every name in its namespace (§3);
     the same `seal` seals the etcd snapshots' writer key strict, since one
-    Secret reads it.
+    Secret reads it. The archive bucket's writer key is sealed
+    namespace-wide too, by its `mint`, since the Secret that carries it is
+    named by its claim.
 
     **A sealed value is on `main` before what reads it.** A value a
     program cannot run without stops the run where it is read
@@ -418,8 +420,8 @@ which can make them too, so a Central token in the kit would keep
 nothing off the runtime path (§1 rule 4).
 
 **Account roots are not in this set.** Console logins and their MFA
-recovery codes for the five provider accounts (OCI tenancy, GitHub,
-Cloudflare, Backblaze, ZeroTier Central) are a *precondition* of the
+recovery codes for the provider accounts (OCI tenancy, GitHub,
+Cloudflare, Backblaze, AWS, ZeroTier Central) are a *precondition* of the
 system rather than a credential it manages: nothing scripted reads
 them, and every seed below is minted through a console exactly once
 and self-reproduces from then on. They live in the operator's personal
@@ -437,18 +439,32 @@ derived github-admin record`; so is the ZeroTier Central API token. What
 is a root is the GitHub account itself, which no §3 row can replace and
 which nothing in this repository opens.
 
-Two of them are nonetheless *used* from the workstation, both by a
-script, because the seeds they mint cannot be minted by anything
+Some are nonetheless *used* from the workstation, each by a
+script, because the seed it mints cannot be minted by anything
 smaller: an OCI API key belonging to a user who may manage users,
-groups and policies in the tenancy, and the B2 account master key,
-which re-seeds B2 after a total loss. (Cloudflare
+groups and policies in the tenancy; the B2 account master key,
+which re-seeds B2 after a total loss; and an access key of the AWS
+account, its root user's or that of an identity that may create IAM
+users and policies. (Cloudflare
 has no such root: its only job would have been minting the seed, and
 the platform forbids that. A token minted through the API may not carry
 token-management permissions, so nothing can mint a credential of the
 seed's own class.)
 
-**One acquisition chain serves both**, consulted per field rather
-than per root, first hit wins:
+**The AWS root is a sign-in rather than a key somebody keeps.** The
+`aws` CLI signs in with the console's own login and hands over a key of
+that sign-in, which is an access key id, a secret access key and a
+session token, and lapses within minutes. The root's environment
+variables are the ones the CLI exports a key under, `AWS_ACCESS_KEY_ID`,
+`AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`, so a subshell around
+the one command that needs the root takes it straight from the CLI (§4.1
+stage 13), and there is nothing for `remember` to keep. A long-lived key
+serves as well, and has no session token, so that field may be absent.
+
+**One acquisition chain serves them all**, consulted per field rather
+than per root, first hit wins. The session token alone is not looked for
+by itself: it goes with the key it was issued with, from the layer that
+holds that key's other fields, or asked for where they are.
 
 1.  the **desktop secret store**, one credential at a time;
 2.  the root's **token file**, a workstation slot (§1 rule 6) — the
@@ -497,6 +513,7 @@ that rotation incomplete.
 | OCI seed API key (its own user, group and policy: manage users, groups, policies and compartments in the tenancy) | The per-stack OCI users and their API keys, and the compartment each is confined to; each reader's user and API key (§3) | **Yes** — IAM creates users and keys, its own included |
 | Cloudflare seed token (**API Tokens Write**, and **Zone Read** on all zones) | Every zone-scoped Cloudflare token (§3) | No — a minted token may not carry token permissions, so no token can mint this one |
 | B2 seed key (`writeKeys`/`deleteKeys` + bucket admin) | The management keys and every prefix-scoped writer key | **Yes** — `b2_create_key`. The account's *master* key is an account root and lives in the personal estate, borrowed only to re-seed |
+| AWS seed access key (its own IAM user, `kluster-seed`, under the path `/kluster/`: make, read and delete users under that path, put a policy on one and delete it, and make, list and delete their access keys; a user is made, and a policy put on one, only with the permissions boundary below) | The archive bucket's management key and its writer key (§3), each on an IAM user of its own | **Yes** — its own user lies under the same path, so it makes and deletes its own access keys |
 | **Recovery key** (an age X25519 identity; its public recipient is committed here, its private half is kit-only) | Nothing — it *opens* the escrowed copy of every locally-generated secret (§2.2) | Generated, not minted (§2.2) |
 
 The one "No" row is the whole manual surface of a rotation: the
@@ -531,6 +548,20 @@ already holds a token of that template as an "account root" holds the
 seed once it carries both permissions. What the seed *does* mint is
 §3's tokens, which carry zone permissions and no token permissions —
 the class the platform does allow.
+
+**The AWS seed can hand out one bucket and nothing else.** Every user it
+makes carries a managed policy, `kluster-archive-boundary`, as its
+permissions boundary: S3 on the archive bucket
+(`conventions.BUCKET_ARCHIVE`) and its objects. A key of such a user can do
+no more than that, whatever policy the seed puts on it. The seed may
+make a user, or put a policy on one, only where the user carries that
+boundary, by a condition on both calls (`iam:PermissionsBoundary`). It has
+no call that changes the boundary, or that gives a user another, and its
+own user carries none, so it cannot change its own policy either. So
+whoever holds the seed can read, write and delete the archive bucket whole,
+and reaches nothing else in the account. A change of the boundary or of the
+seed's policy reaches the account by `credentials seed aws create`, which
+borrows the account root; a rotation of the seed carries neither.
 
 **Which OCI identity API touches the OCI row.** A tenancy with identity
 domains keeps users, groups, group membership and user credentials in
@@ -940,6 +971,8 @@ held there until it is drawn again.
 | B2 reader key (etcd snapshots) | B2 seed key (via `physical`) | `listFiles + readFiles` on `etcd/` and nothing else: no write, so whatever runs with it cannot plant the object a recovery takes for the newest snapshot, and no `listBuckets`, since its consumer downloads a file it has just listed | Pulumi state (`physical`, `backup_keys`, under `etcd-reader`) · SealedSecret (`k8s-base`, `sealedSecrets.reader-etcd`, in the etcd backup's namespace, sealed strict, by `credentials derived b2-reader seal`) | the daily etcd restore-verify in the cluster (cluster/storage.md §5), which lists `etcd/` and downloads the newest snapshot with it; and `etcd-snapshot fetch` on a workstation, which reads it out of `physical`'s state and takes a snapshot out of the bucket for a recovery (operations.md §3.7) |
 | B2 dump key (micro) | minted through the `state-backend` stack, with its own B2 management key; rotated by a generation bump in its configuration | `writeFiles` alone, dump prefix | Pulumi state (`state-backend`, its committed checkpoint) · on-box (Ignition) | state-backend pg_dump timer |
 | B2 freshness key (state dumps) | B2 seed key (`credentials derived b2-freshness-dumps mint`) | `listFiles` alone, confined to the dump prefix of the appliance's bucket: names, never a byte | SealedSecret (`k8s-base`, `sealedSecrets.b2-freshness-dumps`, in the `monitoring` namespace) | The cluster's hourly dump-age check, the CronJob `state-backend-dumps`, which reads the Secret (state-backend.md §6) |
+| AWS management key (archive bucket) | AWS seed access key (`credentials derived aws-archive-management mint`) | On the archive bucket alone, by its own IAM user: create it, read each of its settings, and write its versioning, lifecycle, public access block, ownership controls and tags. No object is read, written or deleted with it, and no bucket deleted. The excess, which the platform cannot scope away: `ListBucket`, which the provider's first read of a bucket is authorized by, also lists the objects' names. It can shorten the lifecycle that keeps old versions, and every run of a pull request holds it, since `apps` is previewed there (§1 rule 6); such a run is a trusted writer's (threat-model.md §3.1) | Pulumi config secret (`apps`, `awsAccessKeyId` and `awsSecretAccessKey`) | `apps`, whose program declares the bucket with it |
+| AWS writer key (archive bucket) | AWS seed access key (`credentials derived aws-archive-writer mint`) | On the archive bucket alone, by its own IAM user: list it, its versions and its unfinished uploads; put, get and restore objects, and get an old version of one; delete an object. **No `DeleteObjectVersion`**: what it deletes or overwrites stays behind as a version, for as long as the bucket's lifecycle keeps one, and it can change neither the lifecycle nor the versioning | SealedSecret (`apps`, `sealedSecrets.writer-archive`, in the immich namespace, sealed namespace-wide) | the mover that copies immich's library into the bucket, and a restore of it |
 | GitHub App key (dispatch) | Made on the App's own page (no key API) | Signs a JWT for that App alone, which mints a per-run installation token carrying contents:write on `kluster`, the one repository the App is installed on. The residual: the key is a repository secret any same-repository job can read, and its token pushes non-workflow files to `kluster`'s unprotected branches and merges any `kluster` pull request whose required checks are green and that changes no workflow file — `main`'s protection requires checks and restricts nobody (threat-model.md §3.2). It writes no workflow file (no `workflows` permission; architecture.md §4.3). What it reaches counts as reachable by whatever can start a run that reads the key (threat-model.md §2.7) | escrow as `github/dispatch-key` · `kluster` repository secret (`DISPATCH_APP_PRIVATE_KEY`) | `sdk-regenerate.yml`, whose push onto a renovate branch is the App's act so that the pushed head's runs start on their own (ci.md §3) |
 | GitHub App key (trigger) | Made on the App's own page (no key API), and escrowed and sealed by `credentials derived github-trigger-key record` | The same, for a per-run installation token carrying actions:write on `kluster`. The residual: the sealed copy opens to whatever opens the cluster, an unmerged ref's run among them (threat-model.md §3.1), and the Actions write its token holds (threat-model.md §2.7) is accepted (threat-model.md §4) | escrow as `github/trigger-key` · SealedSecret (`k8s-base`, `sealedSecrets.github-trigger-key`, in the monitoring namespace, sealed from the escrow) · ops-repo secret (`TRIGGER_APP_PRIVATE_KEY`) | Weekly drift trigger, the ops repo's `drift-trigger.yml`, from the repository secret; nothing in the cluster reads the sealed copy yet (`SealedValue.unread`) |
 | GitHub App key (alerts) | Made on the App's own page (no key API), and escrowed and sealed by `credentials derived github-alerts-key record` | Signs a JWT for that App alone, which mints a one-hour installation token carrying issues:write on `kluster-ops`, the one repository the App is installed on: that repository's issues, their comments and their labels, and no contents, no Actions, no workflows and no other repository. The residual: whatever the cluster holds, an unmerged ref's run holds too (ci.md §3), and any same-repository job of `kluster` reads the repository secret, so such a run reads and writes the ops repository's issues, accepted (threat-model.md §4) | escrow as `github/alerts-key` · SealedSecret (`k8s-base`, `sealedSecrets.github-alerts-key`, in the monitoring namespace, sealed from the escrow) · `kluster` repository secret (`ALERTS_APP_PRIVATE_KEY`) | the issue receiver in the monitoring namespace, and the commenter in its pod, which mints a token of its own from it to comment on an alert's issue, each of which reads it from the Secret (cluster/architecture.md §4.3), and no rendered configuration carries it; the alert producer (`alert.yml`), to which the `alert` job every workflow on `main` ends in (ci.md §3) hands the key, and which writes the alert's issue in `kluster-ops` |
@@ -1026,16 +1059,16 @@ reading the drill's copy where it meant the repository's.
 
 **A provider role is one shape.** The name a credential is minted under
 and the whole of what it may do are a single value — `b2.Role`,
-`cloudflare.Role` and `oci_iam.Identity` are that value in each
-platform's own vocabulary: B2 capabilities and the bucket and prefix
-they are confined to, Cloudflare permission groups, OCI policy
-statements. A mint takes a role rather than a name plus whatever
-permission constant is in scope, so a name cannot reach a mint without
-its grant, and the **Scope** column above is the register's reading of
-the same value. Which resources a role is granted over is not part of
-it: the zones a token covers and the compartment a key administers are
-this installation's to name at the mint, while the role is the same
-wherever it is minted.
+`aws.Role`, `cloudflare.Role` and `oci_iam.Identity` are that value in
+each platform's own vocabulary: B2 capabilities and the bucket and
+prefix they are confined to, S3 actions on a bucket and on its objects,
+Cloudflare permission groups, OCI policy statements. A mint takes a role
+rather than a name plus whatever permission constant is in scope, so a
+name cannot reach a mint without its grant, and the **Scope** column
+above is the register's reading of the same value. Which resources a
+role is granted over is not part of it: the zones a token covers and the
+compartment a key administers are this installation's to name at the
+mint, while the role is the same wherever it is minted.
 
 **A stack-generated row leaves Pulumi state only where a reader cannot
 open that state.** The kubeconfig has three such readers: `k8s-base` and
@@ -1083,7 +1116,7 @@ key (`conventions.sealed.ETCD_WRITER_KEY`). A configuration secret of
 either stack would reach every pull request's preview (§1), and a store's
 writer key reads every backup in its prefix: a `vmbackup` copy as it is, and a
 restic repository beside its password. Each key is sealed **namespace-wide** rather than strict,
-the one exception to rule 6's strict seal, because one ciphertext serves
+an exception to rule 6's strict seal, because one ciphertext serves
 every repository Secret of its namespace, each under its own name
 (declarative/workloads.md §3). The etcd snapshots' writer key is sealed strict,
 like every other value: one Secret, in the etcd backup's namespace,
@@ -1099,6 +1132,13 @@ reader key leaves `physical`'s state the same way, strict into
 own, `credentials derived b2-reader seal`: it reads the snapshots back
 and writes nothing, so it is no writer key, and a row or a command named
 for writers would say it is.
+
+**The archive bucket's writer key is no row of `physical`'s.** The
+bucket is declared by the stack it serves, `apps`, and each of its keys
+is minted from the AWS seed by a command of its own: no stack mints or
+exports one. The writer key is sealed namespace-wide as the backup
+buckets' are, since the Secret that carries it is a repository Secret,
+under its claim's name.
 
 **The OCI rows are one mint and two stacks.** Both are the same act — the
 seed creates a user, the group that holds it and a policy confining that
@@ -1492,8 +1532,8 @@ name.
 | `credentials root <name> forget` | Removes one root from the secret store and from its token file. |
 | `credentials kit bootstrap` | Bring-up, from nothing or from a partial kit. Resumable: re-running skips what is already there. A new kit is made only where there is none and the path can be followed (below the tables). |
 | `credentials kit bootstrap --only <member>` | One seed's row is gone from the kit. Creates that row alone; the rest of the kit is untouched. It is the walk above confined to one row, and the walk probes the kit and nothing else: a row the kit still holds is skipped, whatever has become of the credential behind it at the platform. A row that is present in the kit but dead at its platform is the next command's. `--only recovery` is also the repair path for a kit that predates the escrow: creating that row writes the recovery key (§2.2) into the kit and `escrow/RECIPIENTS` into the checkout. |
-| `credentials seed <member> create` | The same single-row create, addressed by row rather than through `kit bootstrap`'s walk, and the form that takes `--entry` for a kit whose row sits somewhere else. It probes nothing: the row is written even when the kit already holds one — the entry's identifier and its secret are both replaced, and so is an attachment of the same name — which makes it the repair for a row that is present in the kit but dead at its platform: an OCI key or B2 key deleted at the platform, a Cloudflare token deleted in the dashboard. The recovery keypair is the exception: `seed recovery create` refuses a kit that already holds a recovery key, and a checkout that already holds `escrow/RECIPIENTS`, because every ciphertext opens with that one key and nothing else; replacing it deliberately is `credentials kit rotate` (§4.2), which re-wraps the escrow on its way. Every provider row holds its account against what `conventions` records before its first write: the OCI create, against the tenancy its account root names, ahead of the group, user, membership and policy it would otherwise leave standing there; the Cloudflare adopt, against the accounts the console-made token can see, while the operator is still on the dashboard page that fixes a token made in the wrong one; and the B2 create, against the account its master key authorizes as, before the seed every later B2 credential descends from exists. The recovery keypair is not a provider credential at all. |
-| `credentials seed oci rotate` / `credentials seed b2 rotate` | One self-reproducing seed replaced **inside the kit that is open**: the seed mints its successor, the successor is verified, and the predecessor is retired. Each holds its account against `conventions` before any of it, because a rotation's other act is to delete every key of that name that is in the successor's way — run against an account this installation does not own, that is a sweep through somebody else's keys. `credentials kit rotate` (§4.2) is the whole-kit form, which writes a new database instead. The rows the platform cannot rotate have no such subcommand — they are console visits. |
+| `credentials seed <member> create` | The same single-row create, addressed by row rather than through `kit bootstrap`'s walk, and the form that takes `--entry` for a kit whose row sits somewhere else. It probes nothing: the row is written even when the kit already holds one — the entry's identifier and its secret are both replaced, and so is an attachment of the same name — which makes it the repair for a row that is present in the kit but dead at its platform: an OCI, B2 or AWS key deleted at the platform, a Cloudflare token deleted in the dashboard. The recovery keypair is the exception: `seed recovery create` refuses a kit that already holds a recovery key, and a checkout that already holds `escrow/RECIPIENTS`, because every ciphertext opens with that one key and nothing else; replacing it deliberately is `credentials kit rotate` (§4.2), which re-wraps the escrow on its way. Every provider row holds its account against what `conventions` records before its first write: the OCI create, against the tenancy its account root names, ahead of the group, user, membership and policy it would otherwise leave standing there; the Cloudflare adopt, against the accounts the console-made token can see, while the operator is still on the dashboard page that fixes a token made in the wrong one; and the B2 create, against the account its master key authorizes as, before the seed every later B2 credential descends from exists; and the AWS create, against the account its root belongs to, ahead of the policy and the user it would otherwise leave there. The AWS create also gives the permissions boundary and the seed's policy this checkout's text where they stand with another (§2). The recovery keypair is not a provider credential at all. |
+| `credentials seed oci rotate` / `credentials seed b2 rotate` / `credentials seed aws rotate` | One self-reproducing seed replaced **inside the kit that is open**: the seed mints its successor, the successor is verified, and the predecessor is retired. Each holds its account against `conventions` before any of it, because a rotation's other act is to delete every key of that name that is in the successor's way — run against an account this installation does not own, that is a sweep through somebody else's keys. `credentials kit rotate` (§4.2) is the whole-kit form, which writes a new database instead. The rows the platform cannot rotate have no such subcommand — they are console visits. |
 | `credentials seed oci domain` | Once, on a kit written before the OCI row carried its identity domain (§4.3). Borrows the OCI account root; every rotation after it needs nothing but the kit. |
 | `credentials derived pulumi-passphrase generate [--rotate]` | After the state backend exists. The stack passphrase (§2.2) is generated, its ciphertext committed and its workstation slot (§4.4) written in one act, so `mise.toml` puts it into the environment of every later `pulumi` run and the backend URL comes from the bundle beside it — a `pulumi` command needs no prepared shell. Every `credentials` command that reaches a stack under it reads it from that slot too; only on a machine whose slot is absent or empty is it recovered with the kit. Another workstation's slot still holds the earlier generation after a rotation, which `pulumi` answers with `incorrect passphrase` once the stacks have moved; `credentials derived pulumi-passphrase recover` there writes the newest into it. The general form of this verb is below, with what it refuses. |
 | `credentials derived operator-passphrase generate [--rotate]` | Before anything reads or writes an operator stack's config, and once per installation. Generates the operator passphrase, commits its ciphertext and keeps it in the desktop secret store — its workstation slot (§4.4) on a machine with no store — in one act: the same shape as the row above, differing in the one thing it exists for: it reaches no CI Environment, so nothing CI can start can read `Pulumi.github.yaml`. A second workstation runs `credentials derived operator-passphrase recover` instead. `--rotate` files a *new* generation and does **not** re-encrypt the stacks; rotating it is §4.2. |
@@ -1522,6 +1562,8 @@ name.
 | `credentials derived backup-age-<N> generate` | Once per backup generation the appliance encrypts to, the one the pin names and the one before it. Draws and escrows the generation where the escrow has none — a backup label holds one identity for its lifetime (§2.2) — and recovers it where it has, and either way writes its public half, computed from the escrowed identity, into `src/kluster/lib/state_backend/machine/backup-recipients.txt`, a file to commit: one line per generation, its escrow label and its recipient. A line that disagrees with the escrow is replaced, and a generation the window has left is dropped. So it is run once for each generation escrowed before the file existed. |
 | `operator-stack state-backend up --force --issue N` | Once the rows above are committed and the `operator` bundle is in its slot (`state-backend bundle operator`, below): the Pulumi state backend, which every stack needs before it can act. The first launch is a create, which waits for `--force` like a replacement; on a site with no state yet the run exits 3, naming the first `pulumi stack init` against it. The run lands the checkpoint it writes (physical/state-backend.md §7.5). |
 | `credentials derived b2-freshness-dumps mint` | After the state backend exists — its bucket is what confines the key, and the key is proven by listing the dump prefix as itself — at the sitting of §4.1 stage 11. Holds `k8s-base` to exist, then mints the list-only B2 key the dump-age check reads (§3) from the B2 seed in the kit. Seals it with `kubeseal` strict for the Secret the cluster's check reads in the `monitoring` namespace, and writes the ciphertext in the clear at `sealedSecrets.b2-freshness-dumps` in `k8s-base`'s config, reading it back. Only then is the key it supersedes retired, since the check held that one: a run that fails leaves it live. The stack file is then committed. Re-running it rotates the key. |
+| `credentials derived aws-archive-management mint` | After the AWS seed is in the kit (§4.1 stage 13). Holds `apps` to exist, then signs as the AWS seed to converge the management user of the archive bucket and its policy (§3) and to make its key, and uses the key until AWS takes it. Writes both halves into `apps`'s config as secrets, and only then retires the key they replace; the stack file is then committed. Before it creates anything, it refuses a seed of an account other than the one `conventions` records. While the bucket does not exist, it warns that the key is shown to authenticate and not to reach the bucket. Re-running it rotates the key. |
+| `credentials derived aws-archive-writer mint` | At the same sitting. The same for the writer's user and key, which it seals with `kubeseal` for the immich namespace, under any name there, and writes in the clear at `sealedSecrets.writer-archive` in `apps`'s config, reading it back; the stack file is then committed. The key it replaces is retired once the ciphertext is written. Re-running it rotates the key. |
 | `credentials derived etcd-drill-age-identity generate` | At the sitting of §4.1 stage 11. Holds `k8s-base` to exist, then draws a fresh age identity (§3) and seals it with `kubeseal` strict for the Secret the etcd restore-verify reads in the etcd backup's namespace, writing the ciphertext in the clear at `sealedSecrets.etcd-drill` in `k8s-base`'s config and reading it back; only then does it write the public half to `src/kluster/conventions/etcd-drill-recipient.txt`. The stack file and that file are then committed together. The private half exists in the process, on `kubeseal`'s standard input and as ciphertext the cluster alone opens. The stack passphrase comes from its workstation slot, and nothing is read from the kit. Re-running it is the rotation: the private half cannot be read back, so each run draws a fresh identity over both halves. Drawing needs `age-keygen` on `PATH`. |
 | `credentials derived drill-age-identity generate [--rotate]` | After `derived github-admin record`, whose token it pushes as, and before the rebuild drill first runs. Draws a fresh age identity and pushes its private half into the ops repository's `drill` Environment as `DRILL_AGE_IDENTITY`; once the listing shows the push landed, it writes the public half to `src/kluster/lib/state_backend/machine/drill-recipient.txt`, a file to commit. The private half never touches a disk. A recipient already on file refuses a second run, the file being the one durable trace of a key in service; `--rotate` draws the successor over both. A run without `--rotate` reads a recipient on file the way `derived check` reads `escrow/RECIPIENTS` — it must be a recipient the pinned `age` parses, and a line holding a private key is refused before `age` sees it, its content never printed — and it must be a native `age1…` one besides; a refusal names `--rotate`. `--rotate` asks only whether the file is there, so it also replaces a file that check refuses, which is the repair for a hand edit or a truncated write. So drawing needs `age-keygen` on `PATH`, and a run without `--rotate` over a recipient on file needs `age` beside it. The appliance encrypts to a new recipient only after `operator-stack state-backend up --force --issue N`, which dumps the box, replaces it and restores into the new one (§3). |
 | `credentials derived drill-credentials mint [--only <half>]` | After the state backend exists — its bucket is what confines the B2 key, and the key is proven by listing the dump prefix as itself — and beside the drill age identity, which the same Environment holds. Mints the rebuild drill's two provider keys (§3) and pushes their five carriers into the ops repository's `drill` Environment as the GitHub admin token, each verified through the listing before the key it supersedes is retired. The OCI half creates the `drill` compartment where the tenancy has none and prints the `OCID` to record in `conventions` and commit; it takes no `--compartment`, because the drill compartment is a recorded name in the recorded tenancy and the mint is held to it. Re-running it rotates both keys; `--only oci` or `--only b2` rotates one. |
@@ -1585,19 +1627,20 @@ The account check is a precondition rather than a courtesy: a seed
 belonging to an account this installation does not own is knowable
 before anything is created — from the seed's own row for OCI, from the
 zone listing for Cloudflare, from what `b2_authorize_account` answers
-with for B2 — and a run that discovered it afterward would refuse while
-leaving a live credential behind in that account, recorded in no
-register and known to nobody who could revoke it. Every platform this
-program mints from records its account in `conventions`, so no minting
-subcommand is without that check. An installation that has recorded no account
-for a platform is refused rather than waved through, with the identifier
-to record named in the refusal: a check skipped where the fact is missing
-is skipped exactly where nothing has ever pinned the account down.
+with for B2, from `sts:GetCallerIdentity` for AWS — and a run that
+discovered it afterward would refuse while leaving a live credential
+behind in that account, recorded in no register and known to nobody who
+could revoke it. Every platform this program mints from records its
+account in `conventions`, so no minting subcommand is without that
+check. An installation that has recorded no account for a platform is
+refused rather than waved through, with the identifier to record named
+in the refusal: a check skipped where the fact is missing is skipped
+exactly where nothing has ever pinned the account down.
 
 **The last step is last for the mirror image of that reason**, and what
 it buys is one property: *at no point does the only copy of a working
 credential exist solely in this process.* Between the mint and the push
-the new credential exists here and nowhere else — Cloudflare and B2
+the new credential exists here and nowhere else — Cloudflare, B2 and AWS
 disclose a value once, at creation, and an OCI private key is generated
 on this machine and never returned by the service. A predecessor retired
 there would mean that a push which then failed — an unreachable backend,
@@ -1611,14 +1654,28 @@ name except the one in hand* rather than one recorded predecessor — so
 the next run of the row that reaches its push clears whatever the failed
 ones left, and re-running the row is both the repair and the rotation.
 Every platform puts some ceiling on how many credentials of a name an
-account may hold, and OCI's is the one low enough to be reached by a
-handful of failed runs: a user holds `oci_iam.KEY_QUOTA` API keys, so
-the run that would exceed it stops and lists what the user is holding
-instead of minting past it. **Which of them to keep is a question that
-refusal answers only where it can**, and the two answers are different
-messages.
+account may hold, and OCI's and AWS's are low enough to be reached by
+failed runs. An AWS user holds two access keys, so one failed run reaches
+the ceiling, and the next makes room by a rule (below). An OCI user holds
+`oci_iam.KEY_QUOTA` API keys, so the run that would exceed it stops and
+lists what the user is holding instead of minting past it. **Which of them
+to keep is a question that refusal answers only where it can**, and the two
+answers are different messages.
 
-**For a derived row, and for a seed create, it cannot.** A derived
+**A run that finds two access keys on an AWS user deletes one of them
+before it mints.** It leaves the other until the new key is delivered.
+The kit names a seed's live key, so a rotation deletes the other one. A
+derived key's slot is not read, so of its two keys the newer is deleted:
+a run that stopped at its delivery, the likelier one, left the older in
+the slot. Where the run had delivered and stopped at its retirement, the
+newer is the one in the slot, and the consumer is without a key until
+the run in hand has delivered its own and the stack file is applied, as
+after every mint. The log names the key that is deleted and the one that
+stays. So a run whose retirement fails is not run again for that: its
+refusal says that the new key is delivered, and names the old one and
+the command that deletes it.
+
+**For a derived row of OCI's, and for its seed create, it cannot.** A derived
 credential is in a slot this program never reads, delivered there as a
 secret; a seed create has nothing in hand to compare against, because the
 row it is about to write is the first thing that would hold a private
@@ -1733,8 +1790,8 @@ when it has a slot to be delivered into: minting a credential that has
 no slot to be delivered into would park a secret, which rule 2 forbids.
 Delivered today are the zones token, the gateway's ACME token and its
 dynamic DNS token, the OCI keys of the `physical` stack and of the
-appliance, both B2 management keys, the state dumps' freshness key and
-the drill's OCI and B2 keys — and the drill age identity and the
+appliance, both B2 management keys, the archive bucket's management key,
+the state dumps' freshness key and the drill's OCI and B2 keys — and the drill age identity and the
 appliance's SSH host key, which their `generate` draws rather than
 mints, and its server key, which its `issue` issues from the escrowed
 CA, each delivered the same way. Those of the `state-backend` stack are
@@ -1806,7 +1863,8 @@ reads them out of `physical`'s state, the etcd snapshots' reader key by
 `b2-reader seal`, which reads it from there too, Authelia's storage
 encryption key by its `seal`, which seals what the escrow holds, and the
 keys of the alerts App and the trigger App each by its `record`, which
-escrows it first, or by its `seal`, from the escrow.
+escrows it first, or by its `seal`, from the escrow. The archive bucket's
+writer key is sealed by its `mint`, for `apps`.
 
 The **App-key rows** carry the same verb one slot over (`escrow.py`):
 console steps printed, the value taken on standard input, and the escrow
@@ -1870,7 +1928,8 @@ compartment lookup is not. It is the same shape the Cloudflare row has.
 The provider's own `oci:` namespace holds nothing: with default providers
 disabled there is no ambient configuration left for it to carry, and the
 same is true of `b2:`, whose two keys are pushed as
-`b2ApplicationKeyId` and `b2ApplicationKey`.
+`b2ApplicationKeyId` and `b2ApplicationKey`, and of `aws:`, whose two are
+pushed as `awsAccessKeyId` and `awsSecretAccessKey`.
 
 **The slot map is checked in** (`slots.py`). One row per §3 credential,
 naming the source its value comes from — recovered from escrow, minted by
@@ -1969,7 +2028,9 @@ passphrase's two and the model gates' key's `recover`.
     recovery key included, creating the kit if it is absent, at the
     path `--kdbx` or `$KLUSTER_KDBX` names in the synced folder (§2.1).
     A row whose platform can mint it is minted; the rest stop and print their
-    console steps. The kit is all it writes secrets to; the recovery
+    console steps. The AWS row's account root is a sign-in that lapses within
+    minutes, so the walk is run as stage 13's step 2 runs `seed aws create`,
+    in a subshell that takes the key of one. The kit is all it writes secrets to; the recovery
     row additionally writes `escrow/RECIPIENTS` into the checkout — the
     public half, and a file to commit.
 2.  `credentials derived operator-passphrase generate` — the operator
@@ -2237,6 +2298,74 @@ passphrase's two and the model gates' key's `recover`.
     `Pulumi.apps.yaml` is committed again, with the generation
     `generate` filed under `escrow/authelia/storage-key/` where it drew
     one.
+13. **The archive bucket's keys**, ahead of the merge that declares the
+    bucket: the AWS seed into the kit, and the two keys minted from it into
+    `apps`'s configuration. It takes an AWS account whose console the
+    operator can sign in to, and the `aws` CLI at 2.32.0 or later. The
+    sign-in is the account's root user, or an identity that may create IAM
+    users and policies and carries AWS's managed policy
+    `SignInLocalDevelopmentAccess`, without which `aws login` refuses it.
+    Every command runs from the root of the checkout, on `main`. None of them
+    prints a secret or takes one as an argument.
+
+    1.  Sign in, in the browser that the command opens. On a machine with no
+        browser, `aws login --remote` prints an address to open elsewhere and
+        asks for the code that page shows. Where the CLI has no region yet,
+        `aws login` asks for one first (`AWS Region [us-east-1]:`), and any
+        answer serves: the commands below name theirs.
+
+        ```sh
+        aws login
+        aws sts get-caller-identity --query Account --output text
+        ```
+
+        The second command prints the account's twelve digits, which are no
+        secret: they are the ones `conventions.AWS_ACCOUNT` records. A key of
+        any other account is refused by every command below before it makes
+        anything, and the refusal names both accounts. A sign-in that has
+        lapsed is refused by `aws` itself, and `aws login` is run again.
+
+    2.  Make the seed. The subshell takes the key of the sign-in out of the
+        CLI, and the key ends with it. Where the CLI has no key to give, the
+        line stops at its message, and nothing of this repository has run.
+
+        ```sh
+        (key="$(aws configure export-credentials --format env)" && eval "$key" && mise x uv -- uv run credentials seed aws create)
+        ```
+
+        It asks for the kit's master password where the desktop secret store
+        does not hold it, and for nothing else. It says that the root belongs
+        to the recorded account, then what it made — the policy
+        `kluster-archive-boundary`, the user `kluster-seed` and an access key
+        — and `AWS takes <the access key id>`, and ends by naming the row of
+        the kit it wrote, with exit status 0. A refusal that says
+        `ExpiredToken` is answered by the same line again, after `aws login`
+        where the sign-in has lapsed as well. Any run that stopped is run
+        again whole: it takes what stands and leaves one key.
+
+    3.  See that the kit holds the seed, and sign out. The `UserName` that is
+        printed is the access key id of step 2.
+
+        ```sh
+        mise x uv -- uv run credentials kit show 'seeds/AWS seed access key'
+        aws logout
+        ```
+
+    4.  Mint both keys. Neither needs the sign-in. Both open `apps`, so the
+        machine needs the state backend's `operator` bundle, as for every mint
+        into a stack (§4.4).
+
+        ```sh
+        mise x uv -- uv run credentials derived aws-archive-management mint
+        mise x uv -- uv run credentials derived aws-archive-writer mint
+        ```
+
+        Each names the user it made and the key AWS takes, and, while the
+        bucket does not exist, warns that the key is shown to authenticate and
+        not to reach the bucket. `Pulumi.apps.yaml` then holds
+        `awsAccessKeyId` and `awsSecretAccessKey`, each under `secure:`, and
+        two ciphertexts under `writer-archive` in `sealedSecrets`. Commit that
+        file and land it.
 
 A stage that fails is re-run; nothing is parked. Once the last one is
 done, the kit goes back in its envelope.
@@ -2293,7 +2422,8 @@ freshness key, the etcd restore-verify's
 age identity, and the writer keys of the etcd snapshots and of
 `monitoring`; and, at the hand-over to the first
 wave, every writer key, sealed into `apps`'s and, for `monitoring` and
-the etcd snapshots, into `k8s-base`'s. The rows of §3 outside
+the etcd snapshots, into `k8s-base`'s; and the archive bucket's keys,
+into `apps`'s. The rows of §3 outside
 that sequence, the drill's keys among them, are delivered as
 `credentials derived ls` names for each, by a command of §4, by the
 program that draws it, or by a paste, and it marks `unbuilt` a row whose
@@ -2358,7 +2488,7 @@ successor `escrow/RECIPIENTS` still names the retired key, which is
 written last. That run is `kit rotate --into` the same file, again.
 
 **What a run proves is that the new kit's seeds work, one row at a
-time.** A seed that mints its own successor (OCI, B2) authenticates *as*
+time.** A seed that mints its own successor (OCI, B2, AWS) authenticates *as*
 that successor before the predecessor's key is retired, so a run
 interrupted anywhere leaves a working seed in one kit or the other; the
 console-made Cloudflare token is checked for both permissions the seed
@@ -2372,12 +2502,12 @@ success mean the successor kit works.
 successor file is made after them.** The pre-flight
 (`lifecycle.prove_account`) is each self-reproducing seed's account
 check — what its own rotation holds against `conventions` before its
-first write (the `seed oci rotate` / `seed b2 rotate` row of the table
-in §4) — made for every row before any row rotates, and nothing else.
+first write (the `seed oci rotate` row of the table in §4) — made for
+every row before any row rotates, and nothing else.
 What a check takes is the platform's business: the OCI tenancy is
-stored on the row and read from it, while the B2 account is knowable
-only by authorizing as the seed, so that check also meets a B2 key that
-no longer authenticates, and the network. Neither of those is what the
+stored on the row and read from it, while the B2 and AWS accounts are
+knowable only by authenticating as the seed, so those checks also meet a
+key that no longer authenticates, and the network. Neither of those is what the
 pre-flight is for, and what falls outside its definition lands at its
 row as it always did: a dead OCI seed key is met by the OCI row's own
 listing, after the recovery row has re-wrapped the escrow; its repair
@@ -2393,9 +2523,9 @@ retirement, so whichever row went first would still have retired before
 the next row's check ran. Each check reads the row's **live**
 credential (`lifecycle.live`): the successor's row where the successor
 already holds a complete one, the retired kit's otherwise — a resumed
-run's B2 row in the retired kit is a key the account no longer accepts
-once the first run retired it, and a check that read it there would
-refuse a sound resume.
+run's B2 or AWS row in the retired kit is a key the account no longer
+accepts once the first run retired it, and a check that read it there
+would refuse a sound resume.
 **A seed family that mints its own successor adds its account
 check to the pre-flight** as well as to its own rotation, and until it
 does, a kit rotation refuses it by name. A row with no account check
@@ -2416,8 +2546,8 @@ own reader would succeed on it (`lifecycle.holds`); a row missing any
 part is treated as absent and written over — the arm finishes that
 row's retirement rather than minting again. The recovery arm re-wraps
 to the key the successor holds, opening every ciphertext with that key
-or the retired one, so a registry half under each converges; the OCI
-and B2 arms authorize as the successor's key and retire every other key
+or the retired one, so a registry half under each converges; the OCI, B2
+and AWS arms authorize as the successor's key and retire every other key
 of the seed's name, the predecessor among them; the Cloudflare arm
 verifies the stored token again — the same checks a paste gets — and
 writes the same row back without a paste; a manual row is skipped. A

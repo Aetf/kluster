@@ -27,6 +27,7 @@ import oci_clock
 import pinned_tools
 import pytest
 import requests
+from aws_account import AwsAccount
 from b2_api import ACCOUNT_ID as B2_ACCOUNT
 from b2_api import FakeApi as B2Api
 from cloudflare_api import ACCOUNT_ID as CLOUDFLARE_ACCOUNT
@@ -44,6 +45,7 @@ from kluster import conventions
 from kluster.lib import pulumi_cli, stack_environment
 from kluster.scripts.credentials import (
     age,
+    aws,
     b2,
     cli,
     cloudflare,
@@ -256,15 +258,17 @@ class WholeKit:
     """A kit with every row the walk rotates, and the fake platforms behind them.
 
     A recovery key, an OCI seed in the fake tenancy `conventions` records, a B2
-    seed in the fake account it records, and a Cloudflare dashboard that hands
-    the walk a token it accepts. The kit's rotation runs entirely against the
-    fakes: the tenancy reaches `rotate_seed` through the parameter `lifecycle`
-    has no way to pass, and one `requests` module serves both HTTP platforms,
-    so its `get` is routed to the fake the URL is for.
+    seed in the fake account it records, an AWS seed in the one it records, and
+    a Cloudflare dashboard that hands the walk a token it accepts. The kit's
+    rotation runs entirely against the fakes: the tenancy reaches `rotate_seed`
+    through the parameter `lifecycle` has no way to pass, and one `requests`
+    module serves the platforms spoken to by it, so its `get` is routed to the
+    fake the URL is for.
     """
 
     tenancy: Tenancy
     b2_api: B2Api
+    fake_aws: AwsAccount
     dashboard: CloudflareApi
     user_id: str
     oci_key: str
@@ -273,7 +277,9 @@ class WholeKit:
     console_visits: list[str]
 
 
-def whole_kit(kit: KdbxStore, registry: escrow.Registry, monkeypatch: pytest.MonkeyPatch) -> WholeKit:
+def whole_kit(
+    kit: KdbxStore, registry: escrow.Registry, monkeypatch: pytest.MonkeyPatch, fake_aws: AwsAccount
+) -> WholeKit:
     _ = lifecycle.bootstrap(kit, prompt=_refuse, only='recovery', registry=registry)
     tenancy = Tenancy()
     with_tenancy_ocid(monkeypatch, TENANCY)
@@ -301,6 +307,7 @@ def whole_kit(kit: KdbxStore, registry: escrow.Registry, monkeypatch: pytest.Mon
         root=masters.ROOTS[masters.B2], values={'account-id': b2_api.master.key_id, 'key': b2_api.master.secret}
     )
     b2_key = b2.create_seed(root=b2_root, seeds=kit, seed_entry=entries.SEEDS['b2'].entry)
+    _ = aws.create_seed(root=fake_aws.root(), seeds=kit, seed_entry=entries.SEEDS['aws'].entry)
     _ = dashboard.add_zone(conventions.ZONE_PRIMARY)
     monkeypatch.setattr(conventions, 'CLOUDFLARE_ACCOUNT', conventions.CloudflareAccount(account_id=CLOUDFLARE_ACCOUNT))
     console_visits: list[str] = []
@@ -313,6 +320,7 @@ def whole_kit(kit: KdbxStore, registry: escrow.Registry, monkeypatch: pytest.Mon
     return WholeKit(
         tenancy=tenancy,
         b2_api=b2_api,
+        fake_aws=fake_aws,
         dashboard=dashboard,
         user_id=user_id,
         oci_key=oci_iam.fingerprint(oci_iam.load_seed(kit, entries.SEEDS['oci'].entry).private_key),
@@ -323,9 +331,13 @@ def whole_kit(kit: KdbxStore, registry: escrow.Registry, monkeypatch: pytest.Mon
 
 @needs_age
 def test_the_whole_kit_rotates_row_by_row_into_the_successor(
-    kit: KdbxStore, registry: escrow.Registry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    kit: KdbxStore,
+    registry: escrow.Registry,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_aws: AwsAccount,
 ) -> None:
-    whole = whole_kit(kit, registry, monkeypatch)
+    whole = whole_kit(kit, registry, monkeypatch, fake_aws)
 
     rotated = lifecycle.rotate(kit, _successor(tmp_path / 'successor.kdbx'), prompt=_refuse, registry=registry)
 
@@ -339,12 +351,17 @@ def test_the_whole_kit_rotates_row_by_row_into_the_successor(
         oci_iam.fingerprint(oci_iam.load_seed(successor, entries.SEEDS['oci'].entry).private_key)
     ]
     assert whole.b2_api.named(b2.SEED.name) == [successor.get(entries.SEEDS['b2'].entry, attribute='UserName')]
+    assert whole.fake_aws.keys(aws.SEED_NAME) == [successor.get(entries.SEEDS['aws'].entry, attribute='UserName')]
     assert len(whole.console_visits) == 1
 
 
 @needs_age
 def test_a_refusal_knowable_in_advance_rotates_nothing(
-    kit: KdbxStore, registry: escrow.Registry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    kit: KdbxStore,
+    registry: escrow.Registry,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_aws: AwsAccount,
 ) -> None:
     """A B2 account refusal during `kit rotate` leaves every other row un-rotated.
 
@@ -355,7 +372,7 @@ def test_a_refusal_knowable_in_advance_rotates_nothing(
     property is that such a refusal costs nothing: no key retired, no row
     written, no successor file made, no console visit asked for.
     """
-    whole = whole_kit(kit, registry, monkeypatch)
+    whole = whole_kit(kit, registry, monkeypatch, fake_aws)
     # The one thing wrong with the kit: its B2 seed belongs to an account that
     # is not the one `conventions` records.
     monkeypatch.setattr(
@@ -387,6 +404,7 @@ def test_a_refused_paste_at_the_console_row_is_asked_again(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    fake_aws: AwsAccount,
 ) -> None:
     """A Cloudflare token the dashboard made wrong is re-asked for, not raised.
 
@@ -397,7 +415,7 @@ def test_a_refused_paste_at_the_console_row_is_asked_again(
     says why and asks again; the row is written once, with the token that was
     accepted.
     """
-    whole = whole_kit(kit, registry, monkeypatch)
+    whole = whole_kit(kit, registry, monkeypatch, fake_aws)
     accepted = console_seed(whole.dashboard)
     monkeypatch.setattr('getpass.getpass', _answers(_wrong_template(whole.dashboard), accepted))
 
@@ -420,6 +438,7 @@ def test_the_re_ask_at_the_console_row_names_no_command_but_the_paste(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    fake_aws: AwsAccount,
 ) -> None:
     """What a refused paste prints under `rotate` sends the operator back to the prompt and nowhere else.
 
@@ -430,7 +449,7 @@ def test_the_re_ask_at_the_console_row_names_no_command_but_the_paste(
     after it may name it: the refusal says what the token must carry, and the
     hint says the paste goes here.
     """
-    whole = whole_kit(kit, registry, monkeypatch)
+    whole = whole_kit(kit, registry, monkeypatch, fake_aws)
     blind, accepted = console_seed(whole.dashboard), console_seed(whole.dashboard)
     pastes = _answers(blind, accepted)
 
@@ -474,10 +493,14 @@ def _dashboard_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @needs_age
 def test_a_transport_failure_at_the_console_row_is_raised_not_asked_again(
-    kit: KdbxStore, registry: escrow.Registry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    kit: KdbxStore,
+    registry: escrow.Registry,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_aws: AwsAccount,
 ) -> None:
     """The re-ask boundary is `CredentialRejected` and nothing wider: no dashboard page fixes the network."""
-    whole = whole_kit(kit, registry, monkeypatch)
+    whole = whole_kit(kit, registry, monkeypatch, fake_aws)
     monkeypatch.setattr('getpass.getpass', _answers(console_seed(whole.dashboard)))
     _dashboard_unreachable(monkeypatch)
 
@@ -495,6 +518,7 @@ def test_stopping_at_the_paste_says_what_each_kit_holds(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     stop: type[BaseException],
+    fake_aws: AwsAccount,
 ) -> None:
     """Ctrl-C or end of input at the paste is the stop, and the error says where that leaves things.
 
@@ -505,7 +529,7 @@ def test_stopping_at_the_paste_says_what_each_kit_holds(
     tells the operator all of that -- and it arrives as the error the command
     prints, not as a traceback.
     """
-    whole = whole_kit(kit, registry, monkeypatch)
+    whole = whole_kit(kit, registry, monkeypatch, fake_aws)
     monkeypatch.setattr('getpass.getpass', _pastes(_wrong_template(whole.dashboard), '', stop))
 
     with pytest.raises(KdbxError) as caught:
@@ -603,6 +627,15 @@ def _interrupt_after_b2_put(patch: pytest.MonkeyPatch, _successor: Path) -> None
     patch.setattr(b2, 'retire_others', die)
 
 
+def _interrupt_after_aws_put(patch: pytest.MonkeyPatch, _successor: Path) -> None:
+    """Dies once the successor's AWS row is stored and before the predecessor is deleted."""
+
+    def die(*_args: Any, **_kwargs: Any) -> None:
+        raise Interrupted('died before retiring the predecessor')
+
+    patch.setattr(aws, 'retire_others', die)
+
+
 @dataclass(frozen=True)
 class Interruption:
     """Where a first run dies, and which rows the successor holds when it has."""
@@ -616,6 +649,7 @@ INTERRUPTIONS: dict[str, Interruption] = {
     'after-oci-store': Interruption(_interrupt_after_oci_store, ('recovery', 'oci')),
     'at-cloudflare': Interruption(lambda patch, _successor: _dashboard_unreachable(patch), ('recovery', 'oci')),
     'after-b2-put': Interruption(_interrupt_after_b2_put, ('recovery', 'oci', 'cloudflare', 'b2')),
+    'after-aws-put': Interruption(_interrupt_after_aws_put, ('recovery', 'oci', 'cloudflare', 'b2', 'aws')),
 }
 
 
@@ -627,6 +661,7 @@ def test_a_rotation_interrupted_at_any_row_resumes_into_the_same_successor(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     interruption: str,
+    fake_aws: AwsAccount,
 ) -> None:
     """Re-running the same command with the same `--into` ends where a clean run ends.
 
@@ -635,7 +670,7 @@ def test_a_rotation_interrupted_at_any_row_resumes_into_the_same_successor(
     the platform is left with, and nothing is minted or pasted a second time
     -- and rotates the rest. The retired kit is read and never written.
     """
-    whole = whole_kit(kit, registry, monkeypatch)
+    whole = whole_kit(kit, registry, monkeypatch, fake_aws)
     passphrase = escrow.generate(escrow.Vault.open(kit, registry), escrow.PASSPHRASE)
     _ = escrow.generate(escrow.Vault.open(kit, registry), escrow.CA)
     retired = kit.path.read_bytes()
@@ -662,6 +697,7 @@ def test_a_rotation_interrupted_at_any_row_resumes_into_the_same_successor(
     assert escrow.Vault.open(resumed, registry).recover(escrow.PASSPHRASE) == passphrase
     assert registry.recipients() == [age.recipient(resumed.get(escrow.RECOVERY_ENTRY))]
     assert whole.b2_api.named(b2.SEED.name) == [resumed.get(entries.SEEDS['b2'].entry, attribute='UserName')]
+    assert whole.fake_aws.keys(aws.SEED_NAME) == [resumed.get(entries.SEEDS['aws'].entry, attribute='UserName')]
     # The console is visited by the second run only where the first run never
     # stored the token -- once, whether or not it had asked before dying.
     asked_again = entries.SEEDS['cloudflare'].entry not in stored
@@ -671,9 +707,13 @@ def test_a_rotation_interrupted_at_any_row_resumes_into_the_same_successor(
 
 @needs_age
 def test_a_completed_rotation_re_run_is_a_no_op_at_every_platform(
-    kit: KdbxStore, registry: escrow.Registry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    kit: KdbxStore,
+    registry: escrow.Registry,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_aws: AwsAccount,
 ) -> None:
-    whole = whole_kit(kit, registry, monkeypatch)
+    whole = whole_kit(kit, registry, monkeypatch, fake_aws)
     passphrase = escrow.generate(escrow.Vault.open(kit, registry), escrow.PASSPHRASE)
     successor = _successor(tmp_path / 'successor.kdbx')
     _ = lifecycle.rotate(kit, successor, prompt=_refuse, registry=registry)
@@ -687,6 +727,7 @@ def test_a_completed_rotation_re_run_is_a_no_op_at_every_platform(
     assert _rows(again) == rows
     assert whole.tenancy.identity.keys[whole.user_id] == [oci_key]
     assert whole.b2_api.named(b2.SEED.name) == [rows[entries.SEEDS['b2'].entry][0]]
+    assert whole.fake_aws.keys(aws.SEED_NAME) == [rows[entries.SEEDS['aws'].entry][0]]
     assert 'b2_create_key' not in whole.b2_api.calls[b2_calls:]
     assert escrow.Vault.open(again, registry).recover(escrow.PASSPHRASE) == passphrase
     assert len(whole.console_visits) == 1
@@ -694,7 +735,11 @@ def test_a_completed_rotation_re_run_is_a_no_op_at_every_platform(
 
 @needs_age
 def test_the_pre_flight_reads_a_rotated_row_from_the_successor(
-    kit: KdbxStore, registry: escrow.Registry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    kit: KdbxStore,
+    registry: escrow.Registry,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_aws: AwsAccount,
 ) -> None:
     """A row already rotated into the successor is checked as the successor holds it.
 
@@ -702,7 +747,7 @@ def test_the_pre_flight_reads_a_rotated_row_from_the_successor(
     row has rotated the retired kit's key is one the account refuses: a
     pre-flight reading it there would refuse a sound resume before the walk.
     """
-    whole = whole_kit(kit, registry, monkeypatch)
+    whole = whole_kit(kit, registry, monkeypatch, fake_aws)
     successor = _successor(tmp_path / 'successor.kdbx')
     _ = lifecycle.rotate(kit, successor, prompt=_refuse, only='b2', registry=registry)
     b2_key = _unlocked(successor.path).get(entries.SEEDS['b2'].entry, attribute='UserName')
@@ -744,6 +789,7 @@ def test_an_existing_into_that_is_not_this_kits_successor_is_refused_before_anyt
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     which: str,
+    fake_aws: AwsAccount,
 ) -> None:
     """The successor file names its predecessor, and `--into` is refused where it names another (§4.2).
 
@@ -753,7 +799,7 @@ def test_an_existing_into_that_is_not_this_kits_successor_is_refused_before_anyt
     that is not this one. Each is refused before any key is retired or
     any console visit asked for, and the file is left byte for byte.
     """
-    whole = whole_kit(kit, registry, monkeypatch)
+    whole = whole_kit(kit, registry, monkeypatch, fake_aws)
     path = _not_this_kits_successor(which, kit, tmp_path)
     before = path.read_bytes()
 
@@ -769,11 +815,15 @@ def test_an_existing_into_that_is_not_this_kits_successor_is_refused_before_anyt
 
 @needs_age
 def test_a_successor_that_died_before_its_first_row_is_resumed_from_that_row(
-    kit: KdbxStore, registry: escrow.Registry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    kit: KdbxStore,
+    registry: escrow.Registry,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_aws: AwsAccount,
 ) -> None:
     # The marker is written at creation and before any row, so a successor
     # that exists and is empty is this kit's and the re-run starts at the top.
-    whole = whole_kit(kit, registry, monkeypatch)
+    whole = whole_kit(kit, registry, monkeypatch, fake_aws)
     successor = _successor(tmp_path / 'successor.kdbx')
 
     def die(*_args: Any, **_kwargs: Any) -> None:
@@ -795,12 +845,16 @@ def test_a_successor_that_died_before_its_first_row_is_resumed_from_that_row(
 
 @needs_age
 def test_a_successor_whose_marker_was_never_written_is_refused_naming_kit_ls(
-    kit: KdbxStore, registry: escrow.Registry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    kit: KdbxStore,
+    registry: escrow.Registry,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_aws: AwsAccount,
 ) -> None:
     # An existing file with no marker: the refusal says how to tell a
     # successor that died before its marker (empty; deleted by hand) from a
     # kit that is simply not this one's successor (rows).
-    whole = whole_kit(kit, registry, monkeypatch)
+    whole = whole_kit(kit, registry, monkeypatch, fake_aws)
     path = tmp_path / 'successor.kdbx'
     _ = KdbxStore.create(path, PASSWORD)
 

@@ -12,8 +12,9 @@ The rule, in full:
     so a deeper hierarchy would only encode distinctions the register does not
     make.
 -   **UserName** is the credential's public identifier -- the half that
-    appears in logs and consoles and is not a secret: a B2 key id, an OCI
-    user's OCID, a Cloudflare token's id, the recovery key's age recipient.
+    appears in logs and consoles and is not a secret: a B2 key id, an AWS
+    access key id, an OCI user's OCID, a Cloudflare token's id, the recovery
+    key's age recipient.
     A credential with no such half records what it is instead, so the field
     is never empty and never a secret.
 -   **Password** is the secret itself where the secret is a string, and
@@ -161,6 +162,7 @@ RECOVERY = 'recovery'
 OCI = 'oci'
 CLOUDFLARE = 'cloudflare'
 B2 = 'b2'
+AWS = 'aws'
 
 SEEDS: dict[str, Seed] = {
     seed.member: seed
@@ -229,6 +231,14 @@ SEEDS: dict[str, Seed] = {
             identifier='the application key id',
             kind='minted',
             mints='the management keys and every prefix-scoped writer key',
+            mints_own_successor=True,
+        ),
+        Seed(
+            member=AWS,
+            title='AWS seed access key',
+            identifier='the access key id',
+            kind='minted',
+            mints='the management key and the writer key of the archive bucket',
             mints_own_successor=True,
         ),
     )

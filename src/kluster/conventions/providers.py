@@ -166,6 +166,18 @@ class B2Account:
         return f'https://s3.{self.region}.backblazeb2.com'
 
 
+@dataclass(frozen=True)
+class AwsAccount:
+    """The account the archive bucket belongs to, by the identifier every key of it is minted under.
+
+    A fact rather than a credential, on the same side of that split as the
+    Cloudflare account above: every AWS mint holds the credential it was handed
+    against it before it creates anything (`scripts/credentials/aws.py`).
+    """
+
+    account_id: str
+
+
 #: The appliance's compartment is the tenancy's original one: it was made by
 #: hand before this program existed, so it carries the installation's own name
 #: rather than a per-consumer one, and the mint adopts it exactly as it adopts
@@ -227,3 +239,13 @@ OCI_SEED_USER_EMAIL = f'pulumi@{OCI_TENANCY.user_email_domain}'
 CLOUDFLARE_ACCOUNT = CloudflareAccount(account_id='c452df7ed633d2335c980bd7cc46a550')
 
 B2_ACCOUNT = B2Account(region='us-west-002', account_id='30cafebbaf84')
+
+AWS_ACCOUNT = AwsAccount(account_id='439906525900')
+
+#: Where the `apps` stack's configuration holds the two halves of the archive
+#: bucket's management key, which `credentials derived aws-archive-management
+#: mint` writes there and that stack's program builds its AWS provider from.
+#: Bare, and so in this project's namespace, for the reason
+#: `CLOUDFLARE_API_TOKEN` is.
+AWS_ACCESS_KEY_ID = 'awsAccessKeyId'
+AWS_SECRET_ACCESS_KEY = 'awsSecretAccessKey'

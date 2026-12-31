@@ -2,10 +2,10 @@
 
 `docs/credentials.md` §2 puts the account roots deliberately outside the seed
 kit — they are a precondition of the system rather than a credential it
-manages, and they have no designed rotate-on-compromise path. Two of them are
-nonetheless *used* from the workstation: minting the OCI seed needs a
-credential with more reach than any seed has, and re-seeding B2 after a total
-loss needs the account master key. Cloudflare, GitHub and ZeroTier are not
+manages, and they have no designed rotate-on-compromise path. Those in
+`ROOTS` are nonetheless *used* from the workstation: minting the OCI seed and
+the AWS seed needs a credential with more reach than either seed has, and
+re-seeding B2 after a total loss needs the account master key. Cloudflare, GitHub and ZeroTier are not
 among them. A root is here only when a *script* has to authenticate as the
 account itself; where the account's console makes a credential the system can
 hold instead, that credential is a §3 row delivered to the stack that reads it
@@ -37,7 +37,9 @@ Three properties decide the shape:
     where the operator cannot go and look it up.
 -   **Per field, not per root.** Every layer is consulted for each field on
     its own, so a half-remembered root asks for the half that is missing and
-    nothing else.
+    nothing else. A field a root may lack (`Field.optional`) goes with the
+    others instead: from the one layer that holds them, or asked for where one
+    of them is (`_held`).
 
 The chain itself is `kluster.lib.acquisition`, which the operator passphrase
 is found through as well (`kluster.lib.stack_environment`), and its store
@@ -125,6 +127,9 @@ class Field:
     #: closed set, so that a misspelling cannot fall through to the echoing
     #: branch and print a credential on the operator's terminal.
     kind: Literal['secret', 'identifier', 'file'] = 'secret'
+    #: Whether a root is whole without it, as a long-lived AWS access key is
+    #: without a session token: an empty answer then stands for none.
+    optional: bool = False
 
     def ask(self, prompt: Prompt, title: str) -> str:
         match self.kind:
@@ -137,7 +142,7 @@ class Field:
                 value = getpass.getpass(f'{title} — {self.describes}: ').strip()
             case 'identifier':
                 value = prompt(f'{title} — {self.describes}: ').strip()
-        if not value:
+        if not value and not self.optional:
             raise KdbxError(f'{title}: {self.describes} is required')
         return value
 
@@ -183,12 +188,17 @@ class Credential:
             raise KdbxError(f'{self.root.title}: no {name}')
         return value
 
+    def optional(self, name: str) -> str | None:
+        """A field the root may lack (`Field.optional`), or None where it does."""
+        return self.values.get(name) or None
+
 
 #: The members `ROOTS` is keyed by. Named because other modules ask for a
 #: root by member, and a spelling that lives in two places is a spelling that
 #: can drift into a `KeyError`.
 OCI = 'oci'
 B2 = 'b2'
+AWS = 'aws'
 
 #: The field names other modules read a loaded root by. Same reason: the
 #: register below and the code that indexes a `Credential` share one spelling
@@ -198,6 +208,9 @@ OCI_USER = 'user'
 OCI_PRIVATE_KEY = 'private-key'
 B2_ACCOUNT_ID = 'account-id'
 B2_KEY = 'key'
+AWS_ACCESS_KEY_ID = 'access-key-id'
+AWS_SECRET_ACCESS_KEY = 'secret-access-key'
+AWS_SESSION_TOKEN = 'session-token'
 
 ROOTS: dict[str, Root] = {
     root.member: root
@@ -257,6 +270,43 @@ ROOTS: dict[str, Root] = {
                 Field(B2_KEY, 'the master application key', file='b2.key', env='KLUSTER_B2_KEY'),
             ),
         ),
+        Root(
+            member=AWS,
+            title='AWS account root access key',
+            console=(
+                '`aws login`, as the root user of the account or as an identity that\n'
+                '  may create IAM users and policies. The command that needs the key\n'
+                '  then runs in a subshell that takes one out of that sign-in, an\n'
+                '  access key id, a secret access key and a session token:\n'
+                '  (key="$(aws configure export-credentials --format env)" && eval "$key" && <command>)\n'
+                '  Such a key lapses within minutes, so only a long-lived one, which\n'
+                '  has no session token, is worth remembering.'
+            ),
+            # The variables are the ones the `aws` CLI exports a key under, so
+            # its own output fills them.
+            fields=(
+                Field(
+                    AWS_ACCESS_KEY_ID,
+                    'the access key id',
+                    kind='identifier',
+                    file='aws.access-key-id',
+                    env='AWS_ACCESS_KEY_ID',
+                ),
+                Field(
+                    AWS_SECRET_ACCESS_KEY,
+                    'the secret access key',
+                    file='aws.secret-access-key',
+                    env='AWS_SECRET_ACCESS_KEY',
+                ),
+                Field(
+                    AWS_SESSION_TOKEN,
+                    'the session token (empty for a key that has none)',
+                    file='aws.session-token',
+                    env='AWS_SESSION_TOKEN',
+                    optional=True,
+                ),
+            ),
+        ),
     )
 }
 
@@ -295,14 +345,33 @@ def _find(root: Root, field: Field) -> tuple[str, str] | None:
     )
 
 
+def _held(root: Root) -> dict[str, tuple[str, str]]:
+    """The fields of the root that the layers hold, by name: each one's value and the layer it came from.
+
+    A field the root may lack belongs to the values it was issued with, so it
+    is taken from the one layer that holds all the others and from no other:
+    the session token of a sign-in beside a long-lived key kept elsewhere is
+    a credential nobody issued.
+    """
+    held = {field.name: found for field in root.fields if (found := _find(root, field)) is not None}
+    needed = {held.get(field.name, ('', None))[1] for field in root.fields if not field.optional}
+    return {name: found for name, found in held.items() if not root.field(name).optional or needed == {found[1]}}
+
+
 def stored(root: Root) -> dict[str, str | None]:
     """Which layer holds each of the root's fields, and None where none does.
 
     Answers "will this run ask me anything" without disclosing a value, and
     reports every field as absent on a machine with no store, no files and no
-    variables at all.
+    variables at all. A field the root may lack is left out where the root is
+    taken without it, since no run asks for it then.
     """
-    return {field.name: found[1] if (found := _find(root, field)) is not None else None for field in root.fields}
+    held = _held(root)
+    return {
+        field.name: held[field.name][1] if field.name in held else None
+        for field in root.fields
+        if field.name in held or not field.optional
+    }
 
 
 def load(root: Root, prompt: Prompt) -> Credential:
@@ -310,14 +379,18 @@ def load(root: Root, prompt: Prompt) -> Credential:
 
     The fallback prints the console steps first. A run that reaches here on a
     headless machine is one where the operator cannot open the app and look,
-    so the prompt has to carry what the app would have shown.
+    so the prompt has to carry what the app would have shown. A field the root
+    may lack comes with the others (`_held`): it is asked for where one of
+    them is, and is otherwise taken from their layer or as absent.
     """
+    held = _held(root)
     values: dict[str, str] = {}
     announced = False
     for field in root.fields:
-        found = _find(root, field)
-        if found is not None:
-            values[field.name] = found[0]
+        if field.name in held:
+            values[field.name] = held[field.name][0]
+            continue
+        if field.optional and not announced:
             continue
         if not announced:
             log.warning('%s is not on this machine; it is created like this:', root.title)
@@ -344,8 +417,23 @@ def _keep(root: Root, field: Field, value: str) -> None:
         _ = workstation.write(workstation.root_path(field.file), value)
 
 
+def _drop(root: Root, field: Field) -> int:
+    """Remove one field from both writable layers; how many held it."""
+    removed = 1 if acquisition.unstore(_account(root, field)) else 0
+    path = workstation.root_path(field.file)
+    if path.is_file():
+        path.unlink()
+        log.info('removed %s', path)
+        removed += 1
+    return removed
+
+
 def remember(root: Root, prompt: Prompt) -> list[str]:
-    """Ask for every field and keep it. Returns their names.
+    """Ask for every field and keep it. Returns the names of those kept.
+
+    A field answered with nothing, which only one the root may lack can be, is
+    removed from where an earlier run kept it: the value belonged to the root
+    this one replaces.
 
     Explicit, like every other write: a value is where it is because someone
     asked for it to be, never as a side effect of a run that happened to read
@@ -356,7 +444,11 @@ def remember(root: Root, prompt: Prompt) -> list[str]:
         log.info('  %s', line)
     names: list[str] = []
     for field in root.fields:
-        _keep(root, field, field.ask(prompt, root.title))
+        value = field.ask(prompt, root.title)
+        if not value:
+            _ = _drop(root, field)
+            continue
+        _keep(root, field, value)
         names.append(field.name)
     return names
 
@@ -368,14 +460,5 @@ def forget(root: Root) -> None:
     a root has to leave nothing behind on the machine. The environment layer is
     the caller's shell and not this command's to unset.
     """
-    removed = 0
-    for field in root.fields:
-        if acquisition.unstore(_account(root, field)):
-            removed += 1
-        path = workstation.root_path(field.file)
-        if path.is_file():
-            path.unlink()
-            log.info('removed %s', path)
-            removed += 1
-    if not removed:
+    if not sum(_drop(root, field) for field in root.fields):
         raise KdbxError(f'{root.title} is not in the secret store, and has no token file')

@@ -152,6 +152,11 @@ front
     records point to (`dns.FrontName`, `dns.FRONT_CLUSTER`; declarative/dns.md
     §2).
 
+archive bucket
+    The S3 bucket for a copy read back only after a loss
+    (`backup.BUCKET_ARCHIVE`; credentials.md §3). A backup bucket is one of
+    those on B2 (`backup.BUCKET_BACKUP`, `backup.BUCKET_DATABASES`).
+
 installation
     This deployment as a whole, what every census here is written in the
     terms of (style/pulumi.md under "Data"; rfc-003 §11). "Estate" survives in
@@ -282,6 +287,8 @@ from kluster.conventions import alert, forge, gateway, hosts, overlay, routes, s
 from kluster.conventions.backup import (
     BACKED_NAMESPACES,
     BACKUP_VERSION_RETENTION_DAYS,
+    BUCKET_ARCHIVE,
+    BUCKET_ARCHIVE_REGION,
     BUCKET_BACKUP,
     BUCKET_DATABASES,
     BULKY,
@@ -460,6 +467,9 @@ from kluster.conventions.identity import (
 )
 from kluster.conventions.outputs import BOOT_VOLUME, PHYSICAL_OUTPUTS
 from kluster.conventions.providers import (
+    AWS_ACCESS_KEY_ID,
+    AWS_ACCOUNT,
+    AWS_SECRET_ACCESS_KEY,
     B2_ACCOUNT,
     CLOUDFLARE_ACCOUNT,
     OCI_BLOCKSTORE_METRICS,
@@ -467,6 +477,7 @@ from kluster.conventions.providers import (
     OCI_SEED_USER_EMAIL,
     OCI_TENANCY,
     OCI_VCN_METRICS,
+    AwsAccount,
     B2Account,
     CloudflareAccount,
     Compartment,
@@ -506,12 +517,17 @@ __all__ = (
     'ALL_ZONES',
     'ANCHOR_TTL',
     'API_CLIENT_LABEL',
+    'AWS_ACCESS_KEY_ID',
+    'AWS_ACCOUNT',
+    'AWS_SECRET_ACCESS_KEY',
     'B2_ACCOUNT',
     'BACKED_NAMESPACES',
     'BACKUP_VERSION_RETENTION_DAYS',
     'BGP_SECRETS_NAMESPACE',
     'BLOCKIO_POD_ANNOTATION',
     'BOOT_VOLUME',
+    'BUCKET_ARCHIVE',
+    'BUCKET_ARCHIVE_REGION',
     'BUCKET_BACKUP',
     'BUCKET_DATABASES',
     'BULKY',
@@ -673,6 +689,7 @@ __all__ = (
     'ZONE_PRIMARY',
     'ZONE_SHORT',
     'AddressPool',
+    'AwsAccount',
     'B2Account',
     'BackupFamily',
     'BlockioClass',

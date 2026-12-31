@@ -1133,6 +1133,21 @@ ROWS: dict[str, Row] = {
         source=Minted(f'credentials derived {derived.B2_FRESHNESS_DUMPS_ROW} mint'),
         targets=(SealedSecret(conventions.sealed.B2_FRESHNESS_DUMPS),),
     ),
+    derived.AWS_ARCHIVE_MANAGEMENT_ROW: Row(
+        register='AWS management key (archive bucket)',
+        source=Minted(f'credentials derived {derived.AWS_ARCHIVE_MANAGEMENT_ROW} mint'),
+        targets=(
+            PulumiConfig(derived.ARCHIVE_STACK, conventions.AWS_ACCESS_KEY_ID),
+            PulumiConfig(derived.ARCHIVE_STACK, conventions.AWS_SECRET_ACCESS_KEY),
+        ),
+    ),
+    derived.AWS_ARCHIVE_WRITER_ROW: Row(
+        register='AWS writer key (archive bucket)',
+        # Sealed in the run that mints it, into the stack that declares the
+        # copy: what reads it is in the cluster.
+        source=Minted(f'credentials derived {derived.AWS_ARCHIVE_WRITER_ROW} mint'),
+        targets=(SealedSecret(conventions.sealed.ARCHIVE_WRITER_KEY),),
+    ),
     'github-dispatch-key': _escrowed(
         'GitHub App key (dispatch)',
         escrow.DISPATCH_KEY,

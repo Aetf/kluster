@@ -45,6 +45,7 @@ import oci_clock
 import pinned_tools
 import process_sessions
 import pytest
+from aws_account import AwsAccount
 from cloudflare_api import ACCOUNT_ID, FakeApi, console_seed
 from credentials_command_tree import ELSEWHERE_ENTRY, derived_commands_taking, named_commands, named_leaves
 from cryptography import x509
@@ -66,6 +67,7 @@ from kluster.lib import workstation as lib_workstation
 from kluster.lib.state_backend import settings as appliance_settings
 from kluster.scripts.credentials import (
     age,
+    aws,
     b2,
     cli,
     cloudflare,
@@ -2263,6 +2265,31 @@ def _b2_freshness_dumps(request: pytest.FixtureRequest) -> KdbxStore:
     return kit
 
 
+def _aws_kit(standing: AwsAccount) -> KdbxStore:
+    """A kit holding the AWS seed at `ELSEWHERE_ENTRY` alone."""
+    store = MemoryKit()
+    _ = aws.create_seed(root=standing.root(), seeds=store, seed_entry=ELSEWHERE_ENTRY)
+    return store
+
+
+def _aws_archive_management(request: pytest.FixtureRequest) -> KdbxStore:
+    kit = _aws_kit(request.getfixturevalue('fake_aws'))
+    slot = pulumi_config.Stack(
+        name=derived.ARCHIVE_STACK,
+        directory=pulumi_config.project_dir(),
+        environment=pulumi_config.BackendEnvironment(passphrase=lambda: 'a-passphrase', url='postgres://nowhere'),
+        run=RecordedPulumi(stacks=[derived.ARCHIVE_STACK]),
+    )
+    _ = derived.aws_archive_management(kit, stack=slot, seed_entry=ELSEWHERE_ENTRY)
+    return kit
+
+
+def _aws_archive_writer(request: pytest.FixtureRequest) -> KdbxStore:
+    kit = _aws_kit(request.getfixturevalue('fake_aws'))
+    _ = derived.aws_archive_writer(kit, sealer=_sealer_writing_nothing(), seed_entry=ELSEWHERE_ENTRY)
+    return kit
+
+
 #: How each mint the census reaches is run, from a kit holding its seed at
 #: `ELSEWHERE_ENTRY` alone, into the fakes. Keyed by the function, which the
 #: census finds by its row; a row the census finds and this does not run
@@ -2279,6 +2306,8 @@ SEEDED_MINTS: dict[object, Callable[[pytest.FixtureRequest], KdbxStore]] = {
     derived.b2_management: _b2_management,
     derived.b2_state_backend_management: _b2_state_backend_management,
     derived.b2_freshness_dumps: _b2_freshness_dumps,
+    derived.aws_archive_management: _aws_archive_management,
+    derived.aws_archive_writer: _aws_archive_writer,
 }
 
 

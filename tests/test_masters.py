@@ -129,6 +129,58 @@ def test_a_remembered_root_is_read_without_asking(store: MemoryKeyring, monkeypa
     assert store.items[_held(masters.B2, masters.B2_KEY)] == 'master-key'
 
 
+def test_a_long_lived_aws_key_is_whole_without_a_session_token(
+    store: MemoryKeyring, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A root the layers hold but for the field it may lack asks nothing, and nothing says a run will."""
+    root = masters.ROOTS[masters.AWS]
+    store.items[_held(masters.AWS, masters.AWS_ACCESS_KEY_ID)] = 'AKIA'
+    store.items[_held(masters.AWS, masters.AWS_SECRET_ACCESS_KEY)] = 'secret'
+    monkeypatch.setattr('getpass.getpass', _refuse)
+
+    assert masters.load(root, _refuse).optional(masters.AWS_SESSION_TOKEN) is None
+    assert None not in masters.stored(root).values()
+
+
+def test_a_session_token_goes_with_the_key_of_its_own_layer_and_no_other(
+    store: MemoryKeyring, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A shell that holds a sign-in, on a machine that remembers a long-lived key."""
+    root = masters.ROOTS[masters.AWS]
+    for name in (masters.AWS_ACCESS_KEY_ID, masters.AWS_SECRET_ACCESS_KEY, masters.AWS_SESSION_TOKEN):
+        monkeypatch.setenv(_field(masters.AWS, name).env, f'signed-in {name}')
+
+    signed_in = masters.load(root, _refuse)
+
+    assert signed_in.optional(masters.AWS_SESSION_TOKEN) == f'signed-in {masters.AWS_SESSION_TOKEN}'
+
+    store.items[_held(masters.AWS, masters.AWS_ACCESS_KEY_ID)] = 'AKIA'
+    store.items[_held(masters.AWS, masters.AWS_SECRET_ACCESS_KEY)] = 'long-lived'
+
+    kept = masters.load(root, _refuse)
+
+    assert (kept[masters.AWS_SECRET_ACCESS_KEY], kept.optional(masters.AWS_SESSION_TOKEN)) == ('long-lived', None)
+    assert masters.stored(root) == {
+        masters.AWS_ACCESS_KEY_ID: masters.STORE,
+        masters.AWS_SECRET_ACCESS_KEY: masters.STORE,
+    }
+
+
+def test_remembering_a_key_with_no_session_token_drops_the_one_kept_before(
+    store: MemoryKeyring, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A long-lived key read back beside the token of an earlier sign-in is a pair AWS refuses."""
+    root = masters.ROOTS[masters.AWS]
+    monkeypatch.setattr('getpass.getpass', _answers('secret', 'token', 'long-lived', ''))
+    _ = masters.remember(root, _answers('ASIA'))
+    assert masters.load(root, _refuse).optional(masters.AWS_SESSION_TOKEN) == 'token'
+
+    _ = masters.remember(root, _answers('AKIA'))
+
+    kept = masters.load(root, _refuse)
+    assert (kept[masters.AWS_SECRET_ACCESS_KEY], kept.optional(masters.AWS_SESSION_TOKEN)) == ('long-lived', None)
+
+
 def test_a_root_the_store_does_not_have_is_asked_for(headless: None, monkeypatch: pytest.MonkeyPatch) -> None:
     # The fallback is what keeps a headless machine working: no backend is not
     # an error, it is the case the prompt exists for.

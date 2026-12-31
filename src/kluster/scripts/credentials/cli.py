@@ -41,6 +41,7 @@ from kluster.lib.command_line import CommandParser, read_named_file
 from ... import conventions
 from ..state_backend import config as appliance_config
 from . import (
+    aws,
     b2,
     connectors,
     derived,
@@ -436,6 +437,9 @@ def build_parser() -> argparse.ArgumentParser:
     def rotate_b2(args: argparse.Namespace, context: _Context) -> None:
         _ = b2.rotate_seed(context.kit, seed_entry=args.entry)
 
+    def rotate_aws(args: argparse.Namespace, context: _Context) -> None:
+        _ = aws.rotate_seed(context.kit, seed_entry=args.entry)
+
     # The one-time repair for a kit written before the OCI row carried its
     # identity domain: reading the tenancy's domains is the account root's
     # call, so this is the only seed command that borrows one.
@@ -446,7 +450,7 @@ def build_parser() -> argparse.ArgumentParser:
     # By member, because the module that rotates or repairs a seed is the one
     # its platform has; a register row that offers a verb missing here runs
     # `_unwritten`.
-    rotations: dict[str, Handler] = {entries.OCI: rotate_oci, entries.B2: rotate_b2}
+    rotations: dict[str, Handler] = {entries.OCI: rotate_oci, entries.B2: rotate_b2, entries.AWS: rotate_aws}
     repairs: dict[str, Handler] = {entries.OCI: adopt_oci_domain}
     for seed in entries.SEEDS.values():
         member = members.add_parser(
@@ -1748,6 +1752,83 @@ def build_parser() -> argparse.ArgumentParser:
         help=f'the kit entry the seed is read from (default: {derived.B2_SEED_ENTRY})',
     )
     _add_bundle_dir(freshness_mint)
+
+    # The archive bucket's two keys, from the AWS seed: one declares the
+    # bucket, one writes and restores what is in it, and neither can do the
+    # other's work.
+    archive_management = rows.add_parser(
+        derived.AWS_ARCHIVE_MANAGEMENT_ROW,
+        help='the AWS key the archive bucket is declared with',
+        description=(
+            f'The AWS access key the {derived.ARCHIVE_STACK} stack declares the archive bucket '
+            f'(`{conventions.BUCKET_ARCHIVE}`) and its settings with. It creates the bucket, reads every setting of '
+            'it, and writes its versioning, its lifecycle, its public access block, its ownership controls and its '
+            'tags. It reads, writes and deletes no object, and deletes no bucket.'
+        ),
+    )
+    archive_management_verbs = archive_management.add_subparsers(required=True, metavar='<verb>')
+
+    def mint_archive_management(args: argparse.Namespace, context: _Context) -> None:
+        _ = derived.aws_archive_management(
+            context.kit, stack=context.stack(derived.ARCHIVE_STACK), seed_entry=args.entry
+        )
+
+    archive_management_mint = _leaf(
+        archive_management_verbs,
+        'mint',
+        mint_archive_management,
+        help=f"mint it from the seed into the {derived.ARCHIVE_STACK} stack's config secret",
+        description=(
+            'Sign as the AWS seed to converge the IAM user, which carries the permissions boundary, and its policy, '
+            'and to make an access key of it; use that key until AWS takes it; and write both halves into the stack '
+            'config as encrypted values. The key that was live before is retired once the config has taken the new '
+            'one. IAM allows a user two keys, so a run that finds two, which one that stopped before its end leaves, '
+            'deletes the newer before it makes its own. A run that fails before its delivery leaves the live key '
+            'working, but where that newer one was it: then the stack has no working key until a run delivers. '
+            'Commit the config afterwards; re-running this is the rotation.'
+        ),
+    )
+    archive_writer = rows.add_parser(
+        derived.AWS_ARCHIVE_WRITER_ROW,
+        help='the AWS key the archive bucket is written with, sealed to the cluster',
+        description=(
+            f'The AWS access key the copies in the archive bucket (`{conventions.BUCKET_ARCHIVE}`) are written with, '
+            'and read back with for a restore. It lists the bucket and its versions, and reads, writes, restores and '
+            'deletes objects. It deletes no version of one, so what it deletes or overwrites can be brought back for '
+            "as long as the bucket's lifecycle keeps old versions. It lands sealed to the cluster's certificate in "
+            f"the {conventions.sealed.ARCHIVE_WRITER_KEY.stack} stack's config."
+        ),
+    )
+    archive_writer_verbs = archive_writer.add_subparsers(required=True, metavar='<verb>')
+
+    def mint_archive_writer(args: argparse.Namespace, context: _Context) -> None:
+        _ = derived.aws_archive_writer(context.kit, sealer=context.sealer, seed_entry=args.entry)
+
+    archive_writer_mint = _leaf(
+        archive_writer_verbs,
+        'mint',
+        mint_archive_writer,
+        help=f"mint it from the seed and seal it into the {conventions.sealed.ARCHIVE_WRITER_KEY.stack} stack's config",
+        description=(
+            'Hold the stack to exist; then sign as the AWS seed to converge the IAM user, which carries the '
+            'permissions boundary, and its policy, and to make an access key of it, and use that key until AWS takes '
+            'it. '
+            f'Seal it with kubeseal for the {conventions.sealed.ARCHIVE_WRITER_KEY.namespace} namespace, under any '
+            "name there, and write the ciphertext in the clear into the stack's config, reading it back. The key that "
+            'was live before is retired only once the ciphertext is written. IAM allows a user two keys, so a run '
+            'that finds two, which one that stopped before its end leaves, deletes the newer before it makes its own. '
+            'A run that fails before its delivery leaves the live key working, but where that newer one was it: then '
+            'the cluster has no working key until a run delivers. Commit the stack file; re-running this is the '
+            'rotation.'
+        ),
+    )
+    for archive_mint in (archive_management_mint, archive_writer_mint):
+        _ = archive_mint.add_argument(
+            '--entry',
+            default=derived.AWS_SEED_ENTRY,
+            help=f'the kit entry the seed is read from (default: {derived.AWS_SEED_ENTRY})',
+        )
+        _add_bundle_dir(archive_mint)
 
     # The rows whose credential a person makes rather than a seed minting it:
     # in the console that checks it -- an appliance of the installation, or

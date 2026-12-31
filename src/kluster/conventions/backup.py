@@ -136,6 +136,17 @@ BUCKET_BACKUP = 'aetf-kluster-backup'
 #: for the reason `BUCKET_BACKUP`'s is.
 BUCKET_DATABASES = 'aetf-kluster-backup-databases'
 
+#: The archive bucket, for a copy that is written once and read back only after
+#: a loss, and the AWS region it belongs in. It is on `providers.AWS_ACCOUNT`
+#: rather than on the backup buckets' account for the storage class: S3 Glacier
+#: Deep Archive keeps a gigabyte at about a seventh of B2's price, and hands an
+#: object back within 48 hours, which such a copy can wait for and a database's
+#: archive or a restic repository cannot. The name is explicit because an S3
+#: bucket name is global, and because the keys of the bucket are confined to it
+#: by name (`kluster.scripts.credentials.aws`): a rename is a new mint of both.
+BUCKET_ARCHIVE = 'aetf-kluster-archive'
+BUCKET_ARCHIVE_REGION = 'us-west-2'
+
 #: How long a backup bucket keeps a prior version before its lifecycle rule
 #: removes it. Nothing in automation holds a delete capability, so a restic or
 #: barman deletion degrades to a hide — and this is how long that hide has to

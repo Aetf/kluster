@@ -108,6 +108,7 @@ if TYPE_CHECKING:
     from contextlib import AbstractContextManager
 
     from _pytest.terminal import TerminalReporter
+    from aws_account import AwsAccount
     from xdist.remote import Producer
 
 # At import rather than in a fixture, even a session-scoped autouse one: the
@@ -289,6 +290,16 @@ def credential_files(tmp_path: Path) -> Iterator[Path]:
 @pytest.fixture
 def memory_kit() -> KdbxStore:
     return MemoryKit()
+
+
+@pytest.fixture
+def fake_aws(monkeypatch: pytest.MonkeyPatch) -> Iterator[AwsAccount]:
+    """An empty AWS account in the process, the one `conventions` records for the case (`aws_account`)."""
+    # Here and not above: it brings moto, which few of the suites need.
+    from aws_account import account
+
+    with account(monkeypatch) as standing:
+        yield standing
 
 
 @pytest.fixture(autouse=True, scope='session')
