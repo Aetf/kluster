@@ -947,7 +947,11 @@ class CertificateRequestSpec(dict):
                ExtKeyUsage extension, these extensions must have the same values
                as specified here without any additional values.
                
-               If unset, defaults to `digital signature` and `key encipherment`.
+               If unset, defaults to `digital signature` and `key encipherment`, or to
+               `digital signature` alone if the CSR has an ECDSA, Ed25519 or ML-DSA
+               public key. A CSR with an ECDSA or Ed25519 public key which encodes
+               `digital signature` and `key encipherment` is also accepted, and is
+               issued with those usages.
         :param _builtins.str username: Username contains the name of the user that created the CertificateRequest.
                Populated by the cert-manager webhook on creation and immutable.
         """
@@ -1052,7 +1056,11 @@ class CertificateRequestSpec(dict):
         ExtKeyUsage extension, these extensions must have the same values
         as specified here without any additional values.
 
-        If unset, defaults to `digital signature` and `key encipherment`.
+        If unset, defaults to `digital signature` and `key encipherment`, or to
+        `digital signature` alone if the CSR has an ECDSA, Ed25519 or ML-DSA
+        public key. A CSR with an ECDSA or Ed25519 public key which encodes
+        `digital signature` and `key encipherment` is also accepted, and is
+        issued with those usages.
         """
         return pulumi.get(self, "usages")
 
@@ -1261,7 +1269,11 @@ class CertificateRequestSpecPatch(dict):
                ExtKeyUsage extension, these extensions must have the same values
                as specified here without any additional values.
                
-               If unset, defaults to `digital signature` and `key encipherment`.
+               If unset, defaults to `digital signature` and `key encipherment`, or to
+               `digital signature` alone if the CSR has an ECDSA, Ed25519 or ML-DSA
+               public key. A CSR with an ECDSA or Ed25519 public key which encodes
+               `digital signature` and `key encipherment` is also accepted, and is
+               issued with those usages.
         :param _builtins.str username: Username contains the name of the user that created the CertificateRequest.
                Populated by the cert-manager webhook on creation and immutable.
         """
@@ -1368,7 +1380,11 @@ class CertificateRequestSpecPatch(dict):
         ExtKeyUsage extension, these extensions must have the same values
         as specified here without any additional values.
 
-        If unset, defaults to `digital signature` and `key encipherment`.
+        If unset, defaults to `digital signature` and `key encipherment`, or to
+        `digital signature` alone if the CSR has an ECDSA, Ed25519 or ML-DSA
+        public key. A CSR with an ECDSA or Ed25519 public key which encodes
+        `digital signature` and `key encipherment` is also accepted, and is
+        issued with those usages.
         """
         return pulumi.get(self, "usages")
 
@@ -1876,6 +1892,7 @@ class CertificateSpec(dict):
                Should have a length of 64 characters or fewer to avoid generating invalid CSRs.
                Cannot be set if the `literalSubject` field is set.
         :param Sequence[_builtins.str] dns_names: Requested DNS subject alternative names.
+               Values must be unique.
         :param _builtins.str duration: Requested 'duration' (i.e. lifetime) of the Certificate. Note that the
                issuer may choose to ignore the requested duration, just like any other
                requested attribute.
@@ -1889,6 +1906,8 @@ class CertificateSpec(dict):
                This option defaults to true, and should only be disabled if the target
                issuer does not support CSRs with these X509 KeyUsage/ ExtKeyUsage extensions.
         :param Sequence[_builtins.str] ip_addresses: Requested IP address subject alternative names.
+               Values must be unique. Addresses are compared by parsed value, so
+               equivalent spellings of one address count as duplicates.
         :param _builtins.bool is_ca: Requested basic constraints isCA value.
                The isCA value is used to set the `isCA` field on the created CertificateRequest
                resources. Note that the issuer may choose to ignore the requested isCA value, just
@@ -1950,13 +1969,17 @@ class CertificateSpec(dict):
                Allowed values for RSA keys: SHA256WithRSA, SHA384WithRSA, SHA512WithRSA.
                Allowed values for ECDSA keys: ECDSAWithSHA256, ECDSAWithSHA384, ECDSAWithSHA512.
                Allowed values for Ed25519 keys: PureEd25519.
+               Must be unset for MLDSA keys: the signature algorithm follows from the
+               key's parameter set.
         :param Sequence[_builtins.str] uris: Requested URI subject alternative names.
         :param Sequence[_builtins.str] usages: Requested key usages and extended key usages.
                These usages are used to set the `usages` field on the created CertificateRequest
                resources. If `encodeUsagesInRequest` is unset or set to `true`, the usages
                will additionally be encoded in the `request` field which contains the CSR blob.
                
-               If unset, defaults to `digital signature` and `key encipherment`.
+               If unset, defaults to `digital signature` and `key encipherment`, or to
+               `digital signature` alone for the `ECDSA`, `Ed25519` and `MLDSA` key
+               algorithms.
         """
         pulumi.set(__self__, "issuer_ref", issuer_ref)
         pulumi.set(__self__, "secret_name", secret_name)
@@ -2049,6 +2072,7 @@ class CertificateSpec(dict):
     def dns_names(self) -> Optional[Sequence[_builtins.str]]:
         """
         Requested DNS subject alternative names.
+        Values must be unique.
         """
         return pulumi.get(self, "dns_names")
 
@@ -2090,6 +2114,8 @@ class CertificateSpec(dict):
     def ip_addresses(self) -> Optional[Sequence[_builtins.str]]:
         """
         Requested IP address subject alternative names.
+        Values must be unique. Addresses are compared by parsed value, so
+        equivalent spellings of one address count as duplicates.
         """
         return pulumi.get(self, "ip_addresses")
 
@@ -2225,6 +2251,8 @@ class CertificateSpec(dict):
         Allowed values for RSA keys: SHA256WithRSA, SHA384WithRSA, SHA512WithRSA.
         Allowed values for ECDSA keys: ECDSAWithSHA256, ECDSAWithSHA384, ECDSAWithSHA512.
         Allowed values for Ed25519 keys: PureEd25519.
+        Must be unset for MLDSA keys: the signature algorithm follows from the
+        key's parameter set.
         """
         return pulumi.get(self, "signature_algorithm")
 
@@ -2250,7 +2278,9 @@ class CertificateSpec(dict):
         resources. If `encodeUsagesInRequest` is unset or set to `true`, the usages
         will additionally be encoded in the `request` field which contains the CSR blob.
 
-        If unset, defaults to `digital signature` and `key encipherment`.
+        If unset, defaults to `digital signature` and `key encipherment`, or to
+        `digital signature` alone for the `ECDSA`, `Ed25519` and `MLDSA` key
+        algorithms.
         """
         return pulumi.get(self, "usages")
 
@@ -3767,6 +3797,7 @@ class CertificateSpecPatch(dict):
                Should have a length of 64 characters or fewer to avoid generating invalid CSRs.
                Cannot be set if the `literalSubject` field is set.
         :param Sequence[_builtins.str] dns_names: Requested DNS subject alternative names.
+               Values must be unique.
         :param _builtins.str duration: Requested 'duration' (i.e. lifetime) of the Certificate. Note that the
                issuer may choose to ignore the requested duration, just like any other
                requested attribute.
@@ -3780,6 +3811,8 @@ class CertificateSpecPatch(dict):
                This option defaults to true, and should only be disabled if the target
                issuer does not support CSRs with these X509 KeyUsage/ ExtKeyUsage extensions.
         :param Sequence[_builtins.str] ip_addresses: Requested IP address subject alternative names.
+               Values must be unique. Addresses are compared by parsed value, so
+               equivalent spellings of one address count as duplicates.
         :param _builtins.bool is_ca: Requested basic constraints isCA value.
                The isCA value is used to set the `isCA` field on the created CertificateRequest
                resources. Note that the issuer may choose to ignore the requested isCA value, just
@@ -3845,13 +3878,17 @@ class CertificateSpecPatch(dict):
                Allowed values for RSA keys: SHA256WithRSA, SHA384WithRSA, SHA512WithRSA.
                Allowed values for ECDSA keys: ECDSAWithSHA256, ECDSAWithSHA384, ECDSAWithSHA512.
                Allowed values for Ed25519 keys: PureEd25519.
+               Must be unset for MLDSA keys: the signature algorithm follows from the
+               key's parameter set.
         :param Sequence[_builtins.str] uris: Requested URI subject alternative names.
         :param Sequence[_builtins.str] usages: Requested key usages and extended key usages.
                These usages are used to set the `usages` field on the created CertificateRequest
                resources. If `encodeUsagesInRequest` is unset or set to `true`, the usages
                will additionally be encoded in the `request` field which contains the CSR blob.
                
-               If unset, defaults to `digital signature` and `key encipherment`.
+               If unset, defaults to `digital signature` and `key encipherment`, or to
+               `digital signature` alone for the `ECDSA`, `Ed25519` and `MLDSA` key
+               algorithms.
         """
         if additional_output_formats is not None:
             pulumi.set(__self__, "additional_output_formats", additional_output_formats)
@@ -3930,6 +3967,7 @@ class CertificateSpecPatch(dict):
     def dns_names(self) -> Optional[Sequence[_builtins.str]]:
         """
         Requested DNS subject alternative names.
+        Values must be unique.
         """
         return pulumi.get(self, "dns_names")
 
@@ -3971,6 +4009,8 @@ class CertificateSpecPatch(dict):
     def ip_addresses(self) -> Optional[Sequence[_builtins.str]]:
         """
         Requested IP address subject alternative names.
+        Values must be unique. Addresses are compared by parsed value, so
+        equivalent spellings of one address count as duplicates.
         """
         return pulumi.get(self, "ip_addresses")
 
@@ -4122,6 +4162,8 @@ class CertificateSpecPatch(dict):
         Allowed values for RSA keys: SHA256WithRSA, SHA384WithRSA, SHA512WithRSA.
         Allowed values for ECDSA keys: ECDSAWithSHA256, ECDSAWithSHA384, ECDSAWithSHA512.
         Allowed values for Ed25519 keys: PureEd25519.
+        Must be unset for MLDSA keys: the signature algorithm follows from the
+        key's parameter set.
         """
         return pulumi.get(self, "signature_algorithm")
 
@@ -4147,7 +4189,9 @@ class CertificateSpecPatch(dict):
         resources. If `encodeUsagesInRequest` is unset or set to `true`, the usages
         will additionally be encoded in the `request` field which contains the CSR blob.
 
-        If unset, defaults to `digital signature` and `key encipherment`.
+        If unset, defaults to `digital signature` and `key encipherment`, or to
+        `digital signature` alone for the `ECDSA`, `Ed25519` and `MLDSA` key
+        algorithms.
         """
         return pulumi.get(self, "usages")
 
@@ -4187,17 +4231,21 @@ class CertificateSpecPrivateKey(dict):
         :param _builtins.str algorithm: Algorithm is the private key algorithm of the corresponding private key
                for this certificate.
                
-               If provided, allowed values are either `RSA`, `ECDSA` or `Ed25519`.
+               If provided, allowed values are either `RSA`, `ECDSA`, `Ed25519` or
+               `MLDSA`. `MLDSA` requires the `MLDSAPrivateKeys` feature gate.
                If `algorithm` is specified and `size` is not provided,
                key size of 2048 will be used for `RSA` key algorithm and
-               key size of 256 will be used for `ECDSA` key algorithm.
+               key size of 384 will be used for `ECDSA` key algorithm.
                key size is ignored when using the `Ed25519` key algorithm.
+               If `algorithm` is `MLDSA` and `size` is not provided, the ML-DSA-44
+               parameter set will be used.
         :param _builtins.str encoding: The private key cryptography standards (PKCS) encoding for this
                certificate's private key to be encoded in.
                
                If provided, allowed values are `PKCS1` and `PKCS8` standing for PKCS#1
                and PKCS#8, respectively.
                Defaults to `PKCS1` if not specified.
+               `MLDSA` keys are always encoded as PKCS#8, whatever this field says.
         :param _builtins.str rotation_policy: RotationPolicy controls how private keys should be regenerated when a
                re-issuance is being processed.
                
@@ -4209,14 +4257,23 @@ class CertificateSpecPrivateKey(dict):
                will be generated whenever a re-issuance occurs.
                Default is `Always`.
                The default was changed from `Never` to `Always` in cert-manager >=v1.18.0.
-        :param _builtins.int size: Size is the key bit size of the corresponding private key for this certificate.
+        :param _builtins.int size: Size is the key bit size of the corresponding private key for this certificate,
+               or the parameter set for the `MLDSA` key algorithm.
                
-               If `algorithm` is set to `RSA`, valid values are `2048`, `4096` or `8192`,
+               If `algorithm` is set to `RSA`, valid values are between `2048` and `8192`,
+               for example `2048`, `3072` or `4096`,
                and will default to `2048` if not specified.
                If `algorithm` is set to `ECDSA`, valid values are `256`, `384` or `521`,
-               and will default to `256` if not specified.
+               and will default to `384` if not specified.
                If `algorithm` is set to `Ed25519`, Size is ignored.
+               If `algorithm` is set to `MLDSA`, valid values are `44`, `65` or `87`,
+               selecting the ML-DSA-44, ML-DSA-65 or ML-DSA-87 parameter set, and will
+               default to `44` if not specified.
                No other values are allowed.
+               
+               Default sizes are subject to change. An existing key on an old default
+               is kept, so upgrading cert-manager does not re-issue the Certificate:
+               the new default applies when it is next issued. Set `size` to opt out.
         """
         if algorithm is not None:
             pulumi.set(__self__, "algorithm", algorithm)
@@ -4234,11 +4291,14 @@ class CertificateSpecPrivateKey(dict):
         Algorithm is the private key algorithm of the corresponding private key
         for this certificate.
 
-        If provided, allowed values are either `RSA`, `ECDSA` or `Ed25519`.
+        If provided, allowed values are either `RSA`, `ECDSA`, `Ed25519` or
+        `MLDSA`. `MLDSA` requires the `MLDSAPrivateKeys` feature gate.
         If `algorithm` is specified and `size` is not provided,
         key size of 2048 will be used for `RSA` key algorithm and
-        key size of 256 will be used for `ECDSA` key algorithm.
+        key size of 384 will be used for `ECDSA` key algorithm.
         key size is ignored when using the `Ed25519` key algorithm.
+        If `algorithm` is `MLDSA` and `size` is not provided, the ML-DSA-44
+        parameter set will be used.
         """
         return pulumi.get(self, "algorithm")
 
@@ -4252,6 +4312,7 @@ class CertificateSpecPrivateKey(dict):
         If provided, allowed values are `PKCS1` and `PKCS8` standing for PKCS#1
         and PKCS#8, respectively.
         Defaults to `PKCS1` if not specified.
+        `MLDSA` keys are always encoded as PKCS#8, whatever this field says.
         """
         return pulumi.get(self, "encoding")
 
@@ -4277,14 +4338,23 @@ class CertificateSpecPrivateKey(dict):
     @pulumi.getter
     def size(self) -> Optional[_builtins.int]:
         """
-        Size is the key bit size of the corresponding private key for this certificate.
+        Size is the key bit size of the corresponding private key for this certificate,
+        or the parameter set for the `MLDSA` key algorithm.
 
-        If `algorithm` is set to `RSA`, valid values are `2048`, `4096` or `8192`,
+        If `algorithm` is set to `RSA`, valid values are between `2048` and `8192`,
+        for example `2048`, `3072` or `4096`,
         and will default to `2048` if not specified.
         If `algorithm` is set to `ECDSA`, valid values are `256`, `384` or `521`,
-        and will default to `256` if not specified.
+        and will default to `384` if not specified.
         If `algorithm` is set to `Ed25519`, Size is ignored.
+        If `algorithm` is set to `MLDSA`, valid values are `44`, `65` or `87`,
+        selecting the ML-DSA-44, ML-DSA-65 or ML-DSA-87 parameter set, and will
+        default to `44` if not specified.
         No other values are allowed.
+
+        Default sizes are subject to change. An existing key on an old default
+        is kept, so upgrading cert-manager does not re-issue the Certificate:
+        the new default applies when it is next issued. Set `size` to opt out.
         """
         return pulumi.get(self, "size")
 
@@ -4324,17 +4394,21 @@ class CertificateSpecPrivateKeyPatch(dict):
         :param _builtins.str algorithm: Algorithm is the private key algorithm of the corresponding private key
                for this certificate.
                
-               If provided, allowed values are either `RSA`, `ECDSA` or `Ed25519`.
+               If provided, allowed values are either `RSA`, `ECDSA`, `Ed25519` or
+               `MLDSA`. `MLDSA` requires the `MLDSAPrivateKeys` feature gate.
                If `algorithm` is specified and `size` is not provided,
                key size of 2048 will be used for `RSA` key algorithm and
-               key size of 256 will be used for `ECDSA` key algorithm.
+               key size of 384 will be used for `ECDSA` key algorithm.
                key size is ignored when using the `Ed25519` key algorithm.
+               If `algorithm` is `MLDSA` and `size` is not provided, the ML-DSA-44
+               parameter set will be used.
         :param _builtins.str encoding: The private key cryptography standards (PKCS) encoding for this
                certificate's private key to be encoded in.
                
                If provided, allowed values are `PKCS1` and `PKCS8` standing for PKCS#1
                and PKCS#8, respectively.
                Defaults to `PKCS1` if not specified.
+               `MLDSA` keys are always encoded as PKCS#8, whatever this field says.
         :param _builtins.str rotation_policy: RotationPolicy controls how private keys should be regenerated when a
                re-issuance is being processed.
                
@@ -4346,14 +4420,23 @@ class CertificateSpecPrivateKeyPatch(dict):
                will be generated whenever a re-issuance occurs.
                Default is `Always`.
                The default was changed from `Never` to `Always` in cert-manager >=v1.18.0.
-        :param _builtins.int size: Size is the key bit size of the corresponding private key for this certificate.
+        :param _builtins.int size: Size is the key bit size of the corresponding private key for this certificate,
+               or the parameter set for the `MLDSA` key algorithm.
                
-               If `algorithm` is set to `RSA`, valid values are `2048`, `4096` or `8192`,
+               If `algorithm` is set to `RSA`, valid values are between `2048` and `8192`,
+               for example `2048`, `3072` or `4096`,
                and will default to `2048` if not specified.
                If `algorithm` is set to `ECDSA`, valid values are `256`, `384` or `521`,
-               and will default to `256` if not specified.
+               and will default to `384` if not specified.
                If `algorithm` is set to `Ed25519`, Size is ignored.
+               If `algorithm` is set to `MLDSA`, valid values are `44`, `65` or `87`,
+               selecting the ML-DSA-44, ML-DSA-65 or ML-DSA-87 parameter set, and will
+               default to `44` if not specified.
                No other values are allowed.
+               
+               Default sizes are subject to change. An existing key on an old default
+               is kept, so upgrading cert-manager does not re-issue the Certificate:
+               the new default applies when it is next issued. Set `size` to opt out.
         """
         if algorithm is not None:
             pulumi.set(__self__, "algorithm", algorithm)
@@ -4371,11 +4454,14 @@ class CertificateSpecPrivateKeyPatch(dict):
         Algorithm is the private key algorithm of the corresponding private key
         for this certificate.
 
-        If provided, allowed values are either `RSA`, `ECDSA` or `Ed25519`.
+        If provided, allowed values are either `RSA`, `ECDSA`, `Ed25519` or
+        `MLDSA`. `MLDSA` requires the `MLDSAPrivateKeys` feature gate.
         If `algorithm` is specified and `size` is not provided,
         key size of 2048 will be used for `RSA` key algorithm and
-        key size of 256 will be used for `ECDSA` key algorithm.
+        key size of 384 will be used for `ECDSA` key algorithm.
         key size is ignored when using the `Ed25519` key algorithm.
+        If `algorithm` is `MLDSA` and `size` is not provided, the ML-DSA-44
+        parameter set will be used.
         """
         return pulumi.get(self, "algorithm")
 
@@ -4389,6 +4475,7 @@ class CertificateSpecPrivateKeyPatch(dict):
         If provided, allowed values are `PKCS1` and `PKCS8` standing for PKCS#1
         and PKCS#8, respectively.
         Defaults to `PKCS1` if not specified.
+        `MLDSA` keys are always encoded as PKCS#8, whatever this field says.
         """
         return pulumi.get(self, "encoding")
 
@@ -4414,14 +4501,23 @@ class CertificateSpecPrivateKeyPatch(dict):
     @pulumi.getter
     def size(self) -> Optional[_builtins.int]:
         """
-        Size is the key bit size of the corresponding private key for this certificate.
+        Size is the key bit size of the corresponding private key for this certificate,
+        or the parameter set for the `MLDSA` key algorithm.
 
-        If `algorithm` is set to `RSA`, valid values are `2048`, `4096` or `8192`,
+        If `algorithm` is set to `RSA`, valid values are between `2048` and `8192`,
+        for example `2048`, `3072` or `4096`,
         and will default to `2048` if not specified.
         If `algorithm` is set to `ECDSA`, valid values are `256`, `384` or `521`,
-        and will default to `256` if not specified.
+        and will default to `384` if not specified.
         If `algorithm` is set to `Ed25519`, Size is ignored.
+        If `algorithm` is set to `MLDSA`, valid values are `44`, `65` or `87`,
+        selecting the ML-DSA-44, ML-DSA-65 or ML-DSA-87 parameter set, and will
+        default to `44` if not specified.
         No other values are allowed.
+
+        Default sizes are subject to change. An existing key on an old default
+        is kept, so upgrading cert-manager does not re-issue the Certificate:
+        the new default applies when it is next issued. Set `size` to opt out.
         """
         return pulumi.get(self, "size")
 
@@ -5271,7 +5367,9 @@ class CertificateStatusAcmeAri(dict):
     @staticmethod
     def __key_warning(key: str):
         suggest = None
-        if key == "explanationURL":
+        if key == "certID":
+            suggest = "cert_id"
+        elif key == "explanationURL":
             suggest = "explanation_url"
         elif key == "lastChecked":
             suggest = "last_checked"
@@ -5294,6 +5392,7 @@ class CertificateStatusAcmeAri(dict):
         return super().get(key, default)
 
     def __init__(__self__, *,
+                 cert_id: Optional[_builtins.str] = None,
                  explanation_url: Optional[_builtins.str] = None,
                  last_checked: Optional[_builtins.str] = None,
                  last_error: Optional[_builtins.str] = None,
@@ -5303,12 +5402,17 @@ class CertificateStatusAcmeAri(dict):
         ARI stores the ACME Renewal Information that is fetched from the ACME server
         in accordance with RFC 9773. This is only populated if the ARI feature gate is enabled.
 
+        :param _builtins.str cert_id: CertID is the ARI CertID (RFC 9773) of the certificate this renewal information was
+               fetched for. This is used to determine if we need to re-fetch the renewal information
+               as changed cert id means that ARI fetched before is stale.
         :param _builtins.str explanation_url: ExplanationURL is a human-readable URL that may explain why the suggested window
                has its current value.
         :param _builtins.str last_checked: LastChecked is the time at which the ACME server was last checked for renewal information.
         :param _builtins.str last_error: LastError is the last error encountered when checking the ACME server for renewal information, if any.
         :param _builtins.str next_check: NextCheck is the time at which the ACME server will next be checked for renewal information.
         """
+        if cert_id is not None:
+            pulumi.set(__self__, "cert_id", cert_id)
         if explanation_url is not None:
             pulumi.set(__self__, "explanation_url", explanation_url)
         if last_checked is not None:
@@ -5319,6 +5423,16 @@ class CertificateStatusAcmeAri(dict):
             pulumi.set(__self__, "next_check", next_check)
         if suggested_window is not None:
             pulumi.set(__self__, "suggested_window", suggested_window)
+
+    @_builtins.property
+    @pulumi.getter(name="certID")
+    def cert_id(self) -> Optional[_builtins.str]:
+        """
+        CertID is the ARI CertID (RFC 9773) of the certificate this renewal information was
+        fetched for. This is used to determine if we need to re-fetch the renewal information
+        as changed cert id means that ARI fetched before is stale.
+        """
+        return pulumi.get(self, "cert_id")
 
     @_builtins.property
     @pulumi.getter(name="explanationURL")
@@ -5368,7 +5482,9 @@ class CertificateStatusAcmeAriPatch(dict):
     @staticmethod
     def __key_warning(key: str):
         suggest = None
-        if key == "explanationURL":
+        if key == "certID":
+            suggest = "cert_id"
+        elif key == "explanationURL":
             suggest = "explanation_url"
         elif key == "lastChecked":
             suggest = "last_checked"
@@ -5391,6 +5507,7 @@ class CertificateStatusAcmeAriPatch(dict):
         return super().get(key, default)
 
     def __init__(__self__, *,
+                 cert_id: Optional[_builtins.str] = None,
                  explanation_url: Optional[_builtins.str] = None,
                  last_checked: Optional[_builtins.str] = None,
                  last_error: Optional[_builtins.str] = None,
@@ -5400,12 +5517,17 @@ class CertificateStatusAcmeAriPatch(dict):
         ARI stores the ACME Renewal Information that is fetched from the ACME server
         in accordance with RFC 9773. This is only populated if the ARI feature gate is enabled.
 
+        :param _builtins.str cert_id: CertID is the ARI CertID (RFC 9773) of the certificate this renewal information was
+               fetched for. This is used to determine if we need to re-fetch the renewal information
+               as changed cert id means that ARI fetched before is stale.
         :param _builtins.str explanation_url: ExplanationURL is a human-readable URL that may explain why the suggested window
                has its current value.
         :param _builtins.str last_checked: LastChecked is the time at which the ACME server was last checked for renewal information.
         :param _builtins.str last_error: LastError is the last error encountered when checking the ACME server for renewal information, if any.
         :param _builtins.str next_check: NextCheck is the time at which the ACME server will next be checked for renewal information.
         """
+        if cert_id is not None:
+            pulumi.set(__self__, "cert_id", cert_id)
         if explanation_url is not None:
             pulumi.set(__self__, "explanation_url", explanation_url)
         if last_checked is not None:
@@ -5416,6 +5538,16 @@ class CertificateStatusAcmeAriPatch(dict):
             pulumi.set(__self__, "next_check", next_check)
         if suggested_window is not None:
             pulumi.set(__self__, "suggested_window", suggested_window)
+
+    @_builtins.property
+    @pulumi.getter(name="certID")
+    def cert_id(self) -> Optional[_builtins.str]:
+        """
+        CertID is the ARI CertID (RFC 9773) of the certificate this renewal information was
+        fetched for. This is used to determine if we need to re-fetch the renewal information
+        as changed cert id means that ARI fetched before is stale.
+        """
+        return pulumi.get(self, "cert_id")
 
     @_builtins.property
     @pulumi.getter(name="explanationURL")
@@ -6165,6 +6297,8 @@ class ClusterIssuerSpecAcme(dict):
             suggest = "external_account_binding"
         elif key == "preferredChain":
             suggest = "preferred_chain"
+        elif key == "renewalInformationSource":
+            suggest = "renewal_information_source"
         elif key == "skipTLSVerify":
             suggest = "skip_tls_verify"
 
@@ -6189,6 +6323,7 @@ class ClusterIssuerSpecAcme(dict):
                  external_account_binding: Optional['outputs.ClusterIssuerSpecAcmeExternalAccountBinding'] = None,
                  preferred_chain: Optional[_builtins.str] = None,
                  profile: Optional[_builtins.str] = None,
+                 renewal_information_source: Optional[_builtins.str] = None,
                  skip_tls_verify: Optional[_builtins.bool] = None,
                  solvers: Optional[Sequence['outputs.ClusterIssuerSpecAcmeSolvers']] = None):
         """
@@ -6228,9 +6363,11 @@ class ClusterIssuerSpecAcme(dict):
                "DST Root CA X3" or "ISRG Root X1" for the newer Let's Encrypt root CA.
                This value picks the first certificate bundle in the combined set of
                ACME default and alternative chains that has a root-most certificate with
-               this value as its issuer's commonname.
+               this value as its issuer's common name.
         :param _builtins.str profile: Profile allows requesting a certificate profile from the ACME server.
                Supported profiles are listed by the server's ACME directory URL.
+        :param _builtins.str renewal_information_source: RenewalInformationSource allows fetching ACME Renewal Information from the ACME CA
+               server. Default is `ARI`.
         :param _builtins.bool skip_tls_verify: INSECURE: Enables or disables validation of the ACME server TLS certificate.
                If true, requests to the ACME server will not have the TLS certificate chain
                validated.
@@ -6243,7 +6380,13 @@ class ClusterIssuerSpecAcme(dict):
         :param Sequence['ClusterIssuerSpecAcmeSolversArgs'] solvers: Solvers is a list of challenge solvers that will be used to solve
                ACME challenges for the matching domains.
                Solver configurations must be provided in order to obtain certificates
-               from an ACME server.
+               from an ACME server, unless the ACME server pre-authorizes every
+               identifier on every order, including renewals, out of band
+               (e.g. pre-validated domains), in which case solvers may be omitted
+               and no Challenge resources will be created. If any identifier on an
+               order is not pre-authorized and no solver matches it, the order will
+               remain pending indefinitely, with only a Warning event recorded
+               against it.
                For more information, see: https://cert-manager.io/docs/configuration/acme/
         """
         pulumi.set(__self__, "private_key_secret_ref", private_key_secret_ref)
@@ -6262,6 +6405,8 @@ class ClusterIssuerSpecAcme(dict):
             pulumi.set(__self__, "preferred_chain", preferred_chain)
         if profile is not None:
             pulumi.set(__self__, "profile", profile)
+        if renewal_information_source is not None:
+            pulumi.set(__self__, "renewal_information_source", renewal_information_source)
         if skip_tls_verify is not None:
             pulumi.set(__self__, "skip_tls_verify", skip_tls_verify)
         if solvers is not None:
@@ -6349,7 +6494,7 @@ class ClusterIssuerSpecAcme(dict):
         "DST Root CA X3" or "ISRG Root X1" for the newer Let's Encrypt root CA.
         This value picks the first certificate bundle in the combined set of
         ACME default and alternative chains that has a root-most certificate with
-        this value as its issuer's commonname.
+        this value as its issuer's common name.
         """
         return pulumi.get(self, "preferred_chain")
 
@@ -6361,6 +6506,15 @@ class ClusterIssuerSpecAcme(dict):
         Supported profiles are listed by the server's ACME directory URL.
         """
         return pulumi.get(self, "profile")
+
+    @_builtins.property
+    @pulumi.getter(name="renewalInformationSource")
+    def renewal_information_source(self) -> Optional[_builtins.str]:
+        """
+        RenewalInformationSource allows fetching ACME Renewal Information from the ACME CA
+        server. Default is `ARI`.
+        """
+        return pulumi.get(self, "renewal_information_source")
 
     @_builtins.property
     @pulumi.getter(name="skipTLSVerify")
@@ -6385,7 +6539,13 @@ class ClusterIssuerSpecAcme(dict):
         Solvers is a list of challenge solvers that will be used to solve
         ACME challenges for the matching domains.
         Solver configurations must be provided in order to obtain certificates
-        from an ACME server.
+        from an ACME server, unless the ACME server pre-authorizes every
+        identifier on every order, including renewals, out of band
+        (e.g. pre-validated domains), in which case solvers may be omitted
+        and no Challenge resources will be created. If any identifier on an
+        order is not pre-authorized and no solver matches it, the order will
+        remain pending indefinitely, with only a Warning event recorded
+        against it.
         For more information, see: https://cert-manager.io/docs/configuration/acme/
         """
         return pulumi.get(self, "solvers")
@@ -6667,6 +6827,8 @@ class ClusterIssuerSpecAcmePatch(dict):
             suggest = "preferred_chain"
         elif key == "privateKeySecretRef":
             suggest = "private_key_secret_ref"
+        elif key == "renewalInformationSource":
+            suggest = "renewal_information_source"
         elif key == "skipTLSVerify":
             suggest = "skip_tls_verify"
 
@@ -6690,6 +6852,7 @@ class ClusterIssuerSpecAcmePatch(dict):
                  preferred_chain: Optional[_builtins.str] = None,
                  private_key_secret_ref: Optional['outputs.ClusterIssuerSpecAcmePrivateKeySecretRefPatch'] = None,
                  profile: Optional[_builtins.str] = None,
+                 renewal_information_source: Optional[_builtins.str] = None,
                  server: Optional[_builtins.str] = None,
                  skip_tls_verify: Optional[_builtins.bool] = None,
                  solvers: Optional[Sequence['outputs.ClusterIssuerSpecAcmeSolversPatch']] = None):
@@ -6726,9 +6889,11 @@ class ClusterIssuerSpecAcmePatch(dict):
                "DST Root CA X3" or "ISRG Root X1" for the newer Let's Encrypt root CA.
                This value picks the first certificate bundle in the combined set of
                ACME default and alternative chains that has a root-most certificate with
-               this value as its issuer's commonname.
+               this value as its issuer's common name.
         :param _builtins.str profile: Profile allows requesting a certificate profile from the ACME server.
                Supported profiles are listed by the server's ACME directory URL.
+        :param _builtins.str renewal_information_source: RenewalInformationSource allows fetching ACME Renewal Information from the ACME CA
+               server. Default is `ARI`.
         :param _builtins.str server: Server is the URL used to access the ACME server's 'directory' endpoint.
                For example, for Let's Encrypt's staging endpoint, you would use:
                "https://acme-staging-v02.api.letsencrypt.org/directory".
@@ -6745,7 +6910,13 @@ class ClusterIssuerSpecAcmePatch(dict):
         :param Sequence['ClusterIssuerSpecAcmeSolversPatchArgs'] solvers: Solvers is a list of challenge solvers that will be used to solve
                ACME challenges for the matching domains.
                Solver configurations must be provided in order to obtain certificates
-               from an ACME server.
+               from an ACME server, unless the ACME server pre-authorizes every
+               identifier on every order, including renewals, out of band
+               (e.g. pre-validated domains), in which case solvers may be omitted
+               and no Challenge resources will be created. If any identifier on an
+               order is not pre-authorized and no solver matches it, the order will
+               remain pending indefinitely, with only a Warning event recorded
+               against it.
                For more information, see: https://cert-manager.io/docs/configuration/acme/
         """
         if ca_bundle is not None:
@@ -6764,6 +6935,8 @@ class ClusterIssuerSpecAcmePatch(dict):
             pulumi.set(__self__, "private_key_secret_ref", private_key_secret_ref)
         if profile is not None:
             pulumi.set(__self__, "profile", profile)
+        if renewal_information_source is not None:
+            pulumi.set(__self__, "renewal_information_source", renewal_information_source)
         if server is not None:
             pulumi.set(__self__, "server", server)
         if skip_tls_verify is not None:
@@ -6837,7 +7010,7 @@ class ClusterIssuerSpecAcmePatch(dict):
         "DST Root CA X3" or "ISRG Root X1" for the newer Let's Encrypt root CA.
         This value picks the first certificate bundle in the combined set of
         ACME default and alternative chains that has a root-most certificate with
-        this value as its issuer's commonname.
+        this value as its issuer's common name.
         """
         return pulumi.get(self, "preferred_chain")
 
@@ -6854,6 +7027,15 @@ class ClusterIssuerSpecAcmePatch(dict):
         Supported profiles are listed by the server's ACME directory URL.
         """
         return pulumi.get(self, "profile")
+
+    @_builtins.property
+    @pulumi.getter(name="renewalInformationSource")
+    def renewal_information_source(self) -> Optional[_builtins.str]:
+        """
+        RenewalInformationSource allows fetching ACME Renewal Information from the ACME CA
+        server. Default is `ARI`.
+        """
+        return pulumi.get(self, "renewal_information_source")
 
     @_builtins.property
     @pulumi.getter
@@ -6889,7 +7071,13 @@ class ClusterIssuerSpecAcmePatch(dict):
         Solvers is a list of challenge solvers that will be used to solve
         ACME challenges for the matching domains.
         Solver configurations must be provided in order to obtain certificates
-        from an ACME server.
+        from an ACME server, unless the ACME server pre-authorizes every
+        identifier on every order, including renewals, out of band
+        (e.g. pre-validated domains), in which case solvers may be omitted
+        and no Challenge resources will be created. If any identifier on an
+        order is not pre-authorized and no solver matches it, the order will
+        remain pending indefinitely, with only a Warning event recorded
+        against it.
         For more information, see: https://cert-manager.io/docs/configuration/acme/
         """
         return pulumi.get(self, "solvers")
@@ -7128,6 +7316,7 @@ class ClusterIssuerSpecAcmeSolversDns01(dict):
                  cloudflare: Optional['outputs.ClusterIssuerSpecAcmeSolversDns01Cloudflare'] = None,
                  cname_strategy: Optional[_builtins.str] = None,
                  digitalocean: Optional['outputs.ClusterIssuerSpecAcmeSolversDns01Digitalocean'] = None,
+                 nameservers: Optional[Sequence[_builtins.str]] = None,
                  rfc2136: Optional['outputs.ClusterIssuerSpecAcmeSolversDns01Rfc2136'] = None,
                  route53: Optional['outputs.ClusterIssuerSpecAcmeSolversDns01Route53'] = None,
                  webhook: Optional['outputs.ClusterIssuerSpecAcmeSolversDns01Webhook'] = None):
@@ -7137,6 +7326,13 @@ class ClusterIssuerSpecAcmeSolversDns01(dict):
 
         :param _builtins.str cname_strategy: CNAMEStrategy configures how the DNS01 provider should handle CNAME
                records when found in DNS zones.
+        :param Sequence[_builtins.str] nameservers: Nameservers defines a list of DNS nameservers to use for DNS01 propagation
+               checks. Each entry must be in the format `<host>:<port>` for plain DNS,
+               where host may be an IP address or hostname, or
+               `https://<DoH RFC 8484 server address>` for DNS over HTTPS. If not set,
+               the controller's configured global DNS01 recursive nameservers are used.
+               When specified, this overrides the global nameservers for this solver
+               only, and disables the authoritative nameserver check.
         """
         if acme_dns is not None:
             pulumi.set(__self__, "acme_dns", acme_dns)
@@ -7152,6 +7348,8 @@ class ClusterIssuerSpecAcmeSolversDns01(dict):
             pulumi.set(__self__, "cname_strategy", cname_strategy)
         if digitalocean is not None:
             pulumi.set(__self__, "digitalocean", digitalocean)
+        if nameservers is not None:
+            pulumi.set(__self__, "nameservers", nameservers)
         if rfc2136 is not None:
             pulumi.set(__self__, "rfc2136", rfc2136)
         if route53 is not None:
@@ -7197,6 +7395,20 @@ class ClusterIssuerSpecAcmeSolversDns01(dict):
     @pulumi.getter
     def digitalocean(self) -> Optional['outputs.ClusterIssuerSpecAcmeSolversDns01Digitalocean']:
         return pulumi.get(self, "digitalocean")
+
+    @_builtins.property
+    @pulumi.getter
+    def nameservers(self) -> Optional[Sequence[_builtins.str]]:
+        """
+        Nameservers defines a list of DNS nameservers to use for DNS01 propagation
+        checks. Each entry must be in the format `<host>:<port>` for plain DNS,
+        where host may be an IP address or hostname, or
+        `https://<DoH RFC 8484 server address>` for DNS over HTTPS. If not set,
+        the controller's configured global DNS01 recursive nameservers are used.
+        When specified, this overrides the global nameservers for this solver
+        only, and disables the authoritative nameserver check.
+        """
+        return pulumi.get(self, "nameservers")
 
     @_builtins.property
     @pulumi.getter
@@ -9056,6 +9268,7 @@ class ClusterIssuerSpecAcmeSolversDns01Patch(dict):
                  cloudflare: Optional['outputs.ClusterIssuerSpecAcmeSolversDns01CloudflarePatch'] = None,
                  cname_strategy: Optional[_builtins.str] = None,
                  digitalocean: Optional['outputs.ClusterIssuerSpecAcmeSolversDns01DigitaloceanPatch'] = None,
+                 nameservers: Optional[Sequence[_builtins.str]] = None,
                  rfc2136: Optional['outputs.ClusterIssuerSpecAcmeSolversDns01Rfc2136Patch'] = None,
                  route53: Optional['outputs.ClusterIssuerSpecAcmeSolversDns01Route53Patch'] = None,
                  webhook: Optional['outputs.ClusterIssuerSpecAcmeSolversDns01WebhookPatch'] = None):
@@ -9065,6 +9278,13 @@ class ClusterIssuerSpecAcmeSolversDns01Patch(dict):
 
         :param _builtins.str cname_strategy: CNAMEStrategy configures how the DNS01 provider should handle CNAME
                records when found in DNS zones.
+        :param Sequence[_builtins.str] nameservers: Nameservers defines a list of DNS nameservers to use for DNS01 propagation
+               checks. Each entry must be in the format `<host>:<port>` for plain DNS,
+               where host may be an IP address or hostname, or
+               `https://<DoH RFC 8484 server address>` for DNS over HTTPS. If not set,
+               the controller's configured global DNS01 recursive nameservers are used.
+               When specified, this overrides the global nameservers for this solver
+               only, and disables the authoritative nameserver check.
         """
         if acme_dns is not None:
             pulumi.set(__self__, "acme_dns", acme_dns)
@@ -9080,6 +9300,8 @@ class ClusterIssuerSpecAcmeSolversDns01Patch(dict):
             pulumi.set(__self__, "cname_strategy", cname_strategy)
         if digitalocean is not None:
             pulumi.set(__self__, "digitalocean", digitalocean)
+        if nameservers is not None:
+            pulumi.set(__self__, "nameservers", nameservers)
         if rfc2136 is not None:
             pulumi.set(__self__, "rfc2136", rfc2136)
         if route53 is not None:
@@ -9125,6 +9347,20 @@ class ClusterIssuerSpecAcmeSolversDns01Patch(dict):
     @pulumi.getter
     def digitalocean(self) -> Optional['outputs.ClusterIssuerSpecAcmeSolversDns01DigitaloceanPatch']:
         return pulumi.get(self, "digitalocean")
+
+    @_builtins.property
+    @pulumi.getter
+    def nameservers(self) -> Optional[Sequence[_builtins.str]]:
+        """
+        Nameservers defines a list of DNS nameservers to use for DNS01 propagation
+        checks. Each entry must be in the format `<host>:<port>` for plain DNS,
+        where host may be an IP address or hostname, or
+        `https://<DoH RFC 8484 server address>` for DNS over HTTPS. If not set,
+        the controller's configured global DNS01 recursive nameservers are used.
+        When specified, this overrides the global nameservers for this solver
+        only, and disables the authoritative nameserver check.
+        """
+        return pulumi.get(self, "nameservers")
 
     @_builtins.property
     @pulumi.getter
@@ -10436,7 +10672,7 @@ class ClusterIssuerSpecAcmeSolversHttp01GatewayHTTPRoute(dict):
         :param Sequence['ClusterIssuerSpecAcmeSolversHttp01GatewayHTTPRouteParentRefsArgs'] parent_refs: When solving an HTTP-01 challenge, cert-manager creates an HTTPRoute.
                cert-manager needs to know which parentRefs should be used when creating
                the HTTPRoute. Usually, the parentRef references a Gateway. See:
-               https://gateway-api.sigs.k8s.io/api-types/httproute/#attaching-to-gateways
+               https://gateway-api.sigs.k8s.io/reference/api-types/httproute/#attaching-to-gateways
         :param _builtins.str service_type: Optional service type for Kubernetes solver service. Supported values
                are NodePort or ClusterIP. If unset, defaults to NodePort.
         """
@@ -10465,7 +10701,7 @@ class ClusterIssuerSpecAcmeSolversHttp01GatewayHTTPRoute(dict):
         When solving an HTTP-01 challenge, cert-manager creates an HTTPRoute.
         cert-manager needs to know which parentRefs should be used when creating
         the HTTPRoute. Usually, the parentRef references a Gateway. See:
-        https://gateway-api.sigs.k8s.io/api-types/httproute/#attaching-to-gateways
+        https://gateway-api.sigs.k8s.io/reference/api-types/httproute/#attaching-to-gateways
         """
         return pulumi.get(self, "parent_refs")
 
@@ -11122,7 +11358,7 @@ class ClusterIssuerSpecAcmeSolversHttp01GatewayHTTPRoutePatch(dict):
         :param Sequence['ClusterIssuerSpecAcmeSolversHttp01GatewayHTTPRouteParentRefsPatchArgs'] parent_refs: When solving an HTTP-01 challenge, cert-manager creates an HTTPRoute.
                cert-manager needs to know which parentRefs should be used when creating
                the HTTPRoute. Usually, the parentRef references a Gateway. See:
-               https://gateway-api.sigs.k8s.io/api-types/httproute/#attaching-to-gateways
+               https://gateway-api.sigs.k8s.io/reference/api-types/httproute/#attaching-to-gateways
         :param _builtins.str service_type: Optional service type for Kubernetes solver service. Supported values
                are NodePort or ClusterIP. If unset, defaults to NodePort.
         """
@@ -11151,7 +11387,7 @@ class ClusterIssuerSpecAcmeSolversHttp01GatewayHTTPRoutePatch(dict):
         When solving an HTTP-01 challenge, cert-manager creates an HTTPRoute.
         cert-manager needs to know which parentRefs should be used when creating
         the HTTPRoute. Usually, the parentRef references a Gateway. See:
-        https://gateway-api.sigs.k8s.io/api-types/httproute/#attaching-to-gateways
+        https://gateway-api.sigs.k8s.io/reference/api-types/httproute/#attaching-to-gateways
         """
         return pulumi.get(self, "parent_refs")
 
@@ -27098,6 +27334,8 @@ class ClusterIssuerSpecVenafiNgts(dict):
             suggest = "tsg_id"
         elif key == "tokenEndpoint":
             suggest = "token_endpoint"
+        elif key == "workspaceID":
+            suggest = "workspace_id"
 
         if suggest:
             pulumi.log.warn(f"Key '{key}' not found in ClusterIssuerSpecVenafiNgts. Access the value via the '{suggest}' property getter instead.")
@@ -27114,19 +27352,30 @@ class ClusterIssuerSpecVenafiNgts(dict):
                  credentials_ref: 'outputs.ClusterIssuerSpecVenafiNgtsCredentialsRef',
                  tsg_id: _builtins.str,
                  token_endpoint: Optional[_builtins.str] = None,
-                 url: Optional[_builtins.str] = None):
+                 url: Optional[_builtins.str] = None,
+                 workspace_id: Optional[_builtins.str] = None):
         """
         NGTS specifies Palo Alto Networks Next Generation Trust Services (NGTS) configuration
         using OAuth 2.0 Client Credentials. Only one of tpp, cloud, or ngts may be specified.
 
         :param _builtins.str tsg_id: TSGID is the Tenant Service Group ID used to scope the OAuth 2.0 access token,
                for example "1234567890". The tsg_id: prefix is added automatically.
+               It must be the 10-digit TSG ID of the tenant, not a workspace ID. If it is
+               shorter than 10 digits, for example because a workspace ID was used by
+               mistake, the Issuer does not become Ready and reports that the scope is
+               not in the format "tsg_id:<TSG_ID>". To issue certificates in a
+               workspace, set WorkspaceID as well.
                This field is required.
         :param _builtins.str token_endpoint: TokenEndpoint is the OAuth 2.0 token endpoint URL used to obtain access tokens,
                for example "https://auth.apps.paloaltonetworks.com/oauth2/access_token".
                Defaults to "https://auth.apps.paloaltonetworks.com/oauth2/access_token" if not set.
         :param _builtins.str url: URL is the base URL for the NGTS API endpoint.
                Defaults to "https://api.strata.paloaltonetworks.com/ngts" if not set.
+        :param _builtins.str workspace_id: WorkspaceID is the ID of the NGTS workspace to send requests to,
+               for example "1001". When set, it is sent as the workspace_id query
+               parameter on every NGTS API request. It does not replace TSGID: the
+               access token is still scoped to the tenant, so TSGID must remain the
+               tenant's 10-digit TSG ID. If not set, no workspace is sent.
         """
         pulumi.set(__self__, "credentials_ref", credentials_ref)
         pulumi.set(__self__, "tsg_id", tsg_id)
@@ -27134,6 +27383,8 @@ class ClusterIssuerSpecVenafiNgts(dict):
             pulumi.set(__self__, "token_endpoint", token_endpoint)
         if url is not None:
             pulumi.set(__self__, "url", url)
+        if workspace_id is not None:
+            pulumi.set(__self__, "workspace_id", workspace_id)
 
     @_builtins.property
     @pulumi.getter(name="credentialsRef")
@@ -27146,6 +27397,11 @@ class ClusterIssuerSpecVenafiNgts(dict):
         """
         TSGID is the Tenant Service Group ID used to scope the OAuth 2.0 access token,
         for example "1234567890". The tsg_id: prefix is added automatically.
+        It must be the 10-digit TSG ID of the tenant, not a workspace ID. If it is
+        shorter than 10 digits, for example because a workspace ID was used by
+        mistake, the Issuer does not become Ready and reports that the scope is
+        not in the format "tsg_id:<TSG_ID>". To issue certificates in a
+        workspace, set WorkspaceID as well.
         This field is required.
         """
         return pulumi.get(self, "tsg_id")
@@ -27168,6 +27424,18 @@ class ClusterIssuerSpecVenafiNgts(dict):
         Defaults to "https://api.strata.paloaltonetworks.com/ngts" if not set.
         """
         return pulumi.get(self, "url")
+
+    @_builtins.property
+    @pulumi.getter(name="workspaceID")
+    def workspace_id(self) -> Optional[_builtins.str]:
+        """
+        WorkspaceID is the ID of the NGTS workspace to send requests to,
+        for example "1001". When set, it is sent as the workspace_id query
+        parameter on every NGTS API request. It does not replace TSGID: the
+        access token is still scoped to the tenant, so TSGID must remain the
+        tenant's 10-digit TSG ID. If not set, no workspace is sent.
+        """
+        return pulumi.get(self, "workspace_id")
 
 
 @pulumi.output_type
@@ -27244,6 +27512,8 @@ class ClusterIssuerSpecVenafiNgtsPatch(dict):
             suggest = "token_endpoint"
         elif key == "tsgID":
             suggest = "tsg_id"
+        elif key == "workspaceID":
+            suggest = "workspace_id"
 
         if suggest:
             pulumi.log.warn(f"Key '{key}' not found in ClusterIssuerSpecVenafiNgtsPatch. Access the value via the '{suggest}' property getter instead.")
@@ -27260,7 +27530,8 @@ class ClusterIssuerSpecVenafiNgtsPatch(dict):
                  credentials_ref: Optional['outputs.ClusterIssuerSpecVenafiNgtsCredentialsRefPatch'] = None,
                  token_endpoint: Optional[_builtins.str] = None,
                  tsg_id: Optional[_builtins.str] = None,
-                 url: Optional[_builtins.str] = None):
+                 url: Optional[_builtins.str] = None,
+                 workspace_id: Optional[_builtins.str] = None):
         """
         NGTS specifies Palo Alto Networks Next Generation Trust Services (NGTS) configuration
         using OAuth 2.0 Client Credentials. Only one of tpp, cloud, or ngts may be specified.
@@ -27270,9 +27541,19 @@ class ClusterIssuerSpecVenafiNgtsPatch(dict):
                Defaults to "https://auth.apps.paloaltonetworks.com/oauth2/access_token" if not set.
         :param _builtins.str tsg_id: TSGID is the Tenant Service Group ID used to scope the OAuth 2.0 access token,
                for example "1234567890". The tsg_id: prefix is added automatically.
+               It must be the 10-digit TSG ID of the tenant, not a workspace ID. If it is
+               shorter than 10 digits, for example because a workspace ID was used by
+               mistake, the Issuer does not become Ready and reports that the scope is
+               not in the format "tsg_id:<TSG_ID>". To issue certificates in a
+               workspace, set WorkspaceID as well.
                This field is required.
         :param _builtins.str url: URL is the base URL for the NGTS API endpoint.
                Defaults to "https://api.strata.paloaltonetworks.com/ngts" if not set.
+        :param _builtins.str workspace_id: WorkspaceID is the ID of the NGTS workspace to send requests to,
+               for example "1001". When set, it is sent as the workspace_id query
+               parameter on every NGTS API request. It does not replace TSGID: the
+               access token is still scoped to the tenant, so TSGID must remain the
+               tenant's 10-digit TSG ID. If not set, no workspace is sent.
         """
         if credentials_ref is not None:
             pulumi.set(__self__, "credentials_ref", credentials_ref)
@@ -27282,6 +27563,8 @@ class ClusterIssuerSpecVenafiNgtsPatch(dict):
             pulumi.set(__self__, "tsg_id", tsg_id)
         if url is not None:
             pulumi.set(__self__, "url", url)
+        if workspace_id is not None:
+            pulumi.set(__self__, "workspace_id", workspace_id)
 
     @_builtins.property
     @pulumi.getter(name="credentialsRef")
@@ -27304,6 +27587,11 @@ class ClusterIssuerSpecVenafiNgtsPatch(dict):
         """
         TSGID is the Tenant Service Group ID used to scope the OAuth 2.0 access token,
         for example "1234567890". The tsg_id: prefix is added automatically.
+        It must be the 10-digit TSG ID of the tenant, not a workspace ID. If it is
+        shorter than 10 digits, for example because a workspace ID was used by
+        mistake, the Issuer does not become Ready and reports that the scope is
+        not in the format "tsg_id:<TSG_ID>". To issue certificates in a
+        workspace, set WorkspaceID as well.
         This field is required.
         """
         return pulumi.get(self, "tsg_id")
@@ -27316,6 +27604,18 @@ class ClusterIssuerSpecVenafiNgtsPatch(dict):
         Defaults to "https://api.strata.paloaltonetworks.com/ngts" if not set.
         """
         return pulumi.get(self, "url")
+
+    @_builtins.property
+    @pulumi.getter(name="workspaceID")
+    def workspace_id(self) -> Optional[_builtins.str]:
+        """
+        WorkspaceID is the ID of the NGTS workspace to send requests to,
+        for example "1001". When set, it is sent as the workspace_id query
+        parameter on every NGTS API request. It does not replace TSGID: the
+        access token is still scoped to the tenant, so TSGID must remain the
+        tenant's 10-digit TSG ID. If not set, no workspace is sent.
+        """
+        return pulumi.get(self, "workspace_id")
 
 
 @pulumi.output_type
@@ -28333,6 +28633,8 @@ class IssuerSpecAcme(dict):
             suggest = "external_account_binding"
         elif key == "preferredChain":
             suggest = "preferred_chain"
+        elif key == "renewalInformationSource":
+            suggest = "renewal_information_source"
         elif key == "skipTLSVerify":
             suggest = "skip_tls_verify"
 
@@ -28357,6 +28659,7 @@ class IssuerSpecAcme(dict):
                  external_account_binding: Optional['outputs.IssuerSpecAcmeExternalAccountBinding'] = None,
                  preferred_chain: Optional[_builtins.str] = None,
                  profile: Optional[_builtins.str] = None,
+                 renewal_information_source: Optional[_builtins.str] = None,
                  skip_tls_verify: Optional[_builtins.bool] = None,
                  solvers: Optional[Sequence['outputs.IssuerSpecAcmeSolvers']] = None):
         """
@@ -28396,9 +28699,11 @@ class IssuerSpecAcme(dict):
                "DST Root CA X3" or "ISRG Root X1" for the newer Let's Encrypt root CA.
                This value picks the first certificate bundle in the combined set of
                ACME default and alternative chains that has a root-most certificate with
-               this value as its issuer's commonname.
+               this value as its issuer's common name.
         :param _builtins.str profile: Profile allows requesting a certificate profile from the ACME server.
                Supported profiles are listed by the server's ACME directory URL.
+        :param _builtins.str renewal_information_source: RenewalInformationSource allows fetching ACME Renewal Information from the ACME CA
+               server. Default is `ARI`.
         :param _builtins.bool skip_tls_verify: INSECURE: Enables or disables validation of the ACME server TLS certificate.
                If true, requests to the ACME server will not have the TLS certificate chain
                validated.
@@ -28411,7 +28716,13 @@ class IssuerSpecAcme(dict):
         :param Sequence['IssuerSpecAcmeSolversArgs'] solvers: Solvers is a list of challenge solvers that will be used to solve
                ACME challenges for the matching domains.
                Solver configurations must be provided in order to obtain certificates
-               from an ACME server.
+               from an ACME server, unless the ACME server pre-authorizes every
+               identifier on every order, including renewals, out of band
+               (e.g. pre-validated domains), in which case solvers may be omitted
+               and no Challenge resources will be created. If any identifier on an
+               order is not pre-authorized and no solver matches it, the order will
+               remain pending indefinitely, with only a Warning event recorded
+               against it.
                For more information, see: https://cert-manager.io/docs/configuration/acme/
         """
         pulumi.set(__self__, "private_key_secret_ref", private_key_secret_ref)
@@ -28430,6 +28741,8 @@ class IssuerSpecAcme(dict):
             pulumi.set(__self__, "preferred_chain", preferred_chain)
         if profile is not None:
             pulumi.set(__self__, "profile", profile)
+        if renewal_information_source is not None:
+            pulumi.set(__self__, "renewal_information_source", renewal_information_source)
         if skip_tls_verify is not None:
             pulumi.set(__self__, "skip_tls_verify", skip_tls_verify)
         if solvers is not None:
@@ -28517,7 +28830,7 @@ class IssuerSpecAcme(dict):
         "DST Root CA X3" or "ISRG Root X1" for the newer Let's Encrypt root CA.
         This value picks the first certificate bundle in the combined set of
         ACME default and alternative chains that has a root-most certificate with
-        this value as its issuer's commonname.
+        this value as its issuer's common name.
         """
         return pulumi.get(self, "preferred_chain")
 
@@ -28529,6 +28842,15 @@ class IssuerSpecAcme(dict):
         Supported profiles are listed by the server's ACME directory URL.
         """
         return pulumi.get(self, "profile")
+
+    @_builtins.property
+    @pulumi.getter(name="renewalInformationSource")
+    def renewal_information_source(self) -> Optional[_builtins.str]:
+        """
+        RenewalInformationSource allows fetching ACME Renewal Information from the ACME CA
+        server. Default is `ARI`.
+        """
+        return pulumi.get(self, "renewal_information_source")
 
     @_builtins.property
     @pulumi.getter(name="skipTLSVerify")
@@ -28553,7 +28875,13 @@ class IssuerSpecAcme(dict):
         Solvers is a list of challenge solvers that will be used to solve
         ACME challenges for the matching domains.
         Solver configurations must be provided in order to obtain certificates
-        from an ACME server.
+        from an ACME server, unless the ACME server pre-authorizes every
+        identifier on every order, including renewals, out of band
+        (e.g. pre-validated domains), in which case solvers may be omitted
+        and no Challenge resources will be created. If any identifier on an
+        order is not pre-authorized and no solver matches it, the order will
+        remain pending indefinitely, with only a Warning event recorded
+        against it.
         For more information, see: https://cert-manager.io/docs/configuration/acme/
         """
         return pulumi.get(self, "solvers")
@@ -28835,6 +29163,8 @@ class IssuerSpecAcmePatch(dict):
             suggest = "preferred_chain"
         elif key == "privateKeySecretRef":
             suggest = "private_key_secret_ref"
+        elif key == "renewalInformationSource":
+            suggest = "renewal_information_source"
         elif key == "skipTLSVerify":
             suggest = "skip_tls_verify"
 
@@ -28858,6 +29188,7 @@ class IssuerSpecAcmePatch(dict):
                  preferred_chain: Optional[_builtins.str] = None,
                  private_key_secret_ref: Optional['outputs.IssuerSpecAcmePrivateKeySecretRefPatch'] = None,
                  profile: Optional[_builtins.str] = None,
+                 renewal_information_source: Optional[_builtins.str] = None,
                  server: Optional[_builtins.str] = None,
                  skip_tls_verify: Optional[_builtins.bool] = None,
                  solvers: Optional[Sequence['outputs.IssuerSpecAcmeSolversPatch']] = None):
@@ -28894,9 +29225,11 @@ class IssuerSpecAcmePatch(dict):
                "DST Root CA X3" or "ISRG Root X1" for the newer Let's Encrypt root CA.
                This value picks the first certificate bundle in the combined set of
                ACME default and alternative chains that has a root-most certificate with
-               this value as its issuer's commonname.
+               this value as its issuer's common name.
         :param _builtins.str profile: Profile allows requesting a certificate profile from the ACME server.
                Supported profiles are listed by the server's ACME directory URL.
+        :param _builtins.str renewal_information_source: RenewalInformationSource allows fetching ACME Renewal Information from the ACME CA
+               server. Default is `ARI`.
         :param _builtins.str server: Server is the URL used to access the ACME server's 'directory' endpoint.
                For example, for Let's Encrypt's staging endpoint, you would use:
                "https://acme-staging-v02.api.letsencrypt.org/directory".
@@ -28913,7 +29246,13 @@ class IssuerSpecAcmePatch(dict):
         :param Sequence['IssuerSpecAcmeSolversPatchArgs'] solvers: Solvers is a list of challenge solvers that will be used to solve
                ACME challenges for the matching domains.
                Solver configurations must be provided in order to obtain certificates
-               from an ACME server.
+               from an ACME server, unless the ACME server pre-authorizes every
+               identifier on every order, including renewals, out of band
+               (e.g. pre-validated domains), in which case solvers may be omitted
+               and no Challenge resources will be created. If any identifier on an
+               order is not pre-authorized and no solver matches it, the order will
+               remain pending indefinitely, with only a Warning event recorded
+               against it.
                For more information, see: https://cert-manager.io/docs/configuration/acme/
         """
         if ca_bundle is not None:
@@ -28932,6 +29271,8 @@ class IssuerSpecAcmePatch(dict):
             pulumi.set(__self__, "private_key_secret_ref", private_key_secret_ref)
         if profile is not None:
             pulumi.set(__self__, "profile", profile)
+        if renewal_information_source is not None:
+            pulumi.set(__self__, "renewal_information_source", renewal_information_source)
         if server is not None:
             pulumi.set(__self__, "server", server)
         if skip_tls_verify is not None:
@@ -29005,7 +29346,7 @@ class IssuerSpecAcmePatch(dict):
         "DST Root CA X3" or "ISRG Root X1" for the newer Let's Encrypt root CA.
         This value picks the first certificate bundle in the combined set of
         ACME default and alternative chains that has a root-most certificate with
-        this value as its issuer's commonname.
+        this value as its issuer's common name.
         """
         return pulumi.get(self, "preferred_chain")
 
@@ -29022,6 +29363,15 @@ class IssuerSpecAcmePatch(dict):
         Supported profiles are listed by the server's ACME directory URL.
         """
         return pulumi.get(self, "profile")
+
+    @_builtins.property
+    @pulumi.getter(name="renewalInformationSource")
+    def renewal_information_source(self) -> Optional[_builtins.str]:
+        """
+        RenewalInformationSource allows fetching ACME Renewal Information from the ACME CA
+        server. Default is `ARI`.
+        """
+        return pulumi.get(self, "renewal_information_source")
 
     @_builtins.property
     @pulumi.getter
@@ -29057,7 +29407,13 @@ class IssuerSpecAcmePatch(dict):
         Solvers is a list of challenge solvers that will be used to solve
         ACME challenges for the matching domains.
         Solver configurations must be provided in order to obtain certificates
-        from an ACME server.
+        from an ACME server, unless the ACME server pre-authorizes every
+        identifier on every order, including renewals, out of band
+        (e.g. pre-validated domains), in which case solvers may be omitted
+        and no Challenge resources will be created. If any identifier on an
+        order is not pre-authorized and no solver matches it, the order will
+        remain pending indefinitely, with only a Warning event recorded
+        against it.
         For more information, see: https://cert-manager.io/docs/configuration/acme/
         """
         return pulumi.get(self, "solvers")
@@ -29296,6 +29652,7 @@ class IssuerSpecAcmeSolversDns01(dict):
                  cloudflare: Optional['outputs.IssuerSpecAcmeSolversDns01Cloudflare'] = None,
                  cname_strategy: Optional[_builtins.str] = None,
                  digitalocean: Optional['outputs.IssuerSpecAcmeSolversDns01Digitalocean'] = None,
+                 nameservers: Optional[Sequence[_builtins.str]] = None,
                  rfc2136: Optional['outputs.IssuerSpecAcmeSolversDns01Rfc2136'] = None,
                  route53: Optional['outputs.IssuerSpecAcmeSolversDns01Route53'] = None,
                  webhook: Optional['outputs.IssuerSpecAcmeSolversDns01Webhook'] = None):
@@ -29305,6 +29662,13 @@ class IssuerSpecAcmeSolversDns01(dict):
 
         :param _builtins.str cname_strategy: CNAMEStrategy configures how the DNS01 provider should handle CNAME
                records when found in DNS zones.
+        :param Sequence[_builtins.str] nameservers: Nameservers defines a list of DNS nameservers to use for DNS01 propagation
+               checks. Each entry must be in the format `<host>:<port>` for plain DNS,
+               where host may be an IP address or hostname, or
+               `https://<DoH RFC 8484 server address>` for DNS over HTTPS. If not set,
+               the controller's configured global DNS01 recursive nameservers are used.
+               When specified, this overrides the global nameservers for this solver
+               only, and disables the authoritative nameserver check.
         """
         if acme_dns is not None:
             pulumi.set(__self__, "acme_dns", acme_dns)
@@ -29320,6 +29684,8 @@ class IssuerSpecAcmeSolversDns01(dict):
             pulumi.set(__self__, "cname_strategy", cname_strategy)
         if digitalocean is not None:
             pulumi.set(__self__, "digitalocean", digitalocean)
+        if nameservers is not None:
+            pulumi.set(__self__, "nameservers", nameservers)
         if rfc2136 is not None:
             pulumi.set(__self__, "rfc2136", rfc2136)
         if route53 is not None:
@@ -29365,6 +29731,20 @@ class IssuerSpecAcmeSolversDns01(dict):
     @pulumi.getter
     def digitalocean(self) -> Optional['outputs.IssuerSpecAcmeSolversDns01Digitalocean']:
         return pulumi.get(self, "digitalocean")
+
+    @_builtins.property
+    @pulumi.getter
+    def nameservers(self) -> Optional[Sequence[_builtins.str]]:
+        """
+        Nameservers defines a list of DNS nameservers to use for DNS01 propagation
+        checks. Each entry must be in the format `<host>:<port>` for plain DNS,
+        where host may be an IP address or hostname, or
+        `https://<DoH RFC 8484 server address>` for DNS over HTTPS. If not set,
+        the controller's configured global DNS01 recursive nameservers are used.
+        When specified, this overrides the global nameservers for this solver
+        only, and disables the authoritative nameserver check.
+        """
+        return pulumi.get(self, "nameservers")
 
     @_builtins.property
     @pulumi.getter
@@ -31224,6 +31604,7 @@ class IssuerSpecAcmeSolversDns01Patch(dict):
                  cloudflare: Optional['outputs.IssuerSpecAcmeSolversDns01CloudflarePatch'] = None,
                  cname_strategy: Optional[_builtins.str] = None,
                  digitalocean: Optional['outputs.IssuerSpecAcmeSolversDns01DigitaloceanPatch'] = None,
+                 nameservers: Optional[Sequence[_builtins.str]] = None,
                  rfc2136: Optional['outputs.IssuerSpecAcmeSolversDns01Rfc2136Patch'] = None,
                  route53: Optional['outputs.IssuerSpecAcmeSolversDns01Route53Patch'] = None,
                  webhook: Optional['outputs.IssuerSpecAcmeSolversDns01WebhookPatch'] = None):
@@ -31233,6 +31614,13 @@ class IssuerSpecAcmeSolversDns01Patch(dict):
 
         :param _builtins.str cname_strategy: CNAMEStrategy configures how the DNS01 provider should handle CNAME
                records when found in DNS zones.
+        :param Sequence[_builtins.str] nameservers: Nameservers defines a list of DNS nameservers to use for DNS01 propagation
+               checks. Each entry must be in the format `<host>:<port>` for plain DNS,
+               where host may be an IP address or hostname, or
+               `https://<DoH RFC 8484 server address>` for DNS over HTTPS. If not set,
+               the controller's configured global DNS01 recursive nameservers are used.
+               When specified, this overrides the global nameservers for this solver
+               only, and disables the authoritative nameserver check.
         """
         if acme_dns is not None:
             pulumi.set(__self__, "acme_dns", acme_dns)
@@ -31248,6 +31636,8 @@ class IssuerSpecAcmeSolversDns01Patch(dict):
             pulumi.set(__self__, "cname_strategy", cname_strategy)
         if digitalocean is not None:
             pulumi.set(__self__, "digitalocean", digitalocean)
+        if nameservers is not None:
+            pulumi.set(__self__, "nameservers", nameservers)
         if rfc2136 is not None:
             pulumi.set(__self__, "rfc2136", rfc2136)
         if route53 is not None:
@@ -31293,6 +31683,20 @@ class IssuerSpecAcmeSolversDns01Patch(dict):
     @pulumi.getter
     def digitalocean(self) -> Optional['outputs.IssuerSpecAcmeSolversDns01DigitaloceanPatch']:
         return pulumi.get(self, "digitalocean")
+
+    @_builtins.property
+    @pulumi.getter
+    def nameservers(self) -> Optional[Sequence[_builtins.str]]:
+        """
+        Nameservers defines a list of DNS nameservers to use for DNS01 propagation
+        checks. Each entry must be in the format `<host>:<port>` for plain DNS,
+        where host may be an IP address or hostname, or
+        `https://<DoH RFC 8484 server address>` for DNS over HTTPS. If not set,
+        the controller's configured global DNS01 recursive nameservers are used.
+        When specified, this overrides the global nameservers for this solver
+        only, and disables the authoritative nameserver check.
+        """
+        return pulumi.get(self, "nameservers")
 
     @_builtins.property
     @pulumi.getter
@@ -32604,7 +33008,7 @@ class IssuerSpecAcmeSolversHttp01GatewayHTTPRoute(dict):
         :param Sequence['IssuerSpecAcmeSolversHttp01GatewayHTTPRouteParentRefsArgs'] parent_refs: When solving an HTTP-01 challenge, cert-manager creates an HTTPRoute.
                cert-manager needs to know which parentRefs should be used when creating
                the HTTPRoute. Usually, the parentRef references a Gateway. See:
-               https://gateway-api.sigs.k8s.io/api-types/httproute/#attaching-to-gateways
+               https://gateway-api.sigs.k8s.io/reference/api-types/httproute/#attaching-to-gateways
         :param _builtins.str service_type: Optional service type for Kubernetes solver service. Supported values
                are NodePort or ClusterIP. If unset, defaults to NodePort.
         """
@@ -32633,7 +33037,7 @@ class IssuerSpecAcmeSolversHttp01GatewayHTTPRoute(dict):
         When solving an HTTP-01 challenge, cert-manager creates an HTTPRoute.
         cert-manager needs to know which parentRefs should be used when creating
         the HTTPRoute. Usually, the parentRef references a Gateway. See:
-        https://gateway-api.sigs.k8s.io/api-types/httproute/#attaching-to-gateways
+        https://gateway-api.sigs.k8s.io/reference/api-types/httproute/#attaching-to-gateways
         """
         return pulumi.get(self, "parent_refs")
 
@@ -33290,7 +33694,7 @@ class IssuerSpecAcmeSolversHttp01GatewayHTTPRoutePatch(dict):
         :param Sequence['IssuerSpecAcmeSolversHttp01GatewayHTTPRouteParentRefsPatchArgs'] parent_refs: When solving an HTTP-01 challenge, cert-manager creates an HTTPRoute.
                cert-manager needs to know which parentRefs should be used when creating
                the HTTPRoute. Usually, the parentRef references a Gateway. See:
-               https://gateway-api.sigs.k8s.io/api-types/httproute/#attaching-to-gateways
+               https://gateway-api.sigs.k8s.io/reference/api-types/httproute/#attaching-to-gateways
         :param _builtins.str service_type: Optional service type for Kubernetes solver service. Supported values
                are NodePort or ClusterIP. If unset, defaults to NodePort.
         """
@@ -33319,7 +33723,7 @@ class IssuerSpecAcmeSolversHttp01GatewayHTTPRoutePatch(dict):
         When solving an HTTP-01 challenge, cert-manager creates an HTTPRoute.
         cert-manager needs to know which parentRefs should be used when creating
         the HTTPRoute. Usually, the parentRef references a Gateway. See:
-        https://gateway-api.sigs.k8s.io/api-types/httproute/#attaching-to-gateways
+        https://gateway-api.sigs.k8s.io/reference/api-types/httproute/#attaching-to-gateways
         """
         return pulumi.get(self, "parent_refs")
 
@@ -49266,6 +49670,8 @@ class IssuerSpecVenafiNgts(dict):
             suggest = "tsg_id"
         elif key == "tokenEndpoint":
             suggest = "token_endpoint"
+        elif key == "workspaceID":
+            suggest = "workspace_id"
 
         if suggest:
             pulumi.log.warn(f"Key '{key}' not found in IssuerSpecVenafiNgts. Access the value via the '{suggest}' property getter instead.")
@@ -49282,19 +49688,30 @@ class IssuerSpecVenafiNgts(dict):
                  credentials_ref: 'outputs.IssuerSpecVenafiNgtsCredentialsRef',
                  tsg_id: _builtins.str,
                  token_endpoint: Optional[_builtins.str] = None,
-                 url: Optional[_builtins.str] = None):
+                 url: Optional[_builtins.str] = None,
+                 workspace_id: Optional[_builtins.str] = None):
         """
         NGTS specifies Palo Alto Networks Next Generation Trust Services (NGTS) configuration
         using OAuth 2.0 Client Credentials. Only one of tpp, cloud, or ngts may be specified.
 
         :param _builtins.str tsg_id: TSGID is the Tenant Service Group ID used to scope the OAuth 2.0 access token,
                for example "1234567890". The tsg_id: prefix is added automatically.
+               It must be the 10-digit TSG ID of the tenant, not a workspace ID. If it is
+               shorter than 10 digits, for example because a workspace ID was used by
+               mistake, the Issuer does not become Ready and reports that the scope is
+               not in the format "tsg_id:<TSG_ID>". To issue certificates in a
+               workspace, set WorkspaceID as well.
                This field is required.
         :param _builtins.str token_endpoint: TokenEndpoint is the OAuth 2.0 token endpoint URL used to obtain access tokens,
                for example "https://auth.apps.paloaltonetworks.com/oauth2/access_token".
                Defaults to "https://auth.apps.paloaltonetworks.com/oauth2/access_token" if not set.
         :param _builtins.str url: URL is the base URL for the NGTS API endpoint.
                Defaults to "https://api.strata.paloaltonetworks.com/ngts" if not set.
+        :param _builtins.str workspace_id: WorkspaceID is the ID of the NGTS workspace to send requests to,
+               for example "1001". When set, it is sent as the workspace_id query
+               parameter on every NGTS API request. It does not replace TSGID: the
+               access token is still scoped to the tenant, so TSGID must remain the
+               tenant's 10-digit TSG ID. If not set, no workspace is sent.
         """
         pulumi.set(__self__, "credentials_ref", credentials_ref)
         pulumi.set(__self__, "tsg_id", tsg_id)
@@ -49302,6 +49719,8 @@ class IssuerSpecVenafiNgts(dict):
             pulumi.set(__self__, "token_endpoint", token_endpoint)
         if url is not None:
             pulumi.set(__self__, "url", url)
+        if workspace_id is not None:
+            pulumi.set(__self__, "workspace_id", workspace_id)
 
     @_builtins.property
     @pulumi.getter(name="credentialsRef")
@@ -49314,6 +49733,11 @@ class IssuerSpecVenafiNgts(dict):
         """
         TSGID is the Tenant Service Group ID used to scope the OAuth 2.0 access token,
         for example "1234567890". The tsg_id: prefix is added automatically.
+        It must be the 10-digit TSG ID of the tenant, not a workspace ID. If it is
+        shorter than 10 digits, for example because a workspace ID was used by
+        mistake, the Issuer does not become Ready and reports that the scope is
+        not in the format "tsg_id:<TSG_ID>". To issue certificates in a
+        workspace, set WorkspaceID as well.
         This field is required.
         """
         return pulumi.get(self, "tsg_id")
@@ -49336,6 +49760,18 @@ class IssuerSpecVenafiNgts(dict):
         Defaults to "https://api.strata.paloaltonetworks.com/ngts" if not set.
         """
         return pulumi.get(self, "url")
+
+    @_builtins.property
+    @pulumi.getter(name="workspaceID")
+    def workspace_id(self) -> Optional[_builtins.str]:
+        """
+        WorkspaceID is the ID of the NGTS workspace to send requests to,
+        for example "1001". When set, it is sent as the workspace_id query
+        parameter on every NGTS API request. It does not replace TSGID: the
+        access token is still scoped to the tenant, so TSGID must remain the
+        tenant's 10-digit TSG ID. If not set, no workspace is sent.
+        """
+        return pulumi.get(self, "workspace_id")
 
 
 @pulumi.output_type
@@ -49412,6 +49848,8 @@ class IssuerSpecVenafiNgtsPatch(dict):
             suggest = "token_endpoint"
         elif key == "tsgID":
             suggest = "tsg_id"
+        elif key == "workspaceID":
+            suggest = "workspace_id"
 
         if suggest:
             pulumi.log.warn(f"Key '{key}' not found in IssuerSpecVenafiNgtsPatch. Access the value via the '{suggest}' property getter instead.")
@@ -49428,7 +49866,8 @@ class IssuerSpecVenafiNgtsPatch(dict):
                  credentials_ref: Optional['outputs.IssuerSpecVenafiNgtsCredentialsRefPatch'] = None,
                  token_endpoint: Optional[_builtins.str] = None,
                  tsg_id: Optional[_builtins.str] = None,
-                 url: Optional[_builtins.str] = None):
+                 url: Optional[_builtins.str] = None,
+                 workspace_id: Optional[_builtins.str] = None):
         """
         NGTS specifies Palo Alto Networks Next Generation Trust Services (NGTS) configuration
         using OAuth 2.0 Client Credentials. Only one of tpp, cloud, or ngts may be specified.
@@ -49438,9 +49877,19 @@ class IssuerSpecVenafiNgtsPatch(dict):
                Defaults to "https://auth.apps.paloaltonetworks.com/oauth2/access_token" if not set.
         :param _builtins.str tsg_id: TSGID is the Tenant Service Group ID used to scope the OAuth 2.0 access token,
                for example "1234567890". The tsg_id: prefix is added automatically.
+               It must be the 10-digit TSG ID of the tenant, not a workspace ID. If it is
+               shorter than 10 digits, for example because a workspace ID was used by
+               mistake, the Issuer does not become Ready and reports that the scope is
+               not in the format "tsg_id:<TSG_ID>". To issue certificates in a
+               workspace, set WorkspaceID as well.
                This field is required.
         :param _builtins.str url: URL is the base URL for the NGTS API endpoint.
                Defaults to "https://api.strata.paloaltonetworks.com/ngts" if not set.
+        :param _builtins.str workspace_id: WorkspaceID is the ID of the NGTS workspace to send requests to,
+               for example "1001". When set, it is sent as the workspace_id query
+               parameter on every NGTS API request. It does not replace TSGID: the
+               access token is still scoped to the tenant, so TSGID must remain the
+               tenant's 10-digit TSG ID. If not set, no workspace is sent.
         """
         if credentials_ref is not None:
             pulumi.set(__self__, "credentials_ref", credentials_ref)
@@ -49450,6 +49899,8 @@ class IssuerSpecVenafiNgtsPatch(dict):
             pulumi.set(__self__, "tsg_id", tsg_id)
         if url is not None:
             pulumi.set(__self__, "url", url)
+        if workspace_id is not None:
+            pulumi.set(__self__, "workspace_id", workspace_id)
 
     @_builtins.property
     @pulumi.getter(name="credentialsRef")
@@ -49472,6 +49923,11 @@ class IssuerSpecVenafiNgtsPatch(dict):
         """
         TSGID is the Tenant Service Group ID used to scope the OAuth 2.0 access token,
         for example "1234567890". The tsg_id: prefix is added automatically.
+        It must be the 10-digit TSG ID of the tenant, not a workspace ID. If it is
+        shorter than 10 digits, for example because a workspace ID was used by
+        mistake, the Issuer does not become Ready and reports that the scope is
+        not in the format "tsg_id:<TSG_ID>". To issue certificates in a
+        workspace, set WorkspaceID as well.
         This field is required.
         """
         return pulumi.get(self, "tsg_id")
@@ -49484,6 +49940,18 @@ class IssuerSpecVenafiNgtsPatch(dict):
         Defaults to "https://api.strata.paloaltonetworks.com/ngts" if not set.
         """
         return pulumi.get(self, "url")
+
+    @_builtins.property
+    @pulumi.getter(name="workspaceID")
+    def workspace_id(self) -> Optional[_builtins.str]:
+        """
+        WorkspaceID is the ID of the NGTS workspace to send requests to,
+        for example "1001". When set, it is sent as the workspace_id query
+        parameter on every NGTS API request. It does not replace TSGID: the
+        access token is still scoped to the tenant, so TSGID must remain the
+        tenant's 10-digit TSG ID. If not set, no workspace is sent.
+        """
+        return pulumi.get(self, "workspace_id")
 
 
 @pulumi.output_type

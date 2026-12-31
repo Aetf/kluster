@@ -173,8 +173,8 @@ versions:chart-cilium:
     document: 'cluster-infra.md §2: the ExternalAuth route filter (GEP-1494), which fails closed from 1.20.2'
 versions:chart-cert-manager:
   repository: oci://quay.io/jetstack/charts
-  version: v1.21.1
-  digest: sha256:15c0b46d9006ce8eb9ff14d1bf54d1bbfcc587bb9e24cd9fe186fb8fec56af1f
+  version: v1.22.0
+  digest: sha256:dbc23aaa355e78f3c7e0d4d0fdeb677935bcd5d999b02675d05ee57a7c134016
   definitions: true
   # The definitions are templates behind this switch rather than the
   # chart's `crds/` directory, so the render has to ask for them.

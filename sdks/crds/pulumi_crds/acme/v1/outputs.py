@@ -911,6 +911,7 @@ class ChallengeSpecSolverDns01(dict):
                  cloudflare: Optional['outputs.ChallengeSpecSolverDns01Cloudflare'] = None,
                  cname_strategy: Optional[_builtins.str] = None,
                  digitalocean: Optional['outputs.ChallengeSpecSolverDns01Digitalocean'] = None,
+                 nameservers: Optional[Sequence[_builtins.str]] = None,
                  rfc2136: Optional['outputs.ChallengeSpecSolverDns01Rfc2136'] = None,
                  route53: Optional['outputs.ChallengeSpecSolverDns01Route53'] = None,
                  webhook: Optional['outputs.ChallengeSpecSolverDns01Webhook'] = None):
@@ -920,6 +921,13 @@ class ChallengeSpecSolverDns01(dict):
 
         :param _builtins.str cname_strategy: CNAMEStrategy configures how the DNS01 provider should handle CNAME
                records when found in DNS zones.
+        :param Sequence[_builtins.str] nameservers: Nameservers defines a list of DNS nameservers to use for DNS01 propagation
+               checks. Each entry must be in the format `<host>:<port>` for plain DNS,
+               where host may be an IP address or hostname, or
+               `https://<DoH RFC 8484 server address>` for DNS over HTTPS. If not set,
+               the controller's configured global DNS01 recursive nameservers are used.
+               When specified, this overrides the global nameservers for this solver
+               only, and disables the authoritative nameserver check.
         """
         if acme_dns is not None:
             pulumi.set(__self__, "acme_dns", acme_dns)
@@ -935,6 +943,8 @@ class ChallengeSpecSolverDns01(dict):
             pulumi.set(__self__, "cname_strategy", cname_strategy)
         if digitalocean is not None:
             pulumi.set(__self__, "digitalocean", digitalocean)
+        if nameservers is not None:
+            pulumi.set(__self__, "nameservers", nameservers)
         if rfc2136 is not None:
             pulumi.set(__self__, "rfc2136", rfc2136)
         if route53 is not None:
@@ -980,6 +990,20 @@ class ChallengeSpecSolverDns01(dict):
     @pulumi.getter
     def digitalocean(self) -> Optional['outputs.ChallengeSpecSolverDns01Digitalocean']:
         return pulumi.get(self, "digitalocean")
+
+    @_builtins.property
+    @pulumi.getter
+    def nameservers(self) -> Optional[Sequence[_builtins.str]]:
+        """
+        Nameservers defines a list of DNS nameservers to use for DNS01 propagation
+        checks. Each entry must be in the format `<host>:<port>` for plain DNS,
+        where host may be an IP address or hostname, or
+        `https://<DoH RFC 8484 server address>` for DNS over HTTPS. If not set,
+        the controller's configured global DNS01 recursive nameservers are used.
+        When specified, this overrides the global nameservers for this solver
+        only, and disables the authoritative nameserver check.
+        """
+        return pulumi.get(self, "nameservers")
 
     @_builtins.property
     @pulumi.getter
@@ -2839,6 +2863,7 @@ class ChallengeSpecSolverDns01Patch(dict):
                  cloudflare: Optional['outputs.ChallengeSpecSolverDns01CloudflarePatch'] = None,
                  cname_strategy: Optional[_builtins.str] = None,
                  digitalocean: Optional['outputs.ChallengeSpecSolverDns01DigitaloceanPatch'] = None,
+                 nameservers: Optional[Sequence[_builtins.str]] = None,
                  rfc2136: Optional['outputs.ChallengeSpecSolverDns01Rfc2136Patch'] = None,
                  route53: Optional['outputs.ChallengeSpecSolverDns01Route53Patch'] = None,
                  webhook: Optional['outputs.ChallengeSpecSolverDns01WebhookPatch'] = None):
@@ -2848,6 +2873,13 @@ class ChallengeSpecSolverDns01Patch(dict):
 
         :param _builtins.str cname_strategy: CNAMEStrategy configures how the DNS01 provider should handle CNAME
                records when found in DNS zones.
+        :param Sequence[_builtins.str] nameservers: Nameservers defines a list of DNS nameservers to use for DNS01 propagation
+               checks. Each entry must be in the format `<host>:<port>` for plain DNS,
+               where host may be an IP address or hostname, or
+               `https://<DoH RFC 8484 server address>` for DNS over HTTPS. If not set,
+               the controller's configured global DNS01 recursive nameservers are used.
+               When specified, this overrides the global nameservers for this solver
+               only, and disables the authoritative nameserver check.
         """
         if acme_dns is not None:
             pulumi.set(__self__, "acme_dns", acme_dns)
@@ -2863,6 +2895,8 @@ class ChallengeSpecSolverDns01Patch(dict):
             pulumi.set(__self__, "cname_strategy", cname_strategy)
         if digitalocean is not None:
             pulumi.set(__self__, "digitalocean", digitalocean)
+        if nameservers is not None:
+            pulumi.set(__self__, "nameservers", nameservers)
         if rfc2136 is not None:
             pulumi.set(__self__, "rfc2136", rfc2136)
         if route53 is not None:
@@ -2908,6 +2942,20 @@ class ChallengeSpecSolverDns01Patch(dict):
     @pulumi.getter
     def digitalocean(self) -> Optional['outputs.ChallengeSpecSolverDns01DigitaloceanPatch']:
         return pulumi.get(self, "digitalocean")
+
+    @_builtins.property
+    @pulumi.getter
+    def nameservers(self) -> Optional[Sequence[_builtins.str]]:
+        """
+        Nameservers defines a list of DNS nameservers to use for DNS01 propagation
+        checks. Each entry must be in the format `<host>:<port>` for plain DNS,
+        where host may be an IP address or hostname, or
+        `https://<DoH RFC 8484 server address>` for DNS over HTTPS. If not set,
+        the controller's configured global DNS01 recursive nameservers are used.
+        When specified, this overrides the global nameservers for this solver
+        only, and disables the authoritative nameserver check.
+        """
+        return pulumi.get(self, "nameservers")
 
     @_builtins.property
     @pulumi.getter
@@ -4219,7 +4267,7 @@ class ChallengeSpecSolverHttp01GatewayHTTPRoute(dict):
         :param Sequence['ChallengeSpecSolverHttp01GatewayHTTPRouteParentRefsArgs'] parent_refs: When solving an HTTP-01 challenge, cert-manager creates an HTTPRoute.
                cert-manager needs to know which parentRefs should be used when creating
                the HTTPRoute. Usually, the parentRef references a Gateway. See:
-               https://gateway-api.sigs.k8s.io/api-types/httproute/#attaching-to-gateways
+               https://gateway-api.sigs.k8s.io/reference/api-types/httproute/#attaching-to-gateways
         :param _builtins.str service_type: Optional service type for Kubernetes solver service. Supported values
                are NodePort or ClusterIP. If unset, defaults to NodePort.
         """
@@ -4248,7 +4296,7 @@ class ChallengeSpecSolverHttp01GatewayHTTPRoute(dict):
         When solving an HTTP-01 challenge, cert-manager creates an HTTPRoute.
         cert-manager needs to know which parentRefs should be used when creating
         the HTTPRoute. Usually, the parentRef references a Gateway. See:
-        https://gateway-api.sigs.k8s.io/api-types/httproute/#attaching-to-gateways
+        https://gateway-api.sigs.k8s.io/reference/api-types/httproute/#attaching-to-gateways
         """
         return pulumi.get(self, "parent_refs")
 
@@ -4905,7 +4953,7 @@ class ChallengeSpecSolverHttp01GatewayHTTPRoutePatch(dict):
         :param Sequence['ChallengeSpecSolverHttp01GatewayHTTPRouteParentRefsPatchArgs'] parent_refs: When solving an HTTP-01 challenge, cert-manager creates an HTTPRoute.
                cert-manager needs to know which parentRefs should be used when creating
                the HTTPRoute. Usually, the parentRef references a Gateway. See:
-               https://gateway-api.sigs.k8s.io/api-types/httproute/#attaching-to-gateways
+               https://gateway-api.sigs.k8s.io/reference/api-types/httproute/#attaching-to-gateways
         :param _builtins.str service_type: Optional service type for Kubernetes solver service. Supported values
                are NodePort or ClusterIP. If unset, defaults to NodePort.
         """
@@ -4934,7 +4982,7 @@ class ChallengeSpecSolverHttp01GatewayHTTPRoutePatch(dict):
         When solving an HTTP-01 challenge, cert-manager creates an HTTPRoute.
         cert-manager needs to know which parentRefs should be used when creating
         the HTTPRoute. Usually, the parentRef references a Gateway. See:
-        https://gateway-api.sigs.k8s.io/api-types/httproute/#attaching-to-gateways
+        https://gateway-api.sigs.k8s.io/reference/api-types/httproute/#attaching-to-gateways
         """
         return pulumi.get(self, "parent_refs")
 

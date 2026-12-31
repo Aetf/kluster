@@ -3,12 +3,12 @@
   "snapshot-controller-tag": "v8.7.1",
   "versions:chart-cert-manager": {
     "definitions": true,
-    "digest": "sha256:15c0b46d9006ce8eb9ff14d1bf54d1bbfcc587bb9e24cd9fe186fb8fec56af1f",
+    "digest": "sha256:dbc23aaa355e78f3c7e0d4d0fdeb677935bcd5d999b02675d05ee57a7c134016",
     "render-values": {
       "crds.enabled": "true"
     },
     "repository": "oci://quay.io/jetstack/charts",
-    "version": "v1.21.1"
+    "version": "v1.22.0"
   },
   "versions:chart-cilium": {
     "definitions": false,

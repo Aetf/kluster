@@ -322,11 +322,11 @@ kubectl = "1.36.6"
 # versioned apart from cert-manager and built against one cert-manager
 # release, so the pin is the line built against the release line of the
 # cluster's chart (`versions:chart-cert-manager` in versions/k8s-base.yaml): the cmctl
-# 2.6 line is built against cert-manager 1.21. An `allowedVersions` bound in
+# 2.7 line is built against cert-manager 1.22. An `allowedVersions` bound in
 # `renovate.json5` keeps renovate on that line, so a chart bump to another
 # minor moves this pin and the bound by hand, to the line built against it,
 # which cmctl's `go.mod` names. Its releases are static binaries.
-cmctl = "2.6.2"
+cmctl = "2.7.0"
 # Helm is what `update_crds` pulls the pinned chart set with and renders it
 # with, offline. It finds the binary on `PATH`, so it runs under `mise x`. The
 # release is the Helm SDK the kubernetes provider renders charts with: the one

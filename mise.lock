@@ -188,14 +188,14 @@ url = "https://github.com/coreos/butane/releases/download/v0.29.0/butane-x86_64-
 url_api = "https://api.github.com/repos/coreos/butane/releases/assets/469429058"
 
 [[tools.cmctl]]
-version = "2.6.2"
+version = "2.7.0"
 backend = "aqua:cert-manager/cmctl"
-specifiers = ["2.6.2"]
+specifiers = ["2.7.0"]
 
 [tools.cmctl."platforms.linux-x64"]
-checksum = "sha256:690f38f71bb5540ea98bc6a33e1ab0caad246a3c2b932a84d4671369b6736fe4"
-url = "https://github.com/cert-manager/cmctl/releases/download/v2.6.2/cmctl_linux_amd64"
-url_api = "https://api.github.com/repos/cert-manager/cmctl/releases/assets/681852310"
+checksum = "sha256:d6eddda2b2357183f80596e7cc6e9ec2a385feb1fe1f88511131e1ef24191b47"
+url = "https://github.com/cert-manager/cmctl/releases/download/v2.7.0/cmctl_linux_amd64"
+url_api = "https://api.github.com/repos/cert-manager/cmctl/releases/assets/901580157"
 provenance = "cosign"
 
 [[tools."conda:gawk"]]

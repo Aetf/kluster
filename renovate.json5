@@ -1248,7 +1248,7 @@
       matchDepNames: [
         'cmctl',
       ],
-      allowedVersions: '/^2\\.6\\./',
+      allowedVersions: '/^2\\.7\\./',
     },
     {
       // The local Helm, which `update_crds` renders the chart set with, is

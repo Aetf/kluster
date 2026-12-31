@@ -1,7 +1,7 @@
 {
   "versions:chart-cert-manager": {
-    "appVersion": "v1.21.1",
-    "version": "v1.21.1"
+    "appVersion": "v1.22.0",
+    "version": "v1.22.0"
   },
   "versions:chart-cilium": {
     "appVersion": "1.20.4",
