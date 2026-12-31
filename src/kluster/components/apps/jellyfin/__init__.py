@@ -36,16 +36,19 @@ rollout is `Recreate`: the server's database is SQLite, one process's.
     loses nothing it needs. Its size is its own, so a transcode that
     outgrows it fills that volume and nothing else on the node.
 
-**What a full cache costs is the playbacks that transcode.** The server runs
-on, and so does the transcode, which reports nothing: the player is handed
-empty segments from there on (the image's own `ffmpeg`, on a filesystem
-filled under it). Stopping the playback deletes its segments, and the room is
-back. The server starts only with 2 GiB free in its cache
-(`StorageHelper.TestCommonPathsForStorageCapacity`), and checks that before it
-deletes what transcodes left there. So a container that restarts in the same
-pod beside a fuller cache keeps failing to start, until the pod is deleted and
-the next one is given an empty volume. One full-length title leaves that room
-(`_CACHE_SIZE`).
+**What a full cache costs is the playbacks that transcode.** A transcode whose
+volume is full ends: the player stops at the last segment that was written,
+and the server logs `FFmpeg exited with code 228`. No other title can be
+transcoded meanwhile. Stopping the playback deletes its segments, and the room
+is back. What a player leaves that vanishes without a stop, the server deletes
+by a task, at each start and every 24 hours, once it is a day old
+(`DeleteTranscodeFileTask`), and the container's next start deletes whatever
+its age. A person makes the room sooner, by deleting the pod (operations.md
+§12.4): no probe does, since the server goes on answering them.
+
+**A start deletes the transcodes that the last container left, ahead of the
+server** (`_START`), which would otherwise not start beside a full cache. The
+rest of the cache, the images among it, stays.
 
 The data, cache and configuration directories are stated in the container's
 environment, which outranks the image's, so the mounts and the server agree
@@ -234,6 +237,39 @@ NETWORK_CONFIG = f'{CONFIG_DIR}/network.xml'
 #: long as its pod.
 CACHE_DIR = '/cache'
 
+#: Where the server keeps its transcodes while its encoding settings name no
+#: other path: `transcodes` under its cache directory
+#: (`EncodingConfigurationExtensions.GetTranscodePath`).
+_TRANSCODES = f'{CACHE_DIR}/transcodes'
+
+#: The command of the server's container: it deletes the transcodes that an
+#: earlier container of the pod left, and becomes the image's entrypoint.
+#:
+#: **The deletion is a workaround for a defect of the server's**
+#: (style/README.md, "A workaround for an upstream defect is a layer of its
+#: own"). The server starts only with 2 GiB free in its cache
+#: (`StorageHelper.TestCommonPathsForStorageCapacity`), and makes a marker file
+#: among its transcodes, both before it deletes an old one. So beside a full
+#: cache it would fail each start for as long as its pod stands.
+#:
+#: What it reaches is the cache's volume at the most, which the pod gives up
+#: with itself: the path is a literal, on no other mount, and has no slash or
+#: glob at its end, so a link in its place is removed and not followed. Where
+#: the server's encoding settings name another path, nothing is deleted there,
+#: and the server does not start beside a cache that is full. A deletion that
+#: fails does not keep the server from being started.
+#:
+#: It is a step of the workload's own start, taken at every one and on no
+#: signature, and so no repair of the kind that declarative/workloads.md §1
+#: bounds.
+#:
+#: The layer is this constant, `_TRANSCODES` and the `command` of the server's
+#: container. It goes with the release that deletes the old transcodes before
+#: it needs room, for the check or for the marker:
+#: `test_the_server_alone_does_not_start_beside_a_full_cache` turns red on a
+#: release that starts there.
+_START = f'rm -rf {_TRANSCODES}; exec /jellyfin/jellyfin'
+
 #: Where the server keeps its metadata while its settings name no other path:
 #: `metadata` under its data directory (`ServerApplicationPaths`).
 METADATA = f'{DATA_DIR}/metadata'
@@ -272,12 +308,10 @@ _DATA_SIZE = 4
 #: The size of the cache's volume, in GiB, set by one full-length transcode:
 #: three hours at 15 Mbit/s, which is 18.9 GiB. A playback holds the segments of
 #: its transcode until it stops unless the server's encoding settings delete
-#: them as it goes. Beside that title the volume keeps the 2 GiB the server
-#: starts with, so a container that restarts during it comes back, and the title
-#: stays under the share of a claim at which `ClaimFilling` fires
-#: (`monitoring.rules.CLAIM_FILLING_SHARE`), so that the alert means a second
-#: title or something left behind. The volume counts at this size in its node's
-#: pool, as a claim does (cluster/storage.md §2).
+#: them as it goes. The title stays under the share of a claim at which
+#: `ClaimFilling` fires (`monitoring.rules.CLAIM_FILLING_SHARE`), so that the
+#: alert means a second title or something left behind. The volume counts at
+#: this size in its node's pool, as a claim does (cluster/storage.md §2).
 _CACHE_SIZE = 24
 
 #: What the server asks for and is held to on the worker, beside the GPU: an
@@ -505,6 +539,7 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
                 k8s.core.v1.ContainerArgs(
                     name=NAME,
                     image=str(image),
+                    command=['/bin/sh', '-c', _START],
                     env=[
                         k8s.core.v1.EnvVarArgs(name='JELLYFIN_DATA_DIR', value=DATA_DIR),
                         k8s.core.v1.EnvVarArgs(name='JELLYFIN_CONFIG_DIR', value=CONFIG_DIR),

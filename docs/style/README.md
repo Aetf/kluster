@@ -160,6 +160,18 @@ section of `tests/conftest.py` that closes the event loops the SDK's mocks
 give executor threads, which goes once the SDK closes those loops itself or
 gives the threads none.
 
+## A widely used project is looked for before machinery of our own
+
+**What a mature project already does is taken from that project.** Before
+something is built here that others need too, such as a controller, a queue
+or a runner of repairs, the project most of them use is looked for and
+weighed: whether it is maintained, what it is allowed to do, and what it
+adds to run. Machinery of our own is built only with a stated reason, and
+the reason stands where the machinery is declared. "No project fits" is
+such a reason where it names what was weighed and what each lacks. That
+the platform or an operator already running here does it is the better
+answer, and comes first.
+
 ## Naming
 
 **Descriptive over metaphorical.** A name states what the thing is, not

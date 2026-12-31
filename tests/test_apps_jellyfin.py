@@ -25,6 +25,8 @@ Jellyfin's network configuration (its `NetworkConfiguration` class, and one
 that the class held once and no longer does), the shape its serializer writes
 the file in and the byte order mark its migration writes ahead of it, the
 answers of its health check and the lines it logs its network settings with,
+the directory it keeps transcodes in under its cache, the free space it asks
+of its cache at a start,
 the `X-Forwarded-For` header it judges a forwarded request by, an address of
 Cloudflare's edge, the environment its server reads its directories and
 published address from, the font directory its image scans, Kubernetes' Pod
@@ -804,13 +806,6 @@ def test_the_server_answers_the_probe_and_every_route_through_the_filter_the_fil
     serving = server(declared)
     probe = serving['readinessProbe']['httpGet']
     (port,) = [it['containerPort'] for it in serving['ports'] if it['name'] == probe['port']]
-    entrypoint = json.loads(
-        process_sessions.run(
-            ['podman', 'image', 'inspect', '--format', '{{json .Config.Entrypoint}}', reference],
-            timeout=COMMAND_TIMEOUT,
-            check=True,
-        ).stdout
-    )
     options, layout = lay_out(network_files(declared, KEPT))
     mounted = {
         *mounts(pod, init['name']),
@@ -861,7 +856,7 @@ def test_the_server_answers_the_probe_and_every_route_through_the_filter_the_fil
                 '--entrypoint=/bin/sh',
                 reference,
                 '-c',
-                f'set -e\n{layout}\n"$@"\nexec {shlex.join(entrypoint)}',
+                f'set -e\n{layout}\n"$@"\nexec {shlex.join(serving["command"])}',
                 'sh',
                 *init['command'],
             ],
@@ -888,6 +883,127 @@ def test_the_server_answers_the_probe_and_every_route_through_the_filter_the_fil
     assert len(subnets) == 1, log
     assert 'Bind Addresses ["0.0.0.0"]' in log, log
     assert set(KEPT_SUBNETS) <= set(json.loads(subnets[0]))
+
+
+# -- a start beside what the last transcodes left -----------------------------------
+
+#: The free space the server asks of its cache before it starts, in bytes
+#: (`StorageHelper.TwoGigabyte`), and the size of what fills the cache of the
+#: cases below: its scratch filesystem has room for the first and half of the
+#: second, so it is short of what the server asks until that is deleted.
+START_NEEDS = 2**31
+FILLER = 32 * 2**20
+
+#: The bound on a case that starts the server over a cache that is full: the
+#: image's pull, the commands before the container, its own time and its
+#: removal. A stop-loss, which nothing asserts on.
+FULL_CACHE_CASE_TIMEOUT = LARGE_PULL_TIMEOUT + 5 * COMMAND_TIMEOUT + 30
+
+
+@dataclass(frozen=True)
+class Started:
+    """What a start came to: whether the server came up, which of the files laid out are left, and what it said."""
+
+    up: bool
+    left: frozenset[str]
+    said: str
+
+
+def started_over(monitor: Recorder, *, transcodes: str, command: Sequence[str]) -> Started:
+    """`command` run as the pod's user over a cache that is too full for the server's start check, beside a library of one film.
+
+    The cache holds an image, and `transcodes` is the shell line that makes
+    the transcodes' directory and the file that fills the cache, with
+    `$cache`, `$library` and `$filler`, that file's size, to name.
+    """
+    env = environment(monitor)
+    cache, library = env['JELLYFIN_CACHE_DIR'], jellyfin_app.MEDIA
+    steps = f"""
+        cache={cache} library={library} filler={FILLER}
+        mkdir $cache/images && echo >$cache/images/poster.webp && echo >$library/film.mkv && {transcodes} || exit
+        "$@" >/tmp/said 2>&1 &
+        while kill -0 $! && ! grep -q "Startup complete" /tmp/said; do sleep 0.2; done 2>/dev/null
+        kill -0 $! 2>/dev/null && echo up || echo down
+        find $cache $library -name poster.webp -o -name film.mkv -o -name film0.ts
+        cat /tmp/said >&2
+    """
+    name = f'kluster-test-jellyfin-{uuid.uuid4().hex[:12]}'
+    with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
+        ran = process_sessions.run(
+            [
+                'podman',
+                'run',
+                *run_options(monitor, name, [env['JELLYFIN_DATA_DIR'], library]),
+                f'--mount=type=tmpfs,destination={cache},tmpfs-mode=1777,tmpfs-size={START_NEEDS + FILLER // 2}',
+                *(f'--env={key}={value}' for key, value in env.items()),
+                '--entrypoint=/bin/sh',
+                pulled(pinned('jellyfin'), timeout=LARGE_PULL_TIMEOUT),
+                '-c',
+                steps,
+                'sh',
+                *command,
+            ],
+            timeout=COMMAND_TIMEOUT + 30,
+        )
+    said = ran.stderr.decode()
+    came, *left = ran.stdout.decode().splitlines() or ['']
+    assert came in ('up', 'down'), said
+    return Started(came == 'up', frozenset(PurePosixPath(it).name for it in left), said)
+
+
+#: A transcode that fills the cache, in the directory the server keeps them in.
+OLD_TRANSCODE = 'mkdir $cache/transcodes && head -c $filler /dev/zero >$cache/transcodes/film0.ts'
+
+
+@pytest.mark.timeout(FULL_CACHE_CASE_TIMEOUT)
+def test_the_container_starts_beside_a_cache_its_transcodes_filled_and_keeps_the_images(declared: Recorder) -> None:
+    """The pod's own command deletes the old transcode ahead of the server, which then has the room its start asks for.
+
+    The deletion comes before anything the server makes, so the case does not
+    rest on what a full filesystem still takes: this one, a `tmpfs`, an empty
+    file, and the volume's, XFS, none. That a file can be deleted from an XFS
+    volume with no room left is not shown here.
+    """
+    require_podman(WHY)
+    started = started_over(declared, transcodes=OLD_TRANSCODE, command=server(declared)['command'])
+
+    assert started.up, started.said
+    assert started.left == {'poster.webp', 'film.mkv'}
+
+
+@pytest.mark.timeout(FULL_CACHE_CASE_TIMEOUT)
+def test_a_link_in_the_transcodes_place_is_not_followed(declared: Recorder) -> None:
+    """What the link leads to, the library here, is left whole. The cache is filled beside it, so the server ends at its check and the case with it."""
+    require_podman(WHY)
+    link = 'ln -s $library $cache/transcodes && head -c $filler /dev/zero >$cache/images/filler'
+    started = started_over(declared, transcodes=link, command=server(declared)['command'])
+
+    assert started.left == {'poster.webp', 'film.mkv'}, started.said
+
+
+@pytest.mark.timeout(FULL_CACHE_CASE_TIMEOUT)
+def test_the_server_alone_does_not_start_beside_a_full_cache(declared: Recorder) -> None:
+    """The defect that the deletion in the pod's command answers: the server checks for room before it deletes what transcodes left.
+
+    It is red on a release that starts here, and the deletion can go where
+    that release also deletes before it makes its marker among the
+    transcodes: a full `tmpfs` takes that empty file, and a full XFS volume
+    does not. It is the control of the case above as well: what fills the
+    cache there is enough to stop a start.
+    """
+    require_podman(WHY)
+    reference = pulled(pinned('jellyfin'), timeout=LARGE_PULL_TIMEOUT)
+    entrypoint = json.loads(
+        process_sessions.run(
+            ['podman', 'image', 'inspect', '--format', '{{json .Config.Entrypoint}}', reference],
+            timeout=COMMAND_TIMEOUT,
+            check=True,
+        ).stdout
+    )
+    started = started_over(declared, transcodes=OLD_TRANSCODE, command=entrypoint)
+
+    assert not started.up, started.said
+    assert started.left == {'poster.webp', 'film.mkv', 'film0.ts'}
 
 
 # -- the storage -----------------------------------------------------------------

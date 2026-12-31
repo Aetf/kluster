@@ -100,6 +100,31 @@ jellyfin's that reads shoko, as `Shokofin` does, is pointed at
 `shoko.shoko.svc` and takes an allow that shoko's component declares,
 for the server's pods to its port (`kluster.components.apps.shoko.PORT`).
 
+**A repair that the cluster applies by itself is a probe or a scheduled
+job of the component that owns the workload**, declared beside the alert
+that reports its signature. No runner takes repairs from alerts. A repair is
+built only for a failure that a run has shown, or that the workload's source
+states at its pin, and it is held to these:
+
+-   **It acts on one signature, the workload's own account of its state**: a
+    line that it wrote, matched as a series taken from a log is (Monitoring,
+    above), or a record that it keeps.
+-   **It restarts a container, or deletes a pod that its controller makes
+    again, and nothing else.** It touches no claim, snapshot, database,
+    scale, node or credential, and undoes no suspension.
+-   **Its docstring names each state in which it does not act**, and its
+    test runs the signature and each of those states on the pinned image.
+-   **Its mechanism limits its rate**: the kubelet's back-off for a probe,
+    and for a job its schedule and the time that its signature takes to come
+    back. A repair that needs a longer pause than the back-off is a job.
+-   **Each action is notified**, by a `routine` alert on the signature or by
+    a run of the job that fails when it acts. An `urgent` alert on the same
+    state is held for longer than one repair takes.
+
+hath's liveness probe is such a repair (`kluster.components.apps.hath`),
+and `HathStartFailed` is its notice. A liveness probe that asks a server
+whether it answers is none, and is held to none of this.
+
 **A workload's objective is named by who meets it**, and its class says
 what that user needs. A requirement on the control plane, etcd or a disk
 holds only as far as one of these needs it (cluster/nodes.md §1), and a

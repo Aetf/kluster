@@ -12678,15 +12678,30 @@ its disk's.
         jellyfin's `<pod>-cache` is: transcodes fill it, whose segments
         stay until their playback stops. One full-length title stays under
         the alert's line, so there is a second one, or something left
-        behind. A player gets empty segments from a transcode whose volume
-        is full, and the server logs nothing of it. Stop a playback, and
-        the server deletes its segments and the alert resolves; where no
-        playback accounts for what is there, delete the pod. Where jellyfin
-        restarted beside the full cache and does not start, its log says
-        that the cache's path `has insufficient free space`: delete the pod,
-        and the next one is given an empty volume. Step 3 does not apply to
-        such a claim: its size is in the workload's pod, and raising it
-        replaces the pod.
+        behind. A transcode whose volume is full ends: the player stops at
+        the last segment that was written, and the server logs `FFmpeg
+        exited with code 228`. No other title can be transcoded meanwhile.
+        Stop the playback, and the server deletes its segments and the
+        alert resolves.
+
+        **Delete the pod where no playback accounts for what is there**, as
+        after a player that vanished without a stop, and the next one is
+        given an empty volume. The server deletes such a rest by itself only
+        a day or more later. Delete it as well where, with every playback
+        stopped, its log goes on saying `No space left on device :
+        '/cache/transcodes/.jellyfin-transcode'`: every playback fails then,
+        also one that needs no transcode, and nothing ends that by itself.
+        No probe restarts the server in either case, since it goes on
+        answering them. Deleting the pod cuts off whoever is watching.
+
+        A container that starts again deletes the old transcodes ahead of
+        the server. Where its log says all the same that the cache's path
+        `has insufficient free space`, something else fills the cache:
+        images, or transcodes at another path that the server's settings
+        name. Delete the pod. Where the settings name another path, set it
+        back to `/cache/transcodes`; where images fill it again, raise
+        `_CACHE_SIZE`. Step 3 does not apply to such a claim: its size is
+        in the workload's pod, and raising it replaces the pod.
 3.  **Raise the size** in the component that declares the claim, with the
     reason beside the number ([cluster/storage.md](cluster/storage.md) §2).
     The size is room the node's pool must have: the claim grows by the
