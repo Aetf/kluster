@@ -307,7 +307,7 @@ class AdGuardConfigurationProvider(ConfiguredProvider):
     def _refusals(self, olds: Mapping[str, Any], news: Mapping[str, Any]) -> list[dynamic.CheckFailure]:
         """What the operation would take and then leave wrong.
 
-        Each is a value the instance does not refuse itself (v0.107.79:
+        Each is a value the instance does not refuse itself (v1.0.3:
         `home/controlinstall.go`, `home/authhttp.go`, `filtering/http.go`),
         or one this provider's own write would not carry to it.
         """

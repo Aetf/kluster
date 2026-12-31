@@ -1,4 +1,4 @@
-"""The AdGuard provider, against a stand-in for one AdGuard Home v0.107.79 instance.
+"""The AdGuard provider, against a stand-in for one AdGuard Home v1.0.3 instance.
 
 **A provider under test is configured first**, because a provider in production
 is: the plugin deserializes it out of a resource's `__provider` property and
@@ -10,7 +10,7 @@ hand.
 
 **The stand-in is a model of the release, and it only tightens** (testing.md
 §4). `Instance` serves every endpoint the provider reaches, on the port the
-release serves it on, starts from what a fresh v0.107.79 serves once its
+release serves it on, starts from what a fresh v1.0.3 serves once its
 first-run setup has configured it, and keeps what the release does that a
 careless caller would miss. `Network` routes a request to an instance by host,
 and a port nothing listens on refuses the connection:
@@ -29,13 +29,14 @@ and a port nothing listens on refuses the connection:
     false, and the stored UID is kept. `clients/add` refuses a clashing name or
     identifier, and `clients/delete` refuses an absent name. The instance
     reports identifiers grouped by kind, each kind sorted, and tags sorted.
-6.  `dns_info` answers `upstream_mode: ""` for load balancing. `dns_config` sets
-    only the fields present, and counts a restart for every request carrying a
-    field it restarts on.
+6.  `dns_config` sets only the fields present, refuses an empty `upstream_mode`
+    (400), and counts a restart for every request carrying a field it restarts
+    on. `dns_info` answers `load_balance` for load balancing, and an instance
+    on 0.107 answers `""` (`Instance.load_balancing`).
 7.  A UI pause: `/control/protection` clears it, while `dns_config`'s
     `protection_enabled` leaves it, and `dns_info` reports `false` until it
     expires.
-8.  A fresh instance holds v0.107.79's defaults, the two default lists among
+8.  A fresh instance holds v1.0.3's defaults, the two default lists among
     them.
 9.  Every endpoint can refuse (401). A refused request changes nothing, and its
     body is plain text, never the payload.
@@ -57,6 +58,8 @@ and a port nothing listens on refuses the connection:
     a request without credentials is not counted, an accepted login resets the
     count, and after five refused logins the right one is refused (401) too,
     until a restart.
+16. `access/set` refuses a list that names one entry twice (400), in whatever
+    case each is written.
 
 A case catches an operation that reads a refusal as success by expecting the
 operation to raise; what the instance holds afterwards is the stand-in's doing,
@@ -119,13 +122,13 @@ REFUSED = 401
 # --------------------------------------------------------------------------
 # The stand-in.
 
-#: What a fresh v0.107.79 serves, from a throwaway instance configured through
+#: What a fresh v1.0.3 serves, from a throwaway instance configured through
 #: its first-run setup and nothing else. Lists the instance computes or
 #: measures are left out.
 FRESH_DNS: dict[str, Any] = {
-    'upstream_dns': ['https://dns10.quad9.net/dns-query'],
+    'upstream_dns': ['https://cloudflare-dns.com/dns-query'],
     'upstream_dns_file': '',
-    'bootstrap_dns': ['9.9.9.10', '149.112.112.10', '2620:fe::10', '2620:fe::fe:10'],
+    'bootstrap_dns': ['1.0.0.1', '1.1.1.1', '2606:4700:4700::1001', '2606:4700:4700::1111'],
     'fallback_dns': [],
     'protection_enabled': True,
     'ratelimit': 20,
@@ -269,9 +272,9 @@ def _sorted_ids(ids: list[str]) -> list[str]:
     subnets: list[ipaddress.IPv4Interface | ipaddress.IPv6Interface] = []
     macs: list[bytes] = []
     client_ids: list[str] = []
-    for each in ids:
+    for index, each in enumerate(ids):
         if not each:
-            raise Refusal(400, 'clientid is empty')
+            raise Refusal(400, f'setting id: at index {index}: id: empty value')
         try:
             addresses.append(ipaddress.ip_address(each))
             continue
@@ -284,7 +287,7 @@ def _sorted_ids(ids: list[str]) -> list[str]:
         elif re.fullmatch(r'[a-z0-9]([a-z0-9-]*[a-z0-9])?', each, re.IGNORECASE):
             client_ids.append(each.lower())
         else:
-            raise Refusal(400, f'invalid clientid {each!r}')
+            raise Refusal(400, f'setting id: at index {index}: invalid clientid {each!r}')
     return [
         *(str(address) for address in sorted(addresses, key=lambda a: (a.version, int(a)))),
         *(str(subnet) for subnet in sorted(subnets, key=lambda s: (-s.network.prefixlen, s.version, int(s.ip)))),
@@ -365,6 +368,8 @@ class Instance:
     dns: dict[str, Any] = field(default_factory=lambda: copy.deepcopy(FRESH_DNS))
     #: A pause the UI set: protection reads as off until it expires.
     paused: bool = False
+    #: What `dns_info` answers for load balancing: `""` on 0.107 (item 6).
+    load_balancing: str = 'load_balance'
     #: How many times a `dns_config` request restarted the DNS server.
     restarts: int = 0
     access: dict[str, Any] = field(
@@ -493,7 +498,7 @@ class Instance:
         """What the setup wizard answers, to anyone (item 11)."""
         self.requests.append((method, path, body))
         if path == 'install/get_addresses' and method == 'GET':
-            return FakeResponse(url, {'interfaces': {}, 'version': 'v0.107.79', 'web_port': 80, 'dns_port': 53})
+            return FakeResponse(url, {'interfaces': {}, 'version': 'v1.0.3', 'web_port': 80, 'dns_port': 53})
         if path == 'install/configure':
             return self._configure(url, method, body, as_json=as_json)
         if allow_redirects:
@@ -626,7 +631,7 @@ class Instance:
             case 'dns_info':
                 reported = dict(self.dns)
                 if reported['upstream_mode'] == 'load_balance':
-                    reported['upstream_mode'] = ''
+                    reported['upstream_mode'] = self.load_balancing
                 reported['protection_enabled'] = self.dns['protection_enabled'] and not self.paused
                 reported['protection_disabled_until'] = '2026-10-08T08:08:41Z' if self.paused else None
                 reported['default_local_ptr_upstreams'] = ['8.8.8.8:53']
@@ -650,7 +655,7 @@ class Instance:
             case 'rewrite/settings':
                 return {'enabled': self.rewrites_enabled}
             case 'status':
-                return {'version': 'v0.107.79', 'running': True, 'protection_enabled': self.dns['protection_enabled']}
+                return {'version': 'v1.0.3', 'running': True, 'protection_enabled': self.dns['protection_enabled']}
             case _:
                 raise AssertionError(f'the instance serves no GET {path}')
 
@@ -707,7 +712,7 @@ class Instance:
                 if not valid:
                     raise Refusal(400, f'{key} must be valid ipv{version} on custom_ip blocking_mode')
         upstream_mode = body.get('upstream_mode')
-        if upstream_mode is not None and upstream_mode not in ('', 'load_balance', 'parallel', 'fastest_addr'):
+        if upstream_mode is not None and upstream_mode not in ('load_balance', 'parallel', 'fastest_addr'):
             raise Refusal(400, f'upstream_mode: incorrect value {upstream_mode!r}')
         if body.get('upstream_timeout', 1) < 1:
             raise Refusal(400, 'upstream_timeout: less than 1')
@@ -719,13 +724,13 @@ class Instance:
                 continue
             if key == 'edns_cs_custom_ip' and not body.get('edns_cs_use_custom'):
                 continue
-            self.dns[key] = 'load_balance' if key == 'upstream_mode' and value == '' else value
+            self.dns[key] = value
         self.restarts += restart
 
     def _access_set(self, body: dict[str, Any]) -> None:
         lists = {key: body.get(key) for key in ('allowed_clients', 'disallowed_clients', 'blocked_hosts')}
         for key, held in lists.items():
-            if held is not None and len(set(held)) != len(held):
+            if held is not None and len({str(each).lower() for each in held}) != len(held):
                 raise Refusal(400, f'validating {key}: duplicated values')
         if set(lists['allowed_clients'] or ()) & set(lists['disallowed_clients'] or ()):
             raise Refusal(400, 'items in allowed and disallowed clients intersect')
@@ -738,10 +743,7 @@ class Instance:
         ids = _sorted_ids(list(body.get('ids') or []))
         if not ids:
             raise Refusal(400, 'id required')
-        safe_search = body.get('safe_search')
-        if safe_search is None:
-            safe_search = {key: bool(body.get('safesearch_enabled')) and key != 'enabled' for key in SAFE_SEARCH_KEYS}
-            safe_search['enabled'] = bool(body.get('safesearch_enabled'))
+        safe_search = cast('dict[str, Any]', body.get('safe_search') or {})
         rebuilt: dict[str, Any] = {
             'safe_search': {key: bool(safe_search.get(key)) for key in SAFE_SEARCH_KEYS},
             'blocked_services_schedule': body.get('blocked_services_schedule') or dict(SCHEDULE),
@@ -753,7 +755,6 @@ class Instance:
             'filtering_enabled': bool(body.get('filtering_enabled')),
             'parental_enabled': bool(body.get('parental_enabled')),
             'safebrowsing_enabled': bool(body.get('safebrowsing_enabled')),
-            'safesearch_enabled': bool(safe_search.get('enabled')),
             'use_global_blocked_services': bool(body.get('use_global_blocked_services')),
             'use_global_settings': bool(body.get('use_global_settings')),
             'upstreams_cache_size': body.get('upstreams_cache_size', 0)
@@ -1140,11 +1141,11 @@ def _recorder(said: list[str]) -> object:
 
 
 def test_a_create_converges_a_fresh_instance(instance: Instance) -> None:
-    """Created on what a fresh v0.107.79 holds, the instance then reads back as declared.
+    """Created on what a fresh v1.0.3 holds, the instance then reads back as declared.
 
     Every number reaches it as the float the engine hands over, which the
-    stand-in refuses for an integer field; load balancing reads back as `""`;
-    and the rule list goes as JSON, since any other body is answered with 415.
+    stand-in refuses for an integer field, and the rule list goes as JSON,
+    since any other body is answered with 415.
     """
     stored = created()
 
@@ -1549,6 +1550,14 @@ def test_one_dns_config_request_per_write_carrying_every_field_but_protection(in
     assert set(sent[0]) == set(DNS) - {'protection_enabled'}
     assert instance.restarts == 1
     assert instance.dns['cache_optimistic'] is False
+
+
+def test_the_empty_mode_an_instance_on_0_107_reads_is_load_balancing(instance: Instance) -> None:
+    """While one instance is on 0.107, the declaration both are handed is no drift on it."""
+    instance.load_balancing = ''
+    stored = created()
+
+    assert drifted(stored) is False
 
 
 def test_a_protection_change_alone_restarts_nothing(instance: Instance) -> None:

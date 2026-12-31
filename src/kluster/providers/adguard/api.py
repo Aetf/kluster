@@ -115,7 +115,7 @@ def described(response: requests.Response) -> str:
 
     The reason is relayed whole because no answer repeats the login, the one
     secret an instance is sent: the setup handler writes the password into
-    none of its refusals (v0.107.79: `home/controlinstall.go`).
+    none of its refusals (v1.0.3: `home/controlinstall.go`).
     """
     where = f' to {response.headers.get("Location")}' if 300 <= response.status_code < 400 else ''
     reason = response.text.strip()

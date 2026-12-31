@@ -5,8 +5,9 @@ instance computes, `default_local_ptr_upstreams` and
 `protection_disabled_until`. Its normal form takes the instance's own readings
 as equal to the declaration:
 
--   `upstream_mode` reads back as `""` for load balancing, which is
-    `load_balance`;
+-   `upstream_mode` reads back as `""` for load balancing from an instance on
+    0.107, which is `load_balance`. From 1.0 on it reads back as
+    `load_balance`, so this reading goes with the last pin of a 0.107 image;
 -   the blocking addresses count only under the `custom_ip` blocking mode, and
     the EDNS custom address only while `edns_cs_use_custom` is on, since the
     instance takes them only then; otherwise each is `""`.
@@ -48,8 +49,7 @@ DNS = 'dns'
 #: The access lists.
 ACCESS = 'access'
 
-#: The modes `dns_config` accepts for `upstream_mode`, as this provider writes
-#: them; the instance also accepts `""`, which it reads as `load_balance`.
+#: The modes `dns_config` accepts for `upstream_mode`.
 UpstreamMode = Literal['load_balance', 'parallel', 'fastest_addr']
 
 #: The modes `dns_config` accepts for `blocking_mode`.

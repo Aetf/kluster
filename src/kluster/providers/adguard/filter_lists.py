@@ -118,7 +118,7 @@ def _download(api: Api, endpoint: str, url: str, body: Mapping[str, Any], refusa
 
     Returns whether the instance took the list, and appends its refusal to
     `refusals` where it did not. Both endpoints answer `400` for a list they
-    cannot have, and `set_url` without saying which list that is (v0.107.79:
+    cannot have, and `set_url` without saying which list that is (v1.0.3:
     `filtering/http.go`).
     """
     path = f'filtering/{endpoint}'

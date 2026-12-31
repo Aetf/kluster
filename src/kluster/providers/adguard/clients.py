@@ -3,8 +3,7 @@
 **A client is the API's own client object**, as `GET /control/clients` reports
 it under `clients`. What the instance generates or measures is not read: the
 runtime clients under `auto_clients`, `supported_tags`, a client's stored UID
-and its WHOIS data, and the deprecated `safesearch_enabled`, which repeats
-`safe_search.enabled`.
+and its WHOIS data.
 
 **The normal form is the declared keys, in name order, with each client's
 identifiers and tags sorted.** The instance reports a client's identifiers
