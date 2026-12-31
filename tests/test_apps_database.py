@@ -1,4 +1,4 @@
-"""The application base's database, declared against mocks, its restore drill run under its image's `python3`, and the drill's admission judged by the cluster's API server.
+"""The application base's database, declared against mocks, its archive read by its sidecar's own barman, its restore drill run under its image's `python3`, and the drill's admission judged by the cluster's API server.
 
 Every database here is the test's own, each in a namespace of its own beside
 an application namespace that declares the database's API clients, so what is
@@ -9,9 +9,10 @@ class is the test's own too, with a schedule and counts no class of
 Literals written here are the upstream projects' contracts: CloudNativePG's
 and the Barman Cloud plugin's fields, the definition's six-field schedule,
 Cilium's policy fields, the operator's name for a cluster's first pod,
-`kubectl`'s and `psql`'s command lines, which the fake `kubectl` answers, and
-the API server's flags, a service account's user name and the words the
-server refuses a request in.
+`kubectl`'s and `psql`'s command lines, which the fake `kubectl` answers,
+S3's answers and barman's names for what an archive holds, and the API
+server's flags, a service account's user name and the words the server
+refuses a request in.
 """
 
 from __future__ import annotations
@@ -472,6 +473,138 @@ def test_every_store_holds_the_plugins_sidecar_to_a_cpu_limit(declared: Recorder
     for store in stores:
         resources = store['spec']['instanceSidecarConfiguration']['resources']
         assert resources['limits']['cpu'], store['metadata']['name']
+
+
+# -- A store that answers with a 5xx ------------------------------------------------------
+
+#: Run by the sidecar image's own `python3`: a store that answers the first
+#: read of each file with a 503, and barman's commands against it. The store
+#: puts the file's checksum on its answer wherever the client asks for one, the
+#: 503 included, as the store does that the defect was reported at
+#: (boto/boto3#4754). It prints, as JSON, for the environment the container has
+#: and for the same without what it is told of checksums, the base backups that
+#: `barman-cloud-backup-list` lists, and what `barman-cloud-wal-restore` wrote,
+#: or null. The client's waits between two tries are left out.
+UNWELL_STORE = r"""
+import base64, contextlib, http.server, io, json, os, pathlib, threading, types, zlib
+
+import botocore.endpoint
+from barman.clients import cloud_backup_list, cloud_walrestore
+
+botocore.endpoint.time = types.SimpleNamespace(sleep=lambda _: None)
+
+WAL = '000000010000000000000002'
+OBJECTS = {
+    'path/server/base/20261230T030000/backup.info':
+        b'begin_time=2026-12-30 03:00:00+00:00\nend_time=2026-12-30 03:01:00+00:00\nstatus=DONE\n',
+    f'path/server/wals/{WAL[:16]}/{WAL}': b'a segment',
+}
+LISTING = (
+    '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><IsTruncated>false</IsTruncated>'
+    '{}</ListBucketResult>'
+)
+BASES = '<CommonPrefixes><Prefix>path/server/base/20261230T030000/</Prefix></CommonPrefixes>'
+SEGMENTS = f'<Contents><Key>path/server/wals/{WAL[:16]}/{WAL}</Key></Contents>'
+refused = set()
+
+
+class Store(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_HEAD(self):
+        self.answer(200, b'')
+
+    def do_GET(self):
+        path, _, query = self.path.removeprefix('/bucket').lstrip('/').partition('?')
+        if 'list-type=2' in query:
+            self.answer(200, LISTING.format(SEGMENTS if 'wals' in query else BASES).encode())
+        elif path not in OBJECTS:
+            self.answer(404, b'<Error><Code>NoSuchKey</Code></Error>')
+        elif path not in refused:
+            refused.add(path)
+            self.answer(503, b'<Error><Code>ServiceUnavailable</Code></Error>', OBJECTS[path])
+        else:
+            self.answer(200, OBJECTS[path], OBJECTS[path])
+
+    def answer(self, status, body, summed=None):
+        self.send_response(status)
+        self.send_header('Content-Length', str(len(body)))
+        if summed is not None and self.headers['x-amz-checksum-mode'] == 'ENABLED':
+            self.send_header('x-amz-checksum-crc32', base64.b64encode(zlib.crc32(summed).to_bytes(4)).decode())
+        self.end_headers()
+        self.wfile.write(body)
+
+
+store = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Store)
+threading.Thread(target=store.serve_forever, daemon=True).start()
+at = ['--endpoint-url', f'http://127.0.0.1:{store.server_port}']
+
+
+def read():
+    refused.clear()
+    with contextlib.redirect_stdout(io.StringIO()) as listed:
+        cloud_backup_list.main([*at, '--format', 'json', 's3://bucket/path', 'server'])
+    written = pathlib.Path('/tmp/wal')
+    written.unlink(missing_ok=True)
+    with contextlib.suppress(SystemExit):
+        cloud_walrestore.main([*at, 's3://bucket/path', 'server', WAL, str(written)])
+    return {
+        'listed': [it['backup_id'] for it in json.loads(listed.getvalue())['backups_list']],
+        'wal': written.read_text() if written.exists() else None,
+    }
+
+
+declared = read()
+os.environ.pop('AWS_RESPONSE_CHECKSUM_VALIDATION', None)
+print(json.dumps({'declared': declared, 'asking': read()}))
+"""
+
+#: A stop-loss, which nothing asserts on: the image's pull, its run and its removal.
+UNWELL_STORE_CASE_TIMEOUT = PULL_TIMEOUT + 4 * COMMAND_TIMEOUT
+
+
+@pytest.fixture(scope='module')
+def read_from_an_unwell_store(declared: Recorder) -> dict[str, dict[str, Any]]:
+    """What `UNWELL_STORE` prints, run in the sidecar's image under the environment the declared store gives the sidecar."""
+    pinned_image.require_podman("barman reads a store that answers a 5xx in the plugin's sidecar image")
+    image = pinned_image.pulled(pinned_image.BARMAN_CLOUD_SIDECAR)
+    (store,) = in_namespace(declared, OBJECT_STORE, 'ledger')
+    given = {
+        **{it['name']: it['value'] for it in store['spec']['instanceSidecarConfiguration']['env']},
+        'AWS_ACCESS_KEY_ID': 'an-id',
+        'AWS_SECRET_ACCESS_KEY': 'a-secret',
+        'AWS_REGION': 'a-region',
+    }
+    name = f'kluster-test-unwell-store-{uuid.uuid4().hex[:12]}'
+    with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
+        done = process_sessions.run(
+            [
+                'podman', 'run', '--rm', '--interactive', '--name', name, '--label', LABEL,
+                '--timeout', str(pinned_image.CONTAINER_TIMEOUT), process_sessions.LOG_TO_FILE,
+                '--network', 'none', '--http-proxy=false', *(f'--env={key}={value}' for key, value in given.items()),
+                '--entrypoint', 'python3', image, '-',
+            ],
+            input=UNWELL_STORE, text=True, timeout=COMMAND_TIMEOUT,
+        )  # fmt: skip
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+@pytest.mark.timeout(UNWELL_STORE_CASE_TIMEOUT)
+def test_a_5xx_of_the_store_neither_hides_a_base_backup_nor_ends_a_recovery(
+    read_from_an_unwell_store: dict[str, dict[str, Any]],
+) -> None:
+    """The setting is the sidecar's of each instance, each recovery and each drill, which all read the one `ObjectStore`."""
+    assert read_from_an_unwell_store['declared'] == {'listed': ['20261230T030000'], 'wal': 'a segment'}
+
+
+@pytest.mark.timeout(UNWELL_STORE_CASE_TIMEOUT)
+def test_the_sidecars_client_still_fails_at_a_5xx_that_carries_a_checksum(
+    read_from_an_unwell_store: dict[str, dict[str, Any]],
+) -> None:
+    """The defect `_STORE_CHECKSUMS` answers: red once a release tries such a `5xx` again by itself, and the layer goes."""
+    assert read_from_an_unwell_store['asking'] == {'listed': [], 'wal': None}
 
 
 # -- The pods and the API ---------------------------------------------------------------

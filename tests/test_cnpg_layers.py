@@ -1,18 +1,25 @@
-"""The tripwires of the layer `kluster.components.apps.database` keeps for what CloudNativePG lacks.
+"""The releases that the layers of `kluster.components.apps.database` below a database's archive were read at.
 
 `_STORE_RETRIES` answers the behavior of a release of CloudNativePG
 (`CNPG_READ`) through the sidecar of a release of the Barman Cloud plugin
 (`BARMAN_PLUGIN_READ`), and goes once CloudNativePG has what it stands in for.
 Renovate moves either chart in a pull request that shows no layer, so a pin
 whose source nobody read fails here, and names what to read.
+
+`_STORE_CHECKSUMS`, for a defect of the sidecar's S3 client, needs no reading:
+`tests/test_apps_database.py` runs the client itself, in the sidecar's image,
+which is held here to the release the plugin's chart installs.
 """
 
 from __future__ import annotations
 
+import json
+
+import pinned_image
 from pinned_image import ROOT
 
 from kluster.components.apps import database
-from kluster.lib.versions import Versions, read_versions
+from kluster.lib.versions import CHART, NAMESPACE, Versions, read_versions
 
 #: What a reader of another release of CloudNativePG looks for, in its source,
 #: and what each finding decides.
@@ -42,7 +49,8 @@ Read each passage in the release's source, then add the chart to `CNPG_READ`, or
 #: What a reader of another release of the plugin looks for, in its source and
 #: its sidecar's, and what each finding decides.
 PLUGIN_TO_READ = """\
-Read each passage in the release's source, then add the chart to `BARMAN_PLUGIN_READ`.
+Move `BARMAN_CLOUD_SIDECAR` in `tests/pinned_image.py` to the release, by its tag and the digest the registry serves for
+it. Read each passage in the release's source, then add the chart to `BARMAN_PLUGIN_READ`.
 
 -   How long the tries last, which the sidecar's `botocore` decides (`containers/sidecar-requirements.txt`; in that
     release of it, `retries/standard.py`, `ExponentialBackoff`). At 1.43.56 the bound of the waits doubles from one
@@ -79,4 +87,14 @@ def test_the_retries_were_read_at_the_release_of_the_plugin_the_chart_installs()
     assert installed in database.BARMAN_PLUGIN_READ, (
         f'the plugin-barman-cloud chart {installed} is none of those whose release was read, '
         f'{database.BARMAN_PLUGIN_READ}.\n{PLUGIN_TO_READ}'
+    )
+
+
+def test_the_sidecar_the_suite_runs_is_the_release_the_plugins_chart_installs() -> None:
+    """An older sidecar would hold the defect of its S3 client past the release that mends it, and pass over one that no longer heeds the setting."""
+    recorded = json.loads((ROOT / 'packages' / 'crds' / 'app-versions.json').read_text())
+    release = recorded[f'{NAMESPACE}:{CHART}-plugin-barman-cloud']['appVersion']
+
+    assert pinned_image.BARMAN_CLOUD_SIDECAR.tag == release, (
+        f'move BARMAN_CLOUD_SIDECAR, in tests/pinned_image.py, to {release} and the digest the registry serves for it'
     )

@@ -43,7 +43,8 @@ a `Database`, how the application reaches it, and emits:
     than the class allows raises `BackupStale`. The plugin's
     sidecar in each instance and each recovery is held to
     `SIDECAR_RESOURCES`, and tries a request the bucket does not answer again
-    (`_STORE_RETRIES`). **The server name defaults to the database's name**,
+    (`_STORE_RETRIES`), a download the bucket refuses with a `5xx` among them
+    (`_STORE_CHECKSUMS`). **The server name defaults to the database's name**,
     and `server_name` overrides it when an archive moves to a new server name
     on a PostgreSQL major upgrade (declarative/workloads.md §4).
 -   **Its bootstrap, by its origin** (`Origin`): what the database starts
@@ -379,6 +380,8 @@ SIDECAR_RESOURCES = Resources(
 #:     reads the body itself, outside the client's tries, and asks for it
 #:     once, so that ends a recovery early at any number of tries. Reading how
 #:     far each recovery came stands for it (operations.md §3.8).
+#: -   **What it does not reach alone**: a download the store answers with a
+#:     `5xx`, which is tried again only beside `_STORE_CHECKSUMS`.
 #: -   **What else it reaches**: barman's every call to the store, the
 #:     uploads of WAL and of base backups among them. While the store is
 #:     away, a failed upload is reported that much later, and a stop of the
@@ -388,12 +391,55 @@ SIDECAR_RESOURCES = Resources(
 #:
 #: The layer is this constant, the `env` of `_sidecar` with the clause in its
 #: docstring, the two constants below, the clause on the sidecar in this
-#: module's docstring, `tests/test_cnpg_layers.py`, the two sentences on the
-#: asking again and the one on this layer in cluster/storage.md §5, and the
-#: time of a store that does not answer in operations.md §3.8 ("A recovery
-#: that gave up"). Removed once CloudNativePG stops a recovery on a fetch that
-#: failed, or tries it again itself.
+#: module's docstring, the two cases of `tests/test_cnpg_layers.py` on the
+#: releases read, the two sentences on the asking again and the one on this
+#: layer in cluster/storage.md §5, and the time of a store that does not answer
+#: in operations.md §3.8 ("A recovery that gave up"). Removed once
+#: CloudNativePG stops a recovery on a fetch that failed, or tries it again
+#: itself.
 _STORE_RETRIES: Mapping[str, str] = {'AWS_RETRY_MODE': 'standard', 'AWS_MAX_ATTEMPTS': '30'}
+
+#: What the S3 client in the plugin's sidecar is told of checksums: to ask the
+#: store for none with a download. A layer for a defect of `botocore`.
+#:
+#: Left to itself, the client asks for the checksum of each file it downloads.
+#: A store that puts one on a `5xx` as well has the client fail where it should
+#: try again, whatever `_STORE_RETRIES` says: `'StreamingChecksumBody' object
+#: has no attribute 'strip'` (boto/boto3#4754, closed as not planned). In
+#: barman, one such answer
+#:
+#: -   ends a recovery early at a WAL file, as a file that does not exist does;
+#: -   leaves a base backup out of the list of the archive, whose `backup.info`
+#:     it was, and the command still succeeds. The plugin then deletes that
+#:     base backup's `Backup` object and sets the archive's last success back,
+#:     and a recovery starts from an older base backup, or fails where there is
+#:     no other;
+#: -   fails a restore of a base backup.
+#:
+#: **The defect deletes no file of the archive.** barman removes nothing by
+#: retention unless it has read every base backup's `backup.info`, in the same
+#: command.
+#:
+#: **What is given up** is the check of `backup.info`, a few hundred bytes of
+#: text: a value damaged in the store itself is read as it stands. The
+#: retention reads it too: a damaged `end_time` can have it delete every older
+#: base backup and its WAL, which the bucket keeps as hidden versions for
+#: `conventions.BACKUP_VERSION_RETENTION_DAYS`. Nothing else loses a check. A
+#: WAL file is stored with a checksum in each block, which its decompression
+#: verifies, and barman reads a base backup without reaching the point where
+#: the client compares. A file cut short is still an error, TLS covers the way
+#: here, and the checksum an upload carries is another setting
+#: (`AWS_REQUEST_CHECKSUM_CALCULATION`), which the defect does not touch.
+#:
+#: The layer is this constant, its part in the `env` of `_sidecar` with the
+#: clause in its docstring, the clause on it in this module's docstring, the
+#: item on it beside `_STORE_RETRIES`, the sentence on it in cluster/storage.md
+#: §5, the cases of `tests/test_apps_database.py` on a store's `5xx`, and the
+#: image they run, `BARMAN_CLOUD_SIDECAR`, with the case on it and the first
+#: sentence of `PLUGIN_TO_READ` in `tests/test_cnpg_layers.py`. Removed once
+#: `test_the_sidecars_client_still_fails_at_a_5xx_that_carries_a_checksum`
+#: is red.
+_STORE_CHECKSUMS: Mapping[str, str] = {'AWS_RESPONSE_CHECKSUM_VALIDATION': 'when_required'}
 
 #: The releases `_STORE_RETRIES` was read at, each by the version of the chart
 #: that installs it, which `tests/test_cnpg_layers.py` holds the charts' pins
@@ -908,13 +954,13 @@ def _secret_ref(cls: Any, secret: str, key: str) -> Any:
 
 
 def _sidecar() -> crds.barmancloud.v1.ObjectStoreSpecInstanceSidecarConfigurationArgs:
-    """The plugin's sidecar in every pod that reads or writes a store: held to `SIDECAR_RESOURCES`, and told `_STORE_RETRIES`."""
+    """The plugin's sidecar in every pod that reads or writes a store: held to `SIDECAR_RESOURCES`, and told `_STORE_RETRIES` and `_STORE_CHECKSUMS`."""
     b = crds.barmancloud.v1
     rendered = SIDECAR_RESOURCES.rendered()
     return b.ObjectStoreSpecInstanceSidecarConfigurationArgs(
         env=[
             b.ObjectStoreSpecInstanceSidecarConfigurationEnvArgs(name=name, value=value)
-            for name, value in _STORE_RETRIES.items()
+            for name, value in {**_STORE_RETRIES, **_STORE_CHECKSUMS}.items()
         ],
         resources=b.ObjectStoreSpecInstanceSidecarConfigurationResourcesArgs(
             requests=rendered['requests'], limits=rendered['limits']

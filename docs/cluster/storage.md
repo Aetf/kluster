@@ -980,17 +980,20 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
         The origin is read only as the `Cluster` is made, so a change of
         it leaves a running database as it is.
     -   **A recovery can stop short, and nothing reports it.** Where the
-        store does not answer, the recovery waits: the sidecar asks again
-        for the WAL file it needs, for a few minutes, and the recovery
-        goes on once the store answers. A file the store still does not
-        answer for, or one cut off while it comes down, ends the recovery
-        as the archive's end does, and the database then starts with less
-        than the archive holds, on a timeline every later recovery
+        store does not answer, or answers with a `5xx`, the recovery
+        waits: the sidecar asks again for the WAL file it needs, for a few
+        minutes, and the recovery goes on once the store answers. A file
+        the store still does not answer for, or one cut off while it comes
+        down, ends the recovery as the archive's end does, and the
+        database then starts with less than the archive holds, on a
+        timeline every later recovery
         follows. The defect is CNPG's, and the asking again a layer for
         it: `kluster.components.apps.database` states its extent beside
         what removes it (`_STORE_RETRIES`), and
         `tests/test_cnpg_layers.py` fails at a release of CNPG or of the
-        plugin that nobody has read.
+        plugin that nobody has read. Asking again after a `5xx` takes a
+        second layer, for a defect of the sidecar's S3 client, which
+        states its own extent and end (`_STORE_CHECKSUMS`).
     -   **New rule: after a loss, an application returns only once its
         database's recovery is read as whole, or a person has kept it by
         name on the timeline it came back on.** A later recovery that stops
@@ -1196,6 +1199,24 @@ stores are not under it: the scheduled-job family watches them
         kubectl -n cnpg-system rollout restart deploy -l
         app.kubernetes.io/name=plugin-barman-cloud` has it read the
         files again.
+    -   **No `Backup` for a run that the `ScheduledBackup` made**, its
+        `.status.lastScheduleTime` past the newest `Backup` listed: barman
+        could not read that base backup's record in the bucket, and
+        listed the archive without it. The plugin lists the archive
+        every half hour, takes the last success from the list, and
+        deletes the `Backup` object of a base backup the list lacks.
+        The files stay in the bucket, and a recovery reads those and
+        no `Backup` object. So the first list that holds the base
+        backup again sets the last success right and resolves the
+        alert, with nothing done, while the deleted `Backup` is not
+        made again and nothing needs it. The sidecar's log, `mise x --
+        kubectl -n <namespace> logs -c plugin-barman-cloud -l
+        cnpg.io/podRole=instance --tail=-1`, has
+        `Deleting backup not in the catalog` for each deletion, and
+        `Unable to open backup.info file`, with the reason, for each
+        time the retention, which runs ahead of the list and removes
+        nothing then, could not read a record. Where the second keeps
+        coming, the reason in it is what to repair.
     -   **No backup since**: the database's `ScheduledBackup` is not
         firing, `mise x -- kubectl -n <namespace> get scheduledbackup -o
         yaml`, its schedule and its last schedule time.

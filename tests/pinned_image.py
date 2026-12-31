@@ -7,13 +7,16 @@ beside what keeps the pin on the fleet's: today the control plane's, in
 `tests/control_plane.py`, the Kubernetes components' at the release
 `versions:kubernetes` pins and `etcd`'s held to the Talos release's listing.
 An image the deployment pulls through a chart's default, with no pin of its
-own under `versions/`, is pinned here, beside the census: today the
+own under `versions/`, is pinned here, beside the census: the
 VictoriaMetrics operator's (`VICTORIA_METRICS_OPERATOR`), which
 `tests/test_operator_updates.py` runs, and whose tag, and the release the
 image itself declares, it holds to the release `update_crds` records of the
-chart (`packages/crds/app-versions.json`). An image the state-backend box
-pulls is pinned in its settings, and the census reads it there: today rclone's
-(`APPLIANCE_RCLONE`), whose binary the box's suite runs. The emulator a case
+chart (`packages/crds/app-versions.json`); and the Barman Cloud plugin's
+sidecar (`BARMAN_CLOUD_SIDECAR`), which `tests/test_apps_database.py` runs, and
+whose tag `tests/test_cnpg_layers.py` holds to the same record. An image the
+state-backend box pulls is pinned in its settings, and the census reads it
+there: today rclone's (`APPLIANCE_RCLONE`), whose binary the box's suite
+runs. The emulator a case
 runs an image of the gateway's under is pinned here too (`EMULATOR`): the
 gateway is arm64, and the machines that run the suite are not. None is pinned in a
 test module, since the census reads every pin and no module imports a test
@@ -110,6 +113,14 @@ VICTORIA_METRICS_OPERATOR = ImagePin(
     'docker.io/victoriametrics/operator',
     'v0.74.0',
     'sha256:c4fde419a4f03c7c45d7ee554e7039c12c75af161f7f7e1baef1b343015e3df9',
+)
+
+#: The image of the sidecar the Barman Cloud plugin puts beside an instance and
+#: a recovery: the plugin chart's default, at the release the cluster runs.
+BARMAN_CLOUD_SIDECAR = ImagePin(
+    'ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar',
+    'v0.14.0',
+    'sha256:9880817c285c7afa4d195da2145064d21907405489ed6ec39abe59b1feb558a4',
 )
 
 #: The image the state-backend box uploads its dumps with, as its settings
@@ -233,7 +244,7 @@ def source(image: ImagePin) -> str:
 
 @functools.cache
 def census() -> frozenset[ImagePin]:
-    """Every image a case pulls: the `DEPLOYED` pins, the control plane's, `VICTORIA_METRICS_OPERATOR`, `APPLIANCE_RCLONE` and `EMULATOR`.
+    """Every image a case pulls: the `DEPLOYED` pins, the control plane's, `VICTORIA_METRICS_OPERATOR`, `BARMAN_CLOUD_SIDECAR`, `APPLIANCE_RCLONE` and `EMULATOR`.
 
     `control_plane` is imported here rather than at the top, since it
     imports this module.
@@ -245,6 +256,7 @@ def census() -> frozenset[ImagePin]:
             *(pinned(name) for name in DEPLOYED),
             *control_plane.CONTROL_PLANE_PINS.values(),
             VICTORIA_METRICS_OPERATOR,
+            BARMAN_CLOUD_SIDECAR,
             APPLIANCE_RCLONE,
             EMULATOR,
         }
