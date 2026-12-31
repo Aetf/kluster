@@ -2492,7 +2492,7 @@ committed file.
 its consumer is a database, which the operator re-keys by hand with
 Authelia's own command. The server starts only on the generation the
 database is under and refuses any other (`StartupCheck` in
-`internal/storage/sql_provider.go`, at Authelia v4.39.4), so a wrong one
+`internal/storage/sql_provider.go`, at Authelia v4.39.28), so a wrong one
 is an outage and costs no data. `authelia storage encryption check` says
 whether a key is the database's.
 
@@ -2530,7 +2530,7 @@ whether a key is the database's.
     given the earlier one as `--encryption-key`, and `credentials derived
     authelia-storage-key recover --generation <n>` hands out each. It is
     one transaction (`SchemaEncryptionChangeKey` in
-    `internal/storage/sql_provider_encryption.go`, at v4.39.4), so one
+    `internal/storage/sql_provider_encryption.go`, at v4.39.28), so one
     that fails leaves the database under the earlier generation and is
     run again. Once it has succeeded, the server's next restart brings
     the portal back, within minutes, or at once where its pod is deleted.

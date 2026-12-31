@@ -10667,6 +10667,9 @@ last. Every other answer is read at once.
    does not start waits in `wait-authelia-redis` for its sessions' Redis
    (§13.3 step 2), or names a Secret it waits on, or its configuration's
    refusal in its log, which for a users file that is not there is §10.3's.
+   Where another release of Authelia was deployed, `Error occurred running a
+   startup check` with `provider=storage` is its database's, and "The way
+   back" in §10.3 follows.
    Where the portal is healthy, read the errors by Envoy, over the time of
    the failed runs (§13.4 step 2):
    - **Errors on every cloud node's Envoy** are the nodes' path to the
@@ -10812,8 +10815,9 @@ server that keeps restarting is the workloads' (§13).
     internal failures with a `200` or a `401`, so a server error is a
     panic, which its recovery turns into a `500`, or a `server_error` of
     the OpenID Connect provider, which is a native client's sign-in
-    failing: those clients do not ride the gate, so neither the canary
-    nor the gate sees it.
+    failing, or an agent surface's refresh for an account that is
+    disabled or gone: those clients do not ride the gate, so neither the
+    canary nor the gate sees it.
     1.  Read
         `sum by (code) (increase(authelia_request{job="authelia", code=~"5.."}[1h]))`
         in Grafana's Explore, then the server's log,
@@ -10825,15 +10829,26 @@ server that keeps restarting is the workloads' (§13).
         cannot be written, which
         `mise x -- kubectl -n serving-system exec deploy/authelia -- df -h /storage`
         reads.
-    4.  Confirm: the alert resolves 15 minutes after the last error.
+    4.  A line `Access Request encountered an error` with
+        `error="user not found"` is an agent surface signed in by an
+        account the users file has disabled or lacks. It asks again as
+        long as it is connected, and each time is an error, so the alert
+        comes back until the surface is cut off (threat-model.md §2.10) or
+        the account is there again.
+    5.  Confirm: the alert resolves 15 minutes after the last error.
 -   **`PortalSignInFailures`**, `routine`: more first factors failed
     within regulation's find window, two minutes, than the three that
     regulation lets one user fail before it bans that user for five; a
     Basic check of the gate is a first factor too, and an attempt made
     while banned counts as a failure. The log's lines
     `Unsuccessful 1FA authentication attempt by user '<user>'` name the
-    accounts. One account failing on is a user locked out, or someone
-    guessing that account; several accounts at once is a spray. The
+    accounts, whatever name was typed. An attempt under a name that no
+    account has, or a disabled one, counts as well, and its line names
+    nobody. The name that was sent is in the line beside it, `the user was
+    not found` for the gate's Basic checks and `Error occurred getting
+    details for user` for the portal's own sign-in. One account failing on
+    is a user locked out, or someone guessing that account; several
+    accounts at once, or names that no account has, is a spray. The
     client's address is the first element of `X-Forwarded-For`, which is
     the client's own word (the component's docstring), so what to block
     is decided at the edge, not here.
@@ -10859,21 +10874,25 @@ in the Redis beside it. Disabling or deleting the user, a ban, and a
 change of groups or rules need no restart at the gate: each takes effect
 there on the next request.
 
-**What the gate reads at each request, an application's own sign-in and an
-agent surface's refresh do not** (Authelia v4.39.4):
+**An application's sign-in reads the account anew, as the gate does at
+each request, and a refresh reads less of it** (Authelia v4.39.28):
 
--   A browser signed in at the portal keeps, for the applications that
-    sign in through it, the groups its session last read: those of its
-    sign-in, or of its last request through the gate. So a group taken
-    away still admits that browser to them, and a group given does not
-    yet, until its session reads them again: a sign-in at the portal, or
-    a request through the gate
-    (`internal/handlers/handler_oauth2_authorization_consent_core.go`,
-    L32). `mise x -- kubectl -n serving-system rollout restart deploy/authelia-redis`
-    signs every browser out. A user who is disabled or deleted is
-    refused there at once.
--   A refresh token goes on working whatever is done to the account, its
-    password included, and Authelia has no command that ends one:
+-   A browser signed in at the portal is held to the account as the users
+    file has it whenever it signs in to an application. So a group given
+    or taken away counts from the next sign-in on, and a user who is
+    disabled or deleted is signed out of the portal by it
+    (`handleOAuth2AuthorizationConsentSessionUpdates` in
+    `internal/handlers/handler_oauth2_authorization_consent_core.go`).
+    What an application still holds of an earlier sign-in is its own to
+    end. `mise x -- kubectl -n serving-system rollout restart deploy/authelia-redis`
+    signs every browser out of the portal.
+-   A refresh token goes on working when the account's groups or its
+    password change. An agent surface's is refused while the account is
+    disabled or gone, by a server error, and works again once the account
+    is back (`handleOAuth2TokenHydration` in
+    `internal/handlers/handler_oauth2_token.go`); an application's, such
+    as Grafana's, goes on working even so. Authelia has no command that
+    ends one:
     `authelia storage` manages second factors, bans and identifiers, and
     the revocation endpoint takes the token itself, which only its holder
     has. An agent surface is cut off as threat-model.md §2.10 says. The
@@ -10898,8 +10917,8 @@ The second prints `Reloaded successfully`. `Error occurred during reload`
 is a file that does not parse: the server goes on with the users it had,
 and the file is repaired before the server next starts and reads it
 again. The third prints the file's keys with no value but the group,
-which stands under the operator's account and no other. Then sign out of
-the portal and in again. It took when the surface's own sign-in returns
+which stands under the operator's account and no other. It took when the
+surface's own sign-in returns
 to the surface connected, where an account without the group is sent
 back with `access_denied`.
 
@@ -10918,6 +10937,159 @@ reads the file:
     mise x -- kubectl -n serving-system exec -it first-users -c authelia -- authelia crypto hash generate argon2
     mise x -- kubectl -n serving-system exec -i first-users -c authelia -- sh -c 'umask 077 && cat > /storage/users.yaml' < users.yaml
     mise x -- kubectl -n serving-system delete pod first-users
+
+**A release of Authelia can move the database to a newer schema, which it
+does as it first starts, and a release before it then refuses the
+database.** So a revert of the pin alone can leave the portal down. The
+migration is one transaction: a start that fails in it, or is killed in
+the middle of it, leaves the database whole, at the schema before or at
+the one after. The pull request of such a pin says from which schema to
+which it goes. Where the portal is down after one, "The way back" below
+is what to do.
+
+**Before that pull request is merged**, since `apps` deploys at the merge
+and asks nobody:
+
+1.  **The database is read by the release that runs.**
+
+        mise x -- kubectl -n serving-system exec deploy/authelia -- authelia storage --config /config/configuration.yml encryption check --verbose
+
+    It prints `Storage Encryption Key Validation: SUCCESS`, and
+    `Invalid Rows: 0` for each table. Any other answer is settled before
+    the merge. The kubelet ends a start that takes more than a minute, and
+    at v4.39.28 the migration to schema 27 takes time by the square of the
+    refreshes of one sign-in: 4,000 of them took it seven seconds, and
+    8,000 half a minute. So `Total Rows` of
+    `oauth2_refresh_token_session` is below 4,000, or the merge waits
+    until a migration of a copy has been timed.
+2.  **A copy is taken**, which the source `storage-g1` otherwise takes
+    once a day. The first line prints the last copy's time and the next
+    one's, and a third time only while a copy is under way, which is
+    waited for. The third prints the copy's time, `Successful`, and a line
+    `snapshot <id> saved`. The last gives the source back to its schedule.
+    `<tag>` is one that was not used before, such as the release with the
+    hour behind it: for the tag it has done last, VolSync copies nothing,
+    and the wait ends at once on the old copy. The server goes on writing
+    meanwhile, and the copy is whole all the same: it is the state a power
+    cut leaves (cluster/storage.md §3.1), from which SQLite recovers.
+
+        mise x -- kubectl -n serving-system get replicationsource storage-g1 -o jsonpath='{.status.lastSyncTime} {.status.nextSyncTime} {.status.lastSyncStartTime}{"\n"}'
+        mise x -- kubectl -n serving-system patch replicationsource storage-g1 --type merge -p '{"spec":{"trigger":{"manual":"<tag>"}}}' && mise x -- kubectl -n serving-system wait replicationsource/storage-g1 --for=jsonpath='{.status.lastManualSync}'='<tag>' --timeout=9m
+        mise x -- kubectl -n serving-system get replicationsource storage-g1 -o jsonpath='{.status.lastSyncTime} {.status.latestMoverStatus.result}{"\n"}{.status.latestMoverStatus.logs}{"\n"}'
+        mise x -- kubectl -n serving-system patch replicationsource storage-g1 --type merge -p '{"spec":{"trigger":{"manual":null}}}'
+
+    The repository keeps the newest copy of a day in UTC, and one taken
+    before the schedule's, at 03:00Z, gives way to it. So the copy is
+    taken after that hour. The time the third line prints is noted.
+
+**After the deploy**, the server's log has `Storage schema migration from
+<a> to <b> is complete` and then `Startup complete`, without which the
+first line is not yet true. A sign-in with a second factor passes.
+
+**The way back to the release before**, for a portal that does not start on
+the newer one, or whose newer release is given up. A start that failed ends
+its log, `mise x -- kubectl -n serving-system logs deploy/authelia -c
+authelia`, in one of these:
+
+-   `Error occurred running a startup check` with `provider=storage` and
+    `error during schema migrate`: the migration failed, for a row that
+    does not open with `migration rollback complete. rollback caused by:
+    …`, which names the row. The database is as it was.
+-   `Storage schema migration from <a> to <b> is being attempted` and
+    nothing after it: the kubelet ended the start at its minute.
+-   `current schema version is greater than the latest known schema
+    version`, or `the configured encryption key does not appear to be
+    valid for this database`: an older release met a database that the
+    newer one has moved, as after a revert of the pin. The storage key is
+    right.
+
+The steps are the same for all of them, and whether the pin is reverted
+already or not. Step 4 says which of two states the database is in.
+
+1.  **Hold the deploy chain.** A run of it would start the newer release
+    again, which moves the database again.
+
+        mise x -- gh workflow disable deploy.yml --repo Aetf/kluster
+        mise x -- gh run list --all --workflow deploy.yml --repo Aetf/kluster --limit 100 --json databaseId,status --jq 'length, (.[] | select(.status != "completed"))'
+
+    The second prints how many runs it read, then each one that is not
+    over, and is run again until it prints the count alone. A count of 0
+    is no reading.
+2.  **Read the names.** `<pod>` is the server's pod. The other listing has
+    a line for each form the Deployment had, the latest at the end:
+    `<newer>` and `<older>` are the last two images that differ, each
+    written whole, with its digest. The release in the tag says which of
+    them is the newer, and not the order.
+
+        mise x -- kubectl -n serving-system get pods -l app.kubernetes.io/name=authelia
+        mise x -- kubectl -n serving-system get replicasets -l app.kubernetes.io/name=authelia --sort-by=.metadata.creationTimestamp -o custom-columns='MADE:.metadata.creationTimestamp,IMAGE:.spec.template.spec.containers[0].image'
+
+3.  **Stop the server**, and leave a copy of its pod asleep on the newer
+    release.
+
+        mise x -- kubectl -n serving-system debug <pod> --copy-to=schema --set-image=authelia=<newer> --container=authelia --profile=restricted -- sleep 7200
+        mise x -- kubectl -n serving-system wait pod/schema --for=condition=Ready --timeout=3m
+        mise x -- kubectl -n serving-system scale deploy/authelia --replicas=0
+        mise x -- kubectl -n serving-system wait pod/<pod> --for=delete --timeout=2m
+
+4.  **Read the schema.**
+
+        mise x -- kubectl -n serving-system exec schema -c authelia -- authelia storage --config /config/configuration.yml schema-info
+        mise x -- kubectl -n serving-system exec schema -c authelia -- authelia storage --config /config/configuration.yml migrate history
+
+    -   **`Schema Upgrade Available: yes`**: the database is at the schema
+        the older release takes. Nothing is done to it, and step 5 is
+        passed over.
+    -   **`Schema Upgrade Available: no`**: the newer release has moved it.
+        `<a>`, the schema to go back to, is under `Before` in the first
+        line of the history that ends in the newer release's version. Where
+        no line ends in it, that release moves no schema, and step 5 is
+        passed over.
+5.  **Take the schema down.**
+
+        mise x -- kubectl -n serving-system exec schema -c authelia -- authelia storage --config /config/configuration.yml migrate down --target <a> --destroy-data
+
+    It ends in `Storage schema migration from <b> to <a> is complete`, and
+    `schema-info` of step 4 then reads `<a>` and `yes`. `--destroy-data` is
+    the command's own confirmation, and what goes is what the older schema
+    has no column for. Second factors, passwords and accounts stay as they
+    are, those changed since the deploy among them. An agent surface that
+    has signed in since then signs in once more, since its next tokens
+    are for no server. Where the command ends in `Error`, it has changed
+    nothing, and "The copy put back" below follows.
+6.  **Start the older release.**
+
+        mise x -- kubectl -n serving-system delete pod schema
+        mise x -- kubectl -n serving-system set image deploy/authelia authelia=<older>
+        mise x -- kubectl -n serving-system scale deploy/authelia --replicas=1
+        mise x -- kubectl -n serving-system wait deploy/authelia --for=condition=Available --timeout=5m
+
+    Its log ends in `Startup complete`, and a sign-in with a second factor
+    passes. The portal is back, and what is left has no hurry.
+7.  **Revert the pin on `main`, and give the chain back.** The revert is of
+    `versions:image-authelia` alone, where it is not made already. Once it
+    has landed:
+
+        mise x -- gh workflow enable deploy.yml --repo Aetf/kluster
+        mise x -- gh workflow run deploy.yml --repo Aetf/kluster
+
+    Until then no merge of anybody's is applied, and nothing reports it.
+    So the hold ends with this step whatever became of the others.
+
+**The copy put back** is for a `migrate down` that fails, and for nothing
+else: it gives up what was written since the copy, a password changed, a
+second factor enrolled and an account edited among it, and each application
+and agent surface that has refreshed its token since signs in again. The
+portal stays down until the last command. Step 6 is taken without its last
+line: the older release exits at each start, on the database as it is.
+Step 7 is taken with a merge that also gives the claim's `backed` in
+`kluster.components.apps.authelia` a `restore_as_of` of the time noted with
+the copy, or of any time between that one and the deploy. The run of the
+chain can end red, for the portal that does not start. Once it has ended,
+the claim is made again from the copy, as §3.8 has it for an older one:
+
+    mise x -- kubectl -n serving-system delete pvc storage-g1 --wait=false
+    mise x uv -- uv run make-again
 
 ### 10.4 hath's own alerts
 
@@ -12794,14 +12966,35 @@ first window back inside the bound.
    requests are a cache that no longer holds, and verifications under
    `success="false"` are a client failing its password, which
    `PortalSignInFailures` reports past what regulation allows (§10.3).
-2. **Read the server's throttling**, its share of CFS periods
+   The portal holds each refusal of a password back until 2 s have
+   passed, and each of an account that is barred, so a refusal is over
+   the budget by design. Where few other checks are made, one client that
+   goes on sending an old password raises this alert alone, at a pace
+   regulation allows.
+2. **Tell the two apart.** In Grafana's Explore,
+   `sum by (success) (increase(authelia_authn{job="authelia"}[15m]))`
+   counts the passwords refused and taken. How long the portal took over
+   them itself, with what it holds a refusal back by left out, only the
+   server says, since its start:
+
+       mise x -- kubectl -n serving-system exec deploy/authelia -c authelia -- wget -qO- http://127.0.0.1:9959/metrics | grep -E '^authelia_authn_duration_(bucket\{.*le="1"|count)'
+
+   A `count` above the `le="1"` of the same `success` is that many
+   verifications that took it more than a second.
+   - **Refusals, and none that took a second**: the client is the cause,
+     and the server is not resized. The portal's log names the account, as
+     §10.3 reads it under `PortalSignInFailures`, and the client is given
+     the password of today, or stopped. The alert resolves by itself.
+   - **No refusals, or some that took a second**: the gate is slow, and
+     the next steps are for that.
+3. **Read the server's throttling**, its share of CFS periods
    throttled over the last hour, in Grafana's Explore:
    `sum(increase(container_cpu_cfs_throttled_periods_total{namespace="serving-system", container="authelia"}[1h])) / sum(increase(container_cpu_cfs_periods_total{namespace="serving-system", container="authelia"}[1h]))`.
    A share above 0 is its CPU limit, which a hash runs into.
-3. **Resize the server in its component** from that evidence
+4. **Resize the server in its component** from that evidence
    ([declarative/workloads.md](declarative/workloads.md) §1), and land
    it with a previewed apply of `apps`.
-4. **Confirm**: the reading stays under 1 s, and the alert resolves.
+5. **Confirm**: the reading stays under 1 s, and the alert resolves.
 
 ### 13.6 A route answers errors
 
@@ -12851,7 +13044,7 @@ window back inside the bound.
 1. **Read the route's line** in the `Workloads` row beside its
    requests in the `Portal` row: a line that stays up past the hold is
    the backend's own.
-2. **Read the backend's throttling and memory**, as §13.5 step 2 reads
+2. **Read the backend's throttling and memory**, as §13.5 step 3 reads
    the portal's, under the namespace the alert's `envoy_cluster_name`
    names and the backend's container.
 3. **Repair or resize the backend in its component**, and land it with

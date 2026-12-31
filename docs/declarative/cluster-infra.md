@@ -1764,10 +1764,10 @@ All decided behavior from architecture.md §3, expressed as config:
     no client network while the header is forwarded this way. Regulation
     therefore bars a name and never an address, and each application
     that signs in by Basic is given an account of its own, so that a
-    wrong password in one bars no other and no person. It does not bound
-    guessing by Basic: at Authelia v4.39.4 a form that takes Basic counts
-    under the name as the client sent it, and an account's mail address
-    is another name for it, in any case of its letters.
+    wrong password in one bars no other and no person. A form that takes
+    Basic counts a wrong password under the account's own name, as the
+    portal's sign-in does, whichever name the client sent, the account's
+    mail address among them.
     **What a client signs in at the portal with stops at the gate**,
     since whoever holds it opens all that the account opens. Each gated
     route takes the `Authorization` header off once the gate has read it,

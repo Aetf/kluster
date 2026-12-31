@@ -660,14 +660,15 @@ notes. The vendor itself is a platform (§2.6).
     to an account in the group `memory-users`, which the portal's users
     file gives to the operator's account alone
     (the steps are [operations.md](operations.md) §10.3). That is the
-    only time the account is read. A refresh reads neither the account
-    nor the group, so an account taken out of the group,
-    disabled, deleted or given a new password keeps every grant it made
-    (`RefreshTokenGrantHandler` in `authelia.com/provider/oauth2`
-    v0.2.13, which Authelia v4.39.4 builds against). An account taken out
-    of the group still makes new ones from a browser it signed in before
-    (operations.md §10.3). The client secret starts nothing without that
-    authorization (credentials.md §3).
+    only time the group is read. A refresh reads neither the group nor the
+    password, so an account taken out of the group or given a new
+    password keeps every grant it made. It does read whether the account
+    is there: a grant of one that is disabled or deleted is refused, and
+    works again once the account is back (`RefreshTokenGrantHandler` in
+    `authelia.com/provider/oauth2` v0.3.2, which Authelia v4.39.28 builds
+    against, and `handleOAuth2TokenHydration` in Authelia's
+    `internal/handlers/handler_oauth2_token.go`). The client secret starts
+    nothing without that authorization (credentials.md §3).
 -   **How long one works.** The memory service checks an access token by
     the portal's published keys and does not ask the portal, so nothing
     short of replacing the portal's signing key ends one before it
@@ -687,8 +688,9 @@ notes. The vendor itself is a platform (§2.6).
     §10.3). So a surface cut off because another may hold its secret has
     the secret drawn again before its row is deleted. A secret drawn
     again and pasted into the surface is the rotation, under which its
-    refresh token goes on working. Nothing done to the account cuts a
-    connector off.
+    refresh token goes on working. Nothing done to the account ends a
+    connector's grant. A disabled account holds its connectors off for as
+    long as it is disabled.
 -   **What is left of a write or a deletion.** A note written through the service names
     in `source` the connector whose token wrote it, whatever the caller
     sent; a file with no front matter, the rules' among them, names none.

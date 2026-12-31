@@ -51,8 +51,8 @@ each connector. Add the group to the account's `groups` in the portal's
 users file as [operations.md](operations.md) §10.3 says ("An account
 signs an agent surface in to the memory service"), whose commands also
 show that the portal read the file. Run them with the `--kubeconfig` of
-§2.2. Then sign out of the portal and in again: a browser that is signed
-in already keeps the groups its session last read.
+§2.2. The group counts from the next sign-in of the surface on, in a
+browser that is signed in at the portal already as well.
 
 ### 2.1 Draw the secret
 
@@ -402,10 +402,12 @@ says which connector wrote what:
 | The surface reports `503` | The NAS does not answer, or the service is stopped | It comes back with the NAS. Where it was stopped by §6, start it |
 | The portal shows an error before asking for a password; its log says `did not match 'redirect_uri' value` | The surface sent a redirect address the row does not hold (for a `Redirects.SEALED` surface, the app was added again) | For a `Redirects.SEALED` row: pass the address the log quotes, without quotation marks, to `record-redirect` (§2.1), merge and sign in again from the same dialog. Any other: correct the row |
 | The same, and the log says `The requested OAuth 2.0 Client does not exist` | The identifier is misspelled, or the row is not deployed yet | Correct it, or wait for the deploy (§2.2) |
-| You sign in, and the surface then reports `access_denied`; the log says `is not authorized to use this client` | The account is not in the connectors' group, or the browser's session at the portal predates that change | Add it (§2), then sign out of the portal and in again |
+| You sign in, and the surface then reports `access_denied`; the log says `is not authorized to use this client` | The account is not in the connectors' group | Add it (§2), and sign in again |
 | You sign in and consent, and the surface then fails; the log says `The provided client secret did not match` | A wrong secret, or a new one that is not deployed yet | Wait for the deploy. If it still fails, draw it again (§2.1) |
 | The same, and the log says `client registration does not allow this method` | The surface sends the secret the other way | Change `token_endpoint_auth` in the row. The secret stays |
 | It worked, and now asks to sign in again | It went unused for `CONNECTOR_REFRESH_TOKEN`, or its secret was drawn again | Sign in again, or paste the new secret |
+| It worked, and now fails or asks to sign in again; the log says `The requested resource is invalid` | Its refresh names the server's address as the `resource`, and the sign-in it refreshes named none | Sign in again |
+| You sign in and consent, and the surface then fails; the log says `Rate Limit Exceeded` | The surface went on asking with a refresh token that is no longer good. The portal answers an address thirty such requests at once and a hundred in all, and then gives one back an hour. A request answered `429` counts as well | Have the surface signed out, so that nothing asks, and sign in an hour later. A restart of the portal ends the wait at once ([operations.md](operations.md) §10.3) |
 | It asks to sign in again each time `CONNECTOR_ACCESS_TOKEN` elapses | It did not ask for `offline_access`, so it holds no refresh token | Enter `SCOPES` (§1) where the surface has a field for them |
 | The surface lacks a tool `kluster.components.apps.memhub.server` exposes, or lists one that only reads among those that write | It cached the tool list from before the server's last change to it | Have it read the list again, as below |
 | `write` or `edit` rejects the front matter | Missing or oversized `name` / `description` (`MAX_NAME`, `MAX_DESCRIPTION` in `kluster.components.apps.memhub.store`) | The agent fixes the front matter and tries again |

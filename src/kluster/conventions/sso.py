@@ -541,7 +541,7 @@ class Connector:
         what = f'the connector {self.name!r}'
         if _CONNECTOR_NAME.fullmatch(self.name) is None:
             raise ValueError(f'{what} is not named in lower-case words joined by `-`, which its identifier is')
-        # What Authelia 4.39.4 refuses of a registration, and the pattern does not.
+        # What Authelia 4.39.28 refuses of a registration, and the pattern does not.
         if len(self.name) > 100:
             raise ValueError(f'{what} is longer than the 100 characters the portal takes as a client identifier')
         if self.name == 'deny':

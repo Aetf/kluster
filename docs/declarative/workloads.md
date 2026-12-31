@@ -771,7 +771,10 @@ per-app number:
     audience, which is the address the server is called at
     (`conventions.sso.audience`): at another name its metadata document
     would name the first, and a caller refuses a document whose
-    `resource` is not the address it called (RFC 9728, section 3.3). A component
+    `resource` is not the address it called (RFC 9728, section 3.3). The
+    portal refuses a connector's sign-in that asks for a `resource`
+    (RFC 8707) not under that address, and a refresh that names one its
+    sign-in did not. A component
     given a row of another shape refuses it, and
     `tests/test_conventions.py` holds the row of each connector's
     application. The server's route names its `paths`: the endpoint, and

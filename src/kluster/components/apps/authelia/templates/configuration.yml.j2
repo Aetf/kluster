@@ -14,9 +14,9 @@ server:
   # and logs it at error level; `idle` is the wait for each later request.
   # `read` also bounds the rest of a request that has begun; Envoy sends a
   # request's headers whole, so only a body sent slowly through the portal's
-  # own route waits that long. (fasthttp v1.62.0, which Authelia v4.39.4
-  # builds against: `server.go` L2245-2252, L2293-2296 and L2367-2386;
-  # Authelia's `internal/server/handlers.go` L62-94.)
+  # own route waits that long. (fasthttp v1.74.0, which Authelia v4.39.28
+  # builds against: `server.go` L2404-2418, L2458-2461 and L2542-2562;
+  # Authelia's `internal/server/handlers.go` L61-97.)
   timeouts:
     read: {{ request_wait | tojson }}
     idle: {{ request_wait | tojson }}

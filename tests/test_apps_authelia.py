@@ -24,7 +24,7 @@ container carrying `--rm`, a `--timeout` and the module's label
 
 Literals written here are the upstream projects' contracts: Authelia's
 configuration keys, template functions, CLI, endpoints, users file and
-messages; the headers Envoy's ext_authz sends; curl's options and `--write-out` variables; the Kubernetes, Gateway API and
+messages, and its database's tables; the headers Envoy's ext_authz sends; curl's options and `--write-out` variables; the Kubernetes, Gateway API and
 Cilium fields, the kubelet's layout of a Secret's files and its expansion of
 `$(NAME)` in a container's command and args, the sealed-secrets controller's
 scope annotations, and the label Pod Security Admission reads.
@@ -38,6 +38,7 @@ import io
 import json
 import re
 import shlex
+import sqlite3
 import subprocess
 import tarfile
 import uuid
@@ -1027,6 +1028,7 @@ def _create(
     *,
     env: Mapping[str, str] | None = None,
     tmpfs: tuple[str, ...] = ('/tmp',),
+    scratch: bool = True,
     network: Sequence[str] = ALONE,
 ) -> None:
     """A container running `argv`, created as `who`, from its pinned image, with every capability dropped on a read-only root, its files laid in.
@@ -1035,7 +1037,9 @@ def _create(
     container's command and args do. The files are laid in before the start,
     owned by root, through a stream `podman cp` reads, because the podman a
     case reaches may run where the case's files are not. `network` is the
-    options of its network.
+    options of its network. Without `scratch`, podman mounts none of its own
+    scratch filesystems on the root, and the container can write in `tmpfs`
+    alone.
     """
     archive = io.BytesIO()
     with tarfile.open(fileobj=archive, mode='w') as tar:
@@ -1054,6 +1058,7 @@ def _create(
             f'--name={name}',
             *network,
             '--read-only',
+            f'--read-only-tmpfs={"true" if scratch else "false"}',
             '--cap-drop=all',
             '--security-opt=no-new-privileges',
             f'--user={who.user}:{who.group}',
@@ -1086,12 +1091,13 @@ def run_pinned(
     env: Mapping[str, str] | None = None,
     tmpfs: tuple[str, ...] = ('/tmp',),
     timeout: float = COMMAND_TIMEOUT,
+    scratch: bool = True,
 ) -> subprocess.CompletedProcess[bytes]:
-    """`script` in a container run as `who`, from its pinned image, on a read-only root and ended by `timeout`."""
+    """`script` in a container run as `who`, from its pinned image, on a read-only root and ended by `timeout`; `scratch` is `_create`'s."""
     require_podman('the configuration and the canary are run by the pinned images')
     name = _name(who.pin)
     with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
-        _create(name, who, ('sh', '-c', script), files, env=env, tmpfs=tmpfs)
+        _create(name, who, ('sh', '-c', script), files, env=env, tmpfs=tmpfs, scratch=scratch)
         return process_sessions.run(['podman', 'start', '--attach', name], timeout=timeout)
 
 
@@ -1367,6 +1373,75 @@ def test_the_pinned_authelia_refuses_the_configuration_where_the_users_file_is_a
 
     assert status != 0, out
     assert f'open {users_file(portal)}: no such file or directory' in out, out
+
+
+#: A schema below the migrations that change every token's row twice in one
+#: transaction, and as many tokens as take the second change's journal out of
+#: SQLite's memory. It is the newest one that v4.39.4 knows, so a pin put back
+#: to that release passes as well, with nothing to migrate.
+SCHEMA = 22
+TOKENS = 1000
+
+
+def _with_tokens(schema: bytes, path: Path) -> bytes:
+    """The database `schema`, written at `path`, with `TOKENS` refresh tokens and the access token of each.
+
+    What a token's row holds encrypted is the value the schema keeps to tell
+    its key by, since up to `SCHEMA` a ciphertext opens in any column.
+    """
+    _ = path.write_bytes(schema)
+    held = sqlite3.connect(path)
+    ((sealed,),) = held.execute("SELECT value FROM encryption WHERE name = 'check'")
+    for table in ('oauth2_access_token_session', 'oauth2_refresh_token_session'):
+        columns = [str(row[1]) for row in held.execute(f'PRAGMA table_info({table})') if row[1] != 'id']
+        row = dict.fromkeys(columns, 'x' * 40) | {'active': 1, 'revoked': 0, 'session_data': sealed}
+        _ = held.executemany(
+            f'INSERT INTO {table} ({", ".join(columns)}) VALUES ({", ".join("?" * len(columns))})',
+            [[*(row | {'request_id': str(it), 'signature': str(it)}).values()] for it in range(TOKENS)],
+        )
+    held.commit()
+    held.close()
+    return path.read_bytes()
+
+
+def test_the_pinned_authelia_migrates_a_grown_database_with_what_the_servers_pod_can_write(
+    portal: Recorder, tmp_path: Path
+) -> None:
+    """The server migrates its database as it starts, and exits at each start where that fails.
+
+    A pin that knows no schema above `SCHEMA` says that there is nothing to
+    migrate, which its command counts as an error and the server does not.
+    """
+    pod = pod_of(portal)
+    who, (container,) = AsPod.of(pod), pod['spec']['containers']
+    path = configuration(portal)['storage']['local']['path']
+    claim = path.rsplit('/', 1)[0]
+    writable = [
+        mount['mountPath']
+        for mount in container['volumeMounts']
+        if 'emptyDir' in volume_at(pod, container, mount['mountPath'])
+    ]
+    migrate = shlex.join(
+        ('authelia', 'storage', 'migrate', 'up', '--sqlite.path', path, '--encryption-key', TEST_SECRET.strip())
+    )
+
+    # The image names a configuration file, which the command does without.
+    env = {'X_AUTHELIA_CONFIG': ''}
+
+    made = run_pinned(who, f'{migrate} --target {SCHEMA} >&2 && base64 {path}', {}, env, tmpfs=(claim, '/tmp'))
+    assert made.returncode == 0, made.stderr.decode()
+    grown = _with_tokens(base64.b64decode(made.stdout), tmp_path / 'db.sqlite3')
+    done = run_pinned(
+        who,
+        f'cp /grown {path} && {migrate}',
+        {'/grown': Placed(grown)},
+        env,
+        tmpfs=(claim, *writable),
+        scratch=False,
+    )
+
+    out = (done.stdout + done.stderr).decode()
+    assert done.returncode == 0 or 'schema already up to date' in out, out
 
 
 def policies(asked: Runs, checks: Sequence[Check]) -> list[str]:

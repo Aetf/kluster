@@ -39,8 +39,9 @@ sender is the label the server's pods carry, `conventions.MAIL_SENDER_LABEL`.
 (declarative/workloads.md §4, "Resource server"). Each is rendered from its row
 of the census, and how long its tokens last is `CONNECTOR_ACCESS_TOKEN` and
 `CONNECTOR_REFRESH_TOKEN`. The policy is read at authorization alone: a refresh
-token outlives any change to the account that signed in (threat-model.md
-§2.10). The server reads the values of `CONNECTOR_SECRETS` at its start, so a
+token outlives a change of the groups or the password of the account that
+signed in, and is refused while that account is disabled or gone
+(threat-model.md §2.10). The server reads the values of `CONNECTOR_SECRETS` at its start, so a
 secret drawn again reaches it by the restart the changed Secret makes.
 
 **What the gate does not guard is held here** (`Portal`):
@@ -58,17 +59,16 @@ secret drawn again reaches it by the restart the changed Secret makes.
     whichever address they share. A barred name is refused at every form of
     the gate and at the portal's own sign-in, its right password too, cached
     or not, and a session it signed in before goes on. Whoever knows an
-    account's name can bar it, from anywhere either of those is reached.
--   **Regulation does not bound guessing by Basic.** At Authelia v4.39.4 the
-    portal's own sign-in counts under the account's name, whatever name was
-    typed. A form that takes Basic counts under the name as the client sent
-    it, and finds an account by its mail address too, in any case of its
-    letters. So wrong passwords sent under an address do not bar the
-    account, each spelling of the address has its own count, and the ban on
-    the name does not stop the right password sent under the address
-    (`handleGetBasic` in `internal/handlers/handler_authz_authn.go`, and
-    `GetUserDetails` in
-    `internal/authentication/file_user_provider_database.go`).
+    account's name or its mail address can bar it, from anywhere either of
+    those is reached.
+-   A wrong password is counted under the account's own name, whichever name
+    it was sent under: the account's, or its mail address in any case of its
+    letters. That holds at the portal's own sign-in and at a form that takes
+    Basic, so three wrong ones bar the account in whatever mixture of the two
+    they came (`handleGetBasic` in
+    `internal/handlers/handler_authz_authn.go`, at Authelia v4.39.28). A name
+    no account has, an account's own in other letters among them, bars
+    nobody.
 -   A Basic credential the portal verified passes again without a
     verification for `BASIC_CACHE` after it (`scheme_basic_cache_lifespan`),
     on the form of the gate that verified it: each form that takes Basic has
@@ -81,8 +81,8 @@ secret drawn again reaches it by the restart the changed Secret makes.
     and counted by regulation in full, and the users file, the user's groups
     and the access rules are read on every request, so a disabled or deleted
     user, a ban, and a change of groups or rules take effect on the next
-    request (`internal/handlers/handler_authz_authn.go` L179-218 and
-    L311-351, and `internal/authentication/cached.go`, at Authelia v4.39.4).
+    request (`handleGetBasic`, and `internal/authentication/cached.go`, at
+    v4.39.28).
 
 **The users and the second factors live on one claim**, the users file and the
 SQLite database, `PRECIOUS` and protected: the database's second factors and
@@ -93,22 +93,31 @@ costs (rfc-008 §4.2).
 
 **The server starts after that Redis** (`kluster.components.apps.startup`):
 it pings Redis as it starts, and exits where the ping fails
-(`internal/session/provider.go` L22-25 at v4.39.4).
+(`NewProvider` and `StartupCheck` in `internal/session/provider.go`, at
+v4.39.28).
 
 **The server does not start without its users file**, so a claim that came
 back empty serves nobody. Left to itself, Authelia writes an example file
 where it finds none, with one administrator whose password it publishes, and
 serves it from its next start (`checkDatabase` in
-`internal/authentication/file_user_provider.go`, at v4.39.4). So the
+`internal/authentication/file_user_provider.go`, at v4.39.28). So the
 configuration reads the file as Authelia renders it, and an absent one fails
 the rendering, ahead of both the database and the example. The file is the
 portal's own state, not configuration: a person resets a password through the
 portal, which writes it there. The first one of an installation is written by
 hand (operations.md §10.3).
 
+**The server has a `/tmp` to write to**, which SQLite needs: it puts what a
+statement over many rows cannot keep in memory in a temporary file, and the
+statement fails where no directory takes one. A release that changes the
+database's schema runs such statements at its first start, and where they
+fail the server exits at each start, serving nobody. The root filesystem is
+read-only, and the claim is not where SQLite looks. What such a release asks
+of whoever applies it is operations.md §10.3.
+
 **The server's own metrics** are served on a listener of their own,
 `telemetry.metrics` at `METRICS`' port, plain HTTP with no authentication
-(`internal/configuration/schema/telemetry.go` L24-25 at v4.39.4), which
+(`internal/configuration/schema/telemetry.go` L18-24 at v4.39.28), which
 the server's container declares and its Service does not publish, and they
 are scraped through `scraped` (`kluster.components.apps.metrics`) for three
 alerts, each read in operations.md §10.3. Each counts what happened within
@@ -119,16 +128,18 @@ after the last:
     server answers counts, by its `code`. Authelia answers most internal
     failures with a `200` or a `401`, so a server error is a panic its
     recovery turns into a `500`, or a `server_error` of the OpenID Connect
-    provider, which is a native client's sign-in failing: neither the canary
+    provider, which is a native client's sign-in failing, or a connector's
+    refresh for an account that is disabled or gone: neither the canary
     nor the gate sees that, since those clients do not ride the gate.
 -   `PortalSignInFailures` reads `authelia_authn`, which counts each first
     factor the portal verified or refused, the gate's Basic checks among
     them except those its cache answered, which record no attempt: more
     failed in one `FIND_TIME` than the `MAX_RETRIES` regulation lets one
-    user fail before it bans, which is several accounts failing at once, or
+    user fail before it bans, which is several accounts failing at once,
     one hammered through its ban, since an attempt made while banned counts
-    as a failure. The configuration's `regulation` states both, so the alert
-    and the ban read one pair of numbers.
+    as a failure, or names tried that no account has, which count too. The
+    configuration's `regulation` states both, so the alert and the ban read
+    one pair of numbers.
 -   `PortalSecondFactorFailed` reads `authelia_authn_second_factor`: a
     second factor is asked only of a session whose password was accepted, so
     a failure is a correct password followed by a wrong second factor.
@@ -369,6 +380,12 @@ _DATABASE = f'{DATA}/db.sqlite3'
 _CLAIM = 'storage'
 _CLAIM_GIB = 1
 
+#: Where SQLite puts the server's temporary files, and the most they may take,
+#: past which the kubelet evicts the pod. A migration takes the most, and that
+#: of a database of 387 MB takes less than this.
+_TMP = '/tmp'
+_TMP_SIZE = '256Mi'
+
 #: The Redis that holds the sessions: its name, labels, port, and user and
 #: group, the official image's `redis`, by number.
 _REDIS = f'{NAME}-redis'
@@ -487,7 +504,7 @@ def access_rules(
 
 #: Regulation: a user who fails `MAX_RETRIES` sign-ins within `FIND_TIME` is
 #: banned for `_BAN_TIME`. These are Authelia's own defaults
-#: (`internal/configuration/schema/regulation.go` L16-21 at v4.39.4), stated
+#: (`internal/configuration/schema/regulation.go` L20-25 at v4.39.28), stated
 #: in the configuration so that `PortalSignInFailures` reads the numbers the
 #: ban does.
 MAX_RETRIES = 3
@@ -731,7 +748,7 @@ class _Strategy:
     basic_cache: dt.timedelta | None = None
     """How long a Basic credential the strategy verified passes again without a verification; never where `None`.
     Authelia refuses it on a strategy not held to the Basic scheme
-    (`internal/configuration/validator/server.go` L386-388 at v4.39.4)."""
+    (`internal/configuration/validator/server.go` L405-407 at v4.39.28)."""
 
     @property
     def basic_cache_lifespan(self) -> str | None:
@@ -758,8 +775,8 @@ _BASIC = _Strategy('HeaderAuthorization', ('Basic',), basic_cache=BASIC_CACHE)
 #: takes the first that signs a subject in, and a credential that one refuses
 #: ends the request with its challenge. Where a request carries nothing any of
 #: them reads, the last one answers, so the cookie is last: its answer is the
-#: redirect a browser follows (`internal/handlers/handler_authz.go` L161-187
-#: at v4.39.4).
+#: redirect a browser follows (`internal/handlers/handler_authz.go` L303-329
+#: at v4.39.28).
 _GATE_STRATEGIES: Mapping[Gate, tuple[_Strategy, ...]] = {
     Gate.SESSION: (_COOKIE,),
     Gate.BASIC: (_BASIC,),
@@ -1010,10 +1027,11 @@ def _server(
         liveness_probe=k8s.core.v1.ProbeArgs(http_get=probe, period_seconds=30, failure_threshold=5),
         # Every password verification is an argon2id at the stored hash's
         # parameters: 128 MiB over 8 lanes (m=131072,t=1,p=8), or 64 MiB three
-        # times over 4 (m=65536,t=3,p=4). A basic gate verifies every request
-        # its cache cannot answer (`BASIC_CACHE`): each wrong password, and each
-        # of a client's burst that arrives before the first verification has
-        # filled the entry, so verifications still come at the pace of a burst.
+        # times over 4 (m=65536,t=3,p=4). A basic gate verifies what its cache
+        # cannot answer (`BASIC_CACHE`), and requests that come at once with
+        # one name and password by one verification. So those in flight
+        # together are different ones: wrong passwords, each another, and
+        # sign-ins at the portal, each of which is verified by itself.
         # The CPU limit is 2 cores, under which a verification finishes before
         # the next piles on; a tighter one stretches each, and those in flight
         # at once grow until their buffers pass the memory limit. The reason
@@ -1062,6 +1080,7 @@ def _server(
             ),
             k8s.core.v1.VolumeMountArgs(name='storage-key', mount_path=_STORAGE_KEY_DIRECTORY, read_only=True),
             k8s.core.v1.VolumeMountArgs(name='storage', mount_path=DATA),
+            k8s.core.v1.VolumeMountArgs(name='tmp', mount_path=_TMP),
         ],
     )
     return pod(
@@ -1080,6 +1099,7 @@ def _server(
             'connector-secrets': _secret_files(connector_secrets),
             'storage-key': _secret_files(conventions.sealed.AUTHELIA_STORAGE_KEY.name),
             'storage': storage,
+            'tmp': k8s.core.v1.EmptyDirVolumeSourceArgs(size_limit=_TMP_SIZE),
         },
     )
 
