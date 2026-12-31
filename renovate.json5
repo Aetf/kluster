@@ -1056,7 +1056,7 @@
       dependencyDashboardApproval: true,
       prBodyNotes: [
         'The merge upgrades no node. Once `physical` is approved, its apply writes the new installer into each node\'s configuration, and a person then upgrades the nodes one at a time (docs/operations.md §2.1). Until then no node runs what this release fixes.',
-        'A Talos release may move the cluster\'s etcd to another minor (`DefaultEtcdVersion` in Talos\' constants). If it does, approve the `registry.k8s.io/etcd` bump of `docker/etcd-age.conf` on the dependency dashboard with it, so the restore-verify restores with the minor the cluster runs.',
+        'A Talos release may move the cluster\'s etcd to another minor (`DefaultEtcdVersion` in Talos\' constants). If it does, approve the `registry.k8s.io/etcd` bump of `docker/etcd-age.conf` on the dependency dashboard ahead of it, and move `versions:image-etcd-verify` in this pull request to the image that it builds: an older etcd does not start on a snapshot that the newer one took.',
         'A Talos release may default to another `etcd` tag. If it does, move the `etcd` entry of `CONTROL_PLANE_PINS` in `tests/control_plane.py` in this pull request to the tag `talosctl images default` names and the digest the registry serves for it; `test_the_etcd_pin_is_the_image_the_pinned_talos_release_runs` is red until then.',
         'A Talos release may default to another Kubernetes release. Where that one is on the minor of `versions:kubernetes` and later than it, move that pin to it in this pull request, and with the pin the digests of `kube-apiserver` and `kube-controller-manager` in `tests/control_plane.py`, to the ones the registry serves for that release. Where the pin is at it or past it, leave the pin and the digests: Kubernetes goes no way back, and the deploy chain refuses an earlier pin (docs/operations.md §2.9). Onto the next minor, leave the pin, those digests and `kubectl` where they are: a pull request of their own moves them once every node runs this Talos release (docs/operations.md §1, the Kubernetes version row).',
         'A Talos release may carry another containerd (`DefaultContainerdVersion` in Talos\' constants). If it does, compare `contrib/seccomp/seccomp_default.go` between the two releases of containerd, and weigh each call and socket family that the new one closes for `RUNNER_SECCOMP` in `src/kluster/components/talos/__init__.py`, whose comment says what belongs there and names the release it was read at.',
@@ -1817,8 +1817,9 @@
       // upstream's newest: a newer `etcdutl` restores an older snapshot, an
       // older one is not promised to restore a newer one, and a newer one
       // proves less about the cluster's own etcd. So a minor or a major waits
-      // on the dashboard, and is approved with the Talos release that moves
-      // the cluster's minor, whose pull request says so.
+      // on the dashboard, and is approved ahead of the Talos release that
+      // moves the cluster's minor, whose pull request says so and pins the
+      // image.
       matchFileNames: [
         'docker/etcd-age.conf',
       ],

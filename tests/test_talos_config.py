@@ -901,12 +901,12 @@ CREATABLE = '/var/'
 SCSI_DISKS = [f'sd{letter}' for letter in string.ascii_lowercase]
 
 #: containerd's tasks service, the plugin whose `blockio_config_file` names
-#: the class file (`plugins/services/tasks/local.go` at containerd v2.2.7).
+#: the class file (`plugins/services/tasks/local.go` at containerd v2.3.8).
 TASKS_SERVICE = 'io.containerd.service.v1.tasks-service'
 
-#: goresctrl's blockio configuration at v0.10.0, the release containerd
-#: v2.2.7 vendors: the fields of `Config` and of `DevicesParameters`
-#: ([`pkg/blockio/config.go`](https://github.com/intel/goresctrl/blob/v0.10.0/pkg/blockio/config.go)).
+#: goresctrl's blockio configuration at v0.12.0, the release containerd
+#: v2.3.8 vendors: the fields of `Config` and of `DevicesParameters`
+#: ([`pkg/blockio/config.go`](https://github.com/intel/goresctrl/blob/v0.12.0/pkg/blockio/config.go)).
 #: containerd loads its class file with `SetConfigFromFile`, which decodes it
 #: with `sigs.k8s.io/yaml`'s `UnmarshalStrict`, so a key neither type declares
 #: refuses the whole file and leaves blockio disabled. Every field but

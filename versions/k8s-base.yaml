@@ -27,13 +27,13 @@ versions:image-topolvm: ghcr.io/aetf/topolvm:0.43.0@sha256:15935f9e40419f76d855f
 # architecture, so the digest is the image index's.
 versions:image-etcd-backup: ghcr.io/siderolabs/talos-backup:v0.1.0@sha256:3635df0be0862d71bba7a34dca3e7f7c790887f5c5d0129002191c4c2d92dd15
 # The daily etcd restore-verify's run, after its fetch: curl's image with
-# etcd, `etcdctl` and `etcdutl` at the cluster's etcd minor and `age`,
-# built by this repository (`docker/etcd-age.conf`), with the script a
+# etcd, `etcdctl` and `etcdutl` at the etcd minor of the pinned Talos release
+# and `age`, built by this repository (`docker/etcd-age.conf`), with the script a
 # ConfigMap of the etcd backup's component. The job is a free pod, which
 # may run on either architecture, so the digest is the image index's,
 # which carries both as framework/ci.md §4 requires of every image built
 # here.
-versions:image-etcd-verify: ghcr.io/aetf/etcd-age:v3.6.16@sha256:3b298b6e328a86d990e4c0f42175195dc99b088eb07aff677d7f93a81eed3048
+versions:image-etcd-verify: ghcr.io/aetf/etcd-age:v3.7.5@sha256:a2f807af70c370ba4fac941cbfdc5eab643b075a2d8e2d6a7420224e026da9b9
 # The restore-verify's fetch, which lists and downloads the newest snapshot
 # ahead of the run: rclone's own image, whose busybox runs the fetch's
 # script (`kluster.lib.bucket`). The digest is the image index's.

@@ -260,7 +260,7 @@ jj = "0.48.0"
 # `versions:talos` in versions/physical.yaml, so the verdict is the pinned release's own,
 # and a runbook's client speaks the nodes' release -- a test holds the two
 # equal, and one renovate rule moves both.
-talosctl = "1.13.14"
+talosctl = "1.14.9"
 # etcd's release archive, for `etcdutl`, which `etcd-snapshot fetch` checks a
 # snapshot taken out of the backup bucket with -- its hash, by a restore into
 # a scratch directory, and its revision, by `snapshot status` -- before a

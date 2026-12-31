@@ -10,7 +10,7 @@
 # disk image. The minor a configuration is written for is a constant of its
 # own, `CONFIGURATION_CONTRACT` in `kluster.components.talos`, and stays where
 # it is when this moves (declarative/physical.md §2).
-versions:talos: v1.13.14
+versions:talos: v1.14.9
 
 # The Kubernetes release every node's machine configuration names: the
 # kubelet and the control plane's static pods. A pin of its own rather than

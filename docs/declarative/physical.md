@@ -347,7 +347,9 @@ machine_secrets
     has `k8s-base` size Cilium from; KubePrism; host DNS with the cluster DNS
     forwarded to it, which Talos' generated configuration already turns
     on and which is stated because the baseline network policy is shaped
-    around the address it forwards to (rfc-007 §4.5); dual-stack
+    around the address it forwards to (rfc-007 §4.5), and which from v1.14 on
+    has an IPv6 address beside it, since the pods have both families
+    (operations.md §3, `NodeBooted`); dual-stack
     pod/service CIDRs **IPv4 first** (architecture.md §1.3); on the
     control planes, whose bootstrap manifests are what would install
     them, no CNI and **no kube-proxy** — Cilium, which
@@ -416,9 +418,7 @@ machine_secrets
     generates for v1.13 already carries a `HostnameConfig` with
     `auto: stable`, the patch merges into it, and Talos refuses
     `hostname` beside any `auto` but `off`. A changed name needs no
-    reboot: Talos decides whether an apply goes in without one on the
-    `v1alpha1` document alone, and this one is not part of it. The
-    kubelet restarts under the new name and registers a second Node
+    reboot. The kubelet restarts under the new name and registers a second Node
     object beside the old one, which nothing deletes; etcd takes the new
     name when it next starts.
 -   **Each node names its own factory installer.** The configuration
@@ -430,17 +430,15 @@ machine_secrets
     on the worker. Both values come out of the factory lookup that finds
     the boot image (`TalosArtifact.installer`), so the two cannot name
     different schematics. Left alone, the provider writes the stock
-    `ghcr.io/siderolabs/installer` there, which carries none of the
-    worker's extensions. The field is not what an upgrade reads:
-    `talosctl upgrade` installs whatever `--image` names, and the
-    upgrade runbook reads that value from this field
-    (operations.md §2.1). A pin bump moves the tag in the configuration.
-    `machine.install` is among the fields Talos applies immediately, so
-    `machine_configuration_apply` carries that change without a reboot.
-    Where the apply is staged ("No apply reboots a node" below), the tag
-    moves in the active configuration at the next reboot; until then it
-    is the node's `persistent` configuration that names it, which is
-    where the runbook reads it first.
+    installer there, which carries none of the worker's extensions. The
+    field is not what an upgrade reads: `talosctl upgrade` installs
+    whatever `--image` names, and the upgrade runbook reads that value
+    from this field (operations.md §2.1). A pin bump moves the tag in
+    the configuration, and changes nothing else on a node. Where the
+    apply is staged ("No apply reboots a node" below), the tag moves in
+    the active configuration at the next reboot; until then it is the
+    node's `persistent` configuration that names it, which is where the
+    runbook reads it first.
 -   **The control planes grant one Talos role to one namespace.**
     `machine.features.kubernetesTalosAPIAccess` is on, with
     `allowedRoles` holding `os:etcd:backup` alone and
@@ -456,8 +454,7 @@ machine_secrets
     register records by its grant rather than by a row (credentials.md
     §1, rule 3). The field is the control planes'
     alone, because Talos refuses it on a worker and runs its controller
-    on a control plane only. It applies without a reboot, being among the
-    fields Talos applies immediately (`CanApplyImmediate`). Once it is on,
+    on a control plane only. It applies without a reboot. Once it is on,
     Talos applies the `serviceaccounts.talos.dev` CRD as a bootstrap
     manifest, keeps the `talos` Service in `default` pointing at the
     control planes' apid, and adds `talos` and `talos.default` to apid's
@@ -490,9 +487,8 @@ machine_secrets
     collected for their number. Talos sets no value for the flag and
     lets `extraArgs` set it, since it is none of the flags Talos' merge
     policy denies (`ControlPlaneStaticPodController`, Talos v1.13.9). A
-    changed threshold reboots no node: `cluster` is among the fields
-    Talos applies immediately, the controller manager's static pod is
-    replaced on each control plane, and where the replaced manager held
+    changed threshold reboots no node: the controller manager's static pod
+    is replaced on each control plane, and where the replaced manager held
     the leader lease the workload controllers pause until another
     manager takes it.
 -   **etcd's heartbeat and election timeout are 100 ms and 5 s** on
@@ -570,9 +566,8 @@ machine_secrets
         take the lead.
 
     **A change to `cluster.etcd` reaches a member only when its etcd
-    starts again.** `cluster` is among the fields Talos applies
-    immediately, so the apply (`no_reboot`, below) lands it in the
-    active configuration and restarts no member: Talos turns the
+    starts again.** The apply lands it in the active configuration and
+    restarts no member, and says nothing of that: Talos turns the
     document into etcd's arguments as its etcd service starts
     (`PreFunc`), no controller restarts that service on a change, and
     the service refuses `talosctl service etcd restart`. Each member
@@ -596,29 +591,35 @@ machine_secrets
     resource rather than as a user file under `/var`, and reads a part
     at that one path alone, so the part holds every setting the cluster
     gives containerd. A file Talos creates anywhere else must be under
-    `/var`. containerd v2.2.7 loads the class file once, when it starts
+    `/var`. containerd v2.3.8 loads the class file once, when it starts
     (`plugins/services/tasks/local.go`), and puts a container in the class
     by its pod's `blockio.resources.beta.kubernetes.io/pod` annotation,
     read when it creates the container; `runc` then writes the class's
     caps to the container's own `io.max` and fails the start if that
     write fails. A pod naming a class its node lacks is refused at
     creation, which is why every node carries it. Talos writes
-    `machine.files` only at boot, and at every boot, which is how
-    a changed file reaches a node whose `/var` holds the old one; the
-    field is not among those Talos applies immediately, so
-    a change to either file is applied with the mode at `staged` ("No
-    apply reboots a node" below), and each node takes it when it
-    reboots. A change to a rate reboots every control plane, one at a
-    time, since the worker's class is empty whatever the rates; a change
-    to the class's name or to that part of containerd's configuration
-    reboots every node. The class fails closed where the file is
-    missing, or refused by `goresctrl`'s strict decoding, which leaves
-    `blockio` off and refuses every pod naming the class, and where it
-    names a partition, which refuses the pod's start. It fails open on a
-    device that matches
-    nothing and on a rate that does not parse, which a live read of a
-    pod's `io.max` shows, and otherwise only a warning in containerd's
-    log.
+    the class file only at boot, and at every boot, which is how
+    a changed file reaches a node whose `/var` holds the old one. The
+    apply that carries the change is accepted all the same, so what a node
+    runs is read off the node, and each node takes the change when it
+    reboots ("No apply reboots a node" below). **From v1.14 on, nothing
+    orders the write ahead of containerd's start**
+    (`cri.ServiceController`, which waits for the network, the volumes and
+    the files under `/etc`), and the file is read once, at that start.
+    So a node can hold the new file and run the old class, and a node
+    made anew can run without the class and refuse each pod that names
+    it. The cap in a running container is what says which, and another
+    reboot cures it (operations.md §2.7, step 4). A change to a rate
+    reboots every control plane, one at a time, since the worker's class
+    is empty whatever the rates; a change to the class's name reboots
+    every node. A change to the part of containerd's configuration needs
+    no reboot: Talos restarts containerd for it at once. The class fails
+    closed where the file is missing, or refused by `goresctrl`'s strict
+    decoding, which leaves `blockio` off and refuses every pod naming
+    the class, and where it names a partition, which refuses the pod's
+    start. It fails open on a device that matches nothing and on a rate
+    that does not parse, which a live read of a pod's `io.max` shows,
+    and otherwise only a warning in containerd's log.
 -   **The kubelet slows a container before its memory limit**, on every
     node. `memory_throttle_documents` turns on its `MemoryQoS` gate and
     sets `memoryThrottlingFactor` to 0.9
@@ -756,7 +757,7 @@ machine_secrets
     whoever makes one holds every capability inside it, so what the 0
     closes is the kernel's code behind those capabilities. With the limit
     raised, a container's seccomp profile decides
-    (`contrib/seccomp/seccomp_default.go`, containerd v2.2.7):
+    (`contrib/seccomp/seccomp_default.go`, containerd v2.3.8):
 
     -   **A container under the runtime's default profile makes none**: the
         profile refuses `unshare`, and `clone` with a namespace flag. That
@@ -841,7 +842,9 @@ machine_secrets
     cluster's own ranges alone (the next item); control planes open
     neither. The
     default-action document is on every node because without it Talos
-    keeps the openings and accepts every other port.
+    keeps the openings and accepts every other port. etcd's HTTP listener,
+    2383/tcp, which Talos v1.14 adds on a control plane, is one that it
+    closes.
 -   **KubeSpan carries every packet addressed to an address a node
     holds**, in both families and in both directions of a flow. A
     peer's allowed IPs are every routed address the node holds — a
@@ -1064,13 +1067,9 @@ machine_secrets
     namespaces as `machine.sysctls`, the CI runners' seccomp profile as
     `machine.seccompProfiles`, and the `blockio` class's
     files as `machine.files`.
-    A change to `machine.kubelet`, `machine.kernel`, `machine.sysctls`,
-    `machine.seccompProfiles`, `machine.nodeLabels` or `cluster` applies to a
-    running node without a
-    reboot, since Talos applies those fields immediately
-    (`CanApplyImmediate`), and so does any change to a document of its own
-    kind, which that check does not read; a change to `machine.files`
-    waits for one. The kubelet restarts under
+    A change to a running node's configuration takes effect without a
+    reboot, but for `cluster.etcd` and the `blockio` class file ("No apply
+    reboots a node", below). The kubelet restarts under
     a changed `machine.kubelet`, and a changed `cluster.apiServer`
     replaces the API server's static pod on each control plane. A change
     to its `certSANs` replaces the controller manager's and the
@@ -1163,55 +1162,76 @@ machine_secrets
     approved and before the apply, which then writes no image
     (operations.md §2.9).
 -   **No apply reboots a node.** Every configuration apply names a mode
-    in which Talos reboots nothing (`APPLY_MODE`, `components.talos`).
-    That holds the quorum against a configuration change: the restart it
-    needs is an operation, one control plane at a time, and never part of
-    the apply.
+    (`APPLY_MODE`, `components.talos`), and Talos reboots a node under none
+    of the modes it has (`ApplyConfiguration`, `v1alpha1_server.go`, Talos
+    v1.14.9). That holds the quorum against a configuration change: the
+    restart it needs is an operation, one control plane at a time, and
+    never part of the apply.
 
-    -   **`no_reboot` is the standing mode.** A node takes the change live
-        or refuses the document whole, with nothing written. It compares
-        the `v1alpha1` document with the active one, so a node that holds
-        a staged change refuses every apply that keeps the change, until
-        it has rebooted.
-    -   **A change that Talos takes only at boot is applied under
-        `staged`.** Of what this program declares that is
-        `machine.files`. The base the provider generates holds others,
-        such as `machine.features.diskQuotaSupport`, which a contract of
-        another Talos minor can move, and so can a relock of the provider.
-        The fields Talos takes live are listed at
-        `CanApplyImmediate` (`v1alpha1_runtime.go`, Talos v1.13.9). Each
-        node stores the document, the control planes are rebooted one at
-        a time, and the mode is set back (operations.md §2.7). Until then
-        every other change is stored as well, and waits for a reboot or
-        for the `up` that sets the mode back, and each run warns that the
-        mode is `staged`.
-    -   **A refusal quotes the lines that differ, and three lines around
-        them, and the deploy's log, which is public, shows none of
-        them.** `machine.files` and `machine.features` stand clear of
-        every secret. The head of the document does not: a changed
-        `machine.token` is quoted with the private key of the Talos
-        API's CA below it, and a changed `persist` or `machine.type`
-        with the token. Pulumi hides in a provider's error only a value
-        the stack's configuration holds as a secret (framework/pulumi.md
-        §5.2), and these stand in the state alone. So `stack-up`,
-        through which every deploy job runs its `pulumi up`, prints a
-        refusal up to the line that names the failure and withholds what
-        it quotes (`src/kluster/scripts/stack_up.py`); operations.md
-        §2.7 says how to find the lines. It knows a refusal by its
-        wording, which a release can change. So no apply changes any of
-        the three, in either mode, since a node that has not rebooted
-        refuses the `up` that sets the mode back and quotes them. The
-        token comes from the secrets resource alone, which is protected,
-        and changes only with every root, by a rebuild (credentials.md
-        §5.5).
+    -   **`no_reboot` is the standing mode.** A node takes the document
+        whole and at once, and answers that it did, whatever changed in
+        it. It refuses one that does not validate, with nothing written.
+    -   **What a node takes only at its boot is accepted in silence.**
+        Nothing tells such a change from one that is live: the apply
+        succeeds, the plan after it is empty, and the node's configuration
+        is the new one, while the node runs on what it read when it booted.
+        **So such a change counts as live once the thing itself has been
+        read on the node, and never by its configuration.** operations.md
+        §2.7 takes that reading ahead of the reboots and after them. Of
+        what this program declares, two things are so:
+
+        -   the section `cluster.etcd`, read when the service starts (above);
+        -   the `blockio` class file, an entry of `machine.files`, which
+            Talos writes as it boots (`WriteUserFiles`,
+            `v1alpha1_sequencer_tasks.go`).
+
+        The code that renders each says so to whoever changes it. Talos'
+        own list
+        ([Edit Machine Configuration](https://docs.siderolabs.com/talos/v1.14/configure-your-talos-cluster/system-configuration/editing-machine-configuration))
+        is longer: a kernel module taken out of `machine.kernel` stays
+        loaded until the reboot, for one. A new field is read against it.
+        The base that the provider generates holds more of them, such as
+        `machine.features.diskQuotaSupport`, which a relock of the provider
+        or another contract can move, and operations.md §2.7 has no reading
+        for those: the pull request that moves one brings its own.
+    -   **A change to containerd's part of the configuration restarts
+        containerd on every node within seconds**, since the applies wait
+        for no health. That part is the other entry of `machine.files`,
+        and Talos renders and applies it by itself (`cri.ServiceController`).
+        The containers that run stay up, etcd and the kubelet among them,
+        and none starts until containerd is back.
+    -   **`staged` holds a whole document back until the node's next
+        boot**, which lets a change land with the reboots, one node after
+        another, where `no_reboot` lands it on all of them at once. Until
+        the mode is set back, every other change is held back as well, and
+        each run warns that the mode is `staged` (operations.md §2.7).
+    -   **A node on Talos v1.13 refuses, under `no_reboot`, a document that
+        changes what it takes only at boot** (`CanApplyImmediate`,
+        `v1alpha1_runtime.go`, v1.13.14), with nothing written. A node that
+        holds such a change staged refuses every document that keeps it. A
+        node is on v1.13 until its upgrade, and again after a `rollback`.
+        The refusal quotes the lines that differ, and three lines around
+        them, which can hold a secret: a changed `machine.token` is quoted
+        with the private key of the Talos API's CA below it, and a changed
+        `persist` or `machine.type` with the token. Pulumi hides in a
+        provider's error only a value the stack's configuration holds as a
+        secret (framework/pulumi.md §5.2), and these stand in the state
+        alone. The deploy's log is public. So `stack-up`, through which
+        every deploy job runs its `pulumi up`, prints a node's answer up to
+        the line that names the failure and withholds what it quotes
+        (`src/kluster/scripts/stack_up.py`); operations.md §2.7 says how to
+        find the lines. It knows an answer by its wording, which a release
+        can change. The token comes from the secrets resource alone, which
+        is protected, and changes only with every root, by a rebuild
+        (credentials.md §5.5).
     -   **The applies run one after another so that a refusal stops the run
         at the first node.** An apply waits for no reboot and for no
         health, so the order protects no quorum by itself.
-    -   **The provider's `staged_if_needing_reboot` is not used**, because
-        it reboots nodes: a single dry run decides it, and where that call
-        fails, on a lost connection for one, the apply is made in `auto`,
-        which reboots the node for a change that needs it
-        (`handleRebootPrevention`, `terraform-provider-talos` v0.11.0).
+    -   **The provider's `staged_if_needing_reboot` is not used.** A single
+        dry run decides it, which on v1.14 never names a reboot, and on a
+        node of v1.13 it can reboot the node: where that call fails, the
+        apply is made in `auto` (`handleRebootPrevention`,
+        `terraform-provider-talos` v0.11.0).
 -   **Where a machine is reached**: a call over apid is *dialed* at
     one address, whose certificate it verifies, and *names* a node in
     the request. Every call the stack makes — each apply, the
@@ -1229,8 +1249,8 @@ machine_secrets
 -   **The exported talosconfig names no node**, so a `talosctl` command
     names its own by `-n`, and one that names none is refused before it
     dials. `talosctl` takes an empty `-n` as none given and goes to the
-    configuration's `nodes` (`getNodes` in
-    `cmd/talosctl/pkg/talos/global/client.go`, Talos v1.13.14), so with a
+    configuration's `nodes` (`NewClientFactory` in
+    `cmd/talosctl/pkg/talos/global/factory.go`, Talos v1.14.9), so with a
     list there a `reset` or a `reboot` whose target came out empty would
     reach every node on it. An empty `-e` changes the way in alone: the
     call is dialed at the configuration's endpoint, the management
@@ -1238,7 +1258,7 @@ machine_secrets
     the same. `talosctl health --server=false`, which only reads, asks
     whichever control plane the endpoint reaches. And a list joined out of
     empty parts, `-n ","`, is refused by the control plane that answers,
-    before it asks any node (`NewAPID` in
+    part by part, before it asks any node (`NewAPID` in
     `internal/app/apid/pkg/backend/apid.go`).
 -   **A node is named by an address it holds on an interface**: a
     cloud node by its private IPv4, the worker by its cluster-VLAN
