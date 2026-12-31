@@ -95,6 +95,11 @@ def created(before: Collection[int], after: Sequence[Run]) -> Run | None:
 def unconverged(view: Mapping[str, Any]) -> dict[str, str]:
     """Each applying job a viewed run did not converge, with how it ended; empty where the run converged both.
 
+    The chain skips the apply of a stack that has nothing to write, and that
+    of one behind an apply that failed (framework/ci.md §3). So a skipped one
+    is converged only where the run went past it: the run succeeded, or, for
+    `up-k8s-base`, `up-apps` ran behind it.
+
     A run of more than one attempt converged neither: its jobs' conclusions
     are its last attempt's, and the stacks are to converge in one.
     """
@@ -103,7 +108,12 @@ def unconverged(view: Mapping[str, Any]) -> dict[str, str]:
     jobs = {
         str(job.get('name')): str(job.get('conclusion')) for job in cast('list[dict[str, Any]]', view.get('jobs') or [])
     }
-    return {name: jobs.get(name, 'absent') for name in APPLYING_JOBS if jobs.get(name) != 'success'}
+    converged = {name for name in APPLYING_JOBS if jobs.get(name) == 'success'}
+    if view.get('conclusion') == 'success':
+        converged |= {name for name in APPLYING_JOBS if jobs.get(name) == 'skipped'}
+    if jobs.get(K8S_BASE_JOB) == 'skipped' and jobs.get(APPS_JOB) in ('success', 'failure'):
+        converged.add(K8S_BASE_JOB)
+    return {name: jobs.get(name, 'absent') for name in APPLYING_JOBS if name not in converged}
 
 
 def started(view: Mapping[str, Any], job: str) -> dt.datetime:

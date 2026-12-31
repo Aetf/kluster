@@ -4578,6 +4578,26 @@ def test_a_chain_that_failed_on_anything_else_is_dispatched_again_on_the_word_al
     assert drill.stand.ran('pulumi', 'refresh') == []
 
 
+@pytest.mark.parametrize(
+    ('ended', 'k8s_base', 'apps', 'left'),
+    [
+        pytest.param('success', 'skipped', 'success', set[str](), id='nothing to write in one'),
+        pytest.param('success', 'skipped', 'skipped', set[str](), id='nothing to write in either'),
+        pytest.param('failure', 'skipped', 'failure', {chain.APPS_JOB}, id='went past the platform'),
+        pytest.param('failure', 'skipped', 'skipped', set(chain.APPLYING_JOBS), id='stopped ahead of both'),
+        pytest.param('failure', 'failure', 'skipped', set(chain.APPLYING_JOBS), id='stopped at the platform'),
+        pytest.param('failure', 'success', 'skipped', {chain.APPS_JOB}, id='failed elsewhere'),
+    ],
+)
+def test_a_skipped_apply_is_converged_only_where_the_run_went_past_it(
+    ended: str, k8s_base: str, apps: str, left: set[str]
+) -> None:
+    """The chain skips an apply with nothing to write, and one behind a failure, by the same word (framework/ci.md §3)."""
+    jobs = [{'name': chain.K8S_BASE_JOB, 'conclusion': k8s_base}, {'name': chain.APPS_JOB, 'conclusion': apps}]
+
+    assert chain.unconverged({'attempt': 1, 'conclusion': ended, 'jobs': jobs}).keys() == left
+
+
 def test_a_chain_whose_platform_stack_failed_is_not_dispatched_again(drill: Drill) -> None:
     _step_9_estate(drill)
     runs = Chain(drill.stand, ['failure'], [_failed_on('web', _unbound('one'))])
