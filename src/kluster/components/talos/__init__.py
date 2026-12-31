@@ -55,20 +55,19 @@ Role = Literal['controlplane', 'worker']
 #: release").
 CONFIGURATION_CONTRACT = 'v1.13'
 
-#: The modes in which no release of Talos reboots a node, whatever the change
-#: is. Of the provider's other modes, `reboot` is refused from Talos v1.14 on,
-#: and a node on v1.13 reboots under it, under `auto` where the change needs
-#: it, and under `staged_if_needing_reboot` where the dry run that decides it
-#: fails.
+#: The modes a configuration is applied in. Talos reboots a node under none that
+#: it takes: it refuses the provider's `reboot`, and takes `auto` and
+#: `staged_if_needing_reboot` as `no_reboot`.
 ApplyMode = Literal['no_reboot', 'staged']
 
 #: How every node's configuration is applied. Under `no_reboot`, where it
 #: stands, a node takes the whole document at once, and one that changes what
-#: Talos reads only at boot is accepted in silence, `cluster.etcd` and the
-#: blockio class file among it: it is live once it has been read on the node.
-#: `staged` holds a document back until the node's next boot, and is set back
-#: once the nodes have rebooted (declarative/physical.md §2, "No apply reboots
-#: a node"; operations.md §2.7).
+#: Talos reads only at boot is accepted in silence, the blockio class file
+#: among it: it is live once it has been read on the node. `staged` holds a
+#: document back until the node's next boot, and is set back once the nodes
+#: have rebooted. A changed `cluster.etcd` goes under `staged`, since every
+#: member restarts within seconds under `no_reboot` (declarative/physical.md
+#: §2, "No apply reboots a node"; operations.md §2.7).
 APPLY_MODE: ApplyMode = 'no_reboot'
 
 
@@ -125,7 +124,7 @@ WORKER_USER_NAMESPACES = 11255
 #: **What is on it is each call that the default closes to a runner, that no job
 #: makes, and that could lead out of the pod**: by a part of the kernel whose
 #: faults have given the node away, or by what the call reaches. The default was
-#: read at containerd v2.3.8 (`contrib/seccomp/seccomp_default.go`). What it
+#: read at containerd v2.3.9 (`contrib/seccomp/seccomp_default.go`). What it
 #: closes beside these acts on the job's own mounts, keys and processes, or asks
 #: a capability on the node, which the kernel refuses a job (threat-model.md
 #: §2.11).
@@ -423,47 +422,31 @@ def node_patch(site: conventions.Site) -> dict[str, Any]:
     }
 
 
-#: When Talos' own OOM handler kills a pod: the first of the two cases of its
-#: default (`DefaultOOMTriggerExpression`, `pkg/machinery/constants`, Talos
-#: v1.13.9), memory pressure in Talos' own groups. The case left out is the
-#: whole node's pressure, which a container waiting at its threshold raises.
-OOM_TRIGGER = """\
-multiply_qos_vectors(d_qos_memory_full_total, {System: 8.0, Podruntime: 4.0}) > 3000.0 &&
-multiply_qos_vectors(qos_memory_full_avg10, {System: 1.0, Podruntime: 1.0}) > 5.0 &&
-time_since_trigger > duration("5s")
-"""
-
-
-def memory_throttle_documents() -> list[dict[str, Any]]:
-    """The threshold under each container's memory limit, and Talos' OOM handler made to disregard it, on every machine.
+def memory_throttle_patch() -> dict[str, Any]:
+    """The threshold under each container's memory limit, on every machine.
 
     At a container's memory limit the kernel does not wait for a page on its
     way to the disk, so it kills a container that writes a file faster than
     the disk takes it. The two kubelet keys have the kernel make the container
-    wait from a threshold under its limit instead (`memory.high`). That wait
-    counts as memory pressure of the whole node, on which Talos would kill
-    another pod, so the `OOMConfig` leaves that figure out (`OOM_TRIGGER`).
+    wait from a threshold under its limit instead (`memory.high`).
 
-    The documents are one workaround and go together, once a kernel no longer
-    kills such a writer. declarative/physical.md §2 ("The kubelet slows a
-    container before its memory limit") holds that reading, and everything
-    that goes with them. Kubernetes 1.37 has the gate on by itself and gives
-    the factor no default: the change that moves `versions:kubernetes` onto
-    it drops the gate and keeps the factor.
+    The patch is a workaround and goes once a kernel no longer kills such a
+    writer. declarative/physical.md §2 ("The kubelet slows a container before
+    its memory limit") holds that reading, and everything that goes with it.
+    Kubernetes 1.37 has the gate on by itself and gives the factor no default:
+    the change that moves `versions:kubernetes` onto it drops the gate and
+    keeps the factor.
     """
-    return [
-        {
-            'machine': {
-                'kubelet': {
-                    'extraConfig': {
-                        'featureGates': {'MemoryQoS': True},
-                        'memoryThrottlingFactor': conventions.MEMORY_THROTTLING_FACTOR,
-                    }
+    return {
+        'machine': {
+            'kubelet': {
+                'extraConfig': {
+                    'featureGates': {'MemoryQoS': True},
+                    'memoryThrottlingFactor': conventions.MEMORY_THROTTLING_FACTOR,
                 }
             }
-        },
-        {'apiVersion': 'v1alpha1', 'kind': 'OOMConfig', 'triggerExpression': OOM_TRIGGER},
-    ]
+        }
+    }
 
 
 def installer_patch(installer: str) -> dict[str, Any]:
@@ -499,9 +482,9 @@ def hostname_document(hostname: str) -> dict[str, Any]:
     re-created node takes its predecessor's name. `auto` is stated `off`, the
     one value the document takes beside `hostname`, over the `auto: stable`
     the generated configuration carries. A changed hostname applies without a
-    reboot (declarative/physical.md §2, "Each node is named what the
-    declaration names it", and §1 for what the name means to a control
-    plane's replacement).
+    reboot, and restarts a control plane's etcd (declarative/physical.md §2,
+    "Each node is named what the declaration names it", and §1 for what the
+    name means to a control plane's replacement).
     """
     return {'apiVersion': 'v1alpha1', 'kind': 'HostnameConfig', 'auto': 'off', 'hostname': hostname}
 
@@ -523,16 +506,16 @@ def control_plane_patch(*, cert_sans: Sequence[str], secretbox_secret: str | Non
     them, is in neither unless it is listed.
 
     `machine.kubelet`, `machine.certSANs`, the Talos grant and the whole of
-    `cluster` but `cluster.etcd` apply to a running node without a reboot;
+    `cluster` apply to a running node without a reboot;
     a changed `cluster.apiServer` or `cluster.controllerManager` replaces that
     static pod on each control plane. Changed SANs of the API server replace
     the scheduler's pod and the controller manager's as well, because Talos
     writes the certificates of all three as one set and each pod names the
     set's version; changed `machine.certSANs` alone replace nothing, apid
-    taking up its new certificate as it runs. A changed `cluster.etcd`
-    restarts nothing, and the apply says nothing of that: etcd reads it only
-    when it starts, which on a running node is the node's next boot, so a
-    change here goes on with operations.md §2.7.
+    taking up its new certificate as it runs. **A changed `cluster.etcd`
+    restarts etcd as the apply lands**, and the applies wait for no member,
+    so under `no_reboot` the members restart together and the cluster loses
+    its quorum. A change here goes under `staged` (operations.md §2.7).
     """
     config: dict[str, Any] = {
         'machine': {
@@ -602,7 +585,7 @@ def worker_patch() -> dict[str, Any]:
     configuration that holds it is applied and at each boot, and deletes one
     that the configuration no longer holds
     (`internal/app/machined/pkg/controllers/cri/seccomp_profile_file.go`,
-    v1.14.9).
+    v1.15.0).
     """
     return {
         'machine': {
@@ -925,7 +908,7 @@ def patches(
         node_patch(site),
         installer_patch(installer),
         kubespan_document(),
-        *memory_throttle_documents(),
+        memory_throttle_patch(),
     ]
     if hostname is not None:
         documents.append(hostname_document(hostname))

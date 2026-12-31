@@ -2066,11 +2066,10 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
         or an upgrade that stopped, which operations.md §2.9 answers;
         a refusal or a stop is also a comment on the `kubernetes`
         issue.
-    -   **`up-physical` failed at `Up` with `this config change can't be
-        applied in immediate mode`**: a node refused its configuration,
-        because it holds a change staged for its next boot or was handed
-        one that Talos takes only at boot. operations.md §2.7, "A node
-        that refuses an apply", tells the two apart and says what to do.
+    -   **`up-physical` failed at `Up` with `Error applying
+        configuration`**: a node refused its configuration, because the
+        document does not validate. operations.md §2.7, "A node that
+        refuses an apply", says which node it is and what to do.
     -   **A failure outside the repository** — a tool download, the
         state backend, a provider's API — is gone once the outside is
         back. **A failure in the change** is a merge the chain refuses,
