@@ -37,7 +37,9 @@
 #
 # A healthy device gives no output and exit status 0. Otherwise it prints one
 # line per finding, each naming its playbook in physical/gateway.md §3, and
-# exits 1.
+# exits 1. Where something ends the readings ahead of the last one, it prints
+# what they had found, and exits with the status of what ended them. Killed
+# itself, it prints nothing.
 #
 # With --state it reads the device's state alone, and leaves out the readings
 # that are no departure from the declaration: of what the device recorded of
@@ -69,12 +71,9 @@ case ${1:-} in
 *) usage ;;
 esac
 
-found=0
-
 # One finding: what is wrong, how it reads, and the playbook it is answered by.
 finding() {
     printf '%s: %s — playbook: physical/gateway.md §3, "%s"\n' "$1" "$2" "$3"
-    found=1
 }
 
 # Lines of output as one line, for a finding: carriage returns dropped, empty
@@ -116,6 +115,12 @@ ask() {
     answer=${answer:-"no answer (exit $status)"}
     return $status
 }
+
+# Every reading, down to the `return 0` near the end of this file, its lines
+# not indented for it. It prints the findings and nothing else, and the exit
+# status is taken from what it printed, so a finding counts from wherever it is
+# printed, a loop at the end of a pipe included.
+readings() {
 
 # The machines, from the declaration rather than from /etc/systemd/nspawn: a
 # firmware update that does not carry /etc across removes exactly those
@@ -959,4 +964,14 @@ else
     done
 fi
 
-exit "$found"
+return 0
+}
+
+# The readings' own status is 0 only where they ran to their end. A run cut
+# short exits with it, whatever was found by then, and so is taken neither for
+# a healthy device nor for everything there is to find.
+findings=$(readings)
+status=$?
+[ -z "$findings" ] || printf '%s\n' "$findings"
+[ "$status" -eq 0 ] || exit "$status"
+[ -z "$findings" ]

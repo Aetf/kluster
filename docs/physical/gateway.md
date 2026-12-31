@@ -1360,7 +1360,13 @@ and exits 1:
 
     <subject>: <state> — playbook: physical/gateway.md §3, "<title>"
 
-The title is a bullet of §3, spelled as it is there.
+The title is a bullet of §3, spelled as it is there. Where
+something ends the readings ahead of the last one, the program prints
+what they had found, and exits with the status of what ended them, such
+as 2 for an error of the shell. A program that is itself killed prints
+nothing. So silence is a healthy device
+only beside exit 0, and the findings are all there are only beside
+exit 1.
 
 **A daemon the firmware starts on the controller's behalf is read by
 what it answers, never by a unit's state.** No unit of the device's

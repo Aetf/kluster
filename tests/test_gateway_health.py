@@ -39,6 +39,7 @@ import bz2
 import json
 import os
 import re
+import signal
 import textwrap
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
@@ -2099,27 +2100,12 @@ def _console_states() -> Iterator[_State]:
         yield _State(f'the token {name}', both, _rewriting(old, new), findings)
 
 
-def _count_its_findings(device: _Device) -> None:
-    """The program made to exit with the number of findings that reached its exit status, in place of 1 for any.
-
-    A finding printed from a subshell, as one from a loop at the end of a pipe
-    is, prints its line and loses the status. A status that is 1 for any
-    number of findings would not tell where another finding of the device set
-    it, so each is counted.
-    """
-    program = device.program.read_text()
-    sets = '\n    found=1\n'
-    assert program.count(sets) == 1, 'the program sets its status in one place'
-    _ = device.program.write_text(program.replace(sets, '\n    found=$((found + 1))\n'))
-
-
 def _devices(states: Iterable[_State]) -> list[list[_State]]:
     """`states` over as few devices as hold them, no two on one device that change a part in common.
 
     A reading asks about each part by itself, so one reading answers for a
     state of every part, where a device of its own for each state would run the
-    program once for each of them. What a reading has one of, its exit status,
-    is made to answer for each finding (`_count_its_findings`).
+    program once for each of them.
     """
     devices: list[list[_State]] = []
     for state in sorted(states, key=lambda one: len(one.parts.split()), reverse=True):
@@ -2237,8 +2223,7 @@ def test_each_state_of_the_device_is_read_as_what_it_is(tmp_path: Path, states: 
     """One thing wrong is one line, which says what is wrong and names its playbook, and what is healthy is no line.
 
     Each device holds a state of several of its parts at once (`_devices`),
-    and a failure names the states whose findings are not theirs. Each
-    finding sets the exit status (`_count_its_findings`).
+    and a failure names the states whose findings are not theirs.
 
     Whatever its state, a reading asks and changes nothing: no verb that acts,
     no file touched. And no finding carries the token of the file the offer is
@@ -2247,7 +2232,6 @@ def test_each_state_of_the_device_is_read_as_what_it_is(tmp_path: Path, states: 
     device = _device(tmp_path)
     for state in states:
         state.arrange(device)
-    _count_its_findings(device)
 
     reading, asked = _watched(device)
 
@@ -2270,10 +2254,22 @@ def test_each_state_of_the_device_is_read_as_what_it_is(tmp_path: Path, states: 
     names = ', '.join(state.name for state in states)
     assert not wrong, '\n'.join([*wrong, 'the reading:', *reading.lines])
     assert not left, f'a finding that is none of those of: {names}'
-    assert reading.errors == '', names
-    assert reading.status == len(reading.lines), f'a finding that does not set the exit status, among: {names}'
+    assert (reading.status, reading.errors) == (1 if reading.lines else 0, ''), names
     assert all(asked[tool] <= QUESTIONS[tool] for tool in QUESTIONS), names
     assert TOKEN not in '\n'.join(reading.lines)
+
+
+def test_a_reading_cut_short_is_told_from_a_whole_one(tmp_path: Path) -> None:
+    """The findings ahead of what ended the readings are printed, and the exit status is of what ended them, not that of a reading made whole."""
+    device = _device(tmp_path)
+    _stop_a_machine(device)
+    # The shell that asks is the one that makes the readings.
+    _stub(device.tools / gateway.VTYSH, 'kill -TERM "$PPID"\n')
+
+    reading = _read(device)
+
+    assert reading.status == 128 + signal.SIGTERM
+    assert [finding['subject'] for finding in _findings(reading)] == [RESOLVERS[-1].unit_name]
 
 
 def test_every_declared_playbook_title_exists_in_gateway_md_section_3() -> None:
