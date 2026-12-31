@@ -168,9 +168,13 @@ async def main() -> None:
     # (credentials.md §3).
     tenancy_id = conventions.OCI_TENANCY.tenancy_ocid
     # One pin for the fleet, in the namespace every pin a stack program reads
-    # shares (framework/pulumi.md §3.2). Three declarations read it — the
-    # machine configurations, the cloud image imported from the factory, and
-    # the worker's own disk image — and they are one version by construction.
+    # shares (framework/pulumi.md §3.2). The cloud image imported from the
+    # factory and the worker's own disk image read it, and are one version by
+    # construction; the installer each node's configuration names is its
+    # image's. The cluster reads it too, for its secrets, which are generated
+    # under it once and keep that version. The minor a configuration is written
+    # for is the component's own (declarative/physical.md §2, "The contract
+    # stands apart from the release").
     talos_version = versions.talos
 
     # The providers this program shares, and therefore the ones the stack

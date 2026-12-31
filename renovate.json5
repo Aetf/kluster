@@ -895,11 +895,12 @@
       // its release would put one half into the pull request ahead of the
       // other.
       //
-      // A minor bump waits on Aetf/kluster-ops#475. A base generated for the
-      // v1.14 contract carries a `KubeletConfig` document and refuses every
-      // `machine.kubelet` field the component still renders, and the pinned
-      // provider has no v1.14 documents to render instead. Approval is where
-      // that gate is kept.
+      // A minor bump waits for no release of the Talos provider and for no
+      // change to the machine configuration, whose form is a constant
+      // that no release moves (`CONFIGURATION_CONTRACT` in
+      // `components.talos`; declarative/physical.md §2). Whether the release
+      // reads that form is what the suite asks its `talosctl` on the pull
+      // request.
       //
       // Position is load-bearing, as for the `jdx/mise-action` rule: this sits
       // *after* the rule grouping the whole mise manager as the toolchain, so

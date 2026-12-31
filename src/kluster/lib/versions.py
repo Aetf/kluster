@@ -562,11 +562,13 @@ class Versions:
     def talos(self) -> str:
         """The Talos release the whole fleet runs.
 
-        One pin and not one per node: a cluster's machine configurations, its
-        installer image and its worker's disk image are one version by
-        construction, and a second key would be a second place for it to be
-        wrong. It has no `<name>` because there is one of it, which is also why
-        its key is a whole key rather than a prefix.
+        One pin and not one per node: the image a cluster's nodes boot, the
+        installer each node's machine configuration names and the worker's
+        disk image are one version by construction, and a second key would be
+        a second place for it to be wrong. The minor a configuration is
+        written for is no pin: the component that renders it states it
+        (declarative/physical.md §2). It has no `<name>` because there is one
+        of it, which is also why its key is a whole key rather than a prefix.
 
         The value is the release tag itself, since that is what every reader
         passes on, and it is checked to be one before any of them does.

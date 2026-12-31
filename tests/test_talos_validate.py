@@ -14,12 +14,14 @@ the provider decodes the patches with the machinery it was built with, an
 older release than the fleet's, which refuses forms the newer one reads.
 
 For `talosctl`, a shape is rendered the way the provider renders it: the base
-configuration `talosctl gen config` generates for the pinned release's
-contract, from one secrets bundle, with the component's patches applied in
+configuration `talosctl gen config` generates for the contract the component
+writes for (`talos.CONFIGURATION_CONTRACT`), which is not the release that
+judges it, from one secrets bundle, with the component's patches applied in
 the order `talos.patches` lists them, with the generation options of the
 provider's `talos_machine_configuration` data source (cluster discovery on, no
 documentation or examples in the output). The result then goes through
-`talosctl validate --strict`, in the mode the node's platform runs in.
+`talosctl validate --strict`, in the mode the node's platform runs in, and one
+warning is accepted, by all that it says (`ACCEPTED_WARNING`).
 
 The provider is asked itself, with the program's own call: the physical
 program runs against the stand-ins of `physical_installation`, and the
@@ -57,7 +59,6 @@ from typing import Any, Literal, cast
 import physical_installation
 import pinned_tools
 import process_sessions
-import pulumi
 import pytest
 import talos_provider
 import yaml
@@ -68,6 +69,7 @@ from ruamel.yaml import YAML
 from kluster import conventions
 from kluster.components import talos
 from kluster.components.talos import image
+from kluster.lib import versions
 from kluster.stacks import physical
 
 ROOT = Path(__file__).parent.parent
@@ -79,6 +81,13 @@ TOOL = 'talosctl'
 #: The Pulumi config keys holding the fleet's Talos and Kubernetes releases.
 TALOS_KEY = 'versions:talos'
 KUBERNETES_KEY = 'versions:kubernetes'
+
+#: The one warning a configuration may draw. Talos v1.14 deprecates
+#: `machine.files`, in which the blockio class travels, for documents that
+#: `talos.CONFIGURATION_CONTRACT`'s release does not have. It is compared
+#: whole, so any other warning is still a refusal, and it goes with
+#: the contract's move onto a release that has them.
+ACCEPTED_WARNING = 'warning: .machine.files is deprecated; use dedicated configuration documents instead'
 
 #: What the cluster endpoint and the balancer's SAN stand in for: the address
 #: the cloud assigns the balancer, which no configuration here names. Any
@@ -262,7 +271,7 @@ def render(talosctl: str, bundle: Path, shape: Shape, patches: Sequence[str], di
             conventions.CLUSTER_NAME,
             f'https://{BALANCER}:{conventions.MANAGEMENT_PORTS.kubernetes}',
             '--talos-version',
-            pinned_release(),
+            talos.CONFIGURATION_CONTRACT,
             '--with-secrets',
             str(bundle),
             '--output-types',
@@ -276,6 +285,21 @@ def render(talosctl: str, bundle: Path, shape: Shape, patches: Sequence[str], di
         directory,
     )
     return output
+
+
+def complaints(talosctl: str, configuration: Path, mode: Mode) -> list[str]:
+    """What the release has against a configuration, its warnings among it, but for `ACCEPTED_WARNING`; a line each."""
+    argv = [talosctl, 'validate', '--config', str(configuration), '--mode', mode, '--strict']
+    proc = process_sessions.run(argv, cwd=configuration.parent, text=True, timeout=TIMEOUT, check=False)
+    # `--strict` makes errors of the `v1alpha1` document's warnings alone:
+    # another document's are printed, and the exit stays 0.
+    said = [line.strip().removeprefix('* ') for line in proc.stderr.splitlines() if line.strip()]
+    # Each list of errors is headed by its count, under the section it is of.
+    held = [line for line in said if re.fullmatch(r'(.+: )?\d+ errors? occurred:', line) is None]
+    assert held or proc.returncode == 0, (
+        f'`{" ".join(argv)}` exited {proc.returncode} and named no error:\n{proc.stderr}{proc.stdout}'
+    )
+    return [line for line in held if line != ACCEPTED_WARNING]
 
 
 def identity(document: dict[str, Any]) -> tuple[str, str | None]:
@@ -344,7 +368,34 @@ def test_talos_accepts_every_node_shape(name: str, talosctl: str, secrets: Path,
     applied = patches(shape, secrets)
     configuration = render(talosctl, secrets, shape, applied, tmp_path)
     assert_landed(applied, configuration.read_text())
-    run([talosctl, 'validate', '--config', str(configuration), '--mode', shape.mode, '--strict'], tmp_path)
+    assert complaints(talosctl, configuration, shape.mode) == []
+
+
+#: Patches that Talos v1.13 and v1.14 both warn of, by what the warning says: a
+#: deprecated field of `v1alpha1`, whose warning `--strict` makes an error, and
+#: a document beside it, whose warning is printed and leaves the exit at 0.
+WARNED: dict[str, dict[str, Any]] = {
+    '.machine.install.extensions is deprecated': {
+        'machine': {'install': {'extensions': [{'image': 'ghcr.io/siderolabs/example:v1'}]}}
+    },
+    'hostnames: name "two words"': {
+        'apiVersion': 'v1alpha1',
+        'kind': 'StaticHostConfig',
+        'name': '192.0.2.7',
+        'hostnames': ['two words'],
+    },
+}
+
+
+@pytest.mark.parametrize('said', list(WARNED), ids=['a-deprecated-field', 'a-document-beside'])
+def test_a_warning_that_is_not_the_accepted_one_is_a_complaint(
+    said: str, talosctl: str, secrets: Path, tmp_path: Path
+) -> None:
+    """The accepted warning takes no other with it, whichever document the other is of."""
+    shape = SHAPES['control-plane']
+    applied = [*patches(shape, secrets), json.dumps(WARNED[said])]
+    (complaint,) = complaints(talosctl, render(talosctl, secrets, shape, applied, tmp_path), shape.mode)
+    assert said in complaint
 
 
 @pytest.fixture
@@ -377,12 +428,16 @@ async def test_the_provider_accepts_every_nodes_configuration(
     generated = provider.secrets(talos_version=releases[TALOS_KEY])
     monkeypatch.setattr(physical_installation, 'generated_secrets', lambda: generated)
     installation = await physical_installation.install(monkeypatch, tmp_path)
-    pulumi.runtime.set_all_config(physical_installation.STACK_CONFIG | releases)
+    versions.set_pins(physical_installation.VERSIONS_CONFIG | releases)
     async with declaring():
         await physical.main()
 
     assert len(installation.configurations) == len(conventions.ALL_NODES)
     for arguments in installation.configurations:
+        # The base `talosctl` judges above is the one the program asks for.
+        assert arguments['talosVersion'] == talos.CONFIGURATION_CONTRACT
+        # The program ran on the committed pins, and not on the stand-ins'.
+        assert arguments['kubernetesVersion'] == releases[KUBERNETES_KEY]
         assert_landed(arguments['configPatches'], provider.configuration(arguments))
 
 
@@ -390,7 +445,7 @@ def test_talosctl_is_the_fleets_release() -> None:
     """The verdict above is the pinned release's only while the two pins agree.
 
     `mise.toml`'s talosctl is what validates; `versions:talos` is what every
-    node boots. A validator a minor behind the fleet would accept a document
+    node runs. A validator a minor behind the fleet would accept a document
     the fleet's release refuses, or the other way round.
     """
     tools = tomllib.loads((ROOT / 'mise.toml').read_text())['tools']

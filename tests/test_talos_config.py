@@ -113,16 +113,17 @@ SHAPES: dict[str, dict[str, Any]] = {
     },
 }
 
-#: What the pinned Talos release (`versions:talos` in `versions/physical.yaml`, v1.13)
-#: deprecates among the fields this component has used, by path into the
-#: `v1alpha1` document. Every field of `machine.network` is deprecated there
-#: for the multi-document network configuration, so the section itself is
-#: refused as well as the two fields named. A pin that moves to a later
-#: minor adds what that release deprecates here. v1.14 deprecates much of
-#: `machine` and `cluster`, `machine.kubelet` as a whole among it and
-#: `machine.nodeLabels` for a `KubeNodeConfig` document v1.13 does not have;
-#: that move waits on a provider built on v1.14's machinery
-#: (Aetf/kluster-ops#475).
+#: What the Talos release the configuration is written for
+#: (`talos.CONFIGURATION_CONTRACT`, v1.13) deprecates among the fields this
+#: component has used, by path into the `v1alpha1` document. Every field of
+#: `machine.network` is deprecated there for the multi-document network
+#: configuration, so the section itself is refused as well as the two fields
+#: named. A contract that moves to a later minor adds what that release
+#: deprecates here. v1.14 deprecates much of `machine` and `cluster`,
+#: `machine.kubelet` as a whole among it and `machine.nodeLabels` for a
+#: `KubeNodeConfig` document v1.13 does not have; that move waits on a provider
+#: built on v1.14's machinery (Aetf/kluster-ops#475). A release the nodes run
+#: moves nothing here.
 DEPRECATED = [
     ('machine', 'network'),
     ('machine', 'network', 'kubespan'),
@@ -144,7 +145,7 @@ def holds(document: dict[str, Any], path: tuple[str, ...]) -> bool:
 
 @pytest.mark.parametrize('path', DEPRECATED, ids=['.'.join(path) for path in DEPRECATED])
 @pytest.mark.parametrize('shape', list(SHAPES))
-def test_no_patch_carries_a_field_the_pinned_release_deprecates(shape: str, path: tuple[str, ...]) -> None:
+def test_no_patch_carries_a_field_the_contracts_release_deprecates(shape: str, path: tuple[str, ...]) -> None:
     assert [document for document in documents(**SHAPES[shape]) if holds(document, path)] == []
 
 
@@ -388,7 +389,7 @@ def test_a_control_plane_without_a_key_says_nothing_about_encryption() -> None:
 @pytest.mark.parametrize('shape', list(SHAPES))
 def test_no_node_states_a_kubelet_mount(shape: str) -> None:
     # A host path a pod reaches is a user volume, and never a kubelet mount
-    # (physical.md §2): a base generated for Talos v1.14 carries a
+    # (physical.md §2): a base generated for the v1.14 contract carries a
     # `KubeletConfig`, beside which any `machine.kubelet` is refused.
     assert [document for document in documents(**SHAPES[shape]) if holds(document, KUBELET_MOUNTS)] == []
 

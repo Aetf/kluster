@@ -5,8 +5,11 @@
 # `versions/shared.yaml`) when running `physical`, and scripts load every
 # `versions/*.yaml` file together.
 
-# The whole fleet's Talos release: machine configurations, the cloud image
-# imported from the factory, and the worker's `nocloud` disk image.
+# The whole fleet's Talos release: the installer each machine configuration
+# names, the cloud image imported from the factory, and the worker's `nocloud`
+# disk image. The minor a configuration is written for is a constant of its
+# own, `CONFIGURATION_CONTRACT` in `kluster.components.talos`, and stays where
+# it is when this moves (declarative/physical.md §2).
 versions:talos: v1.13.14
 
 # The Kubernetes release every node's machine configuration names: the

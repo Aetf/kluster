@@ -12,8 +12,9 @@ applies each node the configuration that node boots with
 
 A node's configuration is a list of patches rendered from Python dicts as
 JSON, which is YAML, so no serializer is needed. A patch is a strategic merge
-into `v1alpha1`, or a document of its own kind for whatever the pinned release
-has moved out of `v1alpha1` (declarative/physical.md §2, "Document kinds").
+into `v1alpha1`, or a document of its own kind for whatever the release the
+configuration is written for (`CONFIGURATION_CONTRACT`) has moved out of
+`v1alpha1` (declarative/physical.md §2, "Document kinds").
 """
 
 from __future__ import annotations
@@ -43,6 +44,16 @@ from putils import Component, async_output, resolve
 #: What a node is to Kubernetes. The cloud fleet is control planes that also
 #: carry workloads (architecture.md §1.1); the homelab machine is a worker.
 Role = Literal['controlplane', 'worker']
+
+#: The Talos minor every node's configuration is written for: the version
+#: contract the provider generates the base under, and so the form the patches
+#: here have to be in. It is not the release the nodes run, which reaches a
+#: configuration as its installer alone (`TalosNode.installer`): Talos reads a
+#: configuration written for an earlier minor. It moves only in a change that
+#: writes the patches in a later form, and the pinned provider generates none
+#: later (declarative/physical.md §2, "The contract stands apart from the
+#: release").
+CONFIGURATION_CONTRACT = 'v1.13'
 
 #: The modes in which Talos reboots no node, whatever the change is. Of the
 #: provider's other modes, `reboot` reboots a node, `auto` one whose change
@@ -911,6 +922,10 @@ class TalosCluster(Component, pulumi_type='kluster:talos:TalosCluster'):
         import, under the resource's own name, onto a resource that stays
         protected (declarative/physical.md §2, "Roots are adopted from a
         bundle"). `None` adopts nothing.
+    :param talos_version: the release the cluster's secrets are generated
+        under, once, when they are created (declarative/physical.md §2, "A
+        move of the Talos pin leaves the roots alone"). No configuration is
+        written for it: each is written for `CONFIGURATION_CONTRACT`.
     :param kubernetes_version: the Kubernetes release tag,
         `v<major>.<minor>.<patch>`, that every node's configuration names for
         the kubelet and the control plane's components. It is always handed to
@@ -948,7 +963,6 @@ class TalosCluster(Component, pulumi_type='kluster:talos:TalosCluster'):
 
         self.cluster_name = cluster_name
         self._endpoint = endpoint
-        self._talos_version = talos_version
         self._kubernetes_version = kubernetes_version
         #: Where every Talos call is dialed, and what every control plane's
         #: certificates carry for it.
@@ -958,7 +972,7 @@ class TalosCluster(Component, pulumi_type='kluster:talos:TalosCluster'):
 
         self.secrets = machine.Secrets(
             f'{name}-secrets',
-            # The contract the roots are generated under. The provider reads it
+            # The version the roots are generated under. The provider reads it
             # when it creates them and never again, yet it replaces the
             # resource, and with it every root, once the version falls. So a
             # move of the pin, up or down, is ignored.
@@ -981,7 +995,7 @@ class TalosCluster(Component, pulumi_type='kluster:talos:TalosCluster'):
             cluster_endpoint=self._endpoint,
             machine_type=self.nodes[node].role,
             machine_secrets=self._machine_secrets,
-            talos_version=self._talos_version,
+            talos_version=CONFIGURATION_CONTRACT,
             # The provider trims a leading `v` itself and writes it into each
             # image tag.
             kubernetes_version=self._kubernetes_version,

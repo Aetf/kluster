@@ -890,10 +890,10 @@ machine_secrets
     cross-stack cost only in that world.
 -   **Document kinds.** A patch is either a strategic merge into the
     `v1alpha1` document or a configuration document of its own kind,
-    which the provider appends beside it. Whatever the pinned Talos
-    release deprecates in `v1alpha1` travels as its own document
-    instead; at v1.13 that is every field of `machine.network`. The
-    documents the component emits:
+    which the provider appends beside it. Whatever the release of the
+    contract (the next item) deprecates in `v1alpha1` travels as its own
+    document instead; at v1.13 that is every field of `machine.network`.
+    The documents the component emits:
     -   `KubeSpanConfig`, on every node: KubeSpan on at the link MTU
         `conventions.KUBESPAN_MTU`, every other setting Talos' default.
         The MTU equals Talos' default and is stated so that a moved
@@ -1040,15 +1040,33 @@ machine_secrets
     is untouched. v1.14
     deprecates much of that for documents of their own — the two named
     for a `KubeNodeConfig` and a `KubeletConfig` — and a base generated
-    for its contract already carries those documents, so the move comes
-    with the configuration contract rather than after it. It waits on a
-    pulumiverse-talos release built on v1.14's machinery, which the
-    pinned one is not (Aetf/kluster-ops#475).
+    for its contract already carries those documents, so that move is the
+    contract's.
+-   **The contract stands apart from the release.** Every node's
+    configuration is written for one Talos minor,
+    `CONFIGURATION_CONTRACT` (`components.talos`), which decides the
+    documents and defaults of the base the provider generates, and so
+    the form of the patches. The release the nodes run is
+    `versions:talos`, which reaches a configuration as its installer and
+    as nothing else. Talos reads a configuration written for an earlier
+    minor, and a regular upgrade does not ask for a newer contract (the
+    provider's documentation of `talos_version`,
+    `terraform-provider-talos` v0.12.0). So a Talos minor waits for no
+    change to the configuration, nor for a release of the provider, as
+    long as it accepts the contract's form, which the next item asks of
+    it.
+
+    The contract moves in a change that writes the patches in the newer
+    form, and it brings that release's defaults with it: v1.14's turn on
+    workload isolation and the periodic trim of filesystems. It waits on
+    a pulumiverse-talos release built on v1.14's machinery, which the
+    pinned one is not: asked for that contract, it answers with v1.13's
+    form (Aetf/kluster-ops#475).
 -   **Talos validates what the component renders, in `checks`.**
     `tests/test_talos_validate.py` renders every node shape the
     component produces the way the provider does — the base
-    configuration `talosctl gen config` generates for the pinned
-    release, with the component's patches applied — and runs
+    configuration `talosctl gen config` generates for the contract,
+    with the component's patches applied — and runs
     `talosctl validate --strict` over each in `cloud` mode, which is
     the mode both the `oracle` and the `nocloud` platform run in. The
     `talosctl` is `mise.toml`'s, pinned to the release `versions:talos`
@@ -1056,9 +1074,13 @@ machine_secrets
     the fleet's release does not validate fails the pull request
     rather than the first `up`. The gate is stricter than a node on
     warnings, which a node returns from an apply while accepting the
-    document, and it does not see what a node checks against its own
-    running state on top of the document — at v1.13, the install disk
-    in `metal` mode and the kubelet and control-plane image tags.
+    document. It accepts one, by its whole text (`ACCEPTED_WARNING`
+    there): v1.14's deprecation of `machine.files`, for which the
+    contract has no document. Any other warning fails the pull request
+    of the release that brings it. The gate does not see what a node
+    checks against its own running state on top of the document — at
+    v1.13, the install disk in `metal` mode and the kubelet and
+    control-plane image tags.
     Nor does it see what the provider refuses: `pulumiverse-talos`
     decodes the patches with the machinery it was built with, an older
     release than the fleet's ("A changed cluster endpoint", below, is one
@@ -1112,9 +1134,9 @@ machine_secrets
     -   **A change that Talos takes only at boot is applied under
         `staged`.** Of what this program declares that is
         `machine.files`. The base the provider generates holds others,
-        such as `machine.features.diskQuotaSupport`, which a pin onto
-        another Talos minor can move once the provider is built on that
-        minor. The fields Talos takes live are listed at
+        such as `machine.features.diskQuotaSupport`, which a contract of
+        another Talos minor can move, and so can a relock of the provider.
+        The fields Talos takes live are listed at
         `CanApplyImmediate` (`v1alpha1_runtime.go`, Talos v1.13.9). Each
         node stores the document, the control planes are rebooted one at
         a time, and the mode is set back (operations.md §2.7). Until then

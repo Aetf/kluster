@@ -249,8 +249,9 @@ except BaseException:
 jj = "0.48.0"
 # talosctl is what the suite asks whether Talos accepts the machine
 # configuration the Talos component renders: `gen config` builds the base the
-# provider builds, and `validate --strict` is the release's own validation of
-# the document, with its warnings made errors. A node applying the document
+# provider builds, for the contract the component writes for, and `validate
+# --strict` is the release's own validation of the document, with its warnings
+# made errors, of which the suite accepts one by its text. A node applying the document
 # also checks it against its own running state, which no document alone can
 # answer and this does not reach. The suite also reads, from `images default`,
 # the `etcd` the pinned Talos runs, and the Kubernetes release it defaults to,
