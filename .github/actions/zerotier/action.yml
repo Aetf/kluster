@@ -123,9 +123,12 @@ runs:
       env:
         TARGETS: ${{ inputs.wait_for }}
         ANY_TARGETS: ${{ inputs.wait_for_any }}
+        ROUTES: ${{ inputs.routes }}
         DEADLINE: ${{ steps.clock.outputs.deadline }}
         ZT_READING: ${{ github.action_path }}/../../../src/kluster/scripts/zt_reading.py
-      run: python3 -I -S "$ZT_READING" wait --every "$TARGETS" --any "$ANY_TARGETS" --deadline "$DEADLINE"
+      run: >-
+        python3 -I -S "$ZT_READING" wait
+        --every "$TARGETS" --any "$ANY_TARGETS" --routes "$ROUTES" --deadline "$DEADLINE"
 
     # The join's reading, on every run whether the join passed or not, so that
     # a run that reached the home and one that did not are read side by side:

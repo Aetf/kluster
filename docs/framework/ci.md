@@ -186,6 +186,17 @@ the planet roots the same way. `mtu=` is the overlay interface's MTU as
 handed the daemon: the two agree once Central's value has reached the
 runner.
 
+**A join that waits prints the paths while it waits.** The reading at
+its end shows the path that answered, not the one the wait was for. So a
+wait takes the same reading of the roots and of the members it dials at
+least ten seconds apart, for as long as it lasts, and prints it as a
+`zt-reading(waiting):` line whenever anything but a latency has changed,
+with the seconds waited as `after=`. Beside each member's path,
+`<member>.mac=` says whether the runner holds a hardware address for it,
+which it asks for over the overlay: `unknown` on a path that is up tells
+a wait for that answer from a wait for the path. A wait that ends
+sooner prints none.
+
 A field the reading could not read is the failure as one word: its
 `errno` name, or the exception's own. The reading is a diagnostic:
 nothing it finds fails the job, and it runs under a bound of its own

@@ -37,6 +37,14 @@ the job failed, not only at the join. The line answers two questions:
   `netconf=` the MTU the network's configuration handed the daemon. The two
   agree once Central's value has reached the runner.
 
+**The wait's reading.** A `wait` that lasts reads the same paths while it does,
+and prints a `zt-reading(waiting):` line whenever one has changed, with the
+seconds waited (`after=`). A reading taken once the target has answered shows
+the path that works, and not the one the wait was for. Beside each member's
+path, `<member>.mac=` says whether this host holds a hardware address for it,
+which it asks for over the overlay: a member on a path with no address, and one
+on a path with an address that still does not answer, wait for different things.
+
 A field the reading could not read is the failure as one word: an `OSError`'s
 `errno` name, or the exception's own name. A run cut short by the step's
 `timeout` still prints what it had read by then, marked `cut=timeout`.
@@ -118,6 +126,8 @@ INITIAL_PROBE_SECONDS = 1.0
 INITIAL_PROBE_ROUNDS = 3
 #: Sleep interval between failed rounds of `wait`.
 WAIT_POLL_SECONDS = 0.5
+#: The least time between two readings of a `wait` that lasts, and before its first.
+WAIT_READING_SECONDS = 10.0
 #: ZeroTier's published repository signing key URL.
 ZEROTIER_KEY_URL = 'https://download.zerotier.com/contact%40zerotier.com.gpg'
 #: The Debian package index path verified inside `InRelease` for the runner architecture.
@@ -330,6 +340,29 @@ def _peers(runner: Runner, members: Iterable[overlay.RosterEntry]) -> tuple[dict
     return paths, ','.join(roots) or 'none'
 
 
+def _read_paths(runner: Runner, members: Sequence[overlay.RosterEntry], fields: dict[str, str]) -> None:
+    """Read the roots' paths and each member's into `fields`."""
+    try:
+        paths, fields['roots'] = _peers(runner, members)
+        fields.update(paths)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        fields['roots'] = outcome(error)
+        fields.update(dict.fromkeys((key(entry.name) for entry in members), outcome(error)))
+
+
+def _read_neighbors(runner: Runner, members: Sequence[overlay.RosterEntry], fields: dict[str, str]) -> None:
+    """Read into `fields` whether the kernel holds a hardware address for each member."""
+    for entry in members:
+        try:
+            neighbors = cast(
+                'list[dict[str, object]]', _answer(runner, ['ip', '-j', 'neigh', 'show', str(entry.address)])
+            )
+            held = 'known' if any('lladdr' in neighbor for neighbor in neighbors) else 'unknown'
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            held = outcome(error)
+        fields[f'{key(entry.name)}.mac'] = held
+
+
 def _network(runner: Runner, network_id: str) -> tuple[IPv4Address | None, int | None, int | None]:
     """The member's overlay address, the interface's MTU as `ip link` reads it, and the configured MTU."""
     networks = cast('list[dict[str, object]]', _answer(runner, ['sudo', 'zerotier-cli', '-j', 'listnetworks']))
@@ -375,13 +408,7 @@ class Reading:
 def reading(runner: Runner, inputs: Inputs, taken: Reading) -> None:
     """Take the whole reading into `taken`."""
     fields = taken.fields
-    members = inputs.dialed()
-    try:
-        paths, fields['roots'] = _peers(runner, members)
-        fields.update(paths)
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
-        fields['roots'] = outcome(error)
-        fields.update(dict.fromkeys((key(entry.name) for entry in members), outcome(error)))
+    _read_paths(runner, inputs.dialed(), fields)
     member: IPv4Address | None = None
     try:
         member, mtu, configured = _network(runner, inputs.network_id)
@@ -836,7 +863,35 @@ def _probe_bound(runner: Runner, until: float, attempt: int) -> float:
     return min(cap, _left(runner, until))
 
 
-def wait(runner: Runner, every: str, any_of: str, until: float) -> None:
+#: A latency as `path` writes one, whose moves are no change of a path.
+MEASURED = re.compile(r'\b\d+ms\b')
+
+
+class PathChanges:
+    """The paths to `members` as a wait sees them: read at `WAIT_READING_SECONDS`, printed where one has changed."""
+
+    def __init__(self, runner: Runner, members: Sequence[overlay.RosterEntry]) -> None:
+        self.runner = runner
+        self.members = members
+        self.started = self.read_at = runner.now()
+        self.told = ''
+
+    def look(self) -> None:
+        """Take a reading if one is due, and print it if it says something else than the last one printed."""
+        now = self.runner.now()
+        if now - self.read_at < WAIT_READING_SECONDS:
+            return
+        self.read_at = now
+        taken = Reading('zt-reading(waiting)')
+        _read_paths(self.runner, self.members, taken.fields)
+        _read_neighbors(self.runner, self.members, taken.fields)
+        line = taken.line()
+        if (told := MEASURED.sub('ms', line)) != self.told:
+            self.told = told
+            print(f'{line} after={_since(self.runner, self.started)}s', flush=True)
+
+
+def wait(runner: Runner, every: str, any_of: str, until: float, routes: str = '') -> None:
     """Wait for each of the `every` targets to accept a TCP connection, and for the first of the `any_of` targets to.
 
     Both are `host:port` targets separated by spaces or newlines. Each `every`
@@ -852,8 +907,10 @@ def wait(runner: Runner, every: str, any_of: str, until: float) -> None:
     moment to find a path to each peer, so readiness is asserted against the
     targets rather than assumed. Opening rounds use `INITIAL_PROBE_SECONDS` so
     blackholed packets while the overlay interface comes up return quickly, then
-    widen to `STEP_SECONDS` for slower relayed links. Every tenth round prints
-    the `peers` listing through `redact`. A dependency still unmet at `until`
+    widen to `STEP_SECONDS` for slower relayed links. While the wait lasts, the
+    paths to the members it dials, over the run's own `routes` where one leads,
+    are read and each change is printed (`PathChanges`), and every tenth round
+    prints the `peers` listing through `redact`. A dependency still unmet at `until`
     fails the join naming every target it holds, with the network listing beside
     it.
     """
@@ -865,6 +922,7 @@ def wait(runner: Runner, every: str, any_of: str, until: float) -> None:
     named += [f'the first of {" ".join(first)}'] if first else []
     print(f"waiting for {' and '.join(named)} to answer over ZeroTier, until the join's deadline", flush=True)
     started, attempts = runner.now(), 0
+    changes = PathChanges(runner, Inputs('', every=every, any_of=any_of, routes=routes).dialed())
     while True:
         attempts += 1
         unmet: list[list[str]] = []
@@ -885,6 +943,7 @@ def wait(runner: Runner, every: str, any_of: str, until: float) -> None:
         if not unmet:
             return
         pending = unmet
+        changes.look()
         if attempts % 10 == 0:
             ran = runner.run(['sudo', 'zerotier-cli', 'peers'], bound=LISTING_SECONDS)
             print(redact(ran.stdout + ran.stderr), end='', flush=True)
@@ -939,6 +998,7 @@ def main(argv: list[str] | None = None, runner: Runner = RUNNER) -> int:
     waiting = commands.add_parser('wait', help='wait for the targets the run dials to answer')
     waiting.add_argument('--every', default='', help='targets every one of which has to answer')
     waiting.add_argument('--any', default='', help='targets the first of which to answer meets them all')
+    waiting.add_argument('--routes', default='', help="the run's own routes, by which its targets name their members")
     for bounded in (installing, joining, routing, waiting):
         bounded.add_argument('--deadline', required=True, help="the join's deadline, in seconds since the epoch")
     taking = commands.add_parser('reading', help="take the join's reading")
@@ -980,7 +1040,8 @@ def main(argv: list[str] | None = None, runner: Runner = RUNNER) -> int:
             return _waited(arguments.deadline, lambda until: install_routes(runner, routes, until))
         case 'wait':
             every, any_of = cast('str', arguments.every), cast('str', arguments.any)
-            return _waited(arguments.deadline, lambda until: wait(runner, every, any_of, until))
+            routes = cast('str', arguments.routes)
+            return _waited(arguments.deadline, lambda until: wait(runner, every, any_of, until, routes))
         case 'reading':
             inputs = Inputs(
                 network_id=cast('str', arguments.network_id),

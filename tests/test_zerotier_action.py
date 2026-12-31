@@ -869,6 +869,60 @@ def test_the_waits_peer_listing_goes_through_the_filter(capsys: pytest.CaptureFi
     assert '<ipv4>' in listed, listed
 
 
+def test_a_wait_that_lasts_prints_each_change_of_the_paths_it_waits_on_and_nothing_between_them(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The line says what the wait saw while it lasted, which the reading after the target's answer cannot.
+
+    The target is one no member holds, reached through the gateway by a route
+    of the run's own, and the gateway is what the line reads. It is relayed
+    and has no hardware address here until 25 s into the wait, then direct with
+    one, and its latency differs in every reading.
+    """
+    udm = conventions.overlay.member(conventions.overlay.MEMBER_UDM)
+    assert isinstance(udm, conventions.overlay.EnrolledMember)
+    host = Host(answers_from={FIRST: 40})
+
+    def answer(command: str) -> tuple[int, str]:
+        waited = int(host.now - START)
+        if command == 'sudo zerotier-cli -j peers':
+            address = None if waited < 25 else '192.0.2.1/21032'
+            return 0, json.dumps([peer(udm.node_id, 'LEAF', waited, address)])
+        if command == f'ip -j neigh show {udm.address}':
+            return 0, json.dumps(
+                [{'dst': str(udm.address), **({} if waited < 25 else {'lladdr': '02:00:00:00:00:01'})}]
+            )
+        return SILENT
+
+    host.answer = answer
+    host.drops = frozenset({FIRST})
+    routes = f'{FIRST.rpartition(":")[0]}/32 via {udm.address}'
+
+    status = zt_reading.main(
+        ['wait', '--every', FIRST, '--routes', routes, '--deadline', str(int(AHEAD))], host.runner()
+    )
+
+    printed = capsys.readouterr().out
+    assert status == 0, printed
+    lines = [line for line in printed.splitlines() if line.startswith('zt-reading(waiting):')]
+    seen = [(dict(field.split('=', 1) for field in line.split()[1:])) for line in lines]
+    name = zt_reading.key(udm.name)
+    assert [(fields[name].split('/')[0], fields[f'{name}.mac']) for fields in seen] == [
+        ('RELAY', 'unknown'),
+        ('DIRECT', 'known'),
+    ], printed
+    assert addresses('\n'.join(lines)) == [], lines
+
+
+def test_a_wait_that_is_soon_over_reads_no_path(capsys: pytest.CaptureFixture[str]) -> None:
+    host = Host(answers_from={FIRST: 3})
+
+    zt_reading.wait(host.runner(), FIRST, '', AHEAD)
+
+    assert host.commands == []
+    assert 'zt-reading' not in capsys.readouterr().out
+
+
 ##
 ## The run's own routes
 ##
