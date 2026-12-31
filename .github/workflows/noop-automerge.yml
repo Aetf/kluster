@@ -212,7 +212,7 @@ jobs:
       # the event's merge commit, as each proof's is: the pull request already
       # supplies this workflow, so running its script too trusts it with
       # nothing more. Every other input is read through the API.
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: src/kluster
 
@@ -251,7 +251,7 @@ jobs:
     env:
       STACK: dns
     steps: &proof
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/stack-tools
       - uses: ./.github/actions/state-backend
         with:

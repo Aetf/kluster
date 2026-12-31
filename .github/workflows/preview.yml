@@ -42,14 +42,14 @@ jobs:
       # filter of its own, so that its name never lands in `stacks`.
       join: ${{ steps.join.outputs.join }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Path filtering saves job setup, nothing more, so it is a deny-list:
       # a preview that should have run and did not is invisible (the job is
       # skipped, and a skipped job is green), while a preview that runs
       # needlessly costs a minute and no-ops internally. An allow-list gets
       # this backwards -- every new file defaults to being missed, which is
       # how `config.py` and the stack dispatch came to match nothing.
-      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
           # A deny-list is only a deny-list under `every`. The action's
@@ -73,7 +73,7 @@ jobs:
               - '!checkpoints/**'
             k8s-base: *code
             apps: *code
-      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: join
         with:
           # The join action, the release it pins, the runner labels the jobs
@@ -106,7 +106,7 @@ jobs:
     # entry waits on the gateway or holds an identity's lock (framework/ci.md
     # §2).
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: ./.github/actions/stack-tools
 
@@ -147,7 +147,7 @@ jobs:
       cancel-in-progress: false
       queue: max
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 5
       - uses: ./.github/actions/zerotier
         id: join
