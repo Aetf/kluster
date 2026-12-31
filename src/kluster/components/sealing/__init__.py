@@ -34,6 +34,10 @@ class SealedSecretsController(Component, pulumi_type='kluster:sealing:SealedSecr
     `after` is what the controller is installed behind. It is stated on the
     chart rather than left to the component's own `depends_on`, which Pulumi
     does not push down to a component's children.
+
+    A Secret it made is put back as its SealedSecret states it, where
+    somebody changes its data or deletes it by hand, so a value changes by a
+    new ciphertext alone.
     """
 
     def __init__(

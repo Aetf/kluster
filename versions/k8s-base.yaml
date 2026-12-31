@@ -230,8 +230,8 @@ versions:chart-gha-runner-scale-set-controller:
 
 versions:chart-sealed-secrets:
   repository: oci://registry-1.docker.io/bitnamicharts
-  version: 2.19.3
-  digest: sha256:0a22f95d56c30e5e9778bf887ba7e3e68b6570356c3d9de4921f3816edf098f5
+  version: 2.22.0
+  digest: sha256:3119a2fe909d355389887f90409159d49a939cd7567f5289c29e6629be37057f
   definitions: true
 versions:chart-intel-device-plugins-operator:
   repository: oci://ghcr.io/intel/helm-charts

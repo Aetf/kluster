@@ -3710,7 +3710,7 @@
       "updateStatus",
       "watchForSecrets"
     ],
-    "version": "2.19.3"
+    "version": "2.22.0"
   },
   "versions:chart-topolvm": {
     "free-form": [

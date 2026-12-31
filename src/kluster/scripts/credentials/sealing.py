@@ -97,7 +97,7 @@ ROLLOUT_TIMEOUT = 300
 
 #: The label the controller finds its keys by, and the two values a key carries
 #: here. The controller lists its keys once, at its start, under
-#: `KEY_LABEL=active` (sealed-secrets v0.39.1, `pkg/controller/main.go`,
+#: `KEY_LABEL=active` (sealed-secrets v0.41.2, `pkg/controller/main.go`,
 #: `keySelector`), so a key labelled with any other value is outside that set;
 #: `retired` is the value this side gives one it keeps in the namespace.
 KEY_LABEL = 'sealedsecrets.bitnami.com/sealed-secrets-key'
@@ -106,7 +106,7 @@ RETIRED = 'retired'
 
 #: The key the controller draws for itself, under its defaults: RSA of 4096
 #: bits, and a certificate valid for ten years of 365 days
-#: (sealed-secrets v0.39.1, `cmd/controller/main.go`, `--key-size` and `--key-ttl`).
+#: (sealed-secrets v0.41.2, `cmd/controller/main.go`, `--key-size` and `--key-ttl`).
 KEY_SIZE = 4096
 KEY_VALIDITY = dt.timedelta(days=10 * 365)
 
@@ -115,7 +115,7 @@ KEY_VALIDITY = dt.timedelta(days=10 * 365)
 KEY_NAME = 'kluster sealing key'
 
 #: The scope annotations a SealedSecret carries, as `kubeseal` and the
-#: controller read them (sealed-secrets v0.39.1, `pkg/apis/sealedsecrets/v1alpha1`).
+#: controller read them (sealed-secrets v0.41.2, `pkg/apis/sealedsecrets/v1alpha1`).
 _SCOPE_ANNOTATION = 'sealedsecrets.bitnami.com/{scope}'
 
 _PEM_BLOCK = '-----BEGIN {kind}-----'

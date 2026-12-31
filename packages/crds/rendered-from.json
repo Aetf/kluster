@@ -50,9 +50,9 @@
   },
   "versions:chart-sealed-secrets": {
     "definitions": true,
-    "digest": "sha256:0a22f95d56c30e5e9778bf887ba7e3e68b6570356c3d9de4921f3816edf098f5",
+    "digest": "sha256:3119a2fe909d355389887f90409159d49a939cd7567f5289c29e6629be37057f",
     "repository": "oci://registry-1.docker.io/bitnamicharts",
-    "version": "2.19.3"
+    "version": "2.22.0"
   },
   "versions:chart-topolvm": {
     "definitions": true,

@@ -24,8 +24,8 @@
     "version": "0.7.1"
   },
   "versions:chart-sealed-secrets": {
-    "appVersion": "0.39.1",
-    "version": "2.19.3"
+    "appVersion": "0.41.2",
+    "version": "2.22.0"
   },
   "versions:chart-topolvm": {
     "appVersion": "0.43.0",

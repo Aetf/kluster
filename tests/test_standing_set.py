@@ -31,7 +31,7 @@ NAMESPACE = 'kubernetes:core/v1:Namespace'
 SEALED_SECRET = 'crds:bitnami.com/v1alpha1:SealedSecret'
 
 #: The name and namespace `kubeseal` fetches the controller's certificate from
-#: unless told otherwise (`cmd/kubeseal/main.go` at v0.39.1, `controllerName`
+#: unless told otherwise (`cmd/kubeseal/main.go` at v0.41.2, `controllerName`
 #: and `controllerNs`).
 KUBESEAL_CONTROLLER = ('sealed-secrets-controller', 'kube-system')
 
