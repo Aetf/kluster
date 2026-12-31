@@ -157,7 +157,7 @@ LABEL = f'kluster-test={Path(__file__).stem}'
 #: `test_every_container_ends_by_itself_and_mounts_no_named_volume` holds this
 #: to the images.
 IMAGE_VOLUMES = {
-    IMAGE: (PurePosixPath('/var/lib/postgresql/data'),),
+    IMAGE: (PurePosixPath('/var/lib/postgresql'),),
     POOLER_IMAGE: (),
 }
 
@@ -2228,8 +2228,10 @@ def test_a_write_costs_its_server_process_no_more_than_the_multiple_the_cap_assu
 
     The write is the backend's: an upsert with the key and the value as its
     parameters, over a row that already holds a value of the size, as a
-    save replaces a checkpoint, and the value is shaped as the backend
-    stores a compressed checkpoint, base64 that compression cannot shrink.
+    save replaces a checkpoint. The value is of the size the cap is derived
+    for, `LARGEST_ROW_BYTES`, since a far larger one costs less per byte. It
+    is shaped as the backend stores a compressed checkpoint, base64 that
+    compression cannot shrink.
     The server process reads its own status before and after. Its peak
     (`VmHWM`) counts the shared and file-backed pages it maps beside its
     private memory, and a process keeps every such page mapped once it
@@ -2238,7 +2240,8 @@ def test_a_write_costs_its_server_process_no_more_than_the_multiple_the_cap_assu
     that is certainly dearer than the cap assumes.
     """
     box = reused.holding(opened)
-    raw = 22_800_000
+    around = len('{"data":""}')
+    raw = (settings.LARGEST_ROW_BYTES - around) // 4 * 3
     value = '/tmp/kluster-test-value.json'
     _ = _podman(
         'exec',

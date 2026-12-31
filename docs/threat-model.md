@@ -359,7 +359,9 @@ Each of these carries its reason, and these are accepted residuals:
     for such a package at that moment, the backend `uv` resolves to
     build seedwatch's package, which its `uv.lock` does not hold, and a
     distribution's packages by name, from the sources the base
-    configures. A hash could be recorded for the `.deb` and for the
+    configures, and for `postgres-client` from PostgreSQL's own
+    repository as well, under its signing key at a recorded sha256. A
+    hash could be recorded for the `.deb` and for the
     Python packages, and none is, because the digest pinned under
     `versions/` for each image is what the cluster is held to: what a build fetched
     stays in the image it published, so an upload made after the build
@@ -369,7 +371,8 @@ Each of these carries its reason, and these are accepted residuals:
     moves each pinned version by pull request, under the release age,
     but for the version of `topolvm`, which is read off its upstream's
     image and waits for nothing. What `pip` picks, that backend and what
-    the distribution serves wait for nothing either;
+    the distribution and PostgreSQL's repository serve wait for nothing
+    either;
 -   mise itself in CI, whose version CI hands `jdx/mise-action` wherever
     it calls it, and renovate moves by pull request, under the release
     age. The action takes no sum renovate could fill. It checks the

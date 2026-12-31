@@ -125,9 +125,9 @@ def box() -> Iterator[Box]:
     ended. One a `podman run` killed before the start leaves `Created` is
     removed by name in the teardown, armed before the `podman run`
     (`process_sessions.removing`), which a test process killed outright
-    never runs. The data directory, the
-    image's one `VOLUME`, is a tmpfs, so the container has no anonymous
-    volume to leave. `podman run` creates and starts it in one command, so
+    never runs. The image's one
+    `VOLUME`, which its data directory is below, is a tmpfs, so the
+    container has no anonymous volume to leave. `podman run` creates and starts it in one command, so
     the port it publishes is bound before the hold on it is let go: the
     port is one `held_ports` holds, never one podman picks
     (framework/testing.md §1.2).
@@ -150,7 +150,7 @@ def box() -> Iterator[Box]:
                 process_sessions.LOG_TO_FILE,
                 '--name',
                 name,
-                '--tmpfs=/var/lib/postgresql/data',
+                '--tmpfs=/var/lib/postgresql',
                 '--network',
                 'pasta',
                 '--publish',

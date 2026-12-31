@@ -368,6 +368,12 @@ systemd:
     # serving Postgres from the image's initialization, whose temporary server
     # listens on the sockets alone. The shared directory is labelled `z`,
     # shared, since both containers mount it.
+    #
+    # The host's directory is the image's one volume, /var/lib/postgresql. The
+    # image keeps the data below it, in a directory it names for its major
+    # (`19/docker` there), and refuses to start where anything is mounted at
+    # /var/lib/postgresql/data. So no path here names a major. A box has one
+    # in its life, since a new major comes by a new box and a restore.
     - name: pgstate.service
       enabled: true
       contents: |
@@ -386,7 +392,7 @@ systemd:
           --env POSTGRES_DB={{ database }} \
           --env POSTGRES_USER={{ superuser }} \
           --env POSTGRES_HOST_AUTH_METHOD=trust \
-          --volume /var/lib/pgstate:/var/lib/postgresql/data:Z \
+          --volume /var/lib/pgstate:/var/lib/postgresql:Z \
           --volume /etc/kluster/pgstate:/config:ro,Z \
           --volume /etc/kluster/initdb:/docker-entrypoint-initdb.d:ro,Z \
           --volume {{ socket_dir }}:{{ socket_mount }}:z \

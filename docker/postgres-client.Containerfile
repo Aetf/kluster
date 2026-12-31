@@ -9,14 +9,27 @@
 # moves `.python-version` (framework/ci.md §4).
 FROM docker.io/library/python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
 
-# The client the base's Debian release carries for the major, without its
-# recommended packages. Its own `bin` comes first on `PATH`, so `psql` is the
-# client itself rather than `postgresql-common`'s wrapper, which picks a
-# version and reads a configuration of its own.
+# The client, from PostgreSQL's own repository, because a Debian release
+# carries one major and the server's need not be that one. The server's image
+# is built from the same packages under the same key, so copying the client out
+# of it would trust nobody less, and would name its libraries by hand. The
+# suite is the base's Debian release. The key is pinned by its checksum, and
+# apt takes that repository under no other. Where PostgreSQL publishes the
+# file anew, the build fails here: the new file is the key's where `gpg
+# --show-keys` reads the fingerprint
+# B97B 0AFC AA1A 47F0 44F2 44A0 7FCC 7D46 ACCC 4CF8 off it, and its checksum
+# is then recorded. The client's own `bin` comes first on `PATH`, so `psql` is the client itself rather than
+# `postgresql-client-common`'s wrapper, which picks a version and reads a
+# configuration of its own.
 ARG POSTGRES_MAJOR
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends postgresql-client-${POSTGRES_MAJOR} \
-    && rm -rf /var/lib/apt/lists/*
+ADD --chmod=644 --checksum=sha256:0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76 https://www.postgresql.org/media/keys/ACCC4CF8.asc /usr/share/keyrings/pgdg.asc
+RUN set -eu; \
+    . /etc/os-release; \
+    echo "deb [signed-by=/usr/share/keyrings/pgdg.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
+        > /etc/apt/sources.list.d/pgdg.list; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends postgresql-client-${POSTGRES_MAJOR}; \
+    rm -rf /var/lib/apt/lists/*
 ENV PATH=/usr/lib/postgresql/${POSTGRES_MAJOR}/bin:${PATH}
 
 # The user a consumer's pod runs as. The build runs the client as that user on
