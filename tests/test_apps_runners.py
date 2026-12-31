@@ -109,6 +109,18 @@ def test_every_value_is_one_the_pinned_chart_has(declared: Recorder) -> None:
     assert [path for path in set_paths(chart_values(declared)) if not chart.accepts(path)] == []
 
 
+def test_the_chart_is_told_what_it_would_otherwise_ask_the_cluster(declared: Recorder) -> None:
+    """The entry of `CHARTS` in `kluster.scripts.stack_plan.words` lets `up-apps` stand down behind `k8s-base` on this.
+
+    Without the controller's account the chart looks for its Deployment as it
+    renders, and under a container mode it asks for the server's release.
+    """
+    values = chart_values(declared)
+
+    assert all(values['controllerServiceAccount'].get(field) for field in ('name', 'namespace'))
+    assert 'containerMode' not in values
+
+
 # -- The pods, admitted ---------------------------------------------------------
 
 

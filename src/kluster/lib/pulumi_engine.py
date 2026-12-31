@@ -49,6 +49,12 @@ SUMMARY = 'summaryEvent'
 #: pkg/resource/deploy).
 SAME = 'same'
 
+#: The step that hands a provider the schemas of a package that extends it, once
+#: for the first resource of that package (`ExtensionParameterizeStep`,
+#: https://github.com/pulumi/pulumi/blob/v3.281.0/pkg/resource/deploy/step.go#L1906-L1971).
+#: It is of no resource: its URN is empty, and it has no state on either side.
+EXTEND_PARAMETERIZE = 'extend-parameterize'
+
 #: The delete of a replaced resource's old copy, which no summary counts. The
 #: engine counts a step only where its `Logical` is true
 #: (https://github.com/pulumi/pulumi/blob/v3.281.0/pkg/engine/update.go#L1682-L1704),

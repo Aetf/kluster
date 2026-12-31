@@ -50,6 +50,10 @@ and what the command prints is held to what `pulumi preview --diff` prints,
 so a release that changes either is red. The other damages a real log, by an event lost and by a value
 the CLI drops as it reads it.
 
+One case holds the word that a plan leaves the stack's outputs as they are
+(`kluster.scripts.stack_plan.words`), over `PUBLISHING`: which outputs the
+engine shows as known beside a step is the engine's to say.
+
 The command runs as its console script, the one `pyproject.toml` installs,
 and every command leads a POSIX session of its own that ends with it
 (`process_sessions`).
@@ -746,6 +750,62 @@ def test_an_event_log_a_property_would_be_missing_from_is_refused(
 
     with pytest.raises(Refused):
         replay.show(STACK, previewed.stdout, log, env=engine.env, cwd=engine.project)
+
+
+#: A program that exports the identifier of each of its resources. Under
+#: `PROBE_CHANGE=kept` it updates one and makes another that it does not export,
+#: and under `moved` it replaces one and exports a new one beside that.
+PUBLISHING = """\
+import os
+
+import pulumi
+from pulumi.dynamic import CreateResult, DiffResult, Resource, ResourceProvider
+
+CHANGE = os.environ.get('PROBE_CHANGE', '')
+
+
+class Provider(ResourceProvider):
+    def create(self, props):
+        return CreateResult(id_='given', outs=dict(props))
+
+    def diff(self, _id, olds, news):
+        moved = [key for key in ('value', 'generation') if olds.get(key) != news.get(key)]
+        return DiffResult(changes=bool(moved), replaces=[key for key in moved if key == 'generation'])
+
+
+class Stand(Resource):
+    def __init__(self, name, value='as it was', generation='first'):
+        super().__init__(Provider(), name, {'value': value, 'generation': generation})
+
+
+pulumi.export('updated', Stand('updated', value=CHANGE).id)
+pulumi.export('replaced', {'id': Stand('replaced', generation='second' if CHANGE == 'moved' else 'first').id})
+if CHANGE == 'kept':
+    Stand('beside')
+if CHANGE == 'moved':
+    pulumi.export('new', Stand('new').id)
+"""
+
+
+def test_a_plan_keeps_the_outputs_unless_it_replaces_or_adds_a_resource_they_name(tmp_path: Path) -> None:
+    scratch = scratch_project(tmp_path, PUBLISHING)
+    said = tmp_path / 'said'
+    engine = Engine(project=scratch.directory, env=scratch.env | {'GITHUB_OUTPUT': str(said)})
+    initialized = engine.pulumi('stack', 'init', STACK)
+    assert initialized.returncode == 0, initialized.stderr
+    engine.up()
+
+    kept = engine.stack_plan('kept')
+
+    assert kept.returncode == cli.STEP, _ran(kept)
+    assert said.read_text() == 'outputs=kept\n', _ran(kept)
+
+    said.unlink()
+    moved = engine.stack_plan('moved')
+
+    assert moved.returncode == cli.STEP, _ran(moved)
+    assert not said.exists(), said.read_text()
+    assert 'unknown: new, replaced\n' in moved.stderr
 
 
 #: A program whose one resource's provider, asked to diff it while

@@ -37,7 +37,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -47,10 +47,10 @@ import pytest
 import waiting
 from memory_forge import Remote, repositories, run
 
-from kluster.lib import Refused, bundle, stack_environment, workstation
+from kluster.lib import Refused, bundle, pulumi_engine, stack_environment, versions, workstation
 from kluster.scripts import manual_run
 from kluster.scripts.credentials import workstation as credential_slots
-from kluster.scripts.stack_plan import cli, guard, local, preview
+from kluster.scripts.stack_plan import cli, event_log, guard, local, preview, words
 from kluster.scripts.stack_plan import digest as stack_digest
 
 STAND_IN = f"""\
@@ -280,6 +280,7 @@ def stand_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     monkeypatch.setenv('TMPDIR', str(tmp_path))
     monkeypatch.delenv('PULUMI_DEBUG_COMMANDS', raising=False)
     monkeypatch.delenv('GITHUB_ACTIONS', raising=False)
+    monkeypatch.delenv('GITHUB_OUTPUT', raising=False)
     scenario = tmp_path / 'scenario.json'
     yield scenario
     # A case that fails leaves what it started: the run, and its plugin.
@@ -746,6 +747,178 @@ def test_a_record_that_does_not_say_what_an_up_writes_is_no_answer(
     planned = plan(scenario)
 
     assert planned.status not in (cli.NOTHING, cli.STEP, cli.STATE_ONLY)
+
+
+# -- The words a later `up` stands down on -------------------------------------
+
+
+def _stacks_outputs(old: dict[str, object], new: dict[str, object]) -> list[dict[str, object]]:
+    """The log of a preview whose program registers `new` where the state holds `old`."""
+    return [RESOURCE_OUTPUTS, outputs_event(STACK_URN, old, old), outputs_event(STACK_URN, old, new), SUMMARY]
+
+
+KEPT = _stacks_outputs({'address': '10.0.5.1'}, {'address': '10.0.5.1'})
+
+
+@pytest.mark.parametrize(
+    ('scenario', 'given', 'word'),
+    [
+        pytest.param(Scenario(events=KEPT), cli.NOTHING, 'outputs=kept\n', id='nothing to write'),
+        pytest.param(Scenario(events=KEPT, status=7, plain=7), cli.STEP, 'outputs=kept\n', id='a step'),
+        pytest.param(Scenario(events=KEPT, status=7, plain=1), cli.NO_ANSWER, '', id='its diff could not be shown'),
+        pytest.param(Scenario(events=KEPT, status=1), cli.NO_ANSWER, '', id='the preview failed'),
+    ],
+)
+def test_a_plan_gives_a_word_only_beside_an_answer(
+    plan: Callable[[Scenario], Plan],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scenario: Scenario,
+    given: int,
+    word: str,
+) -> None:
+    said = tmp_path / 'said'
+    said.touch()
+    monkeypatch.setenv('GITHUB_OUTPUT', str(said))
+
+    planned = plan(scenario)
+
+    assert planned.status == given, planned.out + planned.err
+    assert said.read_text() == word
+
+
+@pytest.mark.parametrize(
+    ('old', 'new'),
+    [
+        pytest.param({'a': 'was'}, {'a': 'is'}, id='changed'),
+        pytest.param({'a': 1}, {'a': True}, id='equal to Python alone'),
+        pytest.param({'a': 'was'}, {'a': 'was', 'b': 'new'}, id='added'),
+        pytest.param({'a': 'was', 'b': 'was'}, {'a': 'was'}, id='gone'),
+        pytest.param({'a': {'b': words.UNKNOWN}}, {'a': {'b': words.UNKNOWN}}, id='unknown on both sides'),
+        pytest.param({'a': [secret()]}, {'a': [secret()]}, id='a secret'),
+        pytest.param({}, {}, id='none'),
+    ],
+)
+def test_outputs_not_shown_to_be_kept_give_no_word(old: dict[str, object], new: dict[str, object]) -> None:
+    with pytest.raises(Refused):
+        _ = words.outputs(_stacks_outputs(old, new))
+
+
+def test_a_log_without_what_the_program_registers_gives_no_word_of_the_outputs() -> None:
+    """The event of the stack's registration repeats the outputs of the state, whatever the program registers."""
+    with pytest.raises(Refused):
+        _ = words.outputs([outputs_event(STACK_URN, {'a': 'was'}, {'a': 'was'}), SUMMARY])
+
+
+RUNNERS = 'kluster:apps:Runners$kubernetes:helm.sh/v4:Chart::runners'
+
+
+def _planned(resource: str, provider: str | None = None, *, op: str = 'same', **state: object) -> event_log.Event:
+    """The event that opens a step on `resource`, a URN from the types on, kept by `provider` where it is no component."""
+    kept: dict[str, object] = {}
+    if provider is not None:
+        kept = {'custom': True, 'provider': f'urn:pulumi:apps::kluster::pulumi:providers:{provider}::named::0d0c'}
+    urn = f'urn:pulumi:apps::kluster::{resource}'
+    return {'resourcePreEvent': {'metadata': {'op': op, 'urn': urn, 'new': kept | state}}}
+
+
+def _object(token: str, version: str, kind: str, metadata: object, *, op: str = 'same') -> event_log.Event:
+    inputs = {'apiVersion': version, 'kind': kind, 'metadata': metadata}
+    return _planned(f'{token}::an-object', 'kubernetes', op=op, inputs=inputs)
+
+
+CONFIG_MAP = 'kubernetes:core/v1:ConfigMap'
+JOB = 'kubernetes:batch/v1:Job'
+
+#: One resource of each kind that asks the cluster nothing.
+QUIET = [
+    _planned('pulumi:pulumi:Stack::kluster-apps'),
+    _planned('kluster:apps:Runners::runners'),
+    _planned('pulumi:providers:kubernetes::named', custom=True, inputs={'version': words.KUBERNETES_READ}),
+    _planned('pulumi:pulumi:StackReference::physical', op='read', custom=True),
+    _planned('kluster:apps:Blog$cloudflare:index/dnsRecord:DnsRecord::a-record', 'cloudflare'),
+    _planned('random:index/randomPassword:RandomPassword::a-password', 'random'),
+    _object(CONFIG_MAP, 'v1', 'ConfigMap', {'annotations': {'pulumi.com/autonamed': 'true'}}),
+    _object('crds:cilium.io/v2:CiliumNetworkPolicy', 'cilium.io/v2', 'CiliumNetworkPolicy', {'name': 'a-policy'}),
+]
+
+
+def test_a_plan_of_objects_alone_does_not_read_the_cluster() -> None:
+    assert words.reads_cluster('apps', QUIET) == 'false'
+
+
+@pytest.mark.parametrize(
+    'asking',
+    [
+        pytest.param(_planned('kluster:apps:Other$kubernetes:helm.sh/v4:Chart::other'), id='a chart nobody read'),
+        pytest.param(_planned('kubernetes:yaml/v2:ConfigGroup::a-group'), id='a YAML group'),
+        pytest.param(_planned('kubernetes:helm.sh/v3:Release::a-release', 'kubernetes', inputs={}), id='a release'),
+        pytest.param(_object(CONFIG_MAP, 'v1', 'ConfigMap', {}, op='read'), id='an object that is read'),
+        pytest.param(_object(CONFIG_MAP, 'v1', 'ConfigMap', {}, op='update'), id='an object tried on the server'),
+        pytest.param(_object(f'{CONFIG_MAP}Patch', 'v1', 'ConfigMap', {}), id='a patch'),
+        pytest.param(
+            _object(JOB, 'batch/v1', 'Job', {'annotations': {'pulumi.com/replaceUnready': 'true'}}), id='replaceUnready'
+        ),
+        pytest.param(_object(JOB, 'batch/v1', 'Job', {'annotations': secret()}), id='annotations that are secret'),
+        pytest.param(_object(JOB, 'batch/v1', 'Job', secret()), id='metadata that is secret'),
+        pytest.param(_object(JOB, 'batch/v1', 'Job', words.UNKNOWN), id='metadata that is unknown'),
+        pytest.param(
+            _planned('pulumi:providers:kubernetes::newer', custom=True, inputs={'version': '99.0.0'}),
+            id='a Kubernetes provider nobody read',
+        ),
+        pytest.param(_planned('pulumi:providers:kubernetes::other', custom=True), id='a provider of no version'),
+        pytest.param(_planned('aws:s3/bucket:Bucket::a-bucket', 'aws'), id='another package'),
+        pytest.param(_planned('pulumi-python:dynamic:Resource::d', 'pulumi-python'), id='a dynamic provider'),
+        pytest.param(_planned(f'{CONFIG_MAP}::an-object', custom=True), id='a resource that names no provider'),
+    ],
+)
+def test_a_resource_not_known_to_leave_the_cluster_alone_counts_as_reading(asking: event_log.Event) -> None:
+    with pytest.raises(Refused, match='may ask the cluster'):
+        _ = words.reads_cluster('apps', [*QUIET, asking])
+
+
+#: The event log of a preview on the pinned CLI, of a stack that is as its
+#: program declares it, without its diagnostics: a plain object and one of the
+#: package `crds`, kept by the real Kubernetes provider, which rendered them to
+#: files, and the release of that provider.
+EXTENDED = Path(__file__).parent / 'data' / 'events' / 'apps-with-an-extension.jsonl'
+EXTENDED_UNDER = '4.35.2'
+
+
+def test_a_real_log_of_a_program_that_extends_its_provider_gives_both_words(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The engine logs the extension as a step of no resource."""
+    monkeypatch.setattr(words, 'KUBERNETES_READ', EXTENDED_UNDER)
+    logged = EXTENDED.read_text()
+    assert pulumi_engine.EXTEND_PARAMETERIZE in logged
+    events = event_log.read(logged)
+
+    assert words.outputs(events) == 'kept'
+    assert words.reads_cluster('apps', events) == 'false'
+
+
+@pytest.mark.parametrize('op', ['same', 'a later operation'])
+def test_any_other_step_of_no_resource_is_refused(op: str) -> None:
+    nameless: event_log.Event = {'resourcePreEvent': {'metadata': {'op': op, 'urn': '', 'old': None, 'new': None}}}
+
+    with pytest.raises(Refused):
+        _ = words.reads_cluster('apps', [*QUIET, nameless])
+
+
+def test_a_chart_that_was_read_counts_as_quiet_only_at_the_digest_that_was_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A bump of the chart takes the word away until somebody has read the new one."""
+    (chart,) = [chart for chart in words.CHARTS if chart.resource == RUNNERS]
+    pinned = versions.Versions(versions.read_versions(stack='apps')).chart[chart.pin].digest
+    assert pinned is not None
+    planned = [*QUIET, _planned(RUNNERS)]
+
+    monkeypatch.setattr(words, 'CHARTS', (replace(chart, digest=pinned),))
+    assert words.reads_cluster('apps', planned) == 'false'
+
+    monkeypatch.setattr(words, 'CHARTS', (replace(chart, digest=f'sha256:{"0" * 64}'),))
+    with pytest.raises(Refused, match='may ask the cluster'):
+        _ = words.reads_cluster('apps', planned)
 
 
 def test_a_state_only_plan_annotates_the_run_on_github_actions(
