@@ -30,12 +30,12 @@ from pathlib import Path
 from typing import Any, cast
 
 import control_plane
+import crd_bundle
 import pinned_image
 import process_sessions
 import pytest
 import pytest_asyncio
 import waiting
-import yaml
 from control_plane import ADMIN, CASE_TIMEOUT, CONTROL_PLANE_PINS, READY_TIMEOUT, ApiServer, typed
 from mock_monitor import Autonaming, Recorder, declaring, run_with
 from node_selection import matches
@@ -1239,8 +1239,6 @@ ADMISSION_POLICY = 'kubernetes:admissionregistration.k8s.io/v1:ValidatingAdmissi
 ADMISSION_BINDING = 'kubernetes:admissionregistration.k8s.io/v1:ValidatingAdmissionPolicyBinding'
 CLUSTER_DEFINITION = 'clusters.postgresql.cnpg.io'
 DATABASE_DEFINITION = 'databases.postgresql.cnpg.io'
-#: The definitions the program's custom resources are generated from.
-BUNDLE = Path(__file__).resolve().parents[1] / 'packages' / 'crds' / 'crds.yaml'
 
 #: The account of the database operator, which updates every `Cluster`.
 OPERATOR = f'system:serviceaccount:{conventions.CNPG_NAMESPACE}:cloudnative-pg'
@@ -1257,14 +1255,6 @@ def test_the_etcd_pin_is_the_image_the_pinned_talos_release_runs() -> None:
         f'move the `etcd` entry of CONTROL_PLANE_PINS, in tests/control_plane.py, to '
         f'{release.repository}:{release.tag} and the digest the registry serves for it'
     )
-
-
-def definition(name: str) -> dict[str, Any]:
-    """The bundled definition `name`, as the cluster installs it."""
-    for document in yaml.safe_load_all(BUNDLE.read_text()):
-        if isinstance(document, dict) and cast('dict[str, Any]', document).get('metadata', {}).get('name') == name:
-            return cast('dict[str, Any]', document)
-    raise AssertionError(f'{BUNDLE} defines no {name}')
 
 
 def refused(done: subprocess.CompletedProcess[str]) -> bool:
@@ -1284,8 +1274,8 @@ def apiserver(declared: Recorder, tmp_path_factory: pytest.TempPathFactory) -> I
     pinned_image.require_podman("the drills' policy is judged by the API server image the cluster runs")
     files = tmp_path_factory.mktemp('apiserver')
     with control_plane.running(LABEL, files) as running:
-        running.defined(definition(CLUSTER_DEFINITION))
-        running.defined(definition(DATABASE_DEFINITION))
+        running.defined(crd_bundle.definition(CLUSTER_DEFINITION))
+        running.defined(crd_bundle.definition(DATABASE_DEFINITION))
         namespaces = {'ledger', 'pair', 'extended', BARE}
         for namespace in sorted(namespaces):
             _ = running.must('create', 'namespace', namespace)

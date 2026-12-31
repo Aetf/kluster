@@ -62,11 +62,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
+import crd_bundle
 import pinned_image
 import process_sessions
 import pytest
 import pytest_asyncio
-import yaml
 from control_plane import COMMAND_TIMEOUT, CONTROL_PLANE_PINS, READY_TIMEOUT, ApiServer, running
 from k8s_base_installation import Run, applied
 
@@ -80,8 +80,6 @@ from kluster.lib.versions import ChartPin, ImagePin, Versions, read_versions
 from kluster.scripts.update_crds import record, sources
 
 ROOT = Path(__file__).resolve().parents[1]
-#: The definitions of the charts the cluster installs, as `update_crds` bundles them.
-BUNDLE = ROOT / 'packages' / 'crds' / 'crds.yaml'
 #: The version the tripwire's kinds, `VMAgent` and `VMAlertmanager`, are served at.
 TRIPWIRE_VERSION = f'{GROUP}/v1beta1'
 
@@ -93,6 +91,16 @@ RELEASE_LABEL = 'org.opencontainers.image.version'
 LABEL = 'kluster-test=test_operator_updates'
 #: The namespace the operator watches, and every resource here is in.
 WATCHED = 'monitoring'
+
+#: The operator's environment here: the namespace it watches, and the pause
+#: between two of its looks at whether a workload is ready, five seconds by
+#: default (`internal/config/config.go` L736 and L745 at operator v0.74.0),
+#: which says when it goes on and nothing of what it does.
+ENVIRONMENT = {
+    'WATCH_NAMESPACE': WATCHED,
+    'VM_PODWAITREADYINTERVALCHECK': '100ms',
+    'VM_WAIT_READY_INTERVAL': '100ms',
+}
 
 #: The bound on a tripwire case, past the suite's own: the first a worker
 #: runs starts the server and the controllers behind the pulls of the control
@@ -136,18 +144,6 @@ def stack_chart() -> ChartPin:
     return Versions(read_versions(ROOT / 'versions')).chart[STACK_CHART]
 
 
-def definitions() -> list[dict[str, Any]]:
-    """The bundle's definitions of the operator's group."""
-    found: list[dict[str, Any]] = []
-    for document in yaml.safe_load_all(BUNDLE.read_text()):
-        if isinstance(document, dict):
-            typed = cast('dict[str, Any]', document)
-            if typed.get('kind') == 'CustomResourceDefinition' and typed['spec']['group'] == GROUP:
-                found.append(typed)
-    assert found, f'{BUNDLE} defines nothing of {GROUP}'
-    return found
-
-
 @dataclass(frozen=True)
 class Operated:
     """The server, with the operator watching `WATCHED` beside it, in the container `operator`."""
@@ -162,9 +158,9 @@ def operated(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Operated]:
     operator = pinned_image.pulled(pinned_image.VICTORIA_METRICS_OPERATOR)
     files = tmp_path_factory.mktemp('apiserver')
     with running(LABEL, files, controllers=CONTROLLERS) as apiserver:
-        apiserver.defined(*definitions())
+        apiserver.defined(*crd_bundle.definitions(GROUP))
         _ = apiserver.must('create', 'namespace', WATCHED)
-        with apiserver.alongside('vm-operator', operator, env={'WATCH_NAMESPACE': WATCHED}) as container:
+        with apiserver.alongside('vm-operator', operator, env=ENVIRONMENT) as container:
             yield Operated(apiserver, container)
 
 
@@ -351,7 +347,7 @@ def test_a_field_its_resource_changes_reaches_the_workload(driven: Driven, kind:
 
 def installed_operator() -> str:
     """The release of the operator the stack chart installs: its operator subchart's `appVersion`, as `update_crds` recorded it."""
-    path = BUNDLE.parent / record.APP_VERSIONS_FILE_NAME
+    path = crd_bundle.BUNDLE.parent / record.APP_VERSIONS_FILE_NAME
     entry = json.loads(path.read_text())[f'{PIN_NAMESPACE}:{CHART_PIN}-{STACK_CHART}']
     return cast('str', entry['subcharts']['victoria-metrics-operator'])
 
@@ -585,7 +581,7 @@ def test_every_resource_the_component_declares_of_a_kind_that_takes_managed_meta
     """Each object of the operator's group, at whichever of its versions, whose kind's definition has `spec.managedMetadata` carries the mark."""
     taking = {
         it['spec']['names']['kind']
-        for it in definitions()
+        for it in crd_bundle.definitions(GROUP)
         if any('managedMetadata' in v['schema']['openAPIV3Schema']['properties']['spec'].get('properties', {})
                for v in it['spec']['versions'])
     }  # fmt: skip

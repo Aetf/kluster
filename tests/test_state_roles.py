@@ -28,10 +28,12 @@ Nothing here mounts a host path. A remote `podman` -- one whose service runs
 in another mount namespace than this process -- sees none of this process's
 temporary files, and `podman cp` is the channel that reaches it either way.
 
-A box a case starts for itself goes when the case ends (`start`). Two stay
+A box a case starts for itself goes when the case ends (`start`). Three stay
 for the module: `box`, for the cases of who may connect and as whom, and
-`reused`, for the cases that need only a state table nobody wrote, which hands
-its box out as it started, whatever the case before did there.
+`reused` and `reused_at_one`, which hand their box out as it started, whatever
+the case before did there. A case that reads what the pinned `pulumi` leaves
+in the table is given the table as recorded off one run of it (`opened`,
+`written`), created again by the role that `pulumi`'s sessions act as.
 
 Every container here ends by itself once it has started (`_bounded`); one
 left `Created` goes only when something removes it, so each is named for a
@@ -88,7 +90,7 @@ import uuid
 from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import AbstractContextManager, ExitStack, closing, contextmanager, suppress
 from dataclasses import dataclass
-from functools import partial
+from functools import cached_property, partial
 from pathlib import Path, PurePosixPath
 from typing import IO, Any, NoReturn, cast
 from urllib import parse as urllib_parse
@@ -448,49 +450,106 @@ def _unit_container(
     return created, copies
 
 
+class Held:
+    """One `psql` inside a container, held open and asked one thing at a time.
+
+    A `podman exec` costs some ten times what the statement it carries does,
+    and a case asks a box a dozen things.
+    """
+
+    def __init__(self, teardowns: ExitStack, *argv: str) -> None:
+        self._argv = argv
+        self._psql = teardowns.enter_context(
+            process_sessions.started(
+                ['podman', 'exec', '--interactive', *argv],
+                stdin=process_sessions.PIPE,
+                stdout=process_sessions.PIPE,
+                stderr=process_sessions.STDOUT,
+                text=True,
+            )
+        )
+
+    def ask(self, *lines: str) -> str:
+        """What `psql` prints for `lines`, SQL and its own commands alike, an error raised as the server words it.
+
+        The end of the answer is a line `psql` itself echoes once it has run
+        them all. The read has no bound of its own: the case's is the
+        stop-loss (framework/testing.md §1.2).
+        """
+        assert self._psql.stdin is not None
+        assert self._psql.stdout is not None
+        mark = f'answered-{uuid.uuid4().hex}'
+        _ = self._psql.stdin.write('\n'.join([*lines, f'\\echo {mark}', '']))
+        self._psql.stdin.flush()
+        said: list[str] = []
+        for line in self._psql.stdout:
+            if line.rstrip('\n') == mark:
+                break
+            said.append(line)
+        else:
+            raise AssertionError(f'{" ".join(self._argv)} ended:\n{"".join(said)}')
+        answer = ''.join(said).strip()
+        if re.search(r'^(psql:.*)?(ERROR|FATAL|PANIC):', answer, re.M):
+            raise table.StateError(answer)
+        return answer
+
+
 @dataclass(frozen=True)
 class Box:
     """One running Postgres container, the name its superuser goes by, and the pooler in front of it.
 
     `port` is the host port clients reach the box on: the pooler's, on a box
     the appliance's Ignition builds, and Postgres's own on one without a
-    pooler.
+    pooler. `teardowns` ends what the box holds open, ahead of its containers.
     """
 
     name: str
     port: int
     superuser: str
+    teardowns: ExitStack
     pooler: str | None = None
 
-    def local(self, sql: str) -> str:
-        """SQL as the superuser on the container's local socket: the dump timer's way in."""
-        done = process_sessions.run(
-            ['podman', 'exec', self.name, 'psql', '--no-psqlrc', '-v', 'ON_ERROR_STOP=1', '-At']  # noqa: RUF005 -- keeps -U, -d and -c beside their values
-            + ['-U', self.superuser, '-d', settings.DATABASE, '-c', sql],
-            text=True,
-            timeout=COMMAND_TIMEOUT,
+    @cached_property
+    def _superuser_session(self) -> Held:
+        """The superuser's session on the container's local socket: the dump timer's way in."""
+        return Held(
+            self.teardowns,
+            *(self.name, 'psql', '--no-psqlrc', '-At'),
+            *('-U', self.superuser, '-d', settings.DATABASE),
         )
-        if done.returncode != 0:
-            raise table.StateError(done.stderr.strip())
-        return done.stdout.strip()
 
-    def console(self, *commands: str) -> str:
-        """What `commands` print on the pooler's console, over its own socket, a `SHOW` as CSV with its header.
+    @cached_property
+    def _pooler_console(self) -> Held:
+        """The pooler's console, over its own socket.
 
         `podman exec` runs as the pooler's own user, which PgBouncer admits
         to every command there and not to the statistics alone.
         """
         assert self.pooler is not None, f'{self.name} has no pooler'
-        done = process_sessions.run(
-            ['podman', 'exec', self.pooler, 'psql', '--no-psqlrc', '-v', 'ON_ERROR_STOP=1', '--csv']
-            + ['-h', '/tmp', '-p', str(settings.PORT), '-U', 'pgbouncer', '-d', 'pgbouncer']
-            + [f'--command={command}' for command in commands],
-            text=True,
-            timeout=COMMAND_TIMEOUT,
+        return Held(
+            self.teardowns,
+            *(self.pooler, 'psql', '--no-psqlrc', '--csv'),
+            *('-h', '/tmp', '-p', str(settings.PORT), '-U', 'pgbouncer', '-d', 'pgbouncer'),
         )
-        if done.returncode != 0:
-            raise AssertionError(done.stderr.strip())
-        return done.stdout.strip()
+
+    def local(self, sql: str) -> str:
+        """SQL as the superuser on the container's local socket."""
+        return self._superuser_session.ask(f'{sql.rstrip().removesuffix(";")};')
+
+    def within(self, command: str) -> str:
+        """What `command` prints, run by a shell in the Postgres container as the superuser's session is; it must succeed.
+
+        `\\!` hands `psql` no status, so the shell says that it was 0.
+        """
+        succeeded = f'succeeded-{uuid.uuid4().hex}'
+        said = self._superuser_session.ask(f'\\! {command} && echo {succeeded}')
+        printed, _, last = said.rpartition('\n')
+        assert last == succeeded, f'{command} failed in {self.name}:\n{said}'
+        return printed
+
+    def console(self, *commands: str) -> str:
+        """What `commands` print on the pooler's console, a `SHOW` as CSV with its header."""
+        return self._pooler_console.ask(*(f'{command};' for command in commands))
 
     def pools(self) -> list[dict[str, str]]:
         """The pooler's `SHOW POOLS`, a row per pool."""
@@ -691,7 +750,7 @@ class Launcher:
         _fill(name, _joined(created, joined), copies)
         _ = _podman('start', name)
         _await_ready(name)
-        return Box(name=name, port=port, superuser=superuser)
+        return Box(name=name, port=port, superuser=superuser, teardowns=self._teardowns)
 
     def appliance(self, ignition: dict[str, Any], *, held: File | None = None) -> Box:
         """The appliance's Postgres and its pooler, as the Ignition builds them.
@@ -712,9 +771,9 @@ class Launcher:
         _ = _podman('start', name)
         superuser = _unit_env(ignition)['POSTGRES_USER']
         if held is not None:
-            return Box(name=name, port=port, superuser=superuser, pooler=pooler)
+            return Box(name=name, port=port, superuser=superuser, teardowns=self._teardowns, pooler=pooler)
         _await_ready(name)
-        box = Box(name=name, port=port, superuser=superuser, pooler=pooler)
+        box = Box(name=name, port=port, superuser=superuser, teardowns=self._teardowns, pooler=pooler)
         self.pooler(ignition, box, joined)
         return box
 
@@ -780,6 +839,9 @@ def box(ignition: dict[str, Any]) -> Iterator[Box]:
         yield _appliance(launcher, ignition)
 
 
+#: The role that owns the state table: what a client role's session acts as.
+OWNER = 'state_owner'
+
 #: What `ReusedBox.unopened` runs as the superuser: every other session ends,
 #: and each is waited for until its server process has gone, a session the
 #: pooler has closed and one a killed case left included; then every large
@@ -802,15 +864,15 @@ END $$
 
 
 class ReusedBox:
-    """One appliance many cases use in turn, which a case gets only through `unopened`.
+    """One appliance many cases use in turn, which a case gets through `unopened`, or `holding` a table recorded off it.
 
     What a case leaves on it is of two kinds. **What the next one could read
     is taken away, or fails it**: `unopened` empties the box and holds the
     whole cluster to what it was when the box started. **The rest no case
     that uses the box may read**: the containers' logs, the server's
     cumulative statistics, and the files a case puts in a container. A case
-    that changes the box's configuration, stops one of its containers or
-    restores into it starts a box of its own (`start`).
+    that changes the box's configuration or ends one of its containers starts
+    a box of its own (`start`).
     """
 
     def __init__(self, box: Box) -> None:
@@ -826,8 +888,7 @@ class ReusedBox:
         in each dump unless it is given one, and a role's settings in a
         database come in no fixed order, which is why the lines are sorted.
         """
-        dumped = _podman('exec', self._box.name, 'pg_dumpall', '--restrict-key=reused', '-U', self._box.superuser)
-        return sorted(dumped.decode().splitlines())
+        return sorted(self._box.within(f'pg_dumpall --restrict-key=reused -U {self._box.superuser}').splitlines())
 
     def unopened(self) -> Box:
         """The box as it started: a cluster nobody wrote to, and a pooler that holds no server process.
@@ -854,6 +915,22 @@ class ReusedBox:
         assert not left, '\n'.join(['emptied, the reused box does not hold what it held when it started:', *left])
         return self._box
 
+    def recorded(self) -> str:
+        """The state table as it stands, as the SQL that makes it again: no owner and no grant, which `holding` gives it as the backend's open does."""
+        return self._box.within(
+            f'pg_dump --no-owner --no-privileges --table={BACKEND_TABLE} -U {self._box.superuser} {settings.DATABASE}'
+        )
+
+    def holding(self, table_sql: str) -> Box:
+        """The box as it started, and then a table recorded off it (`recorded`), created by the role a client role's session creates it as.
+
+        So `upkeep`'s privileges on it are the ones the owner's default
+        privileges give, as on a table `pulumi` creates.
+        """
+        box = self.unopened()
+        _ = box.local(f'SET ROLE {OWNER};\n{table_sql}\nRESET ALL; RESET ROLE')
+        return box
+
 
 @pytest.fixture(scope='module')
 def reused(ignition: dict[str, Any]) -> Iterator[ReusedBox]:
@@ -862,15 +939,21 @@ def reused(ignition: dict[str, Any]) -> Iterator[ReusedBox]:
         yield ReusedBox(_appliance(launcher, ignition))
 
 
+@pytest.fixture(scope='module')
+def reused_at_one(capped: dict[str, Any]) -> Iterator[ReusedBox]:
+    """The same, of the appliance whose transaction entry has one server process (`capped`)."""
+    with closing(Launcher()) as launcher:
+        yield ReusedBox(_appliance(launcher, capped))
+
+
 def _runtime_directory() -> str:
     """The runtime directory podman uses here, read off where it puts its socket: `<directory>/podman/podman.sock`."""
     listening = _podman('info', '--format', '{{.Host.RemoteSocket.Path}}').decode().strip()
     return str(PurePosixPath(urllib_parse.urlsplit(listening).path).parents[1])
 
 
-@pytest.fixture
-def clients(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """The directory a case keeps its bundles and archives in, which is its client tools' home as well (`_client_env`).
+def _isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The environment of a case's clients, and the directory a case keeps its bundles and archives in, which is its client tools' home as well (`_client_env`).
 
     The environment the case's clients inherit names no connection setting:
     every `PG*` variable is dropped, so a case names its bundle's files or
@@ -900,6 +983,12 @@ def clients(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     directory = tmp_path / 'clients'
     directory.mkdir()
     return directory
+
+
+@pytest.fixture
+def clients(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The directory a case keeps its bundles and archives in, its environment a client's own (`_isolated`)."""
+    return _isolated(tmp_path, monkeypatch)
 
 
 def _client_env(clients: Path) -> dict[str, str]:
@@ -966,6 +1055,94 @@ def _pulumi(target: table.Connection, project: Path, args: list[str], env: dict[
         },
         stdin=None,
     )
+
+
+def _operator(box: Box, roots: config.Roots, clients: Path) -> table.Connection:
+    """`operator`'s bundle for `box`, the role an operator's `pulumi` and `state-backend` connect as."""
+    return _bundle(roots, box, clients, settings.OPERATOR_ROLE)
+
+
+#: The project whose stacks the recorded tables hold (`opened`, `written`).
+PROJECT = 'project'
+
+
+@pytest.fixture(scope='module')
+def opened(reused: ReusedBox, roots: config.Roots, tmp_path_factory: pytest.TempPathFactory) -> str:
+    """The state table as the pinned `pulumi` leaves it once it has made one stack, `STACK`, recorded (`ReusedBox.recorded`).
+
+    For the cases whose subject is what the table's readers and the prune do,
+    which need a table the backend created and not the run that created it.
+    """
+    directory = tmp_path_factory.mktemp('opened')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        clients = _isolated(directory, monkeypatch)
+        box = reused.unopened()
+        _stack_init(_operator(box, roots, clients), directory / PROJECT, STACK)
+        return reused.recorded()
+
+
+@dataclass(frozen=True)
+class Written:
+    """The state table at the points of one timeline of `pulumi` runs, each recorded (`ReusedBox.recorded`), and what `pulumi` says of it.
+
+    `STACK` is made and updated uncompressed, and so is `PLAIN`; `REMOVED` is
+    made and removed. `plain` is every key there was then. Then `STACK` is
+    updated under `mise.toml`'s variables, which is `compressed`. From there
+    it is either updated uncompressed once more, which is `plain_again`, or
+    every row is moved back by `AGED` and it is updated compressed once more,
+    which is `aged`; `aged_keys` is what was moved. `history` is what `pulumi
+    stack history` prints at `aged`, by stack.
+    """
+
+    project: Path
+    plain: set[str]
+    compressed: str
+    plain_again: str
+    aged_keys: set[str]
+    aged: str
+    history: Mapping[str, list[object]]
+
+
+#: The stacks beside `STACK` in the timeline of `Written`.
+PLAIN = f'{STACK}-plain'
+REMOVED = f'{STACK}-removed'
+
+
+@pytest.fixture(scope='module')
+def written(reused: ReusedBox, roots: config.Roots, tmp_path_factory: pytest.TempPathFactory) -> Written:
+    """One run of the pinned `pulumi` for every case that reads what its updates leave: the runs are most of what such a case costs."""
+    directory = tmp_path_factory.mktemp('written')
+    project = directory / PROJECT
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        clients = _isolated(directory, monkeypatch)
+        for variable in STATE_SWITCHES_ENV:
+            monkeypatch.delenv(variable, raising=False)
+        box = reused.unopened()
+        operator = _operator(box, roots, clients)
+        for stack in (STACK, PLAIN):
+            _stack_init(operator, project, stack)
+            _up(operator, project, stack)
+        _stack_init(operator, project, REMOVED)
+        _ = _pulumi(operator, project, ['stack', 'rm', '--yes', '--stack', REMOVED], None)
+        plain = _keys(box)
+        _up(operator, project, STACK, stack_environment.state_switches())
+        compressed = reused.recorded()
+        _up(operator, project, STACK)
+        plain_again = reused.recorded()
+
+        box = reused.holding(compressed)
+        aged_keys = _keys(box)
+        _age(box, aged_keys)
+        _up(operator, project, STACK, stack_environment.state_switches())
+        return Written(
+            project=project,
+            plain=plain,
+            compressed=compressed,
+            plain_again=plain_again,
+            aged_keys=aged_keys,
+            aged=reused.recorded(),
+            history={stack: _history(operator, project, stack) for stack in (STACK, PLAIN)},
+        )
 
 
 def _volume_mounts(name: str) -> dict[str, str]:
@@ -1133,6 +1310,19 @@ def _runners_verdict(found: str, remove: str) -> NoReturn:
     pytest.fail(f"{found} on CI's runner: remove {remove}")
 
 
+def test_the_reused_box_is_handed_to_no_case_with_what_another_left_or_unread(reused: ReusedBox) -> None:
+    """What every case on a reused box rests on: a role an earlier case left there refuses the box, and so does a cluster that is not read."""
+    box = reused.unopened()
+    _ = box.local('CREATE ROLE left_behind')
+    try:
+        with pytest.raises(AssertionError, match='left_behind'):
+            _ = reused.unopened()
+    finally:
+        _ = box.local('DROP ROLE left_behind')
+    with pytest.raises(AssertionError, match='pg_dumpall'):
+        _ = box.within('pg_dumpall --no-such-option')
+
+
 def _names(stacks: list[str]) -> list[str]:
     return sorted(name.rsplit('/', 1)[-1] for name in stacks)
 
@@ -1193,51 +1383,6 @@ def test_pulumi_writes_as_one_client_role_and_reads_as_the_other(
 
     _stack_init(operator, tmp_path / 'written-by-operator', f'{STACK}-2')
     assert _names(state.stacks(ci)) == [STACK, f'{STACK}-2']
-
-
-def test_a_dump_from_a_box_whose_client_roles_are_superusers_restores(
-    start: Start, ignition: dict[str, Any], roots: config.Roots, clients: Path, tmp_path: Path
-) -> None:
-    """A box with these roles takes a dump from a box whose client roles are superusers.
-
-    The dump comes from a box whose image superuser is `ci` and whose
-    `operator` is a second superuser, which is the shape whose archive names
-    those two as owners. It is taken the way the nightly timer takes one,
-    `pg_dump -Fc` over the local socket, and it lands through the operator's
-    bundle the way `state-backend restore` lands one: into a box just
-    replaced, after `pulumi` has asked it what it serves, which is the first
-    use that creates the table the restore then drops and recreates.
-    """
-    box = _appliance(start, ignition)
-    before = start(
-        _superusers(),
-        [
-            File(
-                PurePosixPath('/docker-entrypoint-initdb.d/00-roles.sql'),
-                f'CREATE ROLE {settings.OPERATOR_ROLE} LOGIN SUPERUSER;\n'.encode(),
-            )
-        ],
-        settings.CI_ROLE,
-    )
-    written = table.Connection(
-        url=f'postgres://{settings.CI_ROLE}@{ADDRESS}:{before.port}/{settings.DATABASE}?sslmode=disable', env={}
-    )
-    _stack_init(written, tmp_path / 'before', STACK)
-    archive = clients / 'before.dump'
-    _ = archive.write_bytes(_podman('exec', before.name, 'pg_dump', '-Fc', '-U', settings.CI_ROLE, settings.DATABASE))
-    listing = process_sessions.run(
-        [state.PG_RESTORE, '--list', str(archive)], text=True, timeout=COMMAND_TIMEOUT, check=True
-    )
-    # The premise: the archive hands the table to a role the restoring one
-    # cannot become.
-    assert f'TABLE public pulumi_state {settings.CI_ROLE}' in listing.stdout
-    operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
-    assert state.stacks(operator) == []
-
-    state.pg_restore(operator, archive)
-
-    for role in CLIENT_ROLES:
-        assert _names(state.stacks(_bundle(roots, box, clients, role))) == [STACK], role
 
 
 def _dump_env(ignition: dict[str, Any]) -> dict[str, str]:
@@ -1363,17 +1508,15 @@ def _copies(keys: set[str], stack: str, *, layout: str) -> set[str]:
     return {key for key in keys if (key.startswith(history) and '.checkpoint.' in key) or key.startswith(backups)}
 
 
-def _history(target: table.Connection, project: Path, stack: str) -> object:
-    """`pulumi stack history` of `stack`, as the pinned `pulumi` prints it."""
-    return json.loads(_pulumi(target, project, ['stack', 'history', '--json', '--stack', stack], None))
+def _history(target: table.Connection, project: Path, stack: str) -> list[object]:
+    """`pulumi stack history` of `stack`, newest first, as the pinned `pulumi` prints it."""
+    printed = json.loads(_pulumi(target, project, ['stack', 'history', '--json', '--stack', stack], None))
+    assert isinstance(printed, list)
+    return cast('list[object]', printed)
 
 
 def test_a_switch_to_compression_leaves_plain_copies_and_the_prune_takes_those_alone(
-    reused: ReusedBox,
-    roots: config.Roots,
-    clients: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    reused: ReusedBox, written: Written, roots: config.Roots, clients: Path
 ) -> None:
     """The rows `--prune-superseded` exists for, as the pinned `pulumi` leaves them, and the prune of them.
 
@@ -1389,36 +1532,24 @@ def test_a_switch_to_compression_leaves_plain_copies_and_the_prune_takes_those_a
     printed before. Asked by name, the statement deletes no checkpoint, no
     copy in its stack's format, and no update record.
     """
-    for variable in STATE_SWITCHES_ENV:
-        monkeypatch.delenv(variable, raising=False)
-    box = reused.unopened()
-    operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
-    project = tmp_path / 'project'
-    neighbour = f'{STACK}-plain'
-    for stack in (STACK, neighbour):
-        _stack_init(operator, project, stack)
-        _up(operator, project, stack)
-    plain = _keys(box)
-    for _ in range(2):
-        _up(operator, project, STACK, stack_environment.state_switches())
+    box = reused.holding(written.aged)
+    operator = _operator(box, roots, clients)
     layout = f'{settings.DATABASE}/.pulumi/'
-    stacks = f'{layout}stacks/{project.name}/'
+    stacks = f'{layout}stacks/{PROJECT}/'
     before = _keys(box)
-    stale = {f'{stacks}{STACK}.json.bak', *_copies(plain, STACK, layout=layout)}
-    kept_copies = _copies(before, neighbour, layout=layout) | (_copies(before, STACK, layout=layout) - stale)
+    stale = {f'{stacks}{STACK}.json.bak', *_copies(written.plain, STACK, layout=layout)}
+    kept_copies = _copies(before, PLAIN, layout=layout) | (_copies(before, STACK, layout=layout) - stale)
     records = {key for key in before if '.history.json' in key}
     assert {key for key in stale if '/history/' in key}
     assert {key for key in stale if '/backups/' in key}
     assert {key for key in kept_copies if key.endswith('.checkpoint.json.zst')}
-    assert {key for key in kept_copies if '/history/' in key and neighbour in key}
-    assert {key for key in kept_copies if '/backups/' in key and neighbour in key}
-    current = {f'{stacks}{STACK}.json.zst', f'{stacks}{STACK}.json.zst.bak', f'{stacks}{neighbour}.json'}
-    current |= {f'{stacks}{neighbour}.json.bak'}
+    assert {key for key in kept_copies if '/history/' in key and PLAIN in key}
+    assert {key for key in kept_copies if '/backups/' in key and PLAIN in key}
+    current = {f'{stacks}{STACK}.json.zst', f'{stacks}{STACK}.json.zst.bak', f'{stacks}{PLAIN}.json'}
+    current |= {f'{stacks}{PLAIN}.json.bak'}
     assert stale | current <= before
     assert f'{stacks}{STACK}.json' not in before
-    history = _history(operator, project, STACK)
-    assert isinstance(history, list)
-    assert len(cast('list[object]', history)) == 3
+    assert len(written.history[STACK]) == 3
 
     listed = io.StringIO()
     assert census.run(operator, prune=True, yes=False, out=listed) == 0
@@ -1433,15 +1564,11 @@ def test_a_switch_to_compression_leaves_plain_copies_and_the_prune_takes_those_a
     assert census.run(operator, prune=True, yes=True, out=pruned) == 0
     assert _keys(box) == before - stale
     assert all(f'deleted  {key}' in pruned.getvalue() for key in stale)
-    assert _history(operator, project, STACK) == history
+    assert _history(operator, written.project, STACK) == written.history[STACK]
 
 
 def test_a_copy_its_stack_is_written_in_again_is_kept_by_the_delete_listed_before(
-    reused: ReusedBox,
-    roots: config.Roots,
-    clients: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    reused: ReusedBox, written: Written, roots: config.Roots, clients: Path
 ) -> None:
     """The delete reads the table again rather than trusting the listing it is handed.
 
@@ -1451,20 +1578,14 @@ def test_a_copy_its_stack_is_written_in_again_is_kept_by_the_delete_listed_befor
     after, takes none of them, because each is in the format its stack is
     stored in again.
     """
-    for variable in STATE_SWITCHES_ENV:
-        monkeypatch.delenv(variable, raising=False)
-    box = reused.unopened()
-    operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
-    project = tmp_path / 'project'
-    _stack_init(operator, project, STACK)
-    _up(operator, project, STACK)
-    _up(operator, project, STACK, stack_environment.state_switches())
+    operator = _operator(reused.holding(written.compressed), roots, clients)
     listing = [row.key for row in table.superseded(table.census(operator), settings.DATABASE)]
     assert listing
 
-    _up(operator, project, STACK)
+    box = reused.holding(written.plain_again)
     after = _keys(box)
-    assert f'{settings.DATABASE}/{BACKEND_STACKS}{project.name}/{STACK}.json' in after
+    assert f'{settings.DATABASE}/{BACKEND_STACKS}{PROJECT}/{STACK}.json' in after
+    assert set(listing) <= after
 
     assert table.prune(operator, listing, database=settings.DATABASE) == []
     assert _keys(box) == after
@@ -1492,152 +1613,79 @@ def _expired_listed(printed: str) -> set[str]:
     return {line.split()[0] for line in listing.splitlines()[1:] if line.startswith('  ')}
 
 
-def test_the_expired_copies_go_and_the_history_an_operator_reads_does_not_change(
-    reused: ReusedBox,
-    roots: config.Roots,
-    clients: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+def _expire(target: table.Connection, *, yes: bool, records: int = settings.HISTORY_RECORDS) -> tuple[int, str]:
+    """A `--prune-expired` census at the cases' age, as its exit status and what it prints."""
+    printed = io.StringIO()
+    status = census.run(target, prune=False, expire=True, yes=yes, out=printed, age=EXPIRY, records=records)
+    return status, printed.getvalue()
+
+
+def test_the_expired_rows_go_and_the_history_an_operator_reads_does_not_change(
+    reused: ReusedBox, written: Written, roots: config.Roots, clients: Path
 ) -> None:
     """The rows `--prune-expired` exists for, as the pinned `pulumi` leaves them, and the prune of them.
 
     A stack updated once with a `backups/` copy and once without, both
-    aged, then once more: the listing is exactly the aged `history/` and
-    `backups/` copies -- no checkpoint, no `.bak` beside one, no record
+    aged, then once more, beside an aged neighbour and a removed stack: the
+    listing is exactly the aged `history/` and `backups/` copies, and the
+    removed stack's checkpoint, which `pulumi stack rm` leaves as a `.bak`
+    with no checkpoint -- no checkpoint, no `.bak` beside one, no record
     inside the bound, no `meta.yaml`, nothing young -- and deletes nothing
-    without `--yes`. With it they go, `pulumi stack history` prints what it
-    printed before, and the stack updates again.
+    without `--yes`. With it they go, and the stack updates again, after
+    which `pulumi stack history` prints that update above what it printed
+    before.
     """
-    for variable in STATE_SWITCHES_ENV:
-        monkeypatch.delenv(variable, raising=False)
-    box = reused.unopened()
-    operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
-    project = tmp_path / 'project'
-    _stack_init(operator, project, STACK)
-    _up(operator, project, STACK)
-    _up(operator, project, STACK, stack_environment.state_switches())
-    aged = _keys(box)
-    _age(box, aged)
-    _up(operator, project, STACK, stack_environment.state_switches())
+    box = reused.holding(written.aged)
+    operator = _operator(box, roots, clients)
     before = _keys(box)
-    copies = _copies(aged, STACK, layout=f'{settings.DATABASE}/.pulumi/')
+    layout = f'{settings.DATABASE}/.pulumi/'
+    stacks = f'{layout}stacks/{PROJECT}/'
+    lone = f'{stacks}{REMOVED}.json.bak'
+    assert {lone, f'{stacks}{PLAIN}.json.bak', f'{stacks}{PLAIN}.json'} <= written.aged_keys
+    assert f'{stacks}{REMOVED}.json' not in before
+    copies = {copy for stack in (STACK, PLAIN) for copy in _copies(written.aged_keys, stack, layout=layout)}
     assert {key for key in copies if '/history/' in key}
     assert {key for key in copies if '/backups/' in key}
-    assert {key for key in aged if '.history.json' in key}
-    history = _history(operator, project, STACK)
-    assert isinstance(history, list)
-    assert len(cast('list[object]', history)) == 3
+    assert {key for key in written.aged_keys if '.history.json' in key}
+    expired = {lone, *copies}
 
-    listed = io.StringIO()
-    assert (
-        census.run(
-            operator, prune=False, expire=True, yes=False, out=listed, age=EXPIRY, records=settings.HISTORY_RECORDS
-        )
-        == 0
-    )
+    listing = table.expired(operator, database=settings.DATABASE, age=EXPIRY, records=settings.HISTORY_RECORDS)
+    assert {row.key: row.clause for row in listing} == dict.fromkeys(copies, table.Expiry.COPY) | {
+        lone: table.Expiry.LONE
+    }
+    status, listed = _expire(operator, yes=False)
+    assert status == 0
     assert _keys(box) == before
-    assert _expired_listed(listed.getvalue()) == copies
+    assert _expired_listed(listed) == expired
 
-    pruned = io.StringIO()
-    assert (
-        census.run(
-            operator, prune=False, expire=True, yes=True, out=pruned, age=EXPIRY, records=settings.HISTORY_RECORDS
-        )
-        == 0
-    )
-    assert _keys(box) == before - copies
-    assert all(f'deleted  {key}' in pruned.getvalue() for key in copies)
-    assert _history(operator, project, STACK) == history
-    _up(operator, project, STACK, stack_environment.state_switches())
-    assert len(cast('list[object]', _history(operator, project, STACK))) == 4
+    status, pruned = _expire(operator, yes=True)
+    assert status == 0
+    assert _keys(box) == before - expired
+    assert all(f'deleted  {key}' in pruned for key in expired)
+    _up(operator, written.project, STACK, stack_environment.state_switches())
+    history = _history(operator, written.project, STACK)
+    assert len(history) == len(written.history[STACK]) + 1
+    assert history[1:] == written.history[STACK]
 
 
 def test_the_update_records_beyond_the_bound_go_and_each_stack_keeps_its_newest(
-    reused: ReusedBox,
-    roots: config.Roots,
-    clients: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    reused: ReusedBox, written: Written, roots: config.Roots, clients: Path
 ) -> None:
     """With a bound of two, an aged stack of three updates keeps its newest two, and a stack of one loses none."""
-    for variable in STATE_SWITCHES_ENV:
-        monkeypatch.delenv(variable, raising=False)
-    box = reused.unopened()
-    operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
-    project = tmp_path / 'project'
-    other = f'{STACK}-other'
-    _stack_init(operator, project, STACK)
-    for _ in range(3):
-        _up(operator, project, STACK, stack_environment.state_switches())
-    _stack_init(operator, project, other)
-    _up(operator, project, other, stack_environment.state_switches())
-    history = _history(operator, project, STACK)
-    assert isinstance(history, list)
-    assert len(cast('list[object]', history)) == 3
-    others = _history(operator, project, other)
+    box = reused.holding(written.aged)
+    operator = _operator(box, roots, clients)
     _age(box, _keys(box))
 
-    assert census.run(operator, prune=False, expire=True, yes=True, out=io.StringIO(), age=EXPIRY, records=2) == 0
-    assert _history(operator, project, STACK) == cast('list[object]', history)[:2]
-    assert _history(operator, project, other) == others
+    status, _ = _expire(operator, yes=True, records=2)
 
-
-def test_a_lone_bak_goes_and_a_bak_beside_its_checkpoint_stays(
-    reused: ReusedBox,
-    roots: config.Roots,
-    clients: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """`pulumi stack rm` leaves its stack's checkpoint as a `.bak` with no checkpoint, which the rule expires."""
-    for variable in STATE_SWITCHES_ENV:
-        monkeypatch.delenv(variable, raising=False)
-    box = reused.unopened()
-    operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
-    project = tmp_path / 'project'
-    removed = f'{STACK}-removed'
-    _stack_init(operator, project, removed)
-    _ = _pulumi(operator, project, ['stack', 'rm', '--yes', '--stack', removed], None)
-    _stack_init(operator, project, STACK)
-    _up(operator, project, STACK)
-    stacks = f'{settings.DATABASE}/{BACKEND_STACKS}{project.name}/'
-    lone = f'{stacks}{removed}.json.bak'
-    beside = f'{stacks}{STACK}.json.bak'
-    keys = _keys(box)
-    assert {lone, beside, f'{stacks}{STACK}.json'} <= keys
-    assert f'{stacks}{removed}.json' not in keys
-    _age(box, keys)
-
-    listing = {
-        row.key: row.clause
-        for row in table.expired(operator, database=settings.DATABASE, age=EXPIRY, records=settings.HISTORY_RECORDS)
-    }
-    assert listing[lone] is table.Expiry.LONE
-    assert beside not in listing
-
-    assert (
-        census.run(
-            operator,
-            prune=False,
-            expire=True,
-            yes=True,
-            out=io.StringIO(),
-            age=EXPIRY,
-            records=settings.HISTORY_RECORDS,
-        )
-        == 0
-    )
-    after = _keys(box)
-    assert lone not in after
-    assert {beside, f'{stacks}{STACK}.json'} <= after
+    assert status == 0
+    assert (len(written.history[STACK]), len(written.history[PLAIN])) == (3, 1)
+    assert _history(operator, written.project, STACK) == written.history[STACK][:2]
+    assert _history(operator, written.project, PLAIN) == written.history[PLAIN]
 
 
 def test_the_delete_applies_the_rule_as_of_its_own_snapshot(
-    reused: ReusedBox,
-    roots: config.Roots,
-    clients: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    reused: ReusedBox, written: Written, roots: config.Roots, clients: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A listed row written again before the delete is kept, named, and fails the run; the rest go.
 
@@ -1645,21 +1693,15 @@ def test_the_delete_applies_the_rule_as_of_its_own_snapshot(
     beside it, the young copy, records inside the bound, `meta.yaml` -- the
     delete takes nothing.
     """
-    for variable in STATE_SWITCHES_ENV:
-        monkeypatch.delenv(variable, raising=False)
-    box = reused.unopened()
-    operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
-    project = tmp_path / 'project'
-    _stack_init(operator, project, STACK)
-    _up(operator, project, STACK)
-    _up(operator, project, STACK)
+    box = reused.holding(written.aged)
+    operator = _operator(box, roots, clients)
     _age(box, _keys(box))
     listing = [
         row.key
         for row in table.expired(operator, database=settings.DATABASE, age=EXPIRY, records=settings.HISTORY_RECORDS)
     ]
     assert len(listing) > 1
-    young = listing[0]
+    young = next(key for key in listing if '/history/' in key)
     delete = table.prune_expired
 
     def written_again_first(
@@ -1669,21 +1711,17 @@ def test_the_delete_applies_the_rule_as_of_its_own_snapshot(
         return delete(target, keys, database=database, age=age, records=records)
 
     monkeypatch.setattr(table, 'prune_expired', written_again_first)
-    pruned = io.StringIO()
-    assert (
-        census.run(
-            operator, prune=False, expire=True, yes=True, out=pruned, age=EXPIRY, records=settings.HISTORY_RECORDS
-        )
-        == 1
-    )
-    assert f'kept  {young}' in pruned.getvalue()
-    assert all(f'deleted  {key}' in pruned.getvalue() for key in listing[1:])
+    status, pruned = _expire(operator, yes=True)
+    assert status == 1
+    assert f'kept  {young}' in pruned
+    rest = set(listing) - {young}
+    assert all(f'deleted  {key}' in pruned for key in rest)
     left = _keys(box)
     assert young in left
-    assert not set(listing[1:]) & left
+    assert not rest & left
 
-    stacks = f'{settings.DATABASE}/{BACKEND_STACKS}{project.name}/'
-    assert {f'{stacks}{STACK}.json', f'{stacks}{STACK}.json.bak', f'{settings.DATABASE}/.pulumi/meta.yaml'} <= left
+    stacks = f'{settings.DATABASE}/{BACKEND_STACKS}{PROJECT}/'
+    assert {f'{stacks}{PLAIN}.json', f'{stacks}{PLAIN}.json.bak', f'{settings.DATABASE}/.pulumi/meta.yaml'} <= left
     assert {key for key in left if '.history.json' in key}
     assert (
         delete(operator, sorted(left), database=settings.DATABASE, age=EXPIRY, records=settings.HISTORY_RECORDS) == []
@@ -1737,18 +1775,17 @@ EXPIRING: list[tuple[str, bool, table.Expiry | None]] = [
 
 def test_the_rule_reads_the_backends_layout_and_the_delete_takes_what_it_lists(
     reused: ReusedBox,
+    opened: str,
     roots: config.Roots,
     clients: Path,
-    tmp_path: Path,
 ) -> None:
     """`EXPIRED` against every case above, and the same keys under another database's prefix, which it never lists.
 
     The listing is the clauses the table names, and the delete, handed
     every key, takes exactly what the listing names.
     """
-    box = reused.unopened()
+    box = reused.holding(opened)
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
-    _stack_init(operator, tmp_path / 'project', STACK)
     layout = f'{settings.DATABASE}/.pulumi/'
     keys = [prefix + path for path, _, _ in EXPIRING for prefix in (layout, 'other/.pulumi/')]
     values = ', '.join(f'(\'{key}\', \'{{"data":""}}\')' for key in keys)
@@ -1799,7 +1836,10 @@ def _over_listed(printed: str) -> dict[str, int]:
 
 
 def test_a_value_over_the_ceiling_fails_the_run_by_name_whatever_size_it_is_stored_at(
-    reused: ReusedBox, roots: config.Roots, clients: Path, tmp_path: Path
+    reused: ReusedBox,
+    opened: str,
+    roots: config.Roots,
+    clients: Path,
 ) -> None:
     """Every row is held to the ceiling by its value's size, which is what a statement's memory is a multiple of.
 
@@ -1808,14 +1848,12 @@ def test_a_value_over_the_ceiling_fails_the_run_by_name_whatever_size_it_is_stor
     the run; a row under the ceiling is not named, and the largest value is
     printed. The census alone, the same table, passes.
     """
-    box = reused.unopened()
+    box = reused.holding(opened)
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
-    project = tmp_path / 'project'
-    _stack_init(operator, project, STACK)
     layout = f'{settings.DATABASE}/.pulumi/'
-    checkpoint = f'{layout}stacks/{project.name}/big.json'
-    record = f'{layout}history/{project.name}/big/big-1790591454000000001.history.json'
-    under = f'{layout}stacks/{project.name}/small.json'
+    checkpoint = f'{layout}stacks/{PROJECT}/big.json'
+    record = f'{layout}history/{PROJECT}/big/big-1790591454000000001.history.json'
+    under = f'{layout}stacks/{PROJECT}/small.json'
     sizes = {checkpoint: OVER, record: CEILING + 1}
     _put(box, sizes | {under: CEILING})
     for key, size in sizes.items():
@@ -1832,14 +1870,15 @@ def test_a_value_over_the_ceiling_fails_the_run_by_name_whatever_size_it_is_stor
 
 
 def test_a_copy_over_the_ceiling_that_the_rule_expires_passes_after_the_prune(
-    reused: ReusedBox, roots: config.Roots, clients: Path, tmp_path: Path
+    reused: ReusedBox,
+    opened: str,
+    roots: config.Roots,
+    clients: Path,
 ) -> None:
     """The ceiling reads the table as the prune left it: an expired copy over it fails a read before, and is gone."""
-    box = reused.unopened()
+    box = reused.holding(opened)
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
-    project = tmp_path / 'project'
-    _stack_init(operator, project, STACK)
-    copy = f'{settings.DATABASE}/.pulumi/history/{project.name}/{STACK}/{STACK}-1790591454000000001.checkpoint.json'
+    copy = f'{settings.DATABASE}/.pulumi/history/{PROJECT}/{STACK}/{STACK}-1790591454000000001.checkpoint.json'
     _put(box, {copy: OVER})
     _age(box, {copy})
 
@@ -1860,9 +1899,9 @@ def test_a_copy_over_the_ceiling_that_the_rule_expires_passes_after_the_prune(
 @pytest.mark.parametrize('over', [True, False], ids=['a row over the ceiling', 'every row within it'])
 def test_the_ceiling_runs_after_a_row_the_delete_kept_and_the_run_fails(
     reused: ReusedBox,
+    opened: str,
     roots: config.Roots,
     clients: Path,
-    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     over: bool,
 ) -> None:
@@ -1871,13 +1910,11 @@ def test_the_ceiling_runs_after_a_row_the_delete_kept_and_the_run_fails(
     With a row over the ceiling, the ceiling names it; with every row
     within it, the ceiling passes and the kept row alone fails the run.
     """
-    box = reused.unopened()
+    box = reused.holding(opened)
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
-    project = tmp_path / 'project'
-    _stack_init(operator, project, STACK)
-    history = f'{settings.DATABASE}/.pulumi/history/{project.name}/{STACK}/{STACK}-'
+    history = f'{settings.DATABASE}/.pulumi/history/{PROJECT}/{STACK}/{STACK}-'
     copies = {f'{history}179059145400000000{n}.checkpoint.json' for n in range(1, 3)}
-    big = f'{settings.DATABASE}/{BACKEND_STACKS}{project.name}/big.json'
+    big = f'{settings.DATABASE}/{BACKEND_STACKS}{PROJECT}/big.json'
     _put(box, dict.fromkeys(copies, CEILING // 2) | ({big: OVER} if over else {}))
     _age(box, copies)
     young = min(copies)
@@ -1901,7 +1938,7 @@ def test_the_ceiling_runs_after_a_row_the_delete_kept_and_the_run_fails(
 
 
 def test_the_program_does_what_the_census_with_its_prune_and_its_ceiling_does(
-    reused: ReusedBox, roots: config.Roots, clients: Path, tmp_path: Path
+    reused: ReusedBox, opened: str, roots: config.Roots, clients: Path, tmp_path: Path
 ) -> None:
     """`table.py`, run as an interpreter runs it, over a bundle and a settings file, against the same table twice.
 
@@ -1912,13 +1949,11 @@ def test_the_program_does_what_the_census_with_its_prune_and_its_ceiling_does(
     (`tests/test_state_table.py`), not here: `-I` leaves out the user's site
     directory, and the environment's packages stay reachable.
     """
-    box = reused.unopened()
+    box = reused.holding(opened)
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
-    project = tmp_path / 'project'
-    _stack_init(operator, project, STACK)
-    history = f'{settings.DATABASE}/.pulumi/history/{project.name}/{STACK}/{STACK}-'
+    history = f'{settings.DATABASE}/.pulumi/history/{PROJECT}/{STACK}/{STACK}-'
     aged = {f'{history}1790591454000000001.checkpoint.json': OVER, f'{history}1790591454000000002.checkpoint.json': 15}
-    rows = aged | {f'{settings.DATABASE}/{BACKEND_STACKS}{project.name}/big.json': OVER}
+    rows = aged | {f'{settings.DATABASE}/{BACKEND_STACKS}{PROJECT}/big.json': OVER}
 
     def fill() -> set[str]:
         _put(box, rows)
@@ -1956,7 +1991,10 @@ def test_the_program_does_what_the_census_with_its_prune_and_its_ceiling_does(
 
 
 def test_upkeep_runs_the_census_the_prune_and_the_ceiling_as_itself(
-    reused: ReusedBox, roots: config.Roots, clients: Path, tmp_path: Path
+    reused: ReusedBox,
+    opened: str,
+    roots: config.Roots,
+    clients: Path,
 ) -> None:
     """What the daily upkeep runs, as `upkeep`, over a table the backend created at its first open.
 
@@ -1964,11 +2002,9 @@ def test_upkeep_runs_the_census_the_prune_and_the_ceiling_as_itself(
     `upkeep` reads and deletes there it holds by the owner's default
     privileges, and as itself: it is no member of the owner.
     """
-    box = reused.unopened()
+    box = reused.holding(opened)
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
-    project = tmp_path / 'project'
-    _stack_init(operator, project, STACK)
-    copy = f'{settings.DATABASE}/.pulumi/history/{project.name}/{STACK}/{STACK}-1790591454000000001.checkpoint.json'
+    copy = f'{settings.DATABASE}/.pulumi/history/{PROJECT}/{STACK}/{STACK}-1790591454000000001.checkpoint.json'
     _put(box, {copy: CEILING // 2})
     _age(box, {copy})
     upkeep = _bundle(roots, box, clients, settings.UPKEEP_ROLE)
@@ -2005,7 +2041,7 @@ UPKEEP_REFUSED = {
 
 
 def test_upkeep_is_refused_every_write_but_a_delete_and_the_session_entry(
-    reused: ReusedBox, roots: config.Roots, clients: Path, tmp_path: Path
+    reused: ReusedBox, opened: str, roots: config.Roots, clients: Path
 ) -> None:
     """An insert, an update, a truncate, a drop, a create and a large object are each refused, and so is the session entry.
 
@@ -2013,8 +2049,7 @@ def test_upkeep_is_refused_every_write_but_a_delete_and_the_session_entry(
     deleting one, so each refusal is the role's grant and not a connection
     that never opened.
     """
-    box = reused.unopened()
-    _stack_init(_bundle(roots, box, clients, settings.OPERATOR_ROLE), tmp_path / 'project', STACK)
+    box = reused.holding(opened)
     upkeep = _bundle(roots, box, clients, settings.UPKEEP_ROLE)
     keys = _keys(box)
 
@@ -2051,42 +2086,61 @@ def _archive_sql(archive: Path) -> str:
     ).stdout
 
 
-def test_a_restore_leaves_upkeep_its_privileges_on_the_table_it_creates(
-    start: Start, ignition: dict[str, Any], roots: config.Roots, clients: Path, tmp_path: Path
+def test_an_archive_restores_into_a_box_just_replaced_whatever_box_it_is_from(
+    start: Start, reused: ReusedBox, roots: config.Roots, clients: Path, tmp_path: Path
 ) -> None:
-    """The table a restore creates again carries `upkeep`'s grant, from the restoring box's default privilege.
+    """A restore through the operator's bundle keeps the stack for both client roles, and gives `upkeep` its privileges on the table it creates again.
 
-    The restore's `--clean` drops the table and the restore, acting as the
-    owner, creates it again, which is what the default privilege applies to.
-    Twice: an archive from a box with no `upkeep`, the shape of every archive
-    of a box built before the role, which names no grant to it; and the dump
-    of the box that took it, which does name one, and whose grants the
-    restore does not replay.
+    Each archive lands the way `state-backend restore` lands one: through the
+    pooler, into a box just replaced, after `pulumi` has asked it what it
+    serves, which is the first use that creates the table. The restore's
+    `--clean` drops that table and the restore, acting as the owner, creates
+    it again, which is what the owner's default privilege applies to. Twice:
+
+    -   An archive from a box whose image superuser is `ci` and whose
+        `operator` is a second superuser, taken the way the nightly timer
+        takes one, `pg_dump -Fc` over the local socket. It names those two as
+        owners, and no `upkeep`, as every archive of a box built before that
+        role does.
+    -   `state-backend dump`'s own, over the operator's bundle and through
+        the pooler, of the box that took the first. It does name a grant to
+        `upkeep`, which the restore does not replay.
     """
-    before = start(_superusers(), [], settings.CI_ROLE)
-    written = table.Connection(
+    before = start(
+        _superusers(),
+        [
+            File(
+                PurePosixPath('/docker-entrypoint-initdb.d/00-roles.sql'),
+                f'CREATE ROLE {settings.OPERATOR_ROLE} LOGIN SUPERUSER;\n'.encode(),
+            )
+        ],
+        settings.CI_ROLE,
+    )
+    made_there = table.Connection(
         url=f'postgres://{settings.CI_ROLE}@{ADDRESS}:{before.port}/{settings.DATABASE}?sslmode=disable', env={}
     )
-    _stack_init(written, tmp_path / 'before', STACK)
-    archive = clients / 'without-upkeep.dump'
-    _ = archive.write_bytes(_podman('exec', before.name, 'pg_dump', '-Fc', '-U', settings.CI_ROLE, settings.DATABASE))
-    # The premise: the archive grants `upkeep` nothing.
-    assert settings.UPKEEP_ROLE not in _archive_sql(archive)
+    _stack_init(made_there, tmp_path / 'before', STACK)
+    nightly = clients / 'before.dump'
+    _ = nightly.write_bytes(_podman('exec', before.name, 'pg_dump', '-Fc', '-U', settings.CI_ROLE, settings.DATABASE))
+    listing = process_sessions.run(
+        [state.PG_RESTORE, '--list', str(nightly)], text=True, timeout=COMMAND_TIMEOUT, check=True
+    )
+    # The premises: the archive hands the table to a role the restoring one
+    # cannot become, and grants `upkeep` nothing.
+    assert f'TABLE public pulumi_state {settings.CI_ROLE}' in listing.stdout
+    assert settings.UPKEEP_ROLE not in _archive_sql(nightly)
 
-    restored = _appliance(start, ignition)
-    operator = _bundle(roots, restored, clients, settings.OPERATOR_ROLE)
-    assert state.stacks(operator) == []
-    state.pg_restore(operator, archive)
-    _upkeep_reads_and_deletes(restored, roots, clients)
-
-    again = clients / 'with-upkeep.dump'
-    state.pg_dump(operator, again)
-    target = _appliance(start, ignition)
-    operator = _bundle(roots, target, clients, settings.OPERATOR_ROLE)
-    assert state.stacks(operator) == []
-    state.pg_restore(operator, again)
-    assert _names(state.stacks(operator)) == [STACK]
-    _upkeep_reads_and_deletes(target, roots, clients)
+    dumped = clients / 'through-the-pooler.dump'
+    for archive in (nightly, dumped):
+        box = reused.unopened()
+        operator = _operator(box, roots, clients)
+        assert state.stacks(operator) == []
+        state.pg_restore(operator, archive)
+        for role in CLIENT_ROLES:
+            assert _names(state.stacks(_bundle(roots, box, clients, role))) == [STACK], (archive.name, role)
+        _upkeep_reads_and_deletes(box, roots, clients)
+        if archive == nightly:
+            state.pg_dump(operator, dumped)
 
 
 #: Where the Ignition delivers the script the image's initialization runs.
@@ -2106,7 +2160,7 @@ def _without_upkeep(ignition: dict[str, Any]) -> dict[str, Any]:
 
 
 def test_a_dump_of_a_box_with_upkeep_restores_into_a_box_without_it(
-    start: Start, ignition: dict[str, Any], roots: config.Roots, clients: Path, tmp_path: Path
+    start: Start, reused: ReusedBox, opened: str, ignition: dict[str, Any], roots: config.Roots, clients: Path
 ) -> None:
     """The restore takes no grant from the archive, so a role the archive names need not exist where it lands.
 
@@ -2114,10 +2168,8 @@ def test_a_dump_of_a_box_with_upkeep_restores_into_a_box_without_it(
     privilege, and the box it lands in has no such role: the box an earlier
     or a reverted build renders, which a replacement restores into.
     """
-    source = _appliance(start, ignition)
-    _stack_init(_bundle(roots, source, clients, settings.OPERATOR_ROLE), tmp_path / 'project', STACK)
     archive = clients / 'with-upkeep.dump'
-    state.pg_dump(_bundle(roots, source, clients, settings.OPERATOR_ROLE), archive)
+    state.pg_dump(_operator(reused.holding(opened), roots, clients), archive)
     # The premise: the archive names `upkeep` in grants of each kind.
     printed = _archive_sql(archive)
     assert re.search(
@@ -2127,7 +2179,7 @@ def test_a_dump_of_a_box_with_upkeep_restores_into_a_box_without_it(
 
     target = start.appliance(_without_upkeep(ignition))
     assert target.local(f"SELECT count(*) FROM pg_roles WHERE rolname = '{settings.UPKEEP_ROLE}'") == '0'
-    operator = _bundle(roots, target, clients, settings.OPERATOR_ROLE)
+    operator = _operator(target, roots, clients)
     assert state.stacks(operator) == []
     state.pg_restore(operator, archive)
 
@@ -2167,7 +2219,10 @@ def _status(text: str) -> dict[str, int]:
 
 
 def test_a_write_costs_its_server_process_no_more_than_the_multiple_the_cap_assumes(
-    reused: ReusedBox, roots: config.Roots, clients: Path, tmp_path: Path
+    reused: ReusedBox,
+    opened: str,
+    roots: config.Roots,
+    clients: Path,
 ) -> None:
     """The private memory of a server process writing a checkpoint, per byte of the value, held to `WRITE_MULTIPLE`.
 
@@ -2182,9 +2237,7 @@ def test_a_write_costs_its_server_process_no_more_than_the_multiple_the_cap_assu
     is a lower bound on the private peak: the case fails only on a write
     that is certainly dearer than the cap assumes.
     """
-    box = reused.unopened()
-    operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
-    _stack_init(operator, tmp_path / 'project', STACK)
+    box = reused.holding(opened)
     raw = 22_800_000
     value = '/tmp/kluster-test-value.json'
     _ = _podman(
@@ -2518,7 +2571,7 @@ def test_an_idle_server_process_of_one_role_yields_to_the_others_client(
             explain=partial(_cap_view, box, holders),
         )
 
-    assert _psql(operator, 'SELECT current_user') == 'state_owner'
+    assert _psql(operator, 'SELECT current_user') == OWNER
     _ = waiting.until(
         lambda: _client_backends(box),
         'the server processes of both roles are at the cap',
@@ -2526,27 +2579,6 @@ def test_an_idle_server_process_of_one_role_yields_to_the_others_client(
         holds=lambda serving: serving == cap,
         explain=partial(_cap_view, box, []),
     )
-
-
-def test_a_dump_through_the_pooler_restores_through_the_pooler(
-    start: Start, ignition: dict[str, Any], roots: config.Roots, clients: Path, tmp_path: Path
-) -> None:
-    """`state-backend dump` and `restore` reach the box through the pooler, and the round trip keeps the stack.
-
-    The dump is `state`'s own, over the operator's bundle, from one box; the
-    restore is `state`'s own into a second, which `pulumi` has only opened.
-    """
-    source, target = _appliance(start, ignition), _appliance(start, ignition)
-    _stack_init(_bundle(roots, source, clients, settings.CI_ROLE), tmp_path / 'project', STACK)
-    archive = clients / 'through-the-pooler.dump'
-
-    state.pg_dump(_bundle(roots, source, clients, settings.OPERATOR_ROLE), archive)
-    operator = _bundle(roots, target, clients, settings.OPERATOR_ROLE)
-    assert state.stacks(operator) == []
-    state.pg_restore(operator, archive)
-
-    for role in CLIENT_ROLES:
-        assert _names(state.stacks(_bundle(roots, target, clients, role))) == [STACK], role
 
 
 def _pooler_start_check(ignition: dict[str, Any], name: str) -> list[str]:
@@ -2700,7 +2732,7 @@ SYNC = (b'S', b'')
 
 
 def test_remove_binary_parameters_once_the_transaction_entry_keeps_a_statements_two_round_trips_together(
-    start: Start, capped: dict[str, Any], roots: config.Roots, clients: Path
+    reused_at_one: ReusedBox, roots: config.Roots, clients: Path
 ) -> None:
     """The tripwire on `binary_parameters=yes`: red once the pinned pooler serves a statement's two round trips alike.
 
@@ -2723,7 +2755,7 @@ def test_remove_binary_parameters_once_the_transaction_entry_keeps_a_statements_
     The control is the one round trip the parameter makes `lib/pq` send,
     executed as its own statement.
     """
-    box = start.appliance(capped)
+    box = reused_at_one.unopened()
     target = _bundle(roots, box, clients, settings.CI_ROLE)
     first, second = Wire(box.port, target, settings.CI_ROLE), Wire(box.port, target, settings.CI_ROLE)
     try:
@@ -2751,7 +2783,7 @@ def test_remove_binary_parameters_once_the_transaction_entry_keeps_a_statements_
 
 
 def test_a_pulumi_session_after_a_dump_and_a_restore_meets_the_default_search_path(
-    start: Start, capped: dict[str, Any], roots: config.Roots, clients: Path, tmp_path: Path
+    reused_at_one: ReusedBox, roots: config.Roots, clients: Path, tmp_path: Path
 ) -> None:
     """A restore empties `search_path` in its session, and that session is the session entry's, never a `pulumi` one.
 
@@ -2762,7 +2794,7 @@ def test_a_pulumi_session_after_a_dump_and_a_restore_meets_the_default_search_pa
     the setting there for the next. Through the session entry, the next
     `pulumi` run creates its table and reads its stack.
     """
-    box = start.appliance(capped)
+    box = reused_at_one.unopened()
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
     _stack_init(operator, tmp_path / 'project', STACK)
     archive = clients / 'leak.dump'
@@ -2799,7 +2831,7 @@ def test_a_certificate_names_the_one_role_it_logs_in_as_on_both_entries(
     posing = table.Connection(url=ci.url.replace(f'{settings.CI_ROLE}@', f'{settings.OPERATOR_ROLE}@', 1), env=ci.env)
     assert urllib_parse.urlsplit(posing.url).username == settings.OPERATOR_ROLE
 
-    assert _psql(ci, 'SELECT current_user') == 'state_owner'
+    assert _psql(ci, 'SELECT current_user') == OWNER
     for purpose in (bundle.Purpose.QUERY, bundle.Purpose.DUMP):
         with pytest.raises(table.StateError, match='certificate authentication failed'):
             _ = _psql(table.Connection(url=bundle.form(posing.url, purpose), env=posing.env), 'SELECT 1')
@@ -3031,7 +3063,7 @@ def _drained(raw: socket.socket) -> bytes:
 
 
 def test_remove_the_in_namespace_client_once_pasta_forwards_the_data_a_reset_follows(
-    start: Start, ignition: dict[str, Any], roots: config.Roots, clients: Path
+    reused: ReusedBox, roots: config.Roots, clients: Path
 ) -> None:
     """The tripwire on the layer above: red on CI's runner once its pasta forwards the pooler's alert ahead of the reset.
 
@@ -3066,7 +3098,7 @@ def test_remove_the_in_namespace_client_once_pasta_forwards_the_data_a_reset_fol
     stop it, the case skips, and fails on CI's runner, where its verdict is
     read.
     """
-    box = start.appliance(ignition)
+    box = reused.unopened()
     assert box.pooler is not None
     netns = (
         _podman('container', 'inspect', '--format', '{{.NetworkSettings.SandboxKey}}', _network_name(box.name))
@@ -3298,18 +3330,17 @@ def test_a_copy_is_superseded_when_its_stack_has_a_checkpoint_and_none_under_its
 
 def test_the_delete_takes_what_the_listing_selects_and_nothing_else_it_is_handed(
     reused: ReusedBox,
+    opened: str,
     roots: config.Roots,
     clients: Path,
-    tmp_path: Path,
 ) -> None:
     """`PRUNE_STATEMENT` reads `superseded`'s definition in Postgres's dialect, and agrees with it on every case above.
 
     Every group's keys go into one table, and the delete is handed all of
     them: what it deletes is what `superseded` selects from the same rows.
     """
-    box = reused.unopened()
+    box = reused.holding(opened)
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
-    _stack_init(operator, tmp_path / 'project', STACK)
     rows = _superseded_rows([key for case in SUPERSEDED for key in case[1]])
     values = ', '.join(f'(\'{row.key}\', \'{{"data":""}}\')' for row in rows)
     _ = box.local(f'INSERT INTO {BACKEND_TABLE} (key, data) VALUES {values}')
@@ -3344,6 +3375,7 @@ def test_a_key_is_the_kind_its_place_in_the_layout_says(path: str, kind: table.K
 
 def test_locks_lists_and_deletes_only_named_keys_through_the_pooler_with_mtls(
     reused: ReusedBox,
+    opened: str,
     roots: config.Roots,
     clients: Path,
     tmp_path: Path,
@@ -3354,13 +3386,11 @@ def test_locks_lists_and_deletes_only_named_keys_through_the_pooler_with_mtls(
     Setting ambient `PGSSL*` variables to nonexistent paths proves `locks` maps
     `target.env` explicitly into `psycopg.connect` without mutating `os.environ`.
     """
-    box = reused.unopened()
+    box = reused.holding(opened)
     ci = _bundle(roots, box, clients, settings.CI_ROLE)
-    project = tmp_path / 'project'
-    _stack_init(ci, project, STACK)
 
-    first_key = f'{settings.DATABASE}/{locks.LOCKS}organization/{project.name}/{STACK}/a-first.json'
-    second_key = f'{settings.DATABASE}/{locks.LOCKS}organization/{project.name}/{STACK}/b-second.json'
+    first_key = f'{settings.DATABASE}/{locks.LOCKS}organization/{PROJECT}/{STACK}/a-first.json'
+    second_key = f'{settings.DATABASE}/{locks.LOCKS}organization/{PROJECT}/{STACK}/b-second.json'
     first_payload = base64.b64encode(
         json.dumps(
             {
@@ -3401,8 +3431,7 @@ def test_locks_lists_and_deletes_only_named_keys_through_the_pooler_with_mtls(
 
 
 def test_locks_statement_timeout_does_not_leak_across_the_pooled_backend(
-    start: Start,
-    capped: dict[str, Any],
+    reused_at_one: ReusedBox,
     roots: config.Roots,
     clients: Path,
 ) -> None:
@@ -3412,7 +3441,7 @@ def test_locks_statement_timeout_does_not_leak_across_the_pooled_backend(
     process to both clients in turn; session-scoped `set_config(..., false)`
     would leave `30000` on that server process for the next client.
     """
-    box = start.appliance(capped)
+    box = reused_at_one.unopened()
     ci = _bundle(roots, box, clients, settings.CI_ROLE)
     with locks.session(ci, what='the timeout scope probe', read_only=True, timeout=30) as cur:
         cur.execute('SELECT pg_backend_pid(), current_setting(%s)', ('statement_timeout',))
@@ -3426,8 +3455,7 @@ def test_locks_statement_timeout_does_not_leak_across_the_pooled_backend(
 
 
 def test_locks_bounds_a_wait_in_pgbouncers_queue_when_the_timer_fires(
-    start: Start,
-    capped: dict[str, Any],
+    reused_at_one: ReusedBox,
     roots: config.Roots,
     clients: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -3438,7 +3466,7 @@ def test_locks_bounds_a_wait_in_pgbouncers_queue_when_the_timer_fires(
     linked yet, so `locks.session` shuts down its pinned duplicate socket after
     `cancel_safe` to bound a wait inside `query_wait_timeout`.
     """
-    box = start.appliance(capped)
+    box = reused_at_one.unopened()
     ci = _bundle(roots, box, clients, settings.CI_ROLE)
     timers = dormant_timer.install(monkeypatch, locks.threading)
     caught: list[BaseException] = []

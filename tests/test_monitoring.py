@@ -35,6 +35,7 @@ from typing import Any, cast
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import apps_program
+import crd_bundle
 import image_busybox
 import pinned_tools
 import process_sessions
@@ -81,7 +82,7 @@ from kluster.components.monitoring import (
     rules,
     scrape_jobs,
 )
-from kluster.components.monitoring.operator_objects import type_token
+from kluster.components.monitoring.operator_objects import GROUP, type_token
 from kluster.components.monitoring.rules import (
     CLOUD_NODES_UNREAD,
     HEARTBEAT,
@@ -2426,19 +2427,11 @@ def test_the_alert_margin_lies_inside_the_renewal_window() -> None:
 # -- The workaround layer: what it gives up ---------------------------------------------
 
 
-#: The definitions the program's custom resources are generated from, as
-#: `update_crds` bundled them from the pinned charts.
-BUNDLE = ROOT / 'packages' / 'crds' / 'crds.yaml'
-
-
 def _spec_schemas() -> dict[tuple[str, str], Mapping[str, Any]]:
-    """Each bundled definition's `spec` schema, by `apiVersion` and kind."""
+    """The `spec` schema of each of the operator's definitions, by `apiVersion` and kind."""
     schemas: dict[tuple[str, str], Mapping[str, Any]] = {}
-    for loaded in yaml.safe_load_all(BUNDLE.read_text()):
-        document = cast('dict[str, Any] | None', loaded)
-        if not isinstance(document, dict) or document.get('kind') != 'CustomResourceDefinition':
-            continue
-        body = document['spec']
+    for definition in crd_bundle.definitions(GROUP):
+        body = definition['spec']
         for version in body['versions']:
             spec = version['schema']['openAPIV3Schema']['properties'].get('spec')
             if spec is not None:
@@ -3121,7 +3114,8 @@ class Stand:
 def stand_fixture(shells: Mapping[str, Path], rclone: Path, tmp_path: Path) -> Iterator[Stand]:
     with s3_server.serving() as server, _ExpositionServer(tmp_path / 'store-metrics') as store:
         server.bucket(conventions.BUCKET_BACKUP)
-        serving = threading.Thread(target=store.serve_forever, daemon=True)
+        # `shutdown` waits for the loop's next poll, which is half a second apart by default.
+        serving = threading.Thread(target=store.serve_forever, args=(0.01,), daemon=True)
         serving.start()
         try:
             yield Stand(image_busybox.pins_of(VERSIONS_CONFIG), shells, rclone, server, store)
@@ -4050,7 +4044,8 @@ def test_vmalert_counts_each_rule_the_recent_store_refuses_as_the_alert_reads_it
     """The declared expressions, over what vmalert publishes, report each rule the store refused where it refused a few, and the one alert for all where it refused as many as that stands for.
 
     The store is started with the arguments the program gives the recent one,
-    but that it keeps a request waiting for a fifth of a second. What
+    but that it keeps a request waiting for some milliseconds alone, and
+    vmalert starts on its group at once. What
     vmalert counted once each refusal shows is written to the store as the
     growth of each minute of the longer span, and the store is asked the two
     expressions.
@@ -4063,7 +4058,7 @@ def test_vmalert_counts_each_rule_the_recent_store_refuses_as_the_alert_reads_it
         '-httpListenAddr=127.0.0.1:0',
         f'-storageDataPath={tmp_path / "store"}',
         *(f'-{flag}={value}' for flag, value in _values(applied)['vmsingle']['spec']['extraArgs'].items()),
-        '-search.maxQueueDuration=200ms',
+        '-search.maxQueueDuration=20ms',
         '-loggerLevel=ERROR',
     ]
     unheard = process_sessions.DEVNULL
@@ -4079,6 +4074,7 @@ def test_vmalert_counts_each_rule_the_recent_store_refuses_as_the_alert_reads_it
             f'-remoteWrite.url=http://127.0.0.1:{port}',
             '-notifier.blackhole',
             '-evaluationInterval=1s',
+            '-group.maxStartDelay=1ms',
             '-httpListenAddr=127.0.0.1:0',
             '-loggerLevel=ERROR',
         ]

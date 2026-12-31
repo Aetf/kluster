@@ -777,9 +777,15 @@ class Start:
         _ = podman('stop', f'--time={COMMAND_TIMEOUT // 2}', self._name)
         return self._command.wait(timeout=COMMAND_TIMEOUT)
 
-    def kill(self) -> None:
-        _ = podman('kill', self._name)
-        _ = self._command.wait(timeout=COMMAND_TIMEOUT)
+
+#: The pause of the container's script between two looks at syncthing's API,
+#: and the one it has here, which says how soon it goes on and nothing of what
+#: it does.
+PAUSE, BRISK = 'sleep 1\n', 'sleep 0.1\n'
+
+
+def brisk(text: str) -> str:
+    return text.replace(PAUSE, BRISK)
 
 
 class Instance:
@@ -788,7 +794,10 @@ class Instance:
     def __init__(self, monitor: Recorder, holder: str, reference: str, scratch: Path) -> None:
         self._pod = pod_of(monitor, namespace=syncthing_app.NAME)
         self._container = container_of(self._pod)
-        self._files = config_files(monitor, self._pod, self._container, namespace=syncthing_app.NAME)
+        self._files = {
+            path: brisk(text)
+            for path, text in config_files(monitor, self._pod, self._container, namespace=syncthing_app.NAME).items()
+        }
         self._holder = holder
         self._reference = reference
         self._scratch = scratch
@@ -933,77 +942,53 @@ def kept_home_fixture(declared: Recorder, merge_path: str, tmp_path_factory: pyt
         return instance.shell('tar -C "$1" -cf - .', syncthing_app.HOME)
 
 
-@pytest.fixture(name='instance')
-def instance_fixture(declared: Recorder, kept_home: bytes, tmp_path: Path) -> Generator[Instance]:
+@pytest.mark.timeout(INSTANCE_CASE_TIMEOUT)
+def test_a_home_drops_its_index_ids_at_the_start_that_records_it_and_at_no_other(
+    declared: Recorder, kept_home: bytes, tmp_path: Path
+) -> None:
+    """One home through its starts, each of which finds `KNOWN_ID` in its index.
+
+    1.  **Its API has not answered.** What syncthing serves while it opens
+        its index, ahead of the drop, is no answer of its API, so the start
+        leaves no record; and a stop reaches syncthing at such a start too.
+    2.  **The home has no record**, and its index lists a folder with no
+        database. The IDs are dropped and the home is recorded. syncthing
+        ends with an error at a start that drops the IDs of such an index,
+        and repairs it at one that does not.
+    3.  **The home is as the last start left it**: the IDs are kept.
+    4.  **The home was restored over the files that stand**: the IDs are
+        dropped again, and the home, whose index is sound, is recorded. It is
+        the restore that leaves the witness most like itself, since restic
+        sets the times of a file whose content stands, which keeps its inode.
+    """
     with instance_over(declared, tmp_path, kept_home) as instance:
-        yield instance
+        with instance.start(command=instance.command_while_opening) as opening:
+            opening.until(lambda: instance.healthy() and instance.asked_twice_while_opening())
+            assert not instance.recorded(), 'recorded before its API answered'
+            assert opening.stop() == 0, 'a stop did not reach syncthing before its API answered'
+        assert not instance.recorded(), 'recorded by a start whose API never answered'
 
+        instance.give_known_ids()
+        with instance.index() as index, closing(sqlite3.connect(index / 'main.db')) as database, database:
+            _ = database.execute("INSERT INTO folders (folder_id) VALUES ('no-database')")
+        with instance.start() as first:
+            first.until(instance.recorded)
+            assert instance.healthy(), 'recorded, and does not answer'
+            assert first.stop() == 0
+        assert not instance.keeps_the_known_ids(), 'a home with no record kept its index IDs'
 
-@pytest.mark.timeout(INSTANCE_CASE_TIMEOUT)
-def test_a_home_with_no_record_drops_its_index_ids_at_one_start_and_keeps_them_at_the_next(instance: Instance) -> None:
-    with instance.start() as first:
-        first.until(instance.recorded)
-        assert first.stop() == 0
-    assert not instance.keeps_the_known_ids()
+        instance.give_known_ids()
+        with instance.start() as second:
+            second.until(instance.healthy)
+            assert second.stop() == 0
+        assert instance.keeps_the_known_ids(), 'a home as the last start left it dropped its index IDs'
 
-    instance.give_known_ids()
-    with instance.start() as second:
-        second.until(instance.healthy)
-        assert second.stop() == 0
-    assert instance.keeps_the_known_ids()
-
-
-@pytest.mark.timeout(INSTANCE_CASE_TIMEOUT)
-def test_a_home_restored_over_the_files_that_stand_drops_its_index_ids_again(instance: Instance) -> None:
-    """The restore that leaves the witness most like itself: restic sets the times of a file whose content stands, which keeps its inode."""
-    with instance.start() as first:
-        first.until(instance.recorded)
-        _ = first.stop()
-    instance.give_known_ids()
-    _ = instance.shell(r'find "$1" -type f -exec touch -r {} {} \;', syncthing_app.HOME)
-
-    with instance.start() as restored:
-        restored.until(instance.healthy)
-        _ = restored.stop()
-
-    assert not instance.keeps_the_known_ids()
-
-
-@pytest.mark.timeout(INSTANCE_CASE_TIMEOUT)
-def test_a_start_killed_before_its_api_answers_leaves_no_record_and_the_next_drops_again(instance: Instance) -> None:
-    """What syncthing serves while it opens its index, ahead of the drop, is no answer of its API."""
-    with instance.start(command=instance.command_while_opening) as killed:
-        killed.until(instance.asked_twice_while_opening)
-        killed.kill()
-    assert not instance.recorded()
-
-    instance.give_known_ids()
-    with instance.start() as after:
-        after.until(instance.recorded)
-        _ = after.stop()
-    assert not instance.keeps_the_known_ids()
-
-
-@pytest.mark.timeout(INSTANCE_CASE_TIMEOUT)
-def test_an_index_that_lists_a_folder_with_no_database_is_repaired_and_its_ids_dropped(instance: Instance) -> None:
-    """syncthing ends with an error at a start that drops the IDs of such an index, and repairs it at one that does not."""
-    with instance.index() as index, closing(sqlite3.connect(index / 'main.db')) as database, database:
-        _ = database.execute("INSERT INTO folders (folder_id) VALUES ('no-database')")
-
-    with instance.start() as start:
-        start.until(instance.recorded)
-        assert instance.healthy()
-        _ = start.stop()
-
-    assert not instance.keeps_the_known_ids()
-
-
-@pytest.mark.timeout(INSTANCE_CASE_TIMEOUT)
-def test_a_stop_reaches_syncthing_at_a_start_whose_api_has_not_answered(instance: Instance) -> None:
-    with instance.start(command=instance.command_while_opening) as start:
-        start.until(instance.healthy)
-
-        assert start.stop() == 0
+        _ = instance.shell(r'find "$1" -type f -exec touch -r {} {} \;', syncthing_app.HOME)
+        with instance.start() as restored:
+            # The API first: the script removes the old record before it starts syncthing.
+            restored.until(lambda: instance.healthy() and instance.recorded())
+            assert restored.stop() == 0
+        assert not instance.keeps_the_known_ids(), 'a restored home kept its index IDs'
 
 
 # -- what syncthing keeps of the configuration it is given ---------------------------

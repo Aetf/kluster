@@ -446,11 +446,25 @@ def history_store(binary: Path, data: Path, flags: Sequence[str] = ()) -> Genera
         yield served
 
 
-@pytest.fixture
-def store(binary: Path, tmp_path: Path) -> Iterator[Store]:
-    """A history store of the case's own."""
-    with history_store(binary, tmp_path / 'store') as served:
+@pytest.fixture(scope='module')
+def one_store(binary: Path, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Store]:
+    """The history store the cases use in turn, through `store`."""
+    with history_store(binary, tmp_path_factory.mktemp('store') / 'data') as served:
         yield served
+
+
+@pytest.fixture
+def store(one_store: Store) -> Store:
+    """A history store that holds nothing: the module's, with every series an earlier case wrote deleted.
+
+    A series written again after its deletion is a new one to the store, which
+    shares no sample with the deleted one.
+    """
+    every = urllib.parse.urlencode({'match[]': '{__name__!=""}'})
+    _ = one_store.request('POST', f'/api/v1/admin/tsdb/delete_series?{every}')
+    held = one_store.request('GET', f'/api/v1/export?{every}&start=0')
+    assert held == b'', f'the emptied store holds {held[:300]!r}'
+    return one_store
 
 
 #: vmagent as the API server finds it: its Service, by the operator's labels.
@@ -552,7 +566,8 @@ class ApiServer:
 def serving(store: Store) -> Generator[ApiServer]:
     """A stand-in API server in front of `store`, serving until the block ends."""
     stand_in = ApiServer(store)
-    thread = threading.Thread(target=stand_in.server.serve_forever, daemon=True)
+    # `shutdown` waits for the loop's next poll, which is half a second apart by default.
+    thread = threading.Thread(target=stand_in.server.serve_forever, args=(0.01,), daemon=True)
     thread.start()
     try:
         yield stand_in
@@ -935,7 +950,7 @@ def _fed(reading: Reading) -> bool:
 def test_a_recorded_period_is_read_by_every_reading_of_what_the_design_records(
     store: Store, api: cluster.Kubectl, tmp_path: Path
 ) -> None:
-    """Each reading of the recorded files and of etcd, from its own expression, has a series on every control plane.
+    """Each reading of the recorded files and of etcd, from its own expression, has a series on every control plane, and a rate reads as the rate its counter grew at.
 
     A reading of the cluster as a whole, with no node, has its one series.
     """
@@ -952,17 +967,9 @@ def test_a_recorded_period_is_read_by_every_reading_of_what_the_design_records(
     expected = {reading.name: nodes if 'node' in reading.per else ['-'] for reading in fed}
     assert {name: on for name, on in found.items() if on != expected[name]} == {}
 
-
-def test_a_reading_of_a_recorded_period_is_the_rate_the_counters_grew_at(
-    store: Store, api: cluster.Kubectl, tmp_path: Path
-) -> None:
-    path = tmp_path / 'recording'
-    _ = recording(path, dt.timedelta(minutes=20), StandIns(Clock()))
-    _ = history.import_file(path, api)
-    store.flushed()
     pressure = _reading('node_cpu_pressure_some', dt.timedelta(minutes=10))
     values = {str(row['metric']['node']): float(row['value'][1]) for row in store.query(pressure.expr, READ_AT)}
-    assert values == pytest.approx(dict.fromkeys((node.name for node in NODES), CPU_WAITING))
+    assert values == pytest.approx(dict.fromkeys(nodes, CPU_WAITING))
 
 
 @dataclass(frozen=True)
@@ -1041,7 +1048,7 @@ def test_an_import_cut_off_partway_writes_the_rest_when_run_again_but_for_at_mos
     store: Store, server: ApiServer, api: cluster.Kubectl, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / 'recording'
-    _ = recording(path, dt.timedelta(minutes=5), StandIns(Clock()))
+    _ = recording(path, dt.timedelta(minutes=2), StandIns(Clock()))
     monkeypatch.setattr(history, 'CHUNK', 500)
     server.refuses_post = lambda n: n == 3
     with pytest.raises(Refused):
@@ -1255,7 +1262,10 @@ STEADY: Mapping[str, Callable[[int], bool]] = {'steady': lambda _s: False}
 
 
 def scene(
-    until: int, members: Mapping[str, Member] | None = None, pods: Mapping[str, Callable[[int], bool]] = STEADY
+    until: int,
+    members: Mapping[str, Member] | None = None,
+    pods: Mapping[str, Callable[[int], bool]] = STEADY,
+    readings: Sequence[Reading] = READINGS,
 ) -> list[str]:
     """Every control plane's series and kube-state-metrics' of `pods`, from `G0` for `until` minutes, as vmagent writes them.
 
@@ -1264,10 +1274,18 @@ def scene(
     an Envoy that counts no error of the gate's check and no request of one
     route; and the records of the routes' and the gate's check's time, whose
     inputs the history does not keep, at 0, as no request reads.
+
+    Of all these, only the series `readings` read are written, by their
+    metrics: most cases judge one reading, and a scene of seven hours holds
+    some two hundred thousand samples.
     """
+    read = frozenset(selector.metric for reading in readings for selector in selectors(reading.expr)) | {
+        reading.record for reading in readings
+    }
     members = members or {}
     step = int(SCRAPE_INTERVAL.total_seconds())
     fsyncs = FSYNCS * step
+    kubespan = _reading('kubespan_paths_reachable').record
     lines: list[str] = []
     for node in NODES:
         member, counters = members.get(node.name, Member()), _Counters()
@@ -1318,19 +1336,18 @@ def scene(
             )
             at_ms = (G0 + seconds) * 1000
             at = f'node="{node.name}"'
-            lines.append(_line_of(stalled, f'job="{KUBELET_JOB}",{at}', at_ms))
+            samples: list[tuple[str, _Sample]] = [(f'job="{KUBELET_JOB}",{at}', stalled)]
             if member.etcd(seconds):
-                lines.extend(_line_of(sample, f'job="{ETCD_JOB}",{at}', at_ms) for sample in etcd)
+                samples += ((f'job="{ETCD_JOB}",{at}', sample) for sample in etcd)
             if member.exporter(seconds):
-                lines.extend(_line_of(sample, f'job="{NODE_EXPORTER_JOB}",{at}', at_ms) for sample in exporter)
+                samples += ((f'job="{NODE_EXPORTER_JOB}",{at}', sample) for sample in exporter)
             server = f'job="{APISERVER_JOB}",instance="{node.name}:6443"'
-            lines.append(_line_of(('up', '', int(member.answering(seconds))), server, at_ms))
-            lines.append(
-                _line_of((f'{conventions.OCI_BLOCKSTORE_METRICS}_VolumeThrottledIOs', 'volume="boot"', 0), at, at_ms)
-            )
+            samples.append((server, ('up', '', int(member.answering(seconds)))))
+            samples.append((at, (f'{conventions.OCI_BLOCKSTORE_METRICS}_VolumeThrottledIOs', 'volume="boot"', 0)))
             if (reachable := member.kubespan(seconds)) is not None:
-                lines.append(_line_of((_reading('kubespan_paths_reachable').record, '', reachable), at, at_ms))
-    for pod, unscheduled in pods.items():
+                samples.append((at, (kubespan, '', reachable)))
+            lines.extend(_line_of(sample, leading, at_ms) for leading, sample in samples if sample[0] in read)
+    for pod, unscheduled in pods.items() if 'kube_pod_status_scheduled' in read else ():
         labels = f'job="{KUBE_STATE_METRICS_JOB}",namespace="{POD_NAMESPACE}",pod="{pod}",uid="uid-{pod}"'
         for seconds in range(0, until * 60 + 1, step):
             waiting = unscheduled(seconds)
@@ -1348,8 +1365,9 @@ def scene(
         f'{_reading("route_seconds").record}{{envoy_cluster_name="{ROUTE_CLUSTER}"}} 0',
         f'{_reading("gate_check_seconds").record} 0',
     )
+    kept = [line for line in at_rest if re.split(r'[{ ]', line, maxsplit=1)[0] in read]
     for seconds in range(0, until * 60 + 1, step):
-        lines.extend(f'{line} {(G0 + seconds) * 1000}' for line in at_rest)
+        lines.extend(f'{line} {(G0 + seconds) * 1000}' for line in kept)
     return lines
 
 
@@ -1427,7 +1445,7 @@ def _judged(
 ) -> gate.Judged:
     """The gate's run of `readings` over `window` less `exclude` and `uplink_down`, of a scene that runs past the window's end, `members` changed."""
     arguments = _arguments(window, exclude, uplink_down)
-    _written(store, scene(window[1] + 5, members, pods))
+    _written(store, scene(window[1] + 5, members, pods, readings))
     return gate.judge(arguments, api, now=_now(arguments), readings=readings)
 
 
@@ -1822,7 +1840,8 @@ def test_a_platform_containers_restarts_are_printed_beside_their_baseline_and_de
     The restarts' budget binds an application's containers alone, so the
     platform's are the series it does not bind, printed as a diagnostic is.
     """
-    _written(store, scene(WINDOW[1] + 5))
+    reading = _reading('container_restarts')
+    _written(store, scene(WINDOW[1] + 5, readings=[reading]))
     labels = (
         f'job="{KUBE_STATE_METRICS_JOB}",namespace="{conventions.CILIUM_NAMESPACE}",'
         'pod="cilium-operator-6d5f",container="operator"'
@@ -1833,7 +1852,6 @@ def test_a_platform_containers_restarts_are_printed_beside_their_baseline_and_de
         for s in range(0, (WINDOW[1] + 5) * 60 + 1, step)
     ]
     _written(store, restarts)
-    reading = _reading('container_restarts')
     arguments = _arguments()
     judged = gate.judge(arguments, proxied, now=_now(arguments), readings=[reading])
     member = f'container="operator",namespace="{conventions.CILIUM_NAMESPACE}",pod="cilium-operator-6d5f"'

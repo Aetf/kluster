@@ -101,7 +101,8 @@ def post(path, body):
 
 
 def held(node):
-    # By their stream, as the check asks: the store finds a new one by it a moment after it holds its lines.
+    # By their stream, as the check asks: the store finds a new one by it once it has flushed, which it does by itself each second.
+    post('/internal/force_flush', '')
     query = f'{{file="{given["file"]}",node="{node}"}}'
     return len(post('/select/logsql/query', urllib.parse.urlencode({'query': query})).splitlines())
 
@@ -194,6 +195,8 @@ def _runs(run: Run, steps: list[dict[str, Any]], cache: Path) -> list[dict[str, 
             *(f'-{flag}={value}' for flag, value in agent['extraArgs'].items()),
             f'-remoteWrite.url={remote["url"]}',
             '-httpListenAddr=127.0.0.1:0',
+            # How long it gathers lines before it sends them, a second by default.
+            '-remoteWrite.flushInterval=20ms',
         ],
         'node_variable': node_variable['name'],
         'retention': conventions.duration(logs.RETENTION),

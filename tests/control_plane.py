@@ -304,10 +304,14 @@ def running(label: str, files: Path, *, controllers: tuple[str, ...] = ()) -> Ge
     names = (*_SERVER_IMAGES, *(('kube-controller-manager',) if controllers else ()))
     images = {name: pinned_image.pulled(CONTROL_PLANE_PINS[name]) for name in names}
     key = ec.generate_private_key(ec.SECP256R1())
-    _ = (files / 'sa.key').write_bytes(key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()))
-    _ = (files / 'sa.pub').write_bytes(key.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
+    delivered = files / 'server'
+    delivered.mkdir()
+    _ = (delivered / 'sa.key').write_bytes(key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()))
+    _ = (delivered / 'sa.pub').write_bytes(
+        key.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo)
+    )
     token = uuid.uuid4().hex
-    _ = (files / 'tokens.csv').write_text(f'{token},{ADMIN},{ADMIN},"system:masters"\n')
+    _ = (delivered / 'tokens.csv').write_text(f'{token},{ADMIN},{ADMIN},"system:masters"\n')
     kubeconfig = files / 'kubeconfig'
     _ = kubeconfig.write_text(json.dumps(_kubeconfig(token, SERVER_PORT)))
     home = files / 'client'
@@ -343,8 +347,7 @@ def running(label: str, files: Path, *, controllers: tuple[str, ...] = ()) -> Ge
             '--token-auth-file=/tokens.csv', '--anonymous-auth=false', '--authorization-mode=AlwaysAllow',
             '--allow-privileged=true',
         )  # fmt: skip
-        for name in ('sa.key', 'sa.pub', 'tokens.csv'):
-            _ = podman('cp', str(files / name), f'{server}:/{name}')
+        _ = podman('cp', f'{delivered}/.', f'{server}:/')
         _ = podman('start', server)
         apiserver = ApiServer(kubectl, home, label, etcd, kubeconfig)
         _ = waiting.until(
