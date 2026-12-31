@@ -123,7 +123,7 @@ CENSUS: tuple[Entry, ...] = (
         # own and fills each entry from the state's `backends.<i>.*`; OCI
         # takes the list as the set's membership.
         reads=(
-            'oracle/terraform-provider-oci 64ee58abc128, '
+            'oracle/terraform-provider-oci d48929160dad, '
             'internal/service/network_load_balancer/network_load_balancer_backend_set_resource.go, '
             '`Update` and `mapToNlbBackendDetails`'
         ),

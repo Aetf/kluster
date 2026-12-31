@@ -196,36 +196,44 @@ def console() -> Generator[None]:
     is not incremental, so it would close every handler the process holds -- a
     test run's log file among them -- and what it set would outlast the run.
     `main` runs inside other processes as well as its own, a test run's
-    included, so it attaches a handler, sets the level and stops propagation
+    included, so it attaches its handlers, sets the level and stops propagation
     for the run, and puts back what it found when the run ends, however it
     ends. Propagation is off so that a process whose root logger prints does
-    not print each line twice. The stream is the `sys.stdout` of the moment
-    the run starts, rather than the one the module was imported under.
+    not print each line twice. The streams are the `sys.stdout` and
+    `sys.stderr` of the moment the run starts, rather than the ones the module
+    was imported under.
 
     Every line printed for the length of the run goes through `tqdm.write`,
     which clears the progress bars a download draws, prints the line and draws
     them again; printed straight to the stream, a line lands in the middle of
-    a bar. Two loggers print during a run: the package logger, through the
-    handler attached here, and the root logger, for every record from outside
-    the package -- a library's warning among them -- which a process with no
-    handler of its own prints through `logging.lastResort`. Both are
-    redirected. `logging_redirect_tqdm` swaps each one's console handler for a
-    writer of its own that keeps its formatter and stream, gives a logger that
-    has none a writer to stderr, and puts the handlers back as it exits. Its
-    default is the root logger alone, which the package's records never reach
-    with propagation off, so the package logger is named beside it.
+    a bar. Two loggers print during a run: the package logger, on stdout, and
+    the root logger, on stderr, for every record from outside the package -- a
+    library's warning among them. Both are redirected. `logging_redirect_tqdm`
+    swaps a logger's console handlers for one writer of its own, which keeps
+    the first one's formatter and stream, and puts the handlers back as it
+    exits. It passes over a logger that has none, and a root logger without a
+    handler prints through `logging.lastResort`, straight to the stream, so the
+    root logger is given a handler here as well. Attached last, it gives way to
+    a console handler the process already has, and no line is printed twice.
+    The redirect's default is the root logger alone, which the package's
+    records never reach with propagation off, so the package logger is named
+    beside it.
     """
     logger = logging.getLogger(LOG_NAME)
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(logging.Formatter(LINE_FORMAT, datefmt=DATE_FORMAT))
+    outside = logging.StreamHandler(sys.stderr)
     level, propagate = logger.level, logger.propagate
     logger.addHandler(handler)
+    logging.root.addHandler(outside)
     logger.setLevel(logging.INFO)
     logger.propagate = False
     try:
         with logging_redirect_tqdm(loggers=[logging.root, logger]):
             yield
     finally:
+        logging.root.removeHandler(outside)
+        outside.close()
         logger.removeHandler(handler)
         handler.close()
         logger.setLevel(level)

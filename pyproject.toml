@@ -135,7 +135,8 @@ dev = [
     "pytest-asyncio>=1.4.0,<2",
     "ruff>=0.17.1,<0.18",
     "basedpyright>=1.39.10,<2",
-    "import-linter>=2.14,<3",
+    # The first release that reads a contract's `ignored_imports` by that name.
+    "import-linter>=2.18,<3",
     "pytest-timeout>=2.4.0,<3",
     "pytest-xdist>=3.8.0,<4",
     # What `tests/test_dependency_bounds.py` reads a requirement's range and
@@ -590,7 +591,7 @@ forbidden_modules = [
     "kluster.scripts.interpreter",
     "kluster.scripts.manual_run",
 ]
-ignore_imports = [
+ignored_imports = [
     "kluster.scripts.stack_plan.local -> kluster.scripts.ci_stack",
     "kluster.scripts.stack_plan.local -> kluster.scripts.manual_run",
 ]

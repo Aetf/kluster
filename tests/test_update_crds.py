@@ -1175,10 +1175,10 @@ def test_a_warning_from_outside_the_package_under_a_progress_bar_goes_through_tq
 ) -> None:
     """A library's warning logged while a bar is drawn is handed to `tqdm.write` as well.
 
-    The record propagates to the root logger, which the console gives no
-    handler, and which is redirected beside the package logger: in a process
-    with no handler of its own, the record would otherwise print through
-    `logging.lastResort`, straight to stderr.
+    The record propagates to the root logger, which has a console handler for
+    the length of the run and is redirected beside the package logger: in a
+    process with no handler of its own, the record would otherwise print
+    through `logging.lastResort`, straight to stderr.
     """
     library = logging.getLogger('a_library_beside_update_crds')
 

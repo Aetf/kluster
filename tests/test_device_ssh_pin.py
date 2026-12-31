@@ -192,14 +192,18 @@ async def interposer(keys: Keys) -> AsyncGenerator[asyncssh.SSHAcceptor]:
 
 
 #: Where asyncssh's defaults take X.509 host trust from: a bundle of
-#: authorities, and a directory of them named by subject hash.
+#: authorities, and a directory of them that OpenSSL looks an issuer up in.
 TRUST_LOCATIONS = ('ca-bundle.crt', 'crt')
 
 
-#: asyncssh builds and checks X.509 certificates through pyOpenSSL calls that
-#: pyOpenSSL has deprecated. The warning is about asyncssh's code, which no
-#: case here can change, so the cases that touch certificates are muted for it.
-X509_DEPRECATIONS = pytest.mark.filterwarnings(r'ignore:X509\.\w+ is deprecated:DeprecationWarning')
+def _name_in_directory(authority: SSHX509Certificate) -> str:
+    """The file name OpenSSL finds an authority by in a directory of them.
+
+    It is OpenSSL's hash of the authority's subject, in eight hexadecimal
+    digits, and a sequence number. asyncssh hands OpenSSL the directory and
+    computes no hash itself.
+    """
+    return f'{authority.x509_cert.openssl_cert.subject_name_hash():08x}.0'
 
 
 @pytest.fixture(params=TRUST_LOCATIONS)
@@ -208,8 +212,8 @@ def certificate(request: pytest.FixtureRequest, keys: Keys, ambient: AmbientInpu
 
     The certificate names the address the session dials, which is the check
     asyncssh makes of it beside the chain. The authority goes where the
-    parameter says: into the bundle, or into the directory under the name
-    asyncssh looks it up by -- the issuer's hash and a sequence number.
+    parameter says: into the bundle, or into the directory under the name it
+    is looked up by there (`_name_in_directory`).
     """
     location = str(request.param)
     authority = _ed25519()
@@ -224,7 +228,7 @@ def certificate(request: pytest.FixtureRequest, keys: Keys, ambient: AmbientInpu
         (dot_ssh / location).write_bytes(pem)
     else:
         (dot_ssh / location).mkdir()
-        (dot_ssh / location / f'{certificate.issuer_hash}.0').write_bytes(pem)
+        (dot_ssh / location / _name_in_directory(authority_certificate)).write_bytes(pem)
     return certificate
 
 
@@ -252,7 +256,6 @@ async def test_a_server_presenting_another_key_is_refused(keys: Keys, interposer
     assert isinstance(refused.value.__cause__, asyncssh.HostKeyNotVerifiable)
 
 
-@X509_DEPRECATIONS
 @pytest.mark.asyncio
 async def test_a_certificate_from_an_authority_in_home_does_not_stand_in_for_the_pin(
     keys: Keys, certified_interposer: asyncssh.SSHAcceptor
@@ -328,7 +331,6 @@ async def test_control_a_default_client_trusts_the_planted_known_hosts(
     assert completed.stdout == ANSWER
 
 
-@X509_DEPRECATIONS
 @pytest.mark.asyncio
 async def test_control_a_default_client_trusts_the_planted_authority_over_the_pin(
     keys: Keys, certified_interposer: asyncssh.SSHAcceptor

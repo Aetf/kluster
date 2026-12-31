@@ -58,7 +58,7 @@ def _contract_layout() -> tuple[tuple[str, ...], list[tuple[str, str]]]:
         for field in ('layers', 'source_modules', 'forbidden_modules'):
             for entry in cast('list[str]', contract.get(field, [])):
                 names.add(entry.split()[0])
-        for rule in cast('list[str]', contract.get('ignore_imports', [])):
+        for rule in cast('list[str]', contract.get('ignored_imports', [])):
             importer, _, imported = rule.partition('->')
             left, right = importer.strip(), imported.strip()
             if left and right and '*' not in left and '*' not in right:
