@@ -494,7 +494,7 @@ KUBECONFIG_ALERT_MARGIN = dt.timedelta(days=14)
 KUBESPAN_MTU = 1420
 
 #: The `memoryThrottlingFactor` of every node's kubelet, which the machine
-#: configuration states (`components.talos.memory_throttle_documents`): the
+#: configuration states (`components.talos.memory_throttle_patch`): the
 #: share of what lies between a container's memory request and its limit that
 #: is under its threshold, from which the kernel slows it (declarative/physical.md
 #: §2). The programs that declare containers judge their limits by it

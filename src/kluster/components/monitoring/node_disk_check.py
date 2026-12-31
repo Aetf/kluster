@@ -74,7 +74,7 @@ log = logging.getLogger('node-disk-check')
 #: Talos keeps, `kern:     err: [<time>]: <message>`. Its first word is
 #: `kern` for the kernel's own lines alone: a program that writes to the
 #: kernel's log is marked as another facility, whatever it writes
-#: (`devkmsg_write`, `kernel/printk/printk.c`). Each form is Linux' at 6.18,
+#: (`devkmsg_write`, `kernel/printk/printk.c`). Each form is Linux' at 7.3,
 #: and both the disk's and the filesystem's are needed: a thin volume can
 #: answer an error with no request to a disk behind it, which only its
 #: filesystem reports.

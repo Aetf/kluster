@@ -20,8 +20,8 @@ judges it, from one secrets bundle, with the component's patches applied in
 the order `talos.patches` lists them, with the generation options of the
 provider's `talos_machine_configuration` data source (cluster discovery on, no
 documentation or examples in the output). The result then goes through
-`talosctl validate --strict`, in the mode the node's platform runs in, and one
-warning is accepted, by all that it says (`ACCEPTED_WARNING`).
+`talosctl validate --strict`, in the mode the node's platform runs in, and
+some warnings are accepted, each by all that it says (`ACCEPTED_WARNINGS`).
 
 The provider is asked itself, with the program's own call: the physical
 program runs against the stand-ins of `physical_installation`, and the
@@ -82,12 +82,16 @@ TOOL = 'talosctl'
 TALOS_KEY = 'versions:talos'
 KUBERNETES_KEY = 'versions:kubernetes'
 
-#: The one warning a configuration may draw. Talos v1.14 deprecates
-#: `machine.files`, in which the blockio class travels, for documents that
-#: `talos.CONFIGURATION_CONTRACT`'s release does not have. It is compared
-#: whole, so any other warning is still a refusal, and it goes with
-#: the contract's move onto a release that has them.
-ACCEPTED_WARNING = 'warning: .machine.files is deprecated; use dedicated configuration documents instead'
+#: The warnings a configuration may draw. Talos v1.14 deprecates
+#: `machine.files`, in which the blockio class travels, and v1.15
+#: `machine.seccompProfiles`, which holds the CI runners' profile, each for
+#: documents that `talos.CONFIGURATION_CONTRACT`'s release does not have. Each
+#: is compared whole, so any other warning is still a refusal, and it goes
+#: with the contract's move onto a release that has its document.
+ACCEPTED_WARNINGS = (
+    'warning: .machine.files is deprecated; use dedicated configuration documents instead',
+    'warning: .machine.seccompProfiles is deprecated; use SeccompProfileConfig documents instead',
+)
 
 #: What the cluster endpoint and the balancer's SAN stand in for: the address
 #: the cloud assigns the balancer, which no configuration here names. Any
@@ -288,7 +292,7 @@ def render(talosctl: str, bundle: Path, shape: Shape, patches: Sequence[str], di
 
 
 def complaints(talosctl: str, configuration: Path, mode: Mode) -> list[str]:
-    """What the release has against a configuration, its warnings among it, but for `ACCEPTED_WARNING`; a line each."""
+    """What the release has against a configuration, its warnings among it, but for `ACCEPTED_WARNINGS`; a line each."""
     argv = [talosctl, 'validate', '--config', str(configuration), '--mode', mode, '--strict']
     proc = process_sessions.run(argv, cwd=configuration.parent, text=True, timeout=TIMEOUT, check=False)
     # `--strict` makes errors of the `v1alpha1` document's warnings alone:
@@ -299,7 +303,7 @@ def complaints(talosctl: str, configuration: Path, mode: Mode) -> list[str]:
     assert held or proc.returncode == 0, (
         f'`{" ".join(argv)}` exited {proc.returncode} and named no error:\n{proc.stderr}{proc.stdout}'
     )
-    return [line for line in held if line != ACCEPTED_WARNING]
+    return [line for line in held if line not in ACCEPTED_WARNINGS]
 
 
 def identity(document: dict[str, Any]) -> tuple[str, str | None]:
@@ -371,7 +375,7 @@ def test_talos_accepts_every_node_shape(name: str, talosctl: str, secrets: Path,
     assert complaints(talosctl, configuration, shape.mode) == []
 
 
-#: Patches that Talos v1.13 and v1.14 both warn of, by what the warning says: a
+#: Patches that Talos v1.14 and v1.15 both warn of, by what the warning says: a
 #: deprecated field of `v1alpha1`, whose warning `--strict` makes an error, and
 #: a document beside it, whose warning is printed and leaves the exit at 0.
 WARNED: dict[str, dict[str, Any]] = {
@@ -388,10 +392,8 @@ WARNED: dict[str, dict[str, Any]] = {
 
 
 @pytest.mark.parametrize('said', list(WARNED), ids=['a-deprecated-field', 'a-document-beside'])
-def test_a_warning_that_is_not_the_accepted_one_is_a_complaint(
-    said: str, talosctl: str, secrets: Path, tmp_path: Path
-) -> None:
-    """The accepted warning takes no other with it, whichever document the other is of."""
+def test_a_warning_that_is_not_accepted_is_a_complaint(said: str, talosctl: str, secrets: Path, tmp_path: Path) -> None:
+    """The accepted warnings take no other with them, whichever document the other is of."""
     shape = SHAPES['control-plane']
     applied = [*patches(shape, secrets), json.dumps(WARNED[said])]
     (complaint,) = complaints(talosctl, render(talosctl, secrets, shape, applied, tmp_path), shape.mode)

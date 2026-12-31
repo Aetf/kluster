@@ -1,9 +1,9 @@
 """The control planes' etcd accepts the flags their machine configuration gives it.
 
-Talos hands `cluster.etcd.extraArgs` to etcd as `--<flag>=<value>` when the
-service starts (`Args`, `pkg/argsbuilder` at v1.13.9), and `talosctl
+Talos hands `cluster.etcd.extraArgs` to etcd as `--<flag>=<value>`
+(`BuildArgs`, `internal/pkg/etcd/args.go` at v1.15.0), and `talosctl
 validate` does not read them, so a flag etcd refuses is found otherwise only
-at a control plane's next boot. The flags here are read off the configuration
+by a control plane whose etcd stays down. The flags here are read off the configuration
 `talosctl gen config` renders from the component's patches, and etcd itself
 judges them.
 
@@ -43,7 +43,7 @@ from kluster import conventions
 from kluster.components import talos
 
 #: Where the etcd image keeps the binary, and Talos runs it from
-#: (`internal/app/machined/pkg/system/services/etcd.go` at v1.13.9).
+#: (`internal/app/machined/pkg/system/services/etcd.go` at v1.15.0).
 BINARY = '/usr/local/bin/etcd'
 
 #: The bound on one `talosctl` or `etcd` call, each of which ends in under a

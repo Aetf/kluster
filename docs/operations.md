@@ -334,11 +334,11 @@ branch on `main`, which drops every commit renovate did not write.
 
 | Surface | PR opened by | Applied by | Policy |
 | --- | --- | --- | --- |
-| Talos version (machine-config pin + Image Factory schematic + `mise.toml`'s `talosctl`) | renovate (GitHub-releases datasource) | `physical` stack for the pin and the schematic; `talosctl upgrade` by hand, one node at a time in §2.1's order (declarative/physical.md §2) | Reviewed; a release on another minor waits on dashboard approval, and a patch does not; one pull request moves `versions:talos` and the `talosctl` pin together, because `tests/test_talos_validate.py` holds the two equal; §2.1 runbook. A release that moves the nodes' kernel is followed, once a node runs it, by the reading declarative/physical.md §2 gives for the kubelet's throttle on a container's memory, which says whether that workaround goes; until it does, its `OOM_TRIGGER` is held against the first case of the new release's `DefaultOOMTriggerExpression` |
-| Kubernetes version (`versions:kubernetes`, the release every node's machine configuration names) | renovate for a patch of the pin's minor, once Sidero has published the kubelet's image of it, off which a custom manager reads the releases; a person for the next minor | the deploy chain: `plan-physical` reads every component against the pin and routes a cluster behind it to `up-physical`'s reviewer, with the `kubernetes` issue; once approved, `up-physical` runs `talosctl upgrade-k8s --to <pin>` and then the apply of the `physical` stack, which writes no image (§2.9, declarative/physical.md §2) | Reviewed. A move within a minor is renovate's pull request, in a group of its own, `kubernetes`, or rides the Talos pull request that moves the release's default past it; a move onto the next minor, which renovate does not offer, is a pull request of its own, once every node runs the Talos release that defaults to it (§2.1). A minor that waits for another component is deferred by name (§2.9), and until it is taken no Talos release brings the pin a patch, so renovate's pull request is what does. `tests/test_kubernetes_pin.py` holds the pin to the release `talosctl images default` names for `kube-apiserver`, a later one on its minor, or one on an earlier minor the Talos release supports, with every minor between the two deferred; and it holds the pin short of every deferred minor. A Talos pin that goes back leaves this one where it is (§2.1). Whichever pull request moves the pin moves with it, by hand, the digests of `kube-apiserver` and `kube-controller-manager` in `tests/control_plane.py`, to the ones the registry serves for the release, without which the suites that run them refuse the pin by name. Onto another minor, it also moves the `kubectl` pin in `mise.toml` with the `allowedVersions` bound on it in `renovate.json5`, because `tests/test_cluster_clients.py` holds that pin's minor equal to this one's, and the bound on `docker.io/alpine/k8s`, the image whose `kubectl` the restore drills run, which the same file holds to the minors within one of this one, and it is finished by a run of `update_crds` on its branch, because `packages/crds` records the minor the CRD bundle was rendered for (framework/pulumi.md §4); and the passages of the scheduler's source that `tests/test_volsync_layers.py` names are read at it, after which the minor joins `KUBERNETES_READ`, in `components.apps.storage`, or the layer goes (cluster/storage.md §3.1). Onto 1.37, it also drops the `MemoryQoS` gate from `memory_throttle_documents`, in `components.talos`, and keeps the factor beside it (declarative/physical.md §2, "The kubelet slows a container before its memory limit"). The `etcd` entry of `CONTROL_PLANE_PINS`, in the same file, follows the Talos release instead: a Talos pull request whose release defaults to another `etcd` tag moves it, by hand, to the tag `talosctl images default` names and its digest, which `test_the_etcd_pin_is_the_image_the_pinned_talos_release_runs` holds red until then |
+| Talos version (machine-config pin + Image Factory schematic + `mise.toml`'s `talosctl`) | renovate (GitHub-releases datasource) | `physical` stack for the pin and the schematic; `talosctl upgrade` by hand, one node at a time in §2.1's order (declarative/physical.md §2) | Reviewed; a release on another minor waits on dashboard approval, and a patch does not; one pull request moves `versions:talos` and the `talosctl` pin together, because `tests/test_talos_validate.py` holds the two equal; §2.1 runbook. A release that moves the nodes' kernel is followed, once a node runs it, by the reading declarative/physical.md §2 gives for the kubelet's throttle on a container's memory, which says whether that workaround goes |
+| Kubernetes version (`versions:kubernetes`, the release every node's machine configuration names) | renovate for a patch of the pin's minor, once Sidero has published the kubelet's image of it, off which a custom manager reads the releases; a person for the next minor | the deploy chain: `plan-physical` reads every component against the pin and routes a cluster behind it to `up-physical`'s reviewer, with the `kubernetes` issue; once approved, `up-physical` runs `talosctl upgrade-k8s --to <pin>` and then the apply of the `physical` stack, which writes no image (§2.9, declarative/physical.md §2) | Reviewed. A move within a minor is renovate's pull request, in a group of its own, `kubernetes`, or rides the Talos pull request that moves the release's default past it; a move onto the next minor, which renovate does not offer, is a pull request of its own, once every node runs the Talos release that defaults to it (§2.1). A minor that waits for another component is deferred by name (§2.9), and until it is taken no Talos release brings the pin a patch, so renovate's pull request is what does. `tests/test_kubernetes_pin.py` holds the pin to the release `talosctl images default` names for `kube-apiserver`, a later one on its minor, or one on an earlier minor the Talos release supports, with every minor between the two deferred; and it holds the pin short of every deferred minor. A Talos pin that goes back leaves this one where it is (§2.1). Whichever pull request moves the pin moves with it, by hand, the digests of `kube-apiserver` and `kube-controller-manager` in `tests/control_plane.py`, to the ones the registry serves for the release, without which the suites that run them refuse the pin by name. Onto another minor, it also moves the `kubectl` pin in `mise.toml` with the `allowedVersions` bound on it in `renovate.json5`, because `tests/test_cluster_clients.py` holds that pin's minor equal to this one's, and the bound on `docker.io/alpine/k8s`, the image whose `kubectl` the restore drills run, which the same file holds to the minors within one of this one, and it is finished by a run of `update_crds` on its branch, because `packages/crds` records the minor the CRD bundle was rendered for (framework/pulumi.md §4); and the passages of the scheduler's source that `tests/test_volsync_layers.py` names are read at it, after which the minor joins `KUBERNETES_READ`, in `components.apps.storage`, or the layer goes (cluster/storage.md §3.1). Onto 1.37, it also drops the `MemoryQoS` gate from `memory_throttle_patch`, in `components.talos`, and keeps the factor beside it (declarative/physical.md §2, "The kubelet slows a container before its memory limit"). The `etcd` entry of `CONTROL_PLANE_PINS`, in the same file, follows the Talos release instead: a Talos pull request whose release defaults to another `etcd` tag moves it, by hand, to the tag `talosctl images default` names and its digest, which `test_the_etcd_pin_is_the_image_the_pinned_talos_release_runs` holds red until then |
 | Cilium chart | renovate — the custom manager for an OCI chart's `versions:chart-` pin in `versions/k8s-base.yaml`, moving its version and digest together; alone in a `cilium` group, out of the `in-cluster` one, the way Talos travels alone | CI chain (merge = deploy) | Reviewed, **never automerged** — §2.2 runbook; ≥1.20.2 floor (ExternalAuth, which from that release fails closed on a backend it cannot use, [cilium/cilium#47929](https://github.com/cilium/cilium/pull/47929)), checked by `update_crds`, which the bump is finished by running on its branch: the chart's version is the ref Cilium's definitions are rendered from. A chart of another line is read against `DEFERRED` in `kluster.scripts.kubernetes_upgrade`: a Kubernetes minor that the line is tested on no longer waits for it, and its entry goes with the move (§2.9) |
 | k8s-base charts (cert-manager, CNPG, VolSync, sealed-secrets, VictoriaMetrics, …) and the definitions `k8s-base` applies from files rather than from a chart: a release's asset (`versions:manifest-`, the Gateway API's) or a file kept here at the release of an image `versions/k8s-base.yaml` pins (the volume snapshots', at the snapshot controller's) | renovate — custom managers on the `versions:chart-` pins (the Helm data source for an HTTP repository, the docker one for an OCI registry, which moves the digest with the version) and on the `versions:manifest-` pins (the release and the asset's sha256 together), the Gateway API's offered on the line that the pinned Cilium is built on alone, by an `allowedVersions` bound; one `in-cluster` group with the cluster images `versions/` pins, except the pins a later rule gives a group of their own: Cilium's chart (the row above), the VictoriaMetrics stack chart with the pins at its release (`victoriametrics`), the log store's image with its agents' (`victorialogs`), immich's server with its machine-learning service (`immich`), the `topolvm` chart with the image it runs (`topolvm`), the runner controller's chart with the one of the scale set it runs, which is `apps`' (`runner-scale-set`), and every other self-built image's rebuild under one version (`self-built image rebuilds`) | CI chain | Reviewed — chart bumps always produce a real diff; major behind dashboard approval. A bump of a chart or manifest pin `update_crds` reads is red until `update_crds` runs on its branch, because `packages/crds` records the pins it was generated from (framework/pulumi.md §4). So is a new release of the snapshot controller's image, at whose tag the script reads the volume snapshot definitions into `packages/crds` (framework/pulumi.md §3.2). The two charts of GitHub's runner scale sets move in one pull request, `runner scale set`, because the controller deletes a set of another minor, and `tests/test_versions.py` holds the two to one. A minor takes every runner of the neighboring project away until its running jobs have ended, so it is merged while few run (cluster-infra.md §1, item 15). `mise.toml`'s `kubeseal` moves in this group's pull request with the sealed-secrets chart: renovate's mise manager reads that pin too, and a rule takes it out of the `toolchain` group into this one, because a test holds it equal to the chart's `appVersion` (framework/pulumi.md §4). The tool's half waits out the release age, which the chart's does not, and is finished by `mise lock`, as a bump in the `toolchain` group is. A release of the VictoriaMetrics stack chart may move the operator its `victoria-metrics-operator` dependency installs, which no manager of renovate's follows into the tests: the `victoriametrics` pull request then also moves, by hand, `VICTORIA_METRICS_OPERATOR` in `tests/pinned_image.py`, to the tag `packages/crds/app-versions.json` holds under `subcharts` once `update_crds` has run on the branch and the digest the registry serves for it, which `test_the_operators_pin_names_the_release_the_stack_chart_installs` holds red until the tag has moved and `test_the_operator_image_the_tripwire_runs_is_the_release_the_stack_chart_installs` until the digest has |
-| **Cluster images, infra and app alike** (CNPG operands, self-built, third-party app images) | renovate | CI chain (merge = deploy) | Reviewed: a merge restarts what people use, and only the preview shows which. immich's server and its machine-learning service are one release, and the pull request of their `immich` group is red while it leaves the two at different releases. The patch stream is folded into minor (the legacy `patch: enabled: false` precedent), except for what answers the internet (the paragraph on it above), and except where a pin's release line moves by patches alone, as the issue receiver's mostly does: a package rule in `renovate.json5` names each such dependency and re-enables its patches. The patches of a GitHub Action are offered as well (the row of the Pulumi SDK and providers). A major waits behind dashboard approval; a CNPG operand major is additionally gated on extension availability for the new major (workloads.md §4), and `versions:image-immich-database` and `versions:image-immich-vchord` move together onto a new PostgreSQL major, which `tests/test_versions.py` holds to one major. A self-built image (ci.md §4) is pinned by its version's tag and digest, and `images.yml` points that tag at the build of the recipe `main` holds, so a rebuild under an unchanged version moves the digest alone. The rebuilds arrive in a group of their own, `self-built image rebuilds`; the rebuild of `topolvm` arrives in the `topolvm` group. A release of `versions:image-actions-runner` arrives in a group of its own, `actions-runner`, since GitHub sets a day by which it has to reach the runners (ci.md §4). Of what a self-built image is built from, the commit each of golinks and seedwatch is built from moves by hand, because neither upstream publishes releases; seedwatch's `python` base stays on the line its pinned lock carries wheels for, so another minor or major waits on dashboard approval, given with the `SEEDWATCH_COMMIT` bump whose lock carries that line; the `uv` its build stage installs that lock with arrives once a month, in the window of the digest refreshes, since uv releases about weekly and is no part of the image; `oci-sdk`'s `oci` release, and the `fastmcp-slim` and `PyYAML` releases of `mcp-sdk`, arrive once a month, in the window of the digest refreshes, since the OCI SDK releases about weekly and `fastmcp-slim` every few days; the `python` base of each image that runs this repository's Python, today `oci-sdk`, `github-sdk`, `mcp-sdk` and `postgres-client`, is held to its line by an `allowedVersions` bound in `renovate.json5`, because such an image carries the line `.python-version` names (ci.md §4), so a person moves the bases and the bound in the pull request that moves `.python-version`, which `tests/test_images.py` holds red until all of them have moved; `postgres-client`'s Postgres major moves by hand in the pull request that moves the state backend's, which the same test holds red until it has; `etcd-age`'s etcd follows the minor the cluster's etcd runs, so its minors and majors wait on dashboard approval, given with the Talos release that moves that minor, whose pull request says so, and its patches are not offered; `syncthing`'s release is read off upstream's releases, since its build fetches a release's signed source tarball, and the pull request that moves it names what else to re-read at the new release: the Go line upstream builds it with (an `allowedVersions` bound in `renovate.json5` holds the image's `golang` base to it, and another line moves the base and the bound by hand in that pull request), upstream's build tags, upstream's runtime `Dockerfile`, which the image's runtime stage copies, and whether upstream's build now carries an allocator that returns memory, which retires the image; `topolvm`'s release is read off upstream's image, the image this one is built over, so it waits out no release age, as a base does; it moves in a pull request of its own, which builds an image and deploys nothing, and which names what else to re-read at the new release: the patches its build applies, which fail the build where the release changed a line they read and apply at an offset where it only shifted them, and whether each still reaches every place that sets a volume root's mode or refuses a volume with a source for room, which a green build does not show; whether anything else in the driver now sends a `PATCH` on a clock, which would leave the alert `PoolMissing` blind (`_POOL_READ` in `src/kluster/components/monitoring/rules.py`); whether `waitForVolumeProvisioning` still deletes a volume the node refused before it returns the refusal, without which a claim deleted meanwhile leaves its volume in the pool; the version of the external provisioner the release pins, which the build holds and which decides what the code the patch of `CreateVolume` answers does, so a release that moves it fails the build until the provisioner at the new version is read again for whether that code is still a final answer, on which the provisioner keeps the claim's selected node, asks again, and drops a claim that was deleted, and whether it still drops the selected node on `ResourceExhausted` for a volume with a source, which the removal condition turns on; whether the release carries [`topolvm/topolvm#1074`](https://github.com/topolvm/topolvm/issues/1074) and answers a volume with a source refused for room with a code the provisioner retries in place and drops once its claim is deleted (`Unavailable` and `Aborted` are not), which together retire the image; whether the `lvmd` embedded in the driver's pod still starts on a node with no volume group (cluster/storage.md §3.4), without which a node that has no pool pages; and the Go line upstream builds it with (an `allowedVersions` bound in `renovate.json5` holds the image's `golang` base to it, and another line moves the base and the bound by hand in that pull request); the chart that image runs under, `versions:chart-topolvm`, travels with `versions:image-topolvm` in a `topolvm` group, and since renovate offers the chart before the image of its release is built, `tests/test_update_crds.py` holds the two to one release, so the group's pull request is red until both have moved; every other version and base digest arrives as an ordinary renovate pull request, the digest refreshes grouped once a month. What a bump of `versions:image-syncthing` or `versions:image-stdiscosrv` leans on, the test that holds it and what is read by hand are in §2.6 |
+| **Cluster images, infra and app alike** (CNPG operands, self-built, third-party app images) | renovate | CI chain (merge = deploy) | Reviewed: a merge restarts what people use, and only the preview shows which. immich's server and its machine-learning service are one release, and the pull request of their `immich` group is red while it leaves the two at different releases. The patch stream is folded into minor (the legacy `patch: enabled: false` precedent), except for what answers the internet (the paragraph on it above), and except where a pin's release line moves by patches alone, as the issue receiver's mostly does: a package rule in `renovate.json5` names each such dependency and re-enables its patches. The patches of a GitHub Action are offered as well (the row of the Pulumi SDK and providers). A major waits behind dashboard approval; a CNPG operand major is additionally gated on extension availability for the new major (workloads.md §4), and `versions:image-immich-database` and `versions:image-immich-vchord` move together onto a new PostgreSQL major, which `tests/test_versions.py` holds to one major. A self-built image (ci.md §4) is pinned by its version's tag and digest, and `images.yml` points that tag at the build of the recipe `main` holds, so a rebuild under an unchanged version moves the digest alone. The rebuilds arrive in a group of their own, `self-built image rebuilds`; the rebuild of `topolvm` arrives in the `topolvm` group. A release of `versions:image-actions-runner` arrives in a group of its own, `actions-runner`, since GitHub sets a day by which it has to reach the runners (ci.md §4). Of what a self-built image is built from, the commit each of golinks and seedwatch is built from moves by hand, because neither upstream publishes releases; seedwatch's `python` base stays on the line its pinned lock carries wheels for, so another minor or major waits on dashboard approval, given with the `SEEDWATCH_COMMIT` bump whose lock carries that line; the `uv` its build stage installs that lock with arrives once a month, in the window of the digest refreshes, since uv releases about weekly and is no part of the image; `oci-sdk`'s `oci` release, and the `fastmcp-slim` and `PyYAML` releases of `mcp-sdk`, arrive once a month, in the window of the digest refreshes, since the OCI SDK releases about weekly and `fastmcp-slim` every few days; the `python` base of each image that runs this repository's Python, today `oci-sdk`, `github-sdk`, `mcp-sdk` and `postgres-client`, is held to its line by an `allowedVersions` bound in `renovate.json5`, because such an image carries the line `.python-version` names (ci.md §4), so a person moves the bases and the bound in the pull request that moves `.python-version`, which `tests/test_images.py` holds red until all of them have moved; `postgres-client`'s Postgres major moves by hand in the pull request that moves the state backend's, which the same test holds red until it has; `etcd-age`'s etcd follows the minor the cluster's etcd runs, so its minors and majors wait on dashboard approval, given ahead of the Talos release that moves that minor, whose pull request says so and pins the image, and its patches are not offered; `syncthing`'s release is read off upstream's releases, since its build fetches a release's signed source tarball, and the pull request that moves it names what else to re-read at the new release: the Go line upstream builds it with (an `allowedVersions` bound in `renovate.json5` holds the image's `golang` base to it, and another line moves the base and the bound by hand in that pull request), upstream's build tags, upstream's runtime `Dockerfile`, which the image's runtime stage copies, and whether upstream's build now carries an allocator that returns memory, which retires the image; `topolvm`'s release is read off upstream's image, the image this one is built over, so it waits out no release age, as a base does; it moves in a pull request of its own, which builds an image and deploys nothing, and which names what else to re-read at the new release: the patches its build applies, which fail the build where the release changed a line they read and apply at an offset where it only shifted them, and whether each still reaches every place that sets a volume root's mode or refuses a volume with a source for room, which a green build does not show; whether anything else in the driver now sends a `PATCH` on a clock, which would leave the alert `PoolMissing` blind (`_POOL_READ` in `src/kluster/components/monitoring/rules.py`); whether `waitForVolumeProvisioning` still deletes a volume the node refused before it returns the refusal, without which a claim deleted meanwhile leaves its volume in the pool; the version of the external provisioner the release pins, which the build holds and which decides what the code the patch of `CreateVolume` answers does, so a release that moves it fails the build until the provisioner at the new version is read again for whether that code is still a final answer, on which the provisioner keeps the claim's selected node, asks again, and drops a claim that was deleted, and whether it still drops the selected node on `ResourceExhausted` for a volume with a source, which the removal condition turns on; whether the release carries [`topolvm/topolvm#1074`](https://github.com/topolvm/topolvm/issues/1074) and answers a volume with a source refused for room with a code the provisioner retries in place and drops once its claim is deleted (`Unavailable` and `Aborted` are not), which together retire the image; whether the `lvmd` embedded in the driver's pod still starts on a node with no volume group (cluster/storage.md §3.4), without which a node that has no pool pages; and the Go line upstream builds it with (an `allowedVersions` bound in `renovate.json5` holds the image's `golang` base to it, and another line moves the base and the bound by hand in that pull request); the chart that image runs under, `versions:chart-topolvm`, travels with `versions:image-topolvm` in a `topolvm` group, and since renovate offers the chart before the image of its release is built, `tests/test_update_crds.py` holds the two to one release, so the group's pull request is red until both have moved; every other version and base digest arrives as an ordinary renovate pull request, the digest refreshes grouped once a month. What a bump of `versions:image-syncthing` or `versions:image-stdiscosrv` leans on, the test that holds it and what is read by hand are in §2.6 |
 | blog built branch | blog repo CI | git-sync | Automatic — content, not code |
 | nspawn rootfs (caddy, AdGuard, ZeroTier) | renovate here — docker datasource, reading whole references off the `versions:image-gateway-…` pins | `physical` stack: the device pulls the pinned manifest itself and unpacks it beside the tree it is running, then the boot chain's machine script restarts what changed | Reviewed; the run-number tag reads as a major bump, so every one waits on dashboard approval. What the images hold is offered in the repository that builds them, `homelab-containers`, whose page the monthly reading above includes |
 | State-backend pins: the Fedora CoreOS release the image is imported from, with its artifact's digest (`settings.FCOS_RELEASE`, `settings.FCOS_ARTIFACT_SHA256`); the Postgres image, its major line's tag with the digest the box runs (`settings.POSTGRES_IMAGE`, rendered into the Butane file); the pooler's image, a release's tag with the digest the box runs (`settings.PGBOUNCER_IMAGE`); the image the box uploads its dumps with, a release tag of `rclone` with the digest the box pulls (`settings.RCLONE_IMAGE`); the age release (`settings.AGE_VERSION`) | Zincati (periodic window) for the running OS; renovate for the five settings, one custom manager each on `state_backend/settings.py` — the release and its digest captured together, read off the stream's own metadata through a custom data source; each image's tag and digest captured together | Zincati: auto. Nothing on the box moves any of the images. A Fedora CoreOS release bump: `operator-stack state-backend up --issue N`, which imports a new image, deletes the old one and leaves the box. Where a move below waits too, that run is held and imports nothing, and the import is the targeted run ahead of the replacement (state-backend.md §7.5). A move of an image's digest or tag, or an age bump: `operator-stack state-backend up --force --issue N`, which dumps the box, replaces it and restores into the new one (state-backend.md §7.2) | Reviewed. The releases are grouped apart from everything else, in the `state-backend appliance` group, because each changes the box, and all but the Fedora CoreOS release replace it; no window holds them. A patch of the pooler opens apart from the rest, on `renovate/patch-state-backend`, since the pooler answers the internet (the paragraph on that above). The images' digest moves under an unchanged tag — the tag rebuilt for a new base, or Postgres's for a minor release — are a group of their own, `state-backend image refreshes`, whose pull request opens on the first of the month only: renovate opens a grouped branch on the schedule of the update it sorts first, so a window holds only for a group in which every update carries it. A month that brings a release of an image or of age and a rebuild opens two pull requests, each of them a replacement of the box. An age bump is one pull request moving `settings.AGE_VERSION` and the `age` pin in `mise.toml` together: renovate's mise manager reads that pin too, and a rule takes it out of the `toolchain` group into the `state-backend appliance` one, because `tests/test_age.py` holds the two pins equal. The pull request is finished by hand: `AGE_SHA256` beside `settings.AGE_VERSION` is a digest renovate cannot recompute, and the `checks` workflow's `state-backend pins` refuses it stale. state-backend.md §1–2, and §7 for the age pin |
@@ -375,14 +375,15 @@ branch on `main`, which drops every commit renovate did not write.
     leader (§2.7 step 3 says why).
 
     **Each node is upgraded to the installer its own configuration
-    names, never with a bare `talosctl upgrade`.** A bare one installs
-    the stock `ghcr.io/siderolabs/installer`, which is built from no
-    schematic, so the worker comes back without `siderolabs/i915` and
-    `siderolabs/mei`. Talos never consults the configuration's
-    installer for an upgrade: `talosctl` sends whatever its `--image`
-    flag holds, whose default is the stock image
-    (`cmd/talosctl/cmd/talos/upgrade.go` in Talos v1.13.9), and the
-    node reads `machine.install.image` only in its install task, which
+    names, never with a bare `talosctl upgrade`.** A bare one keeps the
+    schematic that the node runs, and installs the release of `talosctl`
+    itself (`readNodeImageParams` in `cmd/talosctl/cmd/talos/upgrade.go`,
+    Talos v1.15.0). So a changed schematic, such as one with another
+    extension, would not reach the node, and a release could be installed
+    ahead of the deploy of its pin. Talos never consults the
+    configuration's installer for an upgrade: `talosctl` sends what its
+    flags or the node say, and the node reads `machine.install.image` only
+    in its install task, which
     runs on a disk with no META partition — never on a node booted from
     a factory disk image (`v1alpha1_sequencer_tasks.go`, `Install`).
     The configuration names the factory installer built from the
@@ -411,12 +412,8 @@ branch on `main`, which drops every commit renovate did not write.
 
     The first command reads the `persistent` configuration where the
     node has one, and the active `v1alpha1` otherwise. A pin bump
-    applied while the mode is `staged`, for a change that Talos takes
-    only at boot (§2.7), waits for the reboot with the rest of the
-    document. A pin onto another minor whose base moves such a field is
-    refused by the first control plane under `no_reboot`. It goes in with
-    the mode at `staged`: the reboot that ends each node's upgrade takes
-    the document, and a second pull request sets the mode back. A staged
+    applied while the mode is `staged` (§2.7) waits for the reboot with
+    the rest of the document. A staged
     apply writes only `persistent` (`v1alpha1_server.go`,
     the `STAGED` case), so `v1alpha1` then still names the old tag; the
     reboot that ends the upgrade applies the staged document with it. A
@@ -430,6 +427,58 @@ branch on `main`, which drops every commit renovate did not write.
 
     After the worker's upgrade, `mise x -- talosctl -n <node> get extensions`
     still lists both extensions.
+
+    **A release that brings another minor of etcd is prepared for it, and
+    its last control plane raises etcd's store.** `mise x -- talosctl images
+    default` names the etcd that the pinned release brings. Ahead of the
+    first node:
+
+    -   every row of §2.7 step 1's `etcd status` reads, under `PROTOCOL`, a
+        release that etcd's upgrade guide takes the move from: 3.6.11 or
+        later for 3.7;
+    -   the restore check's image is on the new minor, and is deployed
+        (`versions:image-etcd-verify`). An older etcd ends at once on a
+        snapshot of the newer one, so with the old image the check fails
+        from the last control plane on;
+    -   a snapshot is taken by hand and passes that check, by the commands
+        of §7.2 steps 8 and 13.
+
+    The members run mixed until then, and any of them goes back and forth.
+    Once every member runs the new minor, etcd raises its store by itself,
+    within seconds, and `STORAGE` reads the new minor on every row. From
+    then on the old release's etcd ends as it starts, with `version "3.7.0"
+    is not supported` at the end of `mise x -- talosctl -n <node> logs etcd`.
+
+    **Past that point a control plane goes back by etcd's own downgrade, on
+    the operator's word.** It lowers the store only while all three members
+    run: asked while one is down, it is accepted and lowers nothing.
+
+    1.  *A control plane that is back on the old release goes forward
+        first.* Talos can have taken it back by itself, from a boot that
+        raised the store and never ended. **It is not reset, and nothing of
+        §3 is done to it**: its data is whole, and a member that is wiped on
+        the old release cannot join the others again. One `rollback` boots
+        the new release, whose etcd takes the store. No install came before
+        that boot, so Talos does not take the node back from it.
+    2.  *A snapshot is taken by hand*, by the command of §7.2 step 8. Then
+        `mise x -- talosctl -n <node> etcd downgrade validate 3.6`, and
+        `enable 3.6` in place of `validate 3.6` once that succeeds, each
+        asked of one control plane. Within seconds every row of `etcd
+        status` reads `3.6.0` under `STORAGE`.
+    3.  *The control planes go back one at a time*, by item 2 below. etcd
+        ends the downgrade by itself once all three run the old release.
+        **Where one stays on the new release or comes back to it, `etcd
+        downgrade cancel` gives the downgrade up**, and the store rises
+        once all three run the new release. Left on, it holds the store
+        down for good.
+
+    This was tried with three members of 3.6.14 and 3.7.5 on one machine,
+    with the flags Talos gives each but its certificates, and writes in
+    between: one member and then a second one forward, back and forward
+    again; the third on the old release after the store was raised, which
+    ended with the line above; the downgrade asked while it was down, and
+    the third forward again; each member back; and the downgrade given up.
+    The members' hashes agreed after every step.
 
     Each node's reboot raises `NodeBooted` (§3): an issue per node, closed
     once it reads `已恢复`.
@@ -479,18 +528,24 @@ branch on `main`, which drops every commit renovate did not write.
 
     Where all pass and the `Node` still reads `SchedulingDisabled`,
     `mise x -- kubectl uncordon <name>` lifts the cordon. Where one fails,
-    the first says which of three the node is. A boot of the new release
-    that does not bring every service up goes back to the old one by
-    itself after 70 minutes (`BootTimeout`).
+    the first says which of three the node is. **Talos goes back by itself
+    only from a boot that does not end**: one of the new release whose
+    services do not all come up is reverted after 70 minutes
+    (`BootTimeout`). From v1.15 on, etcd is none of the services that a boot
+    waits for, no more than the kubelet is. So a control plane whose etcd
+    stays down stays on the new release, its `stage` `running` and its
+    `ready` `false`, and goes back by item 2 alone.
 
     1.  **It answers on the old release.**
 
         -   *It has rebooted since `upgrade` was asked.* Talos went back
-            by itself, from a boot of the new release that failed or a
-            shutdown of the old one that did, or was picked at its boot
-            menu, whose step 4 comes first. The node stays there, its
-            cordon lifted once the other readings pass, and the pin is
-            settled (below). Where they do not pass, §3 reads it.
+            by itself, from a boot of the new release that failed, or was
+            picked at its boot menu, whose step 4 comes first. The node stays
+            there, its cordon lifted once the other readings pass, and the
+            pin is settled (below). Where they do not pass, §3 reads it,
+            **but for a control plane whose etcd ends with `is not
+            supported`**: etcd's store was raised before the node went back,
+            and it goes forward first, by the passage above.
         -   *It has not, and `upgrade` printed `upgrade completed`.* The
             release is installed, and the node boots it at its next
             reboot, whatever causes that. Once what stopped `upgrade` is
@@ -508,17 +563,19 @@ branch on `main`, which drops every commit renovate did not write.
             The last line is a count, and an output without it is no
             reading. At `0` no install started, and `upgrade` is asked
             again once the cause is cured. Where the last install
-            ends in `upgrade completed successfully`, or from Talos v1.14
-            in `succeeded`, this is the case above. Any other stopped
+            ends in `succeeded`, this is the case above. Any other stopped
             partway, with either release the one the node boots next:
             nothing more is asked of the node, no `rollback` either, and
             the log goes to the operator.
     2.  **It answers on the new release and a reading fails.** The node
         goes back by one `rollback`, unless a row of `etcd status` reads
         another etcd minor under `STORAGE` than the old release's,
-        `3.6.0` for Talos v1.13, or `versions:kubernetes` is on a minor
-        the old release does not accept (declarative/physical.md §2).
-        A node that may not go back is §3's, on the new release.
+        `3.7.0` for Talos v1.14 and v1.15 alike, or
+        `versions:kubernetes` is on a minor the old release does not accept
+        (declarative/physical.md §2).
+        A node that may not go back is §3's, on the new release. Where
+        only etcd's store is in the way, it goes back once that has been
+        lowered (above).
 
         1.  What it shows goes on an issue, since the reboot discards
             it: the readings, `mise x -- talosctl -n <node> dmesg`,
@@ -587,8 +644,8 @@ branch on `main`, which drops every commit renovate did not write.
     3.  *The old release is picked.* **It is picked by its whole name. An
         entry that says `Reset to maintenance mode` is never picked: it
         wipes STATE and EPHEMERAL.** Each release has two entries:
-        `Talos (v1.13.9)` boots that release, and
-        `Talos (v1.13.9) (Reset to maintenance mode)` wipes the node. The
+        `Talos (v1.14.9)` boots that release, and
+        `Talos (v1.14.9) (Reset to maintenance mode)` wipes the node. The
         menu opens on the release that boots by default, beside an arrow
         that stays there, and boots it after five seconds. That is the
         new one, listed first: its wiping entry is the next one down, and
@@ -645,20 +702,20 @@ branch on `main`, which drops every commit renovate did not write.
     recorded on an issue of its own, and upgraded once its cause is cured
     or at the next release.
 
-    What Talos does here is read at v1.13.9 (`talos/upgrade.go`,
-    `lifecycle/container.go`, `machined/main.go` and `revert.go`), its
+    What Talos does here is read at v1.14.9 and v1.15.0 (`talos/upgrade.go`,
+    `lifecycle/container.go`, `machined/main.go` and `revert.go`,
+    `StartAllServices` in `v1alpha1_sequencer_tasks.go`), its
     boot menu in `sdboot/sdboot.go`, `imager.go` and the `boot.c` of
-    `systemd-boot` v259.5 and v261.2, and what etcd does at v3.6.12
+    `systemd-boot` v261.2 and v262.2, and what etcd does at v3.6.12
     (`schema.Validate`, `MustDetectDowngrade`). **Not established, and
     read by the first run that meets it:** Talos going back by itself;
     `rollback`, through `systemd-boot` on a cloud node and through GRUB
-    on the worker; a member starting under the old release's etcd on data
-    the new one's wrote; the boot menu at a control plane's console, its
-    keys, and the names and order of its entries; and a revert of the
-    pin, with its chain and its plan of `physical`, which is to hold the
-    images, each node's configuration apply, and nothing else but a
-    client certificate's renewal that fell due (declarative/physical.md
-    §2).
+    on the worker; etcd's downgrade under Talos; the boot menu at a
+    control plane's console, its keys, and the names and order of its
+    entries; and a revert of the pin, with its chain and its plan of
+    `physical`, which is to hold the images, each node's configuration
+    apply, and nothing else but a client certificate's renewal that fell
+    due (declarative/physical.md §2).
 
     **After the Talos upgrade, and again after `upgrade-k8s`, each
     control plane's CPU weights are read** (cluster/nodes.md §1.1): by
@@ -670,12 +727,12 @@ branch on `main`, which drops every commit renovate did not write.
     `/kubepods`, and either release can move them. On each control
     plane:
 
-        for g in init system podruntime podruntime/etcd podruntime/kubelet podruntime/runtime kubepods; do printf '%s ' "$g"; mise x -- talosctl -n <node> read "/sys/fs/cgroup/$g/cpu.weight"; done
+        for g in init system podruntime podruntime/etcd podruntime/kubelet podruntime/runtime podruntime/shim kubepods; do printf '%s ' "$g"; mise x -- talosctl -n <node> read "/sys/fs/cgroup/$g/cpu.weight"; done
 
     With 1000m reserved on a two-core node the formulas give `init` 79,
     `system` 59, `podruntime` 79, `podruntime/etcd` 79,
-    `podruntime/kubelet` 39, `podruntime/runtime` 39 and `kubepods` 39.
-    A reading that differs means a formula moved: the share
+    `podruntime/kubelet` 39, `podruntime/runtime` 39, `podruntime/shim` 20
+    and `kubepods` 39. A reading that differs means a formula moved: the share
     `/podruntime` keeps against saturating pods is derived again from
     what was read, and a share under nodes.md §1.1's 1.34 cores goes to
     the operator with the reading.
@@ -1064,20 +1121,27 @@ branch on `main`, which drops every commit renovate did not write.
     the sign that the drop is done, and no test holds that order (the
     component's docstring).
 -   **§2.7 A change a node takes only when it boots.** Trigger: a change
+    to the `blockio` class file, which a rate or the name of
+    `conventions.ETCD_DISK_WRITER` makes (cluster/nodes.md §1.2); a change
     to `cluster.etcd` in the control planes' patch
-    (`components.talos.control_plane_patch`) that `physical` has
-    applied; a change to a field Talos takes only at boot, such as
-    `machine.files`, which goes through `staged` (below); or an `up` of
-    `physical` that a node refused (below). Gist: no apply reboots a
-    node or restarts an etcd member (declarative/physical.md §2, "No
-    apply reboots a node" and "etcd's heartbeat and election timeout"),
-    so the control planes are rebooted one at a time, the leader last,
-    and only once it has handed its role to a member already on the new
-    configuration. While the reboots of a change to `cluster.etcd` run,
-    the members carry different values, which etcd's tuning guide warns
-    against, so they run back to back. Each command
+    (`components.talos.control_plane_patch`), which is held back for the
+    reboot on purpose, by `staged` (below); or an `up` of `physical` that a
+    node refused (below). Gist: no apply reboots a node
+    (declarative/physical.md §2, "No apply reboots a node" and "etcd's
+    heartbeat and election timeout"), so the control planes are rebooted one
+    at a time, the leader last, and only once it has handed its role to a
+    member already on the new configuration. While the reboots of a change
+    to `cluster.etcd` run, the members carry different values, which etcd's
+    tuning guide warns against, so they run back to back. Each command
     runs from the root of the checkout and names a control plane by the
     address `talosctl` names it by.
+
+    **The `up` that carries a new class file succeeds, and no node runs
+    it.** The node answers that it applied the configuration, its
+    configuration is the new one, and the next plan is empty. So step 4 is
+    read first, right after that `up`: what it prints is what the node runs,
+    and it prints the old value. The change is recorded as live once step 4
+    prints the new value on every node that it concerns, and not before.
 
     1.  **Read the members**, in two readings.
         `timeout 20 mise x -- talosctl -n <cp1>,<cp2>,<cp3> etcd status`
@@ -1176,15 +1240,35 @@ branch on `main`, which drops every commit renovate did not write.
         outlast the 10 s Talos gives it before killing it, and a leader
         killed that way leaves the cluster with none for an election
         timeout or more.
-    4.  **Read what each member runs.** For each control plane,
+    4.  **Read what each node runs**, ahead of step 1 and again after the
+        reboots. For each control plane,
         `mise x -- talosctl -n <cp> processes | grep -- '/usr/local/bin/etcd'`
         prints etcd's command line, which carries every flag of
-        `cluster.etcd.extraArgs` as `--<flag>=<value>`. A file of
-        `machine.files` is read by its path,
-        `mise x -- talosctl -n <node> read <path>`.
+        `cluster.etcd.extraArgs` as `--<flag>=<value>`. The
+        `blockio` class is read off the file, on each control plane, and on the
+        worker as well where the class's name changed:
+        `mise x -- talosctl -n <node> read /var/lib/blockio/classes.yaml`.
 
-    **A field Talos takes only at boot goes through `staged`**, in two
-    pull requests:
+        **The file does not say what containerd loaded**, since nothing
+        makes containerd wait for it (declarative/physical.md §2). So the
+        caps are read in a running container too: in a pod of the class on
+        that node, `cat /sys/fs/cgroup/io.max` prints them after `wbps=` and
+        `wiops=`. This lists the pods, each after its node:
+
+            mise x -- kubectl get pods -A -o json | mise x -- jq -r '.items[] | select(.metadata.annotations["blockio.resources.beta.kubernetes.io/pod"]) | "\(.spec.nodeName) \(.metadata.namespace)/\(.metadata.name)"'
+
+        A node that holds the new file and runs the old caps, or refuses its
+        pods of the class, is rebooted once more, by step 2.
+
+        The worker is rebooted by step 2's `reboot --drain`, once the
+        control planes are done.
+
+    **A change can be held back until each node's reboot**, by `staged`,
+    where landing on every node within seconds would do harm. **Every change
+    to `cluster.etcd` is held back so**, since each member restarts as the
+    change lands and is away for some ten seconds, all three at once
+    (declarative/physical.md §2). One that restarts the API servers or
+    containerd can be. It takes two pull requests:
 
     -   *The first* makes the change and sets `APPLY_MODE`
         (`components.talos`) to `staged`. Its plan reads `applyMode:
@@ -1193,33 +1277,24 @@ branch on `main`, which drops every commit renovate did not write.
         that changes wait, until the mode is set back.
     -   *The control planes are rebooted* by the steps above. The worker
         follows, by step 2's `reboot --drain`, where its own document
-        changed.
-    -   *The second* sets the mode back to `no_reboot`, and its `up` is
-        the proof: a node that has not booted with the change refuses
-        it. Any other change to a node's configuration that merges ahead
-        of it is stored too. A change that Talos takes live lands with
-        this `up`. A second one that it takes only at boot makes the
-        nodes refuse this `up` until they have rebooted again.
+        changed. Each node is read for the change before the next goes.
+    -   *The second* sets the mode back to `no_reboot`, once every node has
+        been read. Its `up` is no proof: a node that has not booted with the
+        change takes it at once. Any other change to a node's configuration
+        that merged meanwhile is stored too, and lands with this `up`.
     -   *To give the change up* once a node has rebooted into it, a pull
         request takes the change back and leaves the mode at `staged`.
         Each node that has not rebooted then holds its old document again.
         Each that has is rebooted once more by the steps above, and the
         second pull request follows. A revert that sets the mode back as
-        well is refused by the first node that rebooted, and the nodes
-        after it keep the change for their next boot.
+        well lands on every node at once.
 
-    **A node that refuses an apply** stops `up-physical` within seconds.
-    The provider does not ask again, and the run prints the error without
-    the lines that differ, which can carry the node's secrets
-    (declarative/physical.md §2):
-
-        error: [ERROR] rpc error: code = InvalidArgument desc = this config change can't be applied in immediate mode
-        withheld: the rest of an answer that can quote a configuration and the secrets in it; docs/operations.md §2.7 says how to find the lines
-        error: Error applying configuration: rpc error: code = InvalidArgument desc = this config change can't be applied in immediate mode
-        withheld: the rest of an answer that can quote a configuration and the secrets in it; docs/operations.md §2.7 says how to find the lines
-
-    The error names no node. The timing at the end of the step's log does:
-    the last `ConfigurationApply` it lists is the refused one,
+    **A node that refuses an apply** stops `up-physical` within seconds. It
+    does so for a document that does not validate. The run prints the error
+    up to the line that names the failure, and withholds what follows, which
+    can carry the node's secrets (declarative/physical.md §2). The error
+    names no node. The timing at the end of the step's log does: the last
+    `ConfigurationApply` it lists is the refused one,
     `<cluster>-<node>-config`.
 
     Nothing was written on that node, and no node after it was asked.
@@ -1227,45 +1302,15 @@ branch on `main`, which drops every commit renovate did not write.
     have taken the new document. No node was rebooted, and no stack after
     `physical` was applied. A step of the plan that does not wait on the
     applies may have been made, and a Kubernetes upgrade that ran ahead
-    of the `up` stands (§2.9). The lines that differ are of a change the
-    node holds for its next boot, or of the change that merged, and this
-    says which of the two it is:
+    of the `up` stands (§2.9). Where the line that is printed does not say
+    which field it is, this marks each field that moved, with its old value
+    and its new one:
 
-        mise x -- talosctl -n <node> get machineconfig persistent -o jsonpath='{.spec}' | mise x -- talosctl -n <node> apply-config --mode no-reboot --dry-run -f /dev/stdin
+        mise x uv -- uv run ci-stack physical preview --diff --show-secrets
 
-    It asks the node, writing nothing, whether it would take live what it
-    has stored for its next boot. Its answer can carry the node's
-    secrets, so it stays on the terminal.
-
-    -   **It prints the same refusal**: the node holds a staged change,
-        whose reboot is outstanding, and the lines are in this answer.
-        Every node is asked, and each that refuses is rebooted by the
-        steps above. Then the chain runs again from `main`, `mise x --
-        gh workflow run deploy.yml --repo Aetf/kluster`, and its
-        `up-physical` is approved. The node takes the document it
-        refused, unless the merge changes such a field itself, which the
-        command then says, and the nodes after it are asked.
-    -   **It prints `Applied configuration without a reboot (skipped in
-        dry-run)`**, or `no configuration data read` under a
-        `persistent` that is not found: the node holds nothing staged,
-        and the change that merged is itself one Talos takes only at
-        boot, so the lines are those it changed. Where the pull request
-        does not show them, as for a pin that moved the base the provider
-        generates, this marks each field that moved, with its old value
-        and its new one:
-
-            mise x uv -- uv run ci-stack physical preview --diff --show-secrets
-
-        It prints every secret of the plan as well, so it runs on the
-        operator's own terminal alone, and never in CI. Then a pull
-        request sets the mode to `staged`, as above, or takes the change
-        back.
-    -   **Anything else**, such as `Unavailable` ahead of `no
-        configuration data read`, is a node that has not answered, and it
-        is asked again.
-
-    Asked of every node before an `up-physical` is approved, the same
-    command says whether one would refuse for a change it already holds.
+    It prints every secret of the plan as well, so it runs on the
+    operator's own terminal alone, and never in CI. The pull request is then
+    mended, or takes the change back.
 -   **§2.9 Kubernetes behind its pin, the `kubernetes` issue.**
     Trigger: the `kubernetes` issue in the ops repository, which the
     deploy chain writes when `plan-physical` reads the cluster behind
@@ -2356,15 +2401,18 @@ and `rollback` wipes nothing. One that §2.1 sends here goes on below.
     stays not ready is a node the API server cannot reach, step 4.
 
     After a Talos upgrade, §2.1 comes first, unless it sent the node
-    here. **A reboot is the first cure of a control plane** whose
-    `etcd`, `cri` or `kubelet` does not stay `Running` and `OK`, for a
-    cause its log puts in what EPHEMERAL holds, whose EPHEMERAL does not
-    mount (reading 2 of §3.1's "A fault in what EPHEMERAL holds"), or
-    whose member hangs (§2.7 step 1). Where its own `etcd` reads
-    `Running` and `OK`, `ask -n <address> etcd forfeit-leadership` goes
-    first. The other control planes are then read by §2.7 step 1, with
-    their addresses in `O`, joined by a comma: `ask -n "$O" etcd status`,
-    and `ask -n <one of them> etcd members` for each by itself.
+    here. A control plane whose etcd ends with `version "…" is not
+    supported` is always §2.1's: it runs a release older than etcd's store,
+    and a reset would lose a member that is whole. **A reboot is the first
+    cure of a control plane** whose `etcd`, `cri` or `kubelet` does not
+    stay `Running` and `OK`, for a cause its log puts in what EPHEMERAL
+    holds, whose EPHEMERAL does not mount (reading 2 of §3.1's "A fault
+    in what EPHEMERAL holds"), or whose member hangs (§2.7 step 1).
+    Where its own `etcd` reads `Running` and `OK`,
+    `ask -n <address> etcd forfeit-leadership` goes first. The other
+    control planes are then read by §2.7 step 1, with their addresses in
+    `O`, joined by a comma: `ask -n "$O" etcd status`, and
+    `ask -n <one of them> etcd members` for each by itself.
 
     **Where they pass, the node is rebooted**, by
     `tal -n <address> reboot`. They pass with one leader, the same on
@@ -2373,10 +2421,11 @@ and `rollback` wipes nothing. One that §2.1 sends here goes on below.
 
     -   A shutdown can wait on a disk that hangs. One that has not ended
         after 10 minutes is step 5's, a reset.
-    -   The stage then stays `booting` until every service is up, `etcd`
-        among them. A node that stays there was not cured, and Talos
-        reboots it by itself after 70 minutes (`BootTimeout`, Talos
-        v1.13.9).
+    -   The node is cured once its `ready` reads `true`. While its `etcd` is
+        down, the stage reads `running` on Talos v1.15, whose boot does not
+        wait for etcd, and `booting` on v1.14. A boot that does not end is
+        rebooted by Talos itself after 70 minutes (`BootTimeout`, Talos
+        v1.15.0).
     -   A node that the reboot does not cure has its EPHEMERAL made again
         in place, by §3.1. A disk that hangs again is one that fails, and
         its node is given up there.
@@ -2409,7 +2458,7 @@ and `rollback` wipes nothing. One that §2.1 sends here goes on below.
         through then, so a reboot stops none. The order is the same, a
         silent one last, and each node goes once: the first to come back
         can still have no quorum behind it, and then it serves no client
-        (§3.6) and reads silent, its stage `booting`, until a second is
+        (§3.6) and reads silent, its `ready` `false`, until a second is
         back. A member whose row names no leader is not rebooted, since it
         is whole and §3.6 may need its data. Where each of the rest has
         gone once and none prints its list, §3.6 follows.
@@ -2813,8 +2862,7 @@ With the setup above:
         the refresh below, and, with the dedicated VIP's node, hath, which
         waits for the node.
     -   **The re-created node joins by itself** from its `user_data`,
-        the cluster being live, and one whose etcd service is `Failed`
-        on the join timeout joins after its next boot
+        the cluster being live, however long it has waited
         (declarative/physical.md §6). A control plane joining etcd with
         an empty data directory first removes any member that carries
         its own hostname (physical/gateway-cutover.md §5), and every
@@ -3448,12 +3496,12 @@ With the setup above:
         Talos lists `local` only while the node's etcd runs and answers
         a read that needs the quorum, and a graceful reset takes the
         member out of etcd by the ID held there. Where there is none, it
-        waits three minutes for it, fails, and reboots the node with
-        nothing wiped, or, where it finds etcd between two starts, goes
-        on to the wipe with the member still listed (`MemberController`
-        in `controllers/etcd/member.go`, `LeaveEtcd` in
-        `v1alpha1_sequencer_tasks.go`, `GetLocalMemberID` in
-        `internal/pkg/etcd/local.go`, Talos v1.13.9).
+        waits for it, for five minutes at most, fails, and reboots the node
+        with nothing wiped, or, where Talos has not mounted etcd's directory
+        yet, goes on to the wipe with the member still listed
+        (`MemberController` in `controllers/etcd/member.go`, `LeaveEtcd` in
+        `v1alpha1_sequencer_tasks.go`, `RequestLeave` in
+        `internal/pkg/etcd/requests.go`, Talos v1.15.0).
 
         A drain that runs out its five minutes is left as it is: what it
         did not move stops with the node. The reset that is not graceful
@@ -5959,24 +6007,32 @@ With the setup above:
     -   **The recovery is a restore into a one-member cluster.** Talos
         restores the snapshot with the node it runs on as the only
         member, and checks its hash unless told to skip it
-        ([`etcd.go` L571–601](https://github.com/siderolabs/talos/blob/v1.13.9/internal/app/machined/pkg/system/services/etcd.go#L571-L601)).
+        ([`snapshot.go` L32–74](https://github.com/siderolabs/talos/blob/v1.15.0/internal/pkg/etcd/snapshot.go#L32-L74)).
     -   **A wiped control plane that is up joins the survivor by itself.**
-        Its etcd waits in its pre-start, adds itself as a learner through
-        the control planes it finds, and is promoted once it runs
-        ([`etcd.go` L205–211, L286–397](https://github.com/siderolabs/talos/blob/v1.13.9/internal/app/machined/pkg/system/services/etcd.go#L205-L397)),
+        Talos waits with its etcd not started, adds it as a learner through
+        the control planes it finds, and has it promoted once it runs
+        ([`membership.go` L613–874](https://github.com/siderolabs/talos/blob/v1.15.0/internal/app/machined/pkg/controllers/etcd/membership.go#L613-L874)),
         so it is a voting member within seconds of step 6. A node to be
         given up, other than a survivor, is therefore terminated at step
         3, before anything is wiped: terminating a voter of a two-member
         etcd loses quorum again. The re-created nodes of step 8 join the
         same way, as §3.1 describes.
     -   **The bootstrap refuses a node whose etcd directory holds data**
-        ([`v1alpha1_server.go` L439–472](https://github.com/siderolabs/talos/blob/v1.13.9/internal/app/machined/internal/server/v1alpha1/v1alpha1_server.go#L439-L472)),
+        ([`requests.go` L45–94](https://github.com/siderolabs/talos/blob/v1.15.0/internal/pkg/etcd/requests.go#L45-L94)),
         which is why step 4 exists and why it comes after step 2. It
-        waits on nothing else of etcd's: it takes a running `cri`
-        service, a control plane, a clock in sync and that empty
-        directory, then stops the etcd service whatever its state and
-        starts it again in bootstrap mode
-        ([`etcd.go` L682–717](https://github.com/siderolabs/talos/blob/v1.13.9/internal/app/machined/pkg/system/services/etcd.go#L682-L717)).
+        waits on nothing else of etcd's: it takes a control plane, a clock
+        in sync and that empty directory
+        ([`v1alpha1_server.go` L444–502](https://github.com/siderolabs/talos/blob/v1.15.0/internal/app/machined/internal/server/v1alpha1/v1alpha1_server.go#L444-L502)).
+        On Talos v1.15 it returns once the request is taken, ahead of the
+        restore, so what became of the restore is read after it.
+    -   **What a control plane that waits reads as is its release's.** On
+        Talos v1.15 it has no `etcd` service at all, which `talosctl service
+        etcd` answers with `service "etcd" is not registered on any nodes`,
+        and the phase of its `etcdmembershipstatus` is `joining`. On v1.14
+        the service reads `Preparing`, or `Failed` once it has waited for 30
+        minutes, and that resource does not exist. The nodes run both during
+        an upgrade, and after a `rollback` (§2.1), so the steps below ask
+        for both.
     -   **The wipe takes more than etcd.** etcd's directory is on the
         `EPHEMERAL` partition, so step 4 costs each wiped node its images
         and its kubelet state, its pods' `emptyDir`s among it. What it
@@ -6168,15 +6224,16 @@ With the setup above:
         that case. Then the survivor and each kept node are reset, one at
         a time:
 
+            etcd_of() { local s=$(ask -n "$1" service etcd | awk '$1 == "STATE" {print $2}'); echo "${s:-$(ask -n "$1" get etcdmembershipstatus -o jsonpath='{.spec.phase}')}"; }
             for n in <survivor> <each kept node>; do
                 N=$(ip_of "$n"); B=$(ask -n "$N" read /proc/sys/kernel/random/boot_id); echo "$n ${B:-unread}"
                 [ -n "$B" ] && tal -n "$N" reset --graceful=false --reboot --system-labels-to-wipe=EPHEMERAL --wait=false || { echo "$n: not reset"; break; }
                 SECONDS=0
                 until
-                    b=$(ask -n "$N" read /proc/sys/kernel/random/boot_id); e=$(ask -n "$N" service etcd | awk '$1 == "STATE" {print $2}')
-                    [ "$(ask -n "$N" dmesg | grep -c 'etcd is waiting to join the cluster')" -ge 2 ] || e=${e/Preparing/Preparing but not waiting yet}
-                    echo "$n ${SECONDS}s: boot ${b:-unread}, not $B; etcd ${e:-unread}, for Preparing or Failed"
-                    [ -n "$b" ] && [ "$b" != "$B" ] && grep -qxE 'Preparing|Failed|Running' <<<"$e"
+                    b=$(ask -n "$N" read /proc/sys/kernel/random/boot_id); e=$(etcd_of "$N")
+                    [ "$(ask -n "$N" dmesg | grep -c 'etcd is waiting to join the cluster')" -ge 2 ] || case $e in joining|Preparing) e="$e but not waiting yet";; esac
+                    echo "$n ${SECONDS}s: boot ${b:-unread}, not $B; etcd ${e:-unread}, for joining, Preparing or Failed"
+                    [ -n "$b" ] && [ "$b" != "$B" ] && grep -qxE 'joining|Preparing|Failed|Running' <<<"$e"
                 do [ "$SECONDS" -lt 1800 ] || { echo "$n: not back within 30 minutes"; break 2; }; sleep 10; done
                 [ "$e" != Running ] || { echo "$n: etcd runs on the new boot, so the recovery stops"; break; }
             done
@@ -6190,24 +6247,24 @@ With the setup above:
         capacity (§3.1). To look at the first before the rest go, the
         `for` is entered with its name alone, and then with the others.
 
-        A node is back on a new boot whose `service etcd` reads
-        `Preparing`, etcd waiting in its pre-start to join a member or
-        be bootstrapped, or `Failed`, where the 30-minute join window of
-        its boot has run out (declarative/physical.md §6). The state
+        `etcd_of` prints the state of the node's `etcd` service, and where
+        there is none the phase of its membership. A node is back on a new
+        boot where it waits to join a member or to be bootstrapped: on Talos
+        v1.15 `joining`, and on v1.14 `Preparing`, or `Failed`. It
         counts only on the new boot, since an etcd that was still
         joining reads the same before its reset. The `Node` objects are
-        not read here, since the API server comes back at step 6. A read
+        not read here, since the API server comes back at step 6. On v1.15
+        each pass also prints that the service is not registered. A read
         that fails shows as `unread` and counts as not back.
 
-        `Preparing` counts once the node has logged twice that
+        `joining` and `Preparing` count once the node has logged twice that
         `etcd is waiting to join the cluster`, and until then the pass
-        prints `Preparing but not waiting yet`. Every boot's etcd is
-        `Preparing` while its image is pulled, before Talos looks at the
+        prints `but not waiting yet` behind them. On v1.14 every boot's etcd
+        is `Preparing` while its image is pulled, before Talos looks at the
         data directory, so the state alone also fits a node that was not
-        wiped. Talos logs the line only where the directory is empty, at
-        the first attempt to join and again at the first attempt more
-        than 30 seconds later
-        ([`etcd.go` L328–356](https://github.com/siderolabs/talos/blob/v1.13.9/internal/app/machined/pkg/system/services/etcd.go#L328-L356)).
+        wiped. Talos logs the line only where the directory is empty, once
+        it has tried to join for some seconds, and again every 30 seconds
+        ([`bootstrap_logger.go` L23–30](https://github.com/siderolabs/talos/blob/v1.15.0/internal/app/machined/pkg/controllers/etcd/bootstrap_logger.go#L23-L30)).
         One line is also what a node logs that then joins a live member;
         two are half a minute of attempts that joined none.
 
@@ -6229,27 +6286,31 @@ With the setup above:
         before the bootstrap, when step 4 has gone through all of them:
 
             for n in <survivor> <each kept node>; do
-                e=$(ask -n "$(ip_of "$n")" service etcd | awk '$1 == "STATE" {print $2}'); echo "$n etcd ${e:-unread}"
+                e=$(etcd_of "$(ip_of "$n")"); echo "$n etcd ${e:-unread}"
             done
 
-        Each reads `Preparing` or `Failed`, and the bootstrap takes
-        either. **None reads `Running`**: a bootstrap beside a live
+        Each reads `joining`, `Preparing` or `Failed`, and the bootstrap
+        takes each. **None reads `Running`**: a bootstrap beside a live
         member makes a second cluster, so that answer stops the
         recovery. Any other, `unread` among them, is read again until it
         is one of these.
     6.  **etcd is bootstrapped from the file.**
         `tal -n "$SV" bootstrap --recover-from="$F"` prints
         `recovering from snapshot "<file>": hash …, revision …, total keys …, total size …`,
-        and `tal -n "$SV" dmesg | grep 'recovering etcd from snapshot'`
-        prints the same four values from the node. Those values are step
-        2's line; on the database copy, `sha256sum "$F"` is still the
-        one recorded. Then `tal -n "$SV" service etcd` reads `Running`,
+        and `tal -n "$SV" dmesg | grep 'recovering etcd from snapshot'`,
+        some seconds later, prints the same four values from the node. Those
+        values are step 2's line; on the database copy, `sha256sum "$F"` is
+        still the one recorded. **On Talos v1.15 a restore that fails is
+        told by the node alone**: `etcd_of "$SV"` goes on reading `joining`,
+        and `tal -n "$SV" get etcdmembershipstatus -o yaml` holds the reason
+        under `error`. The bootstrap is then asked again, once that is
+        settled. Then `tal -n "$SV" service etcd` reads `Running`,
         `tal -n "$SV" etcd members` lists the survivor and, once each has
         joined, each kept node, `kub get nodes` answers, and
         `kub get secrets -A` reads, which says the API server's
         encryption key opens the Secrets the snapshot holds. A kept node
-        whose etcd service reads `Failed` joins after
-        `tal -n "$(ip_of <node>)" reboot`.
+        joins by itself. One on v1.14 whose `etcd` reads `Failed` joins
+        after `tal -n "$(ip_of <node>)" reboot`.
 
         Then the worker is restarted, once `kub get secrets -A` has read
         and without waiting for a kept node to join:
@@ -6608,13 +6669,15 @@ With the setup above:
             goes on while it has power.
     4.  **Every control plane waits**, read by the lines of §3.6's step
         5 with `cp1 cp2 cp3` in the `for`, the re-created ones included,
-        when step 3 has gone through all of them. Each reads `Preparing`
-        or `Failed`, and none `Running`, as there.
+        when step 3 has gone through all of them, and `etcd_of` as step 4
+        there defines it. Each reads `joining`, `Preparing` or `Failed`,
+        and none `Running`, as there.
     5.  **etcd is bootstrapped from the file**, on one control plane,
         `<boot>`. `tal -n "$BT" bootstrap --recover-from="$F"` prints
         `recovering from snapshot "<file>": hash …, revision …, total keys …, total size …`,
-        and `tal -n "$BT" dmesg | grep 'recovering etcd from snapshot'`
-        prints the same four values from the node. Those values are step
+        and `tal -n "$BT" dmesg | grep 'recovering etcd from snapshot'`,
+        some seconds later, prints the same four values from the node, or
+        the node says why not, as there. Those values are step
         2's `snapshot info` line, the revision first among them: the
         cluster starts from the snapshot `fetch` read. Then
         `tal -n "$BT" service etcd` reads `Running`, `kub get nodes`
@@ -6635,8 +6698,8 @@ With the setup above:
         can reach and whose `Ready` reads `Unknown`, its restart and its
         wait owed as there, before step 8; any other reading does not.
     7.  **The others join.** `tal -n "$CPS" etcd members` lists every
-        control plane, none a learner, once each has joined; one whose
-        etcd service reads `Failed` joins after
+        control plane, none a learner, once each has joined; one on Talos
+        v1.14 whose `etcd` reads `Failed` joins after
         `tal -n "$(ip_of <node>)" reboot`. Then every node reads `Ready`
         in `kub get nodes`, the worker among them unless its restart is
         still owed.

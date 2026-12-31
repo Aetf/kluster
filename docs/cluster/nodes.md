@@ -158,6 +158,12 @@ boot volume.
     and sets no CPU quota on it, so the reservation is enforced by
     weight alone. Weights give an idle group's share to the busy ones,
     so 1.34 cores is a floor under contention, not a cap on the pods.
+-   The processes that hold the containers, one shim a pod, run in a
+    group of their own, `/podruntime/shim`, at weight 20 beside
+    etcd's 79 and the kubelet's and containerd's 39 each. It divides
+    `/podruntime`'s share and not the node's: with all four busy against
+    saturating pods, etcd's floor is 0.60 core, some ten times what etcd's
+    own CPU peaked at (below).
 -   The controller manager and the scheduler keep Talos' requests,
     50m and 10m. The API server's request is its share inside
     `/kubepods`, where a pod's weight follows its CPU request: 500m
@@ -297,6 +303,14 @@ through a thin volume: at 20 write
 operations a second on both disks of a scratch Talos node, a container
 took 9 writes a second on a thin volume and 10 in a directory of EPHEMERAL
 (Aetf/kluster-ops#1203, 2026-12-13).
+
+**A node collects the images that no container uses from 75% of EPHEMERAL
+on**, 12 GiB of a control plane's 16, down to 65%. Talos sets both figures
+for the kubelet, whose own, 85%, is where it also starts to evict pods for
+the space of images, so that a node was marked short of disk before it had
+removed any. Nothing here sets another: an image that is needed again is
+pulled again, and one that a runbook pulls ahead of its use
+(operations.md §2.2) is safe below that line.
 
 **etcd's store has a quota, 2 GiB, and at the quota every write the
 cluster makes stops**, which is the control plane's objective breached
@@ -549,6 +563,14 @@ they stay as read, as a diagnostic's reading does.
         controller replaces at once, whatever the bound.
     -   **A first install.** At a bring-up or a whole-cluster rebuild
         every node pulls at once.
+-   **A pull's writes reach the disk while it runs, a layer at a time.**
+    containerd syncs the whole of EPHEMERAL after each layer it unpacks
+    (`sync_fs`, which Talos turns on), so that a node which loses power
+    right after a pull does not keep a layer with empty files and start
+    containers from it. That stays on: a control plane here can be reset at
+    any time, and such a layer is used until somebody removes the image by
+    hand. The cost is the one that the pull bound is there for, a burst at
+    the volume's rate beside etcd, and one pull at a time bounds it to one.
 -   **One pull's own rate is beyond the pull bound and the apply's**, and
     its effect on etcd is a diagnostic (rule 1). Buying disk performance,
     or a new boot volume, is the operator's decision once an objective
@@ -612,12 +634,13 @@ rate rule 5 sets. Kubernetes schedules no disk I/O, so the cap is the runtime's:
     transactions a second, and 1 GiB written at 0.8 MB/s takes about 22
     minutes. Talos writes the class file at boot alone, so a change to a
     rate reboots every control plane, one at a time, and a change to the
-    class's name or to its part of containerd's configuration reboots
-    every node. And `io.max` bounds the container's own I/O alone: XFS's
-    log, the container logs containerd writes, and the `emptyDir` and
-    writable layer of a pod outside the class are not capped. A writer
-    among them that stalls etcd's WAL fsync past a second fires
-    `EtcdDiskStall` (`components.monitoring.rules`).
+    class's name reboots every node. The apply is accepted before that, and
+    says nothing of it (operations.md §2.7). And `io.max` bounds the
+    container's own I/O alone: XFS's log, the container logs containerd
+    writes, and the `emptyDir` and writable layer of a pod outside the
+    class are not capped. A writer among them that stalls etcd's WAL
+    fsync past a second fires `EtcdDiskStall`
+    (`components.monitoring.rules`).
 
 **Unguarded:**
 

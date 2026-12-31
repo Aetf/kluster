@@ -438,14 +438,14 @@ url = "https://github.com/rclone/rclone/releases/download/v1.76.0/rclone-v1.76.0
 url_api = "https://api.github.com/repos/rclone/rclone/releases/assets/717751926"
 
 [[tools.talosctl]]
-version = "1.13.14"
+version = "1.15.0"
 backend = "aqua:siderolabs/talos"
-specifiers = ["1.13.14"]
+specifiers = ["1.15.0"]
 
 [tools.talosctl."platforms.linux-x64"]
-checksum = "sha256:8efdba6ff7b39194dc146fed75fd14f0caa7699a150649b64986082f63ce9972"
-url = "https://github.com/siderolabs/talos/releases/download/v1.13.14/talosctl-linux-amd64"
-url_api = "https://api.github.com/repos/siderolabs/talos/releases/assets/894930751"
+checksum = "sha256:609de34d0484df86edd70c75b6718e5de7260f11ca7b55cd68bc629d8fccd8da"
+url = "https://github.com/siderolabs/talos/releases/download/v1.15.0/talosctl-linux-amd64"
+url_api = "https://api.github.com/repos/siderolabs/talos/releases/assets/927952055"
 provenance = "cosign"
 
 [[tools.uv]]
