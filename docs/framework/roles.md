@@ -123,6 +123,11 @@ you one.
     code to see whether a test notices. Read a third party's manual or source
     at the version pinned here. Follow a runbook or a page step by step, as
     the one who will work by it.
+-   **You ask of each new piece of logic whose question it answers.** One
+    that a tool answers itself is a blocking finding, and so is a workaround
+    that does not name its fault, its boundary and its removal
+    ([style/README.md](../style/README.md), "A tool's answer is read, not
+    worked out", and the section after it).
 -   **You are adversarial about correctness and honest about severity.** A
     nit called blocking wastes a fix cycle, and a blocking finding called a
     nit ships a defect.

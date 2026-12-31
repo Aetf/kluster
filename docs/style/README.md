@@ -69,12 +69,40 @@ list stays only where membership is a decision nothing can derive, a
 census, and then it is that census, declared once
 ([pulumi.md](pulumi.md), "Data: conventions, configuration, censuses").
 
+## A tool's answer is read, not worked out
+
+**What a tool decides is asked of it, and not worked out here.** A tool is
+anything that is run, called or imported here and written elsewhere:
+today `pulumi`, a provider, Python, a library, `git`, `pytest`, `podman`,
+`systemd` and the kernel among them. Code that concludes what a tool would
+answer, from its inputs, its log or its source, is right for one release
+and silently wrong in a later one, and its reader has to know the tool
+twice. So the tool's own setting, flag or output is used. Where it has
+none, the tool is given the work, and finds for itself that there is
+nothing to do. Only where neither will do is such code written, as a
+workaround under the next section. A test's fake, of a tool as of a
+service or a device, is none of this: what it models is said in
+[framework/testing.md](../framework/testing.md) §3.1 and §4.
+
+**Time is saved where it is lost.** A change made for speed names what the
+time goes to, and mends that at its root, such as work that is done twice,
+a dependency that nothing needs, or a tool's setting that does not fit the
+use. It may fail to save time, and may not change what happens: a case in
+which it is known to skip work that ought to be done is a fault, however
+rare. So it adds no logic that foretells what a tool would find, and skips
+work only on a whole answer, read from whoever holds it, as the registry's
+of what it serves or the forge's of which paths changed. Where all this
+does not reach the time that was asked for, the change says what it does
+reach.
+
 ## A workaround for an upstream defect is a layer of its own
 
 Code that works around a defect upstream — in a provider, a tool, a
 library — is built as one separable layer, designed as though upstream
 were already fixed:
 
+-   **The fault is named**: whose it is, and why no setting, release or
+    change of this repository's own design mends it at its root.
 -   **Its interface is the one the architecture would have without the
     defect.** Callers ask for what they need, and the layer supplies it
     by whatever detour the defect forces. Nothing outside the layer takes

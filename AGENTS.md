@@ -126,6 +126,10 @@ ships with it rather than after it.
   console script in `pyproject.toml`'s `[project.scripts]`, which is the
   census of them; `just` recipes or symlinks are for convenience on top,
   never the home of the logic.
+* **What a tool decides is asked of it, not worked out here**, a change
+  made for speed mends what costs the time, and a workaround says what it
+  answers and when it goes ([docs/style/README.md](docs/style/README.md),
+  "A tool's answer is read, not worked out").
 * How code and prose are written — naming, comments, component and
   provider architecture — is `docs/style/`, and a reviewer holds every
   change to it.
