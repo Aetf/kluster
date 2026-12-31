@@ -66,9 +66,9 @@ owns sequencing, data movement, and teardown.
         backup buckets, so that a land retried after it backs
         up to the same paths (storage.md §3.3 for the release, storage.md
         §5 for the hide); after the cut, revert the cut in one merge,
-        re-run the chain if its first run fails on the Cloudflare record
-        collision (rule 2), and then go back as after the land: the release, the
-        land's revert, the stop's, and the hide. The cut of a
+        dispatch the chain again once its first run has failed on the
+        Cloudflare record collision (rule 2), and then go back as after the
+        land: the release, the land's revert, the stop's, and the hide. The cut of a
         `LEGACY_VHOSTS` row is reverted before the public names', behind
         `physical`'s gate. **The stop is reverted only once the land's
         revert has applied**, since two servers of one application would
@@ -114,16 +114,15 @@ owns sequencing, data movement, and teardown.
     — or `k8s-base`, for the name the monitoring component serves — at
     the same name. Neither stack can adopt the other's record, and
     Cloudflare refuses a CNAME beside another record of the same name.
-    `deploy.yml` runs `up-dns` in parallel with `up-k8s-base` → `up-apps`
-    behind the physical gate ([framework/ci.md](../framework/ci.md) §3),
-    since `src/kluster/components/dns/legacy.py` holds only the legacy
-    VPS anchor (`archvps.hosts`, Wave F) and no application names. Where
-    a cut or reverted cut swaps a name between `dns` and `k8s-base` or
-    `apps`, whichever side reaches Cloudflare while the other record
-    still stands fails on Cloudflare's refusal, while the deleting side
-    removes its record; a re-run of the chain then creates the
-    replacement record and converges, so a window re-runs the chain
-    until it succeeds before it verifies the cut.
+    `deploy.yml` runs `up-k8s-base` and `up-apps` behind `up-dns`
+    ([framework/ci.md](../framework/ci.md) §3), so a cut's run deletes the
+    record before it creates the other, and converges at once. Where
+    `up-dns` fails ahead of its delete, the create fails on Cloudflare's
+    refusal and the name stays where it was. **A reverted cut takes a second
+    run**: there `dns` creates and the stack of the cluster deletes, so the
+    first run fails at the create, deletes behind it, and the next one
+    converges. A window dispatches the chain until it succeeds before it
+    verifies the cut.
 3.  **The old architecture retires with each move: stopped at the cut,
     removed after the soak.** The old architecture of a moved
     application or domain is everything that served, wrote, deployed,

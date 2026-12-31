@@ -4,16 +4,20 @@ name: deploy
 # with a fail-closed leaf-node path allowlist: inert paths run nothing, `apps`
 # leaf paths run only `apps`, and `workflow_dispatch` or any other path runs
 # every deployed stack.
-# Downstream stacks (`dns`, `k8s-base`, `apps`) apply directly with
-# `--skip-preview` because PR previews already ran before merge and an `up`
-# with nothing to do is a fast no-op. `physical` differs: its resource changes
-# sit behind an approval gate, so it gets a plan first: a plan on which an `up`
-# would write nothing (the common case) skips `up-physical` and the chain
-# proceeds with no clicks; one with a resource step stalls the whole chain at
-# the gated job until a human reads it; one that rewrites state with no step
-# is applied inside `plan-physical` by an ungated `up` held to a guarded plan
-# file that can make no resource step; and a plan that failed fails its job
-# and stops the chain.
+#
+# Every stack is planned at once, and applied in the order of who reads whom. A
+# stack's `up` is skipped only where its plan in this run said that it would
+# write nothing, and no apply ahead of it can have changed that answer; for
+# want of either word it runs. A push that reaches `apps` alone has no plan,
+# since nothing is ahead of its `up`.
+#
+# `physical`'s plan also decides what the chain waits for, since its resource
+# changes sit behind an approval gate: one with a resource step stalls every
+# apply at the gated job until a human reads it; one that rewrites state with
+# no step is applied inside `plan-physical` by an ungated `up` held to a
+# guarded plan file that can make no resource step; and one that failed fails
+# its job and stops the chain. A plan of another stack that failed stops
+# nothing: that stack's `up` runs, and says so itself.
 
 on:
   push:
@@ -226,6 +230,139 @@ jobs:
         timeout-minutes: 1
         run: timeout 30 python3 -I -S "$GITHUB_WORKSPACE/src/kluster/scripts/zt_reading.py" again "$ZT_READING_KEPT" || true
 
+  plan-dns:
+    # This stack and the two below are planned beside `physical`, and only where
+    # `physical` is selected: a stack that waits for nothing goes straight to
+    # its `up`. A plan writes nothing and takes no lock, so it runs beside any
+    # apply. It joins no overlay: a preview of `dns` without `--refresh` dials
+    # nothing over it, so the job holds no identity's lock and waits on no
+    # gateway (framework/ci.md §2).
+    needs: [detect]
+    if: needs.detect.outputs.dns == 'true' && needs.detect.outputs.physical == 'true'
+    runs-on: ubuntu-26.04
+    # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
+    # for the runner's own phases: a backstop for what no step bound reaches
+    # (framework/ci.md §3).
+    timeout-minutes: 95
+    environment: dns
+    # Each is one word, or nothing where the plan does not show it, and a word
+    # that is missing for whatever reason lets the applies run. `outputs=kept`
+    # says that an `up` of this stack leaves what the others read of it as it is.
+    outputs:
+      verdict: ${{ steps.plan.outputs.verdict }}
+      outputs: ${{ steps.plan.outputs.outputs }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        timeout-minutes: 5
+      - uses: ./.github/actions/stack-tools
+        timeout-minutes: 20
+      - uses: ./.github/actions/state-backend
+        timeout-minutes: 5
+        with:
+          url: ${{ secrets.PULUMI_BACKEND_URL }}
+          ca: ${{ secrets.PULUMI_BACKEND_CA }}
+          certificate: ${{ secrets.PULUMI_BACKEND_CERT }}
+          key: ${{ secrets.PULUMI_BACKEND_KEY }}
+      - name: Plan
+        # The exits are those of `plan-physical`'s step. Only 0, an `up` that
+        # would write nothing, is a verdict. A resource step or a rewrite of
+        # state is the `up`'s to make, and needs no word. Whatever else is no
+        # answer, and passes: the `up` runs, and fails on the same thing if it
+        # is still there.
+        id: plan
+        timeout-minutes: 30
+        env:
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+        run: |
+          status=0
+          mise x -- uv run stack-plan --stack dns || status=$?
+          case $status in
+            0) echo 'verdict=nothing' >> "$GITHUB_OUTPUT" ;;
+            7 | 12) ;;
+            *) echo "::warning::the plan of dns has no answer (exit $status), so its up runs" ;;
+          esac
+
+  plan-k8s-base:
+    # As `plan-dns`.
+    needs: [detect]
+    if: needs.detect.outputs.k8s-base == 'true' && needs.detect.outputs.physical == 'true'
+    runs-on: ubuntu-26.04
+    # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
+    # for the runner's own phases: a backstop for what no step bound reaches
+    # (framework/ci.md §3).
+    timeout-minutes: 95
+    environment: k8s-base
+    outputs:
+      verdict: ${{ steps.plan.outputs.verdict }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        timeout-minutes: 5
+      - uses: ./.github/actions/stack-tools
+        timeout-minutes: 20
+      - uses: ./.github/actions/state-backend
+        timeout-minutes: 5
+        with:
+          url: ${{ secrets.PULUMI_BACKEND_URL }}
+          ca: ${{ secrets.PULUMI_BACKEND_CA }}
+          certificate: ${{ secrets.PULUMI_BACKEND_CERT }}
+          key: ${{ secrets.PULUMI_BACKEND_KEY }}
+      - name: Plan
+        # As `plan-dns`'s step, which says what each exit does.
+        id: plan
+        timeout-minutes: 30
+        env:
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+        run: |
+          status=0
+          mise x -- uv run stack-plan --stack k8s-base || status=$?
+          case $status in
+            0) echo 'verdict=nothing' >> "$GITHUB_OUTPUT" ;;
+            7 | 12) ;;
+            *) echo "::warning::the plan of k8s-base has no answer (exit $status), so its up runs" ;;
+          esac
+
+  plan-apps:
+    # As `plan-dns`.
+    needs: [detect]
+    if: needs.detect.outputs.apps == 'true' && needs.detect.outputs.physical == 'true'
+    runs-on: ubuntu-26.04
+    # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
+    # for the runner's own phases: a backstop for what no step bound reaches
+    # (framework/ci.md §3).
+    timeout-minutes: 95
+    environment: apps
+    outputs:
+      verdict: ${{ steps.plan.outputs.verdict }}
+      # `false` where the plan asked the cluster nothing that an apply of
+      # `k8s-base` can change, and otherwise nothing.
+      reads-cluster: ${{ steps.plan.outputs.reads-cluster }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        timeout-minutes: 5
+      - uses: ./.github/actions/stack-tools
+        timeout-minutes: 20
+      - uses: ./.github/actions/state-backend
+        timeout-minutes: 5
+        with:
+          url: ${{ secrets.PULUMI_BACKEND_URL }}
+          ca: ${{ secrets.PULUMI_BACKEND_CA }}
+          certificate: ${{ secrets.PULUMI_BACKEND_CERT }}
+          key: ${{ secrets.PULUMI_BACKEND_KEY }}
+      - name: Plan
+        # As `plan-dns`'s step, which says what each exit does.
+        id: plan
+        timeout-minutes: 30
+        env:
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+        run: |
+          status=0
+          mise x -- uv run stack-plan --stack apps || status=$?
+          case $status in
+            0) echo 'verdict=nothing' >> "$GITHUB_OUTPUT" ;;
+            7 | 12) ;;
+            *) echo "::warning::the plan of apps has no answer (exit $status), so its up runs" ;;
+          esac
+
   up-physical:
     needs: plan-physical
     if: needs.plan-physical.outputs.verdict == 'step'
@@ -233,7 +370,7 @@ jobs:
     # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
     # for the runner's own phases: a backstop, since the `Up` step's bound
     # fires first and fails the job (framework/ci.md §3).
-    timeout-minutes: 271
+    timeout-minutes: 281
     # Reviewer-gated: this is the layer that can root the gateway, and every
     # resource change of it is read before it is made.
     environment: physical
@@ -245,6 +382,9 @@ jobs:
       queue: max
     outputs:
       kubernetes-report: ${{ steps.kubernetes.outputs.report }}
+      # `nothing`, or no word: whether the plans of the later stacks, made
+      # beside this job, still hold behind it.
+      handed-down: ${{ steps.handed-down.outputs.handed-down }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
@@ -274,6 +414,15 @@ jobs:
           key: ${{ secrets.PULUMI_BACKEND_KEY }}
       - name: Wait for the join
         wait: join
+      - name: Keep the outputs
+        # Ahead of every step that writes, the refresh among them, which
+        # writes the stack's outputs too. Outputs it cannot read cost the word
+        # below and not the apply (`kluster.scripts.handed_down`).
+        timeout-minutes: 5
+        env:
+          # `physical`'s own passphrase, as in `plan-physical`.
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+        run: mise x -- uv run handed-down keep "$RUNNER_TEMP/outputs.json"
       - name: Upgrade Kubernetes to its pin
         # Reads the release the cluster runs against its pin again, and acts
         # on it (operations.md §2.9). At the pin, or with the API server
@@ -326,12 +475,25 @@ jobs:
         # `--show-replacement-steps`, or the log does not name an old copy the
         # apply deletes. `--skip-preview`, because the plan the reviewer read
         # is `plan-physical`'s, and nothing would hold the update to a second
-        # one (framework/ci.md §3 says what that gives up).
+        # one (framework/ci.md §3 says what that gives up). `--record-steps`
+        # leaves which resources it stepped on, for the step below.
         timeout-minutes: 120
         env:
           # `physical`'s own passphrase, as in `plan-physical`.
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
-        run: mise x -- uv run stack-up --stack physical --yes --skip-preview --diff --show-replacement-steps
+        run: mise x -- uv run stack-up --stack physical --yes --skip-preview --diff --show-replacement-steps --record-steps "$RUNNER_TEMP/steps.json"
+      - name: Say what the apply handed down
+        # `handed-down=nothing` where the job changed no output and nothing
+        # the cluster runs on. Otherwise no word and why, in the log, and
+        # every `up` behind this job runs.
+        id: handed-down
+        timeout-minutes: 5
+        env:
+          # `physical`'s own passphrase, as in `plan-physical`.
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+          KUBERNETES: ${{ steps.kubernetes.outcome }}
+          REPORT: ${{ steps.kubernetes.outputs.report }}
+        run: mise x -- uv run handed-down answer --outputs "$RUNNER_TEMP/outputs.json" --steps "$RUNNER_TEMP/steps.json" --kubernetes "$KUBERNETES" --kubernetes-report "$REPORT"
       # The join's reading again, once the job has failed: how each member
       # the run dials was reached at the failure, and not only at the join
       # (framework/ci.md §2). The join kept what its
@@ -343,23 +505,36 @@ jobs:
         run: timeout 30 python3 -I -S "$GITHUB_WORKSPACE/src/kluster/scripts/zt_reading.py" again "$ZT_READING_KEPT" || true
 
   up-dns:
-    needs: [detect, plan-physical, up-physical]
+    needs: [detect, plan-physical, up-physical, plan-dns]
     # A skipped `plan-physical` or `up-physical` must not cascade-skip the
     # chain: `detect` skips `physical` when unaffected, and `plan-physical`'s
     # verdict skips `up-physical` when no resource step or Kubernetes upgrade
     # is planned. Any other result of either -- failed, a timed-out apply or a
     # refused state-only `up` included, or cancelled for whatever reason --
     # stops the chain.
+    #
+    # Past that gate the job stands down on words alone (framework/ci.md §3):
+    # this stack's plan said that an `up` would write nothing, and no apply
+    # ahead of it changed what the plan read. Of `physical` that is known
+    # where its own plan would write nothing, or its apply says that it handed
+    # nothing down. The words are those of a first attempt: one made again
+    # keeps the outputs of the jobs that are done, which were said before the
+    # first one's applies wrote.
     if: >-
       always() && needs.detect.result == 'success'
       && needs.detect.outputs.dns == 'true'
       && (needs.plan-physical.result == 'success' || needs.plan-physical.result == 'skipped')
       && (needs.up-physical.result == 'success' || needs.up-physical.result == 'skipped')
+      && !(
+        github.run_attempt == 1
+        && needs.plan-dns.outputs.verdict == 'nothing'
+        && (needs.plan-physical.outputs.verdict == 'nothing' || needs.up-physical.outputs.handed-down == 'nothing')
+      )
     runs-on: ubuntu-26.04
     # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
     # for the runner's own phases: a backstop, since the `Up` step's bound
     # fires first and fails the job (framework/ci.md §3).
-    timeout-minutes: 196
+    timeout-minutes: 96
     environment: dns
     # Shared with every other job that joins on the dns environment's identity:
     # a drift check, and a pull request's join proof. The group queues, so
@@ -401,10 +576,13 @@ jobs:
       - name: Wait for the join
         wait: join
       - name: Up
-        # As `up-physical`'s `Up` step, which says why the bound is what it is
-        # and how the lock is released. `--skip-preview` avoids a duplicate
-        # program run on a downstream stack that has no approval gate.
-        timeout-minutes: 120
+        # As `up-physical`'s `Up` step, which says how the lock is released.
+        # `--skip-preview`, because this stack has no approval gate and nobody
+        # would read the plan. The applies of the cluster wait for this one, so its
+        # bound is its own: it waits for no workload and no node, only for a
+        # resolver that may take minutes over one filter list
+        # (framework/ci.md §3).
+        timeout-minutes: 20
         env:
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
         run: mise x -- uv run stack-up --stack dns --yes --skip-preview --diff --show-replacement-steps
@@ -419,15 +597,23 @@ jobs:
         run: timeout 30 python3 -I -S "$GITHUB_WORKSPACE/src/kluster/scripts/zt_reading.py" again "$ZT_READING_KEPT" || true
 
   up-k8s-base:
-    # Directly behind `detect` and the physical gate, in parallel with `up-dns`:
-    # `dns`'s legacy component holds no application names, so `k8s-base` and
-    # `apps` do not wait on `up-dns` (framework/ci.md §3).
-    needs: [detect, plan-physical, up-physical]
+    # Behind `up-dns`, since this stack and `apps` read the outputs of `dns`:
+    # beside it they would read the ones it is about to replace, and pass. The
+    # gate asks nothing of its result, so a `dns` that failed stops no apply of
+    # the cluster; the plan of this stack holds behind it where it was skipped
+    # or was to leave its outputs as they were (framework/ci.md §3).
+    needs: [detect, plan-physical, up-physical, plan-dns, up-dns, plan-k8s-base]
     if: >-
       always() && needs.detect.result == 'success'
       && needs.detect.outputs.k8s-base == 'true'
       && (needs.plan-physical.result == 'success' || needs.plan-physical.result == 'skipped')
       && (needs.up-physical.result == 'success' || needs.up-physical.result == 'skipped')
+      && !(
+        github.run_attempt == 1
+        && needs.plan-k8s-base.outputs.verdict == 'nothing'
+        && (needs.plan-physical.outputs.verdict == 'nothing' || needs.up-physical.outputs.handed-down == 'nothing')
+        && (needs.up-dns.result == 'skipped' || needs.plan-dns.outputs.outputs == 'kept')
+      )
     runs-on: ubuntu-26.04
     # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
     # for the runner's own phases: a backstop, since the `Up` step's bound
@@ -448,21 +634,29 @@ jobs:
           key: ${{ secrets.PULUMI_BACKEND_KEY }}
       - name: Up
         # As `up-physical`'s `Up` step, which says why the bound is what it is
-        # and how the lock is released. `--skip-preview` avoids a duplicate
-        # program run on a downstream stack that has no approval gate.
+        # and how the lock is released, and as `up-dns`'s on `--skip-preview`.
         timeout-minutes: 120
         env:
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
         run: mise x -- uv run stack-up --stack k8s-base --yes --skip-preview --diff --show-replacement-steps --parallel "$CLUSTER_APPLY_PARALLEL"
 
   up-apps:
-    needs: [detect, plan-physical, up-physical, up-k8s-base]
+    # As `up-k8s-base`. What `k8s-base` gives this stack is the cluster, so the
+    # plan holds behind an apply of it only where it asked the cluster nothing.
+    needs: [detect, plan-physical, up-physical, plan-dns, up-dns, up-k8s-base, plan-apps]
     if: >-
       always() && needs.detect.result == 'success'
       && needs.detect.outputs.apps == 'true'
       && (needs.plan-physical.result == 'success' || needs.plan-physical.result == 'skipped')
       && (needs.up-physical.result == 'success' || needs.up-physical.result == 'skipped')
       && (needs.up-k8s-base.result == 'success' || needs.up-k8s-base.result == 'skipped')
+      && !(
+        github.run_attempt == 1
+        && needs.plan-apps.outputs.verdict == 'nothing'
+        && (needs.plan-physical.outputs.verdict == 'nothing' || needs.up-physical.outputs.handed-down == 'nothing')
+        && (needs.up-dns.result == 'skipped' || needs.plan-dns.outputs.outputs == 'kept')
+        && (needs.up-k8s-base.result == 'skipped' || needs.plan-apps.outputs.reads-cluster == 'false')
+      )
     runs-on: ubuntu-26.04
     # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
     # for the runner's own phases: a backstop, since the `Up` step's bound
@@ -483,8 +677,7 @@ jobs:
           key: ${{ secrets.PULUMI_BACKEND_KEY }}
       - name: Up
         # As `up-physical`'s `Up` step, which says why the bound is what it is
-        # and how the lock is released. `--skip-preview` avoids a duplicate
-        # program run on a downstream stack that has no approval gate.
+        # and how the lock is released, and as `up-dns`'s on `--skip-preview`.
         timeout-minutes: 120
         env:
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
@@ -533,7 +726,7 @@ jobs:
     # that failed, or whose result reads `abandoned`, as that of a job no runner
     # took does, raises one `routine` alert, keyed by this workflow, whose
     # playbook is framework/ci.md §3.4.
-    needs: [detect, plan-physical, up-physical, up-dns, up-k8s-base, up-apps, kubernetes-issue, kubernetes-report]
+    needs: [detect, plan-physical, plan-dns, plan-k8s-base, plan-apps, up-physical, up-dns, up-k8s-base, up-apps, kubernetes-issue, kubernetes-report]
     if: >-
       always() && github.event_name != 'pull_request'
       && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'abandoned'))

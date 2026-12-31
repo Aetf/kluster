@@ -242,10 +242,10 @@ the engine configures it
 without `--refresh` calls only `configure`, `check` and `diff` on its
 dynamic providers, none of which opens a connection, so it dials
 nothing over the overlay, and `k8s-base` and `apps` reach nothing on
-the LAN. The jobs that join today are therefore `plan-physical` and
-`up-physical` on the merge chain, `up-dns` beside them, `drift-physical`,
-the `dns` entry of the drift matrix, and the join proof. A pull
-request's `preview (dns)` and `prove (dns)` do not
+the LAN. The jobs that join today are therefore `plan-physical`,
+`up-physical` and `up-dns` on the merge chain, `drift-physical`,
+the `dns` entry of the drift matrix, and the join proof. The chain's own
+`plan-dns` and a pull request's `preview (dns)` and `prove (dns)` do not
 join: they hold no identity's lock, wait on no gateway, and do not fail
 when the gateway is down. `test_workflow_shape` holds that no job a pull
 request runs both runs `pulumi` and joins, and
@@ -330,8 +330,8 @@ regard to case, as GitHub does.
 
 What the lock still costs is waiting. Per stack, a deploy job waits
 behind a drift check that holds the identity, and an `up-dns` also
-behind a join proof. A drift identity of its own would let them run side
-by side, for the price of a roster entry, a flow-rules block, a secret
+behind a join proof, with the applies of the cluster behind it (§3). A
+drift identity of its own would let them run side by side, for the price of a roster entry, a flow-rules block, a secret
 row and a rotation, to save a few minutes of overlap a week. The
 workflow-level `deploy` group stays at its default: a pending deploy
 run that a newer push supersedes is replaced by a run that applies a
@@ -383,14 +383,21 @@ PR      preview.yml:        changes ─→ preview (dns | k8s-base | apps)
                                them, start on their own — see the
                                bridged-SDK bullet)
 
-merge   deploy.yml:         detect ─→ plan-physical ──writes nothing──→ (up-physical skipped)
-                              │              ├── state, no step ──────→ Apply state-only [guard, same job]
-                              │              └── resource step ───────→ up-physical [gate]
-                              │                  or Kubernetes behind its pin
-                              ├──→ up-dns
-                              └──→ up-k8s-base ──→ up-apps
-                            (each stack runs only when detect selects it;
-                             workflow_dispatch and unproven changes select every deployed stack)
+merge   deploy.yml:         detect ─┬→ plan-physical ─→ up-physical [gate]
+                                    ├→ plan-dns
+                                    ├→ plan-k8s-base
+                                    └→ plan-apps
+                              up-dns       behind up-physical and plan-dns
+                              up-k8s-base  behind up-dns and plan-k8s-base
+                              up-apps      behind up-k8s-base and plan-apps
+                            (each stack runs only when detect selects it, and
+                             is planned only when physical is selected too;
+                             workflow_dispatch and unproven changes select
+                             every deployed stack; an `up` whose plan says
+                             "nothing to write" is skipped, where nothing
+                             ahead of it changed what the plan read; a
+                             rewrite of physical's state alone is applied
+                             inside plan-physical)
                             Kubernetes behind its pin ──→ kubernetes-issue
                             up-physical's Kubernetes report ──→ kubernetes-report
                               (both write the `kubernetes` issue through
@@ -638,7 +645,8 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     then its own steps: the `pulumi` command it runs (`plan-physical`
     runs its plan and, on state-only, the guarded apply, and
     `up-physical` runs two, the refresh before its update and the
-    apply); in `plan-physical` and `up-physical`, the Kubernetes reading
+    apply, with `handed-down` ahead of all that writes and behind it); in
+    `plan-physical` and `up-physical`, the Kubernetes reading
     (the Kubernetes bullet below); and, in a job that joined, the join's
     reading again on failure. The composite holds what every such job
     needs on the runner before the program runs, in one place: mise at
@@ -793,12 +801,19 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     `tests/test_deploy_affected.py` holds the classifier, what it makes
     of each answer the API gives, its step run from the job's checkout
     alone, and the contract coverage.
--   **Merge side runs `up` only — except `physical`, which gets a plan
-    job** (2026-08-24, superseding the pure-up shape): for
-    `dns`, `k8s-base` and `apps`, each `Up` step runs `stack-up` with
-    `--yes --skip-preview`, skipping a duplicate program run since PR
-    previews already ran before merge and an `up` with nothing to do is
-    a fast no-op. `physical` differs because its resource changes sit
+-   **A push plans every selected stack side by side, and applies, in the
+    order of who reads whom, those that have something to write or may read
+    what the run wrote.** `plan-physical`, `plan-dns`, `plan-k8s-base` and
+    `plan-apps` all run behind `detect` alone. The applies wait for each
+    other, by the rule of the two bullets after this one. A stack is planned
+    only where `physical` is selected too: `detect` selects no stack, `apps`
+    alone or all of them, so a push to `apps` alone has nothing ahead of its
+    `up` and goes straight to it. A plan takes no lock and writes nothing,
+    and the backend moves a checkpoint whole, so a plan beside an apply reads
+    the state from before a write or from after it. Every `Up` step runs with
+    `--skip-preview`, since nobody would read what it previewed.
+
+    `physical` differs because its resource changes sit
     behind the approval gate: **`plan-physical`** runs `stack-plan --stack
     physical --save-state-only-plan <file>` in the ungated `physical-plan`
     environment first, and its verdict decides which `up` of `physical`
@@ -807,7 +822,7 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     | What an `up` would write | What the chain does |
     |---|---|
     | nothing (the common case: shared-code and lockfile merges) | both `Apply state-only` and `up-physical` are skipped, and the chain proceeds with **zero clicks** |
-    | a resource step | `up-physical` runs in the gated `physical` environment, and the whole chain waits for the approval (correct: downstream layers may depend on the physical change) |
+    | a resource step | `up-physical` runs in the gated `physical` environment, and every apply waits for the approval (correct: downstream layers may depend on the physical change) |
     | state, with no resource step | `Apply state-only` inside `plan-physical` applies it in `physical-plan`, unattended, and the chain proceeds |
 
     Whatever the preview found, a cluster that runs a Kubernetes release
@@ -859,7 +874,8 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     step with nothing written (below).
 
     **A job skips an `up` only on a verdict that the `up` would write
-    nothing, and that verdict is `stack-plan`'s, which the Kubernetes
+    nothing, and that no other apply of the run could have changed since
+    (the next bullet). That verdict is `stack-plan`'s, which the Kubernetes
     reading after it only ever turns into `step`; the exit of
     `pulumi preview --expect-no-changes` leaves out a step, and an `up`
     writes more than steps.** The step is the delete of a replaced
@@ -885,8 +901,8 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     could not install or a provider it could not reach, or a record of
     the plan the command could not read, which leaves no plan to
     approve. That one fails `plan-physical` by name and sets no verdict,
-    so neither apply of `physical` runs on it; every later job's
-    condition admits only `success` or `skipped` for `plan-physical`, so
+    so neither apply of `physical` runs on it; the condition of every later
+    `up` admits only `success` or `skipped` for `plan-physical`, so
     the chain stops there, and the `alert` job fires.
     **A 0 does not see a secret output, of the stack or of a component,
     whose value alone changed**: the preview shows the same placeholder
@@ -971,25 +987,55 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     which writes it; a changed input routes to the gated job; and a
     changed input that appears after `Plan` fails `Apply state-only`
     with every file of the backend as it was. Workflow mechanics on
-    record: downstream jobs need skip-tolerant conditions — `always()`,
-    `needs.detect.result == 'success'`, their own `detect` output set to
-    `'true'`, and the result of each upstream stack job (`plan-physical`,
-    `up-physical`, and for `up-apps` also `up-k8s-base`) either
-    `success` or `skipped` — because `detect` skips unaffected stacks and
-    the verdict skips `up-physical` when no resource step or Kubernetes
-    upgrade is planned, and a skipped job must not cascade-skip the
+    record: the `up` of each other stack needs a skip-tolerant condition —
+    `always()`, `needs.detect.result == 'success'`, its own `detect` output
+    set to `'true'`, and the result of `plan-physical`, of `up-physical` and,
+    for `up-apps`, of `up-k8s-base` either `success` or `skipped` — because `detect` skips unaffected stacks and a
+    verdict skips an `up`, and a skipped job must not cascade-skip the
     chain, while any other result — failed, a timed-out apply or a
     refused state-only `up` included, or cancelled for whatever reason —
     stands for an upstream job that did not finish and stops it.
--   **A plan and an apply can say that they change nothing a later plan
-    reads**, each in one positive word, an output of its step. No job reads
-    one: every `up` downstream runs, whatever they say.
+-   **A stack's `up` stands down only where its plan in this run said that it
+    would write nothing, and no apply ahead of it changed what that plan
+    read.** An `up` made where the plan was would then have written nothing,
+    and moving it to its place in the order changes nothing either, so the
+    run is as good as one that made it. A run that succeeds has therefore
+    applied every stack that `detect` selected, or found it applied. What
+    moves by itself between a plan and its `up`, such as an object somebody
+    edits in the cluster, is the drift check's to find.
+
+    What an apply left as it was is said in words, each an output of a job:
 
     | The word | Who says it | What it says |
     |---|---|---|
+    | `verdict=nothing` | a plan job, on the answer of `stack-plan` | an `up` would write nothing |
     | `outputs=kept` | `stack-plan` | an `up` leaves every output of the stack as the state holds it |
     | `reads-cluster=false` | `stack-plan` | the plan asked the cluster nothing that `k8s-base` can move |
     | `handed-down=nothing` | `handed-down`, after an apply of `physical` | no output changed, and nothing the cluster runs on was touched |
+
+    So `up-dns`, `up-k8s-base` and `up-apps` each stand down on the verdict of
+    their own plan, and on these:
+
+    -   for `physical`, its own `verdict=nothing`, or `handed-down=nothing`
+        where it was applied. A rewrite of its state alone gives neither, so
+        everything behind it runs;
+    -   for `dns`, which `k8s-base` and `apps` read, a skipped `up-dns`, or
+        `outputs=kept`;
+    -   for `k8s-base`, a skipped `up-k8s-base`, or `reads-cluster=false` of
+        `apps`. `k8s-base` publishes no output, and what it hands `apps` is
+        the cluster.
+
+    **For want of a word the `up` runs**: a wrong one is a deploy that did
+    not happen in a run that is green, and an `up` too many costs a minute.
+    So a plan of these three stacks that has no answer writes no word and
+    prints a warning, and its job passes; the `up` then runs, and fails on
+    the same thing if it is still there. A plan job that fails elsewhere, at
+    its tools or the backend, lets the `up` run too, and turns the run red,
+    since no job an alert reads may set `continue-on-error` (below).
+
+    **The words count on a run's first attempt alone** (`github.run_attempt`).
+    When failed jobs are run again, GitHub keeps the outputs of those that
+    are done, and those plans were made before the first attempt wrote.
 
     **Whatever is not shown gives no word**: an output that is unknown, one
     of a stack's that is secret, an event log or a record that is cut
@@ -999,10 +1045,33 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     unless its templates were read at the digest its pin holds; a bump of
     it takes the word away until the new chart is read (`CHARTS` in
     `kluster.scripts.stack_plan.words`). `handed-down` compares the outputs
-    with those kept ahead of all that the job writes, since the refresh of
-    the next bullet writes them too. It reads which steps the `up` made from
+    with those kept ahead of all that the job writes, since
+    `refresh-before-update` (below) writes them too. It reads which steps the `up` made from
     the record `stack-up --record-steps` leaves, which holds the operation
     and the URN of each and no value (`kluster.scripts.handed_down`).
+
+    `tests/test_workflow_shape.py` evaluates the condition of each `up` over
+    every value that it or this rule tells apart, through a model of how
+    GitHub reads a job's `if:`.
+-   **Every `up` waits for the `up` of each stack that it reads.** Which
+    stack reads which is the census `conventions.STACK_READS`
+    ([pulumi.md](pulumi.md) §3.1), and the test just named takes its rows from
+    it, so a read added there is red until the reader's `up` has that stack's
+    in its `needs` and asks for its word. All three read `physical`, and
+    `k8s-base` and `apps` read the zone identifiers of `dns`. The engine
+    writes a stack's outputs at the end of its `up`: an apply beside `up-dns`
+    would read the identifiers that it is about to replace, and pass, and no
+    later run would look at them again. `up-apps` also waits for `up-k8s-base`, since the
+    cluster it applies to is that stack's.
+
+    **A `dns` that fails stops no apply of the cluster, and one that has
+    something to write delays them.** Their conditions ask nothing of the
+    result of `up-dns`, the stack that reaches the LAN and queues on
+    `zt-dns` (§2). Behind one that failed they read the outputs that the
+    state still holds, and the run is red, so the next one plans them again.
+    Where `up-dns` is skipped, nothing waits. The order also lets a name move
+    from `dns` to a stack of the cluster in one run
+    ([declarative/dns.md](../declarative/dns.md) §1).
 -   **Every `up` of the chain that can make a resource step on
     `physical` is preceded, in its own job, by `refresh-before-update`
     of that stack.** Some providers build an update from a value they
@@ -1123,24 +1192,6 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     summary and the address filter over recorded `kubectl` and
     `talosctl` output, and `tests/test_workflow_shape.py` runs the plan's
     preview and its reading as written.
--   **`up-dns` runs in parallel with `up-k8s-base` → `up-apps`, directly
-    behind `detect` and the physical gate.** Both `up-dns` and
-    `up-k8s-base` list `detect`, `plan-physical` and `up-physical` in
-    `needs` under the skip-tolerant gate condition and neither waits on
-    the other; `up-apps` lists those same jobs plus `up-k8s-base` in
-    `needs`, skip-tolerating unaffected upstream stacks while stopping if
-    any of them fails, cancels, or is abandoned. `src/kluster/components/dns/legacy.py` holds only the
-    legacy VPS anchor (`archvps.hosts`, Wave F) and no application
-    names, so `k8s-base` and `apps` do not wait on `up-dns` to delete a
-    name first, and a slow or failing `dns` job (the stack that reaches
-    the LAN and queues on `zt-dns`, §2) neither delays nor stops the
-    cluster applies (keeping the separation
-    [declarative/dns.md](../declarative/dns.md) §3 puts there).
-    `tests/test_workflow_shape.py` holds `plan-physical`, `up-dns`,
-    `up-k8s-base` and `up-apps` to their exact `detect` and upstream
-    gate conditions, evaluated over every result the jobs up each chain
-    can end in and every output `detect` can write, through a model of
-    how GitHub reads a job's `if:`.
 -   **`up-k8s-base` and `up-apps` apply at a bounded parallelism.**
     Each one's `Up` step passes `--parallel` from
     `CLUSTER_APPLY_PARALLEL`, a variable of the workflow's own `env`,
@@ -1158,9 +1209,8 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
 -   **PR previews run in parallel** (previews don't mutate state). When
     an upstream layer has a diff, downstream previews are computed
     against the *current* StackReference outputs and may be off — accepted
-    and annotated on the PR; the `needs` order of the up jobs (`physical`
-    before `dns` and `k8s-base`, and `k8s-base` before `apps`) is what
-    guarantees correctness at apply time. Each prints a left-over
+    and annotated on the PR; the order of the `up` jobs on `main` (above)
+    is what guarantees correctness at apply time. Each prints a left-over
     old copy's delete too, with `--show-replacement-steps`: these stacks
     have no reviewer, and their `up` makes it. `preview` lets every
     entry finish, and so do the proofs, which are jobs of their own (below).
@@ -1410,9 +1460,16 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     So the `Up` step of every `up` job in `deploy.yml` is bounded far
     above a slow but healthy apply, one that waits on workloads to
     become ready or creates a node, and its job's bound sits above that
-    and the rest of its steps. A plan or a preview writes nothing, and
-    cancelling one leaves nothing to repair, so those take the ordinary
-    rule.
+    and the rest of its steps. **`up-dns` has a narrower one**, since the
+    applies of the cluster wait for it and none of its resources waits for a
+    workload or a node. A healthy one takes well under a minute. What can
+    hold one up is a filter list that a resolver downloads, for which the
+    provider waits up to `DOWNLOAD_TIMEOUT` (`kluster.providers.adguard.api`):
+    the bound has room for that at both resolvers, one after the other, and
+    for an `up` that writes every record beside it. A plan or a preview
+    writes nothing, and cancelling one leaves nothing to repair, so those take
+    the ordinary rule; `stack-plan` ends one that hangs by itself, inside its
+    step's bound, and the `up` behind it then runs.
 -   **A bridged-SDK bump is finished on its branch by a workflow, and
     nobody clicks.** The SDKs under `sdks/` are generated from the
     `packages:` block of `Pulumi.yaml`, and a test in `checks` holds
@@ -1841,8 +1898,9 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
         workstation either. On this repository's backend `pulumi cancel`
         deletes every lock the stack holds, a live run's included.
         Previews, proofs and drift checks take no lock, so they neither
-        need ruling out nor notice a stale one: the next deploy's `up`
-        is what refuses on it.
+        need ruling out nor notice a stale one: the next `up` of the
+        stack, in the first deploy that has something for it to write, is
+        what refuses on it.
     2.  `mise x uv -- uv run ci-stack <stack> cancel --yes` removes the
         lock the killed run left, without which every later `up`, `refresh`,
         `import` or state edit on the stack refuses with `the stack is
@@ -1937,8 +1995,8 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     Without `read` nothing was read, and nothing is cancelled on that:
     the command is run again. With `read` and neither `plan-physical` nor
     an `up-…` job among the names, the run applies nothing at that moment,
-    whether it waits for a runner, for its group or for an approval, and
-    this, entered right after the reading, cancels it:
+    whether it plans the other stacks or waits for a runner, for its group or
+    for an approval, and this, entered right after the reading, cancels it:
 
         mise x -- gh run cancel <databaseId> --force --repo Aetf/kluster
 
@@ -2083,6 +2141,11 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
         because it holds a change staged for its next boot or was handed
         one that Talos takes only at boot. operations.md §2.7, "A node
         that refuses an apply", tells the two apart and says what to do.
+    -   **`plan-dns`, `plan-k8s-base` or `plan-apps` failed**, at its tools
+        or the backend: that stack's `up` ran all the same, so where nothing
+        else is red, every stack is applied. The dispatch below clears the
+        alert. A plan that only had no answer is a warning in the job's log,
+        and fails nothing.
     -   **A failure outside the repository** — a tool download, the
         state backend, a provider's API — is gone once the outside is
         back. **A failure in the change** is a merge the chain refuses,
@@ -2116,7 +2179,7 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     `physical-plan` for `plan-physical` (which also applies a state-only
     plan under `--plan` guard), reviewer-gated `physical` for every apply
     that makes a resource step — the one approval door kept, guarding every
-    resource change (the merge-side bullet above).
+    resource change (the bullet on the plans above).
     kluster-code deleted its gate for the *apps* cadence, and apps
     stay frictionless here too — but a layer that can root the
     gateway is not that layer. **What a pull request's runs hold is

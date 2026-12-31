@@ -2788,7 +2788,8 @@ With the setup above:
 
     **The deploy chain follows the `up`, dispatched as at the end of
     §3.4**: `plan-physical` finds no diff, `up-physical` is skipped, and
-    `up-k8s-base` and `up-apps` run. OCI picks a re-created instance's
+    `up-k8s-base` and `up-apps` run, since both plans find the moved
+    addresses to write. OCI picks a re-created instance's
     addresses again, so the node's entries in the
     `node_private_ips` and `node_guas` outputs move (§3.5).
     `k8s-base` reads them for the `internet` pool's blocks and the
@@ -4109,8 +4110,8 @@ With the setup above:
 
     Once all three are done, the deploy chain is dispatched
     (`deploy.yml` takes `workflow_dispatch`): `plan-physical` finds no
-    diff, `up-physical` is skipped, and the chain runs on to the
-    layers the rejected run never reached.
+    diff, `up-physical` is skipped, and the chain applies what the
+    rejected run left unwritten in the layers behind it.
 
 -   **§3.5 The whole cluster, the account intact.** Trigger: the loss of
     every cloud control plane while the tenancy, the region and the
@@ -5276,8 +5277,10 @@ With the setup above:
     certificate's expiry, its authority's distrust and the endpoint's
     move, none of which a rebuild under the kept roots and endpoint
     brings. So this step syncs no copy and needs no pull request. The
-    chain runs: `plan-physical` finds no diff, and `up-k8s-base` and
-    `up-apps` are both stacks' first `up` on an empty cluster.
+    chain runs: `plan-physical` finds no diff, the plan of each other stack
+    finds its objects to create or has no answer, which stops nothing, and
+    `up-k8s-base` and `up-apps` are both stacks' first `up` on an empty
+    cluster.
 
     **The chain deploys the commit `physical` was read at.** The
     dispatched run takes `main` as it stands then, so the drill reads
@@ -5326,8 +5329,11 @@ With the setup above:
     `drill rebuild` then goes on from the reading it stopped at.
 
     **The dispatched chain is read to its end.** It has converged where
-    `up-k8s-base` and `up-apps` each did, in one attempt. `up-apps`
-    waits for a workload for ten minutes and ends non-zero where the
+    `up-k8s-base` and `up-apps` each did, in one attempt. An apply that was
+    skipped counts where the run went past it, since the chain skips one
+    whose stack is as declared (framework/ci.md §3). That is either job of a
+    run that succeeded, and `up-k8s-base` also where `up-apps` ran behind
+    it. `up-apps` waits for a workload for ten minutes and ends non-zero where the
     restore of its claim takes longer, with nothing to undo
     (cluster/storage.md §3.1), or where the recovery of its database
     does, since the application is made beside its database and is ready

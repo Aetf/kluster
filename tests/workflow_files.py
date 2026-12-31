@@ -116,12 +116,14 @@ def mise_action_versions() -> dict[str, object]:
     return versions
 
 
-#: A token of a condition, by kind: a string literal, an operator or
-#: punctuation, a name. Anything else stops the read, so a condition in a form
+#: A token of a condition, by kind: a string or a number literal, an operator
+#: or punctuation, a name. Anything else stops the read, so a condition in a form
 #: `Condition` does not model fails rather than reading as something it is not.
-CONDITION_TOKEN = re.compile(r"\s*(?:(?P<string>'[^']*')|(?P<operator>==|!=|&&|\|\||[().])|(?P<name>[A-Za-z_][\w-]*))")
+CONDITION_TOKEN = re.compile(
+    r"\s*(?:(?P<string>'[^']*')|(?P<number>\d+)|(?P<operator>==|!=|&&|\|\||[().!])|(?P<name>[A-Za-z_][\w-]*))"
+)
 #: The nodes a condition reads that evaluate to a boolean.
-BOOLEAN_NODES = frozenset({'==', '!=', '&&', '||', 'always'})
+BOOLEAN_NODES = frozenset({'==', '!=', '&&', '||', '!', 'always'})
 
 #: A read condition: an operator or kind, then its operands.
 type _Node = tuple[object, ...]
@@ -133,10 +135,14 @@ class Condition:
     The model covers what the conditions read here are written in: `==` and
     `!=` between a property path (`github.ref`, `needs.<job>.result`,
     `steps.<id>.outputs.<name>`) and a string literal, which ignore case as
-    GitHub's do; `&&` and `||` between such comparisons, one of the two at
-    each level of parentheses; parentheses; and `always()`. A condition naming no status function is evaluated as
-    `success() && (<condition>)`, as GitHub does, and an empty one as
-    `success()` alone. Anything else -- another function, operator or
+    GitHub's do; the same between a path and a whole number, for which GitHub
+    makes a number of the path's string, as it is told to compare two types
+    (`github.run_attempt` is a string; "Operators" and "`github` context" in
+    GitHub's reference of expressions and of contexts); `&&` and `||` between
+    such comparisons, one of the two at each level of parentheses;
+    parentheses; `!` before a pair of them; and `always()`. A condition naming
+    no status function is evaluated as `success() && (<condition>)`, as GitHub
+    does, and an empty one as `success()` alone. Anything else -- another function, operator or
     literal, a bare name, a comparison of two paths or two literals, a path
     read for its truth, `&&` beside `||` with no parentheses to say which
     binds first -- is refused while the condition is read.
@@ -216,8 +222,8 @@ class Condition:
             other = self._primary()
             sides = {node[0]: node, other[0]: other}
             assert sides.keys() == {'path', 'literal'}, f'{self.where}: {token[1]} between {node!r} and {other!r}'
-            path, literal = str(sides['path'][1]), str(sides['literal'][1])
-            self.comparisons.add((path, literal))
+            path, literal = str(sides['path'][1]), sides['literal'][1]
+            self.comparisons.add((path, str(literal)))
             node = (token[1], path, literal)
         return node
 
@@ -227,6 +233,10 @@ class Condition:
             node = self._logical()
             self._take(('operator', ')'))
             return node
+        if (kind, text) == ('operator', '!'):
+            return ('!', self._boolean(self._primary()))
+        if kind == 'number':
+            return ('literal', int(text))
         if kind == 'string':
             return ('literal', text[1:-1])
         assert kind == 'name', f'{self.where}: {text!r} cannot start an operand'
@@ -248,6 +258,10 @@ class Condition:
         match node:
             case ('always',):
                 return True
+            case ('!', negated):
+                return not self._evaluate(cast('_Node', negated), values)
+            case (('==' | '!=') as operator, str() as path, int() as number):
+                return (values[path] == str(number)) == (operator == '==')
             case (('==' | '!=') as operator, str() as path, str() as literal):
                 return (values[path].casefold() == literal.casefold()) == (operator == '==')
             case (('&&' | '||') as operator, left, right):

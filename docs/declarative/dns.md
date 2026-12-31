@@ -46,7 +46,8 @@ after `dns` whatever its result. A migration's cut hands a name from
 other's record while Cloudflare refuses a CNAME beside another record of
 the same name, so the delete has to come first; a failed `dns` stops
 neither (framework/ci.md §3). `apps` references `dns` for zone IDs, as
-`k8s-base` does where Grafana's roll publishes a name, and `dns`
+`k8s-base` does where Grafana's roll publishes a name, so beside a `dns`
+that replaces a zone either would read the old ID; and `dns`
 references `physical` for anchor IPs.
 
 The `dns` stack owns: zone resources, the base records above, the

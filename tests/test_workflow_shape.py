@@ -25,15 +25,16 @@ job-level group, which no other identity's join enters; every entry of such a
 group declares `queue: max`; and no job a pull request runs both runs
 `pulumi` and joins.
 
-And the merge chain applies in the order that section gives it: `detect`
-decides which stacks a push affects, `plan-physical` runs when `physical` is
-selected, `up-dns` and `up-k8s-base` both run directly behind `detect` and the
-physical gate independently of each other, and `up-apps` runs behind `detect`,
-the physical gate, and `up-k8s-base` without waiting on `up-dns`. The
-conditions are read by `workflow_files.Condition`, a model of how GitHub
-evaluates a job's `if:`, and evaluated over every result the jobs up the
-chain can end in and every output `detect` can write, so a condition written
-another way is held to what it does rather than to how it is spelled.
+And the merge chain plans and applies as that section says: every stack is
+planned beside the others, and a stack's `up` stands down only where its plan
+says that it would write nothing and no `up` ahead of it moved what the plan
+read. Who reads whom is `conventions.STACK_READS`, so a read added there
+without its condition is red here. The conditions are read by
+`workflow_files.Condition`, a model of how GitHub evaluates a job's `if:`, and
+evaluated over every value that they or the rule tell apart, so a condition
+written another way is held to what it does rather than to how it is spelled.
+A plan of a stack behind `physical` says "nothing" on that answer alone, and
+fails no job for want of one.
 
 And every refresh of `physical` that a workflow or a composite action runs
 puts the program first (physical/homelab-host.md §6), read off the `pulumi`
@@ -87,7 +88,7 @@ import shlex
 import shutil
 import sys
 import tomllib
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from ipaddress import IPv4Address, IPv4Network
 from itertools import product
@@ -1250,123 +1251,111 @@ def _needs(job: dict[str, object]) -> list[str]:
     return [needs] if isinstance(needs, str) else [str(need) for need in cast('list[object]', needs)]
 
 
-def _deploy_job(name: str) -> tuple[list[str], list[str], Condition]:
-    """A `deploy.yml` job's needs, every job up its chain, and its condition."""
-    jobs = workflow_jobs(read_workflow(DEPLOY), github_name(DEPLOY))
-    needs = _needs(jobs[name])
-    chain: list[str] = []
-    pending = list(needs)
-    while pending:
-        if (above := pending.pop()) not in chain:
-            chain.append(above)
-            pending.extend(_needs(jobs[above]))
-    condition = jobs[name].get('if')
-    where = f'{github_name(DEPLOY)}: {name}'
-    return needs, sorted(chain), Condition('' if condition is None else str(condition), where)
+#: What a rule of the chain asks: that each clause holds, one of whose pairs is
+#: a property path and the value it has then.
+type Clauses = Sequence[Sequence[tuple[str, str]]]
 
 
-#: Every value a `detect` stack output can hold when evaluated in a condition.
-DETECT_OUTPUTS: tuple[str, ...] = ('true', 'false', '')
+def _holds(clauses: Clauses, case: Mapping[str, str]) -> bool:
+    return all(any(case[path] == value for path, value in clause) for clause in clauses)
 
 
-def _physical_gate_passed(results: Mapping[str, str]) -> bool:
-    """The physical gate (framework/ci.md §3): skipped when unaffected, or planned and applied without error."""
-    return all(results[job] in {'success', 'skipped'} for job in ('plan-physical', 'up-physical'))
+def _selected(*stacks: str) -> Clauses:
+    """`detect` succeeded and selected each of `stacks`."""
+    return [[('needs.detect.result', 'success')], *([(f'needs.detect.outputs.{stack}', 'true')] for stack in stacks)]
 
 
-def test_plan_physical_runs_only_when_detect_selects_physical() -> None:
-    """`plan-physical` needs `detect` and runs iff `detect` succeeded with `physical == 'true'`."""
-    needs, chain, _ = _deploy_job('plan-physical')
-
-    assert needs == ['detect'], needs
-    assert chain == ['detect'], chain
-    assert (
-        _runs_exactly_on(
-            'plan-physical',
-            'physical',
-            lambda results, selected: results['detect'] == 'success' and selected == 'true',
-        )
-        == []
-    )
+def _went_well(job: str) -> Sequence[tuple[str, str]]:
+    """`job` did its work, or had none."""
+    return [(f'needs.{job}.result', 'success'), (f'needs.{job}.result', 'skipped')]
 
 
-def test_up_dns_and_up_k8s_base_run_in_parallel_behind_the_physical_gate() -> None:
-    """`up-dns` and `up-k8s-base` both run directly behind `detect` and the physical gate, independent of each other.
+def _unmoved(stack: str) -> Sequence[tuple[str, str]]:
+    """Nothing that a plan of this run read of the outputs of `stack` has changed since."""
+    if stack == conventions.STACK_NAMES.physical:
+        return [
+            ('needs.plan-physical.outputs.verdict', 'nothing'),
+            ('needs.up-physical.outputs.handed-down', 'nothing'),
+        ]
+    return [(f'needs.up-{stack}.result', 'skipped'), (f'needs.plan-{stack}.outputs.outputs', 'kept')]
 
-    `dns`'s legacy component holds no application names, so `up-k8s-base`
-    runs in parallel with `up-dns` behind the physical gate rather than
-    waiting on `up-dns` (framework/ci.md §3). Both jobs' conditions are
-    evaluated over every combination of results up their chains and every
-    `detect` output: a failed, timed-out, refused, cancelled or abandoned
-    `detect` or `physical` job stops each, while a skipped `physical` job
-    stops neither when `detect` selected the stack.
+
+def _disagreements(name: str, runs_on: Clauses, stands_down_on: Clauses | None = None) -> list[str]:
+    """Each case in which the `deploy.yml` job `name` runs and should not, or the reverse.
+
+    It should run where `runs_on` holds and `stands_down_on` does not. A case
+    gives a value to every path that the condition or the rule reads. A
+    condition only compares, so two values that neither compares with
+    anything are one case: a path takes each value that is compared, and one
+    that is not, which for a result is one GitHub gives and for an output is
+    first of all the empty one, as of an output nobody wrote.
+
+    A path of a job that `name` does not need, or of an output that the job
+    does not declare, is empty on the forge whatever happened, so it fails here.
     """
-    dns_needs, dns_chain, _ = _deploy_job('up-dns')
-    k8s_needs, k8s_chain, _ = _deploy_job('up-k8s-base')
-
-    assert 'up-dns' not in k8s_needs and 'up-dns' not in k8s_chain, (k8s_needs, k8s_chain)
-    assert 'up-k8s-base' not in dns_needs and 'up-k8s-base' not in dns_chain, (dns_needs, dns_chain)
-    assert (
-        _runs_exactly_on(
-            'up-dns',
-            'dns',
-            lambda results, selected: (
-                results['detect'] == 'success' and selected == 'true' and _physical_gate_passed(results)
-            ),
-        )
-        == []
-    )
-    assert (
-        _runs_exactly_on(
-            'up-k8s-base',
-            'k8s-base',
-            lambda results, selected: (
-                results['detect'] == 'success' and selected == 'true' and _physical_gate_passed(results)
-            ),
-        )
-        == []
-    )
-
-
-def test_up_apps_runs_behind_detect_physical_and_k8s_base_without_waiting_on_dns() -> None:
-    """`up-apps` gates on `detect`, `physical`, and `up-k8s-base`, skip-tolerating unaffected upstream stacks (framework/ci.md §3)."""
-    apps_needs, apps_chain, _ = _deploy_job('up-apps')
-
-    assert set(apps_needs) == {'detect', 'plan-physical', 'up-physical', 'up-k8s-base'}, apps_needs
-    assert 'up-dns' not in apps_chain, apps_chain
-    assert (
-        _runs_exactly_on(
-            'up-apps',
-            'apps',
-            lambda results, selected: (
-                results['detect'] == 'success'
-                and selected == 'true'
-                and _physical_gate_passed(results)
-                and results['up-k8s-base'] in {'success', 'skipped'}
-            ),
-        )
-        == []
-    )
-
-
-def _runs_exactly_on(name: str, stack: str, gate: Callable[[Mapping[str, str], str], bool]) -> list[str]:
-    """Each combination of results up `name`'s chain and `detect`'s output under which its condition and `gate` disagree."""
-    needs, chain, condition = _deploy_job(name)
-    output_path = f'needs.detect.outputs.{stack}'
+    where = github_name(DEPLOY)
+    jobs = workflow_jobs(read_workflow(DEPLOY), where)
+    condition = Condition(str(jobs[name].get('if', '')), f'{where}: {name}')
+    compared = condition.comparisons | {pair for clause in [*runs_on, *(stands_down_on or [])] for pair in clause}
+    values: dict[str, list[str]] = {}
+    for path, value in sorted(compared):
+        values.setdefault(path, []).append(value)
+    for path, taken in values.items():
+        context, _, rest = path.partition('.')
+        others: Sequence[str] = ('2', '3')
+        if context == 'needs':
+            job, _, read = rest.partition('.')
+            assert job in _needs(jobs[name]), (
+                f'{where}: {name} does not need {job}, whose {read} decides whether it runs'
+            )
+            others = JOB_RESULTS
+            if read != 'result':
+                output = read.removeprefix('outputs.')
+                assert output in mapping(jobs[job].get('outputs'), f'{job} outputs:'), f'{job} has no output {output!r}'
+                others = ('', 'another word')
+        taken.append(next(other for other in others if other not in taken))
     findings: list[str] = []
-    for combination in product(JOB_RESULTS, repeat=len(chain)):
-        results = dict(zip(chain, combination, strict=True))
-        succeeded = all(result == 'success' for result in results.values())
-        # A condition reads the result of a job it needs, and `detect`'s stack output.
-        base_read = {f'needs.{job}.result': results[job] for job in needs}
-        for selected in DETECT_OUTPUTS:
-            read = base_read | {output_path: selected}
-            runs = condition.runs(read, succeeded=succeeded)
-            if runs != gate(results, selected):
-                findings.append(
-                    f'{name} under {results} ({stack}={selected!r}): runs={runs}, its gate={gate(results, selected)}'
-                )
+    for combination in product(*values.values()):
+        case = dict(zip(values, combination, strict=True))
+        succeeded = all(value == 'success' for path, value in case.items() if path.endswith('.result'))
+        runs = condition.runs(case, succeeded=succeeded)
+        if runs != (_holds(runs_on, case) and not (stands_down_on is not None and _holds(stands_down_on, case))):
+            findings.append(f'{name}: runs={runs} under {case}')
     return findings
+
+
+@pytest.mark.parametrize('stack', [conventions.STACK_NAMES.physical, *conventions.STACK_READS])
+def test_a_stack_is_planned_where_it_and_physical_are_selected(stack: str) -> None:
+    """Every plan runs beside the others, behind `detect` alone, and only in a run that has an apply ahead of the stack's own."""
+    assert _disagreements(f'plan-{stack}', _selected(stack, conventions.STACK_NAMES.physical)) == []
+
+
+@pytest.mark.parametrize('reader', conventions.STACK_READS)
+def test_an_up_stands_down_only_where_its_plan_says_nothing_and_no_apply_ahead_moved_what_it_read(reader: str) -> None:
+    """An `up` skipped on a wrong answer is a deploy that did not happen in a green run (framework/ci.md §3).
+
+    So the stack's own plan and, for each stack that its row of
+    `conventions.STACK_READS` names, one of the words that nothing moved have
+    to be there, on a first attempt: a later one keeps the words said before
+    the first one wrote. `apps` also reads the cluster, which `k8s-base`
+    writes. In every other case the job runs, or stops behind a job that did
+    not end well. That a stack it reads failed to be planned, or that `dns`
+    failed, stops nothing.
+    """
+    physical, k8s_base = conventions.STACK_NAMES.physical, conventions.STACK_NAMES.k8s_base
+    runs_on = [*_selected(reader), _went_well(f'plan-{physical}'), _went_well(f'up-{physical}')]
+    stands_down_on = [
+        [('github.run_attempt', '1')],
+        [(f'needs.plan-{reader}.outputs.verdict', 'nothing')],
+        *(_unmoved(stack) for stack in sorted(conventions.STACK_READS[reader])),
+    ]
+    if reader == conventions.STACK_NAMES.apps:
+        runs_on.append(_went_well(f'up-{k8s_base}'))
+        stands_down_on.append(
+            [(f'needs.up-{k8s_base}.result', 'skipped'), (f'needs.plan-{reader}.outputs.reads-cluster', 'false')]
+        )
+
+    assert _disagreements(f'up-{reader}', runs_on, stands_down_on) == []
 
 
 @pytest.mark.parametrize(
@@ -1477,6 +1466,7 @@ PROJECT_SCRIPTS: Mapping[str, str] = {
 #: and runs no program (`kluster.scripts.kubernetes_upgrade`), and
 #: `interpreter`, `appliance-image`, `ltex-config`, `ci-bundle`, `images`,
 #: `alert`, `noop-automerge`, `deploy-affected` and `zt-reading` run nothing of `pulumi`'s.
+#: `handed-down` reads `physical`'s outputs as `kubernetes-upgrade` does.
 SCRIPT_SUBCOMMANDS: Mapping[str, str | None] = {
     'stack-plan': 'preview',
     'stack-up': 'up',
@@ -1489,6 +1479,7 @@ SCRIPT_SUBCOMMANDS: Mapping[str, str | None] = {
     'prose': None,
     'ci-bundle': None,
     'kubernetes-upgrade': None,
+    'handed-down': None,
     'images': None,
     'alert': None,
     'noop-automerge': None,
@@ -1687,18 +1678,24 @@ PLAN_STEP_TIMEOUT = 20
 VERDICT = 'needs.plan-physical.outputs.verdict'
 
 
+def _chain_steps(name: str) -> list[dict[str, object]]:
+    """The steps of the `deploy.yml` job `name`."""
+    return _steps(workflow_jobs(read_workflow(DEPLOY), github_name(DEPLOY))[name], f'{github_name(DEPLOY)}: {name}')
+
+
 def _plan_physical_steps() -> list[dict[str, object]]:
-    jobs = workflow_jobs(read_workflow(DEPLOY), github_name(DEPLOY))
-    return [mapping(step, 'a plan-physical step') for step in cast('list[object]', jobs['plan-physical'].get('steps'))]
+    return _chain_steps('plan-physical')
 
 
-def _plan_step() -> dict[str, object]:
-    """`deploy.yml`'s `plan-physical` step that previews `physical` through `stack-plan`, and writes the preview's verdict."""
-    where = f'{github_name(DEPLOY)}: plan-physical'
+def _plan_step(stack: str = conventions.STACK_NAMES.physical) -> dict[str, object]:
+    """The step of `deploy.yml`'s `plan-<stack>` that previews `stack` through `stack-plan`, and writes the preview's verdict."""
+    where = f'{github_name(DEPLOY)}: plan-{stack}'
     (step,) = [
         step
-        for step in _plan_physical_steps()
-        if any(command.script == 'stack-plan' for command in _step_pulumi_commands(step, where))
+        for step in _chain_steps(f'plan-{stack}')
+        if any(
+            command.script == 'stack-plan' and command.stack == stack for command in _step_pulumi_commands(step, where)
+        )
     ]
     return step
 
@@ -1720,20 +1717,27 @@ def _reading_step() -> dict[str, object]:
 def _routed(verdict: str) -> dict[str, str]:
     """The jobs and `plan-physical` steps of `deploy.yml` that `verdict` runs, each with the Environment it runs in.
 
-    A job runs on the verdict when its condition, evaluated with the verdict
-    holding that value and `plan-physical` succeeded, runs it. A step inside
-    `plan-physical` runs when its condition, evaluated with the Kubernetes
-    reading step's `verdict` holding that value, runs it. Every condition that
-    names a verdict, in any case, is evaluated, so one that reads anything
-    beside this verdict fails here, since this read could not say which
-    verdicts run it.
+    A job that applies `physical` runs on the verdict when its condition,
+    evaluated with the verdict holding that value and `plan-physical`
+    succeeded, runs it. A step inside `plan-physical` runs when its condition,
+    evaluated with the Kubernetes reading step's `verdict` holding that value,
+    runs it. Every such condition that names a verdict, in any case, is
+    evaluated, so one that reads anything beside this verdict fails here,
+    since this read could not say which verdicts run it. The other stacks'
+    applies read this verdict too, for what it says of their own plans.
     """
     where = github_name(DEPLOY)
     jobs = workflow_jobs(read_workflow(DEPLOY), where)
     routed: dict[str, str] = {}
     for name, job in jobs.items():
         text = str(job.get('if', ''))
-        if 'verdict' not in text.casefold():
+        applies = {
+            command.stack
+            for step in _steps(job, name)
+            for command in _step_pulumi_commands(step, name)
+            if command.subcommand == 'up'
+        }
+        if 'verdict' not in text.casefold() or conventions.STACK_NAMES.physical not in applies:
             continue
         if Condition(text, f'{where}: {name}').runs({VERDICT: verdict}, succeeded=True):
             routed[name] = str(job.get('environment'))
@@ -1756,14 +1760,20 @@ def _routed(verdict: str) -> dict[str, str]:
 
 
 def _run_plan_step(
-    tmp_path: Path, stand_ins: Mapping[str, str], env: Mapping[str, str], *, cwd: Path, timeout: float
+    tmp_path: Path,
+    stand_ins: Mapping[str, str],
+    env: Mapping[str, str],
+    *,
+    cwd: Path,
+    timeout: float,
+    stack: str = conventions.STACK_NAMES.physical,
 ) -> tuple[int, str, dict[str, str]]:
-    """Run the plan step with `stand_ins` first on `PATH`, under `env`, in `cwd`.
+    """Run the plan step of `stack` with `stand_ins` first on `PATH`, under `env`, in `cwd`.
 
     `stand_ins` maps a command's name to the script that stands in for it.
     Returns the step's exit, what it printed, and the outputs it wrote.
     """
-    step = _plan_step()
+    step = _plan_step(stack)
     assert 'shell' not in step, 'the plan step names a shell, which this case does not model'
     run = step.get('run')
     assert isinstance(run, str)
@@ -1795,10 +1805,13 @@ def _stand_ins_on_path(tmp_path: Path, stand_ins: Mapping[str, str]) -> Path:
     return bin_dir
 
 
-def _run_plan_step_on_a_verdict(tmp_path: Path, verdict: int) -> tuple[int, str, dict[str, str]]:
-    """Run the plan step with what it runs answering `verdict`."""
+def _run_plan_step_on_a_verdict(
+    tmp_path: Path, verdict: int, stack: str = conventions.STACK_NAMES.physical
+) -> tuple[int, str, dict[str, str]]:
+    """Run the plan step of `stack` with what it runs answering `verdict`."""
     env = {'HOME': str(tmp_path), 'STAND_IN_EXIT': str(verdict)}
-    return _run_plan_step(tmp_path, {'mise': VERDICT_STAND_IN}, env, cwd=tmp_path, timeout=PLAN_STEP_TIMEOUT)
+    stand_ins = {'mise': VERDICT_STAND_IN}
+    return _run_plan_step(tmp_path, stand_ins, env, cwd=tmp_path, timeout=PLAN_STEP_TIMEOUT, stack=stack)
 
 
 def _waits_for_a_reviewer(routed: Mapping[str, str]) -> set[bool]:
@@ -2006,6 +2019,45 @@ def test_a_plan_with_no_answer_fails_its_job_by_name_and_proposes_nothing(tmp_pa
     assert code != 0, output
     assert written == {}
     assert f'::error::the physical plan has no answer (exit {verdict})' in output
+
+
+@pytest.mark.parametrize('stack', conventions.STACK_READS)
+@pytest.mark.parametrize(
+    'answer',
+    [stack_plan_cli.NOTHING, stack_plan_cli.STEP, stack_plan_cli.STATE_ONLY, stack_plan_cli.NO_ANSWER, 2, 143],
+)
+def test_a_plan_behind_physical_gives_its_verdict_on_nothing_to_write_alone_and_fails_no_job(
+    tmp_path: Path, stack: str, answer: int
+) -> None:
+    """The verdict is what the stack's `up` stands down on, and for want of one that `up` runs.
+
+    A plan with no answer leaves the job green, since the `up` behind it meets
+    the same failure if it is still there, and says so in the log.
+    """
+    code, output, written = _run_plan_step_on_a_verdict(tmp_path, answer, stack)
+
+    assert code == 0, output
+    assert written == ({'verdict': 'nothing'} if answer == stack_plan_cli.NOTHING else {})
+    planned = {stack_plan_cli.NOTHING, stack_plan_cli.STEP, stack_plan_cli.STATE_ONLY}
+    assert ('::warning::' in output) == (answer not in planned), output
+
+
+def test_physicals_outputs_are_kept_ahead_of_everything_in_its_job_that_writes_them() -> None:
+    """Outputs kept after a write of them compare as unchanged, and the applies behind stand down on the old ones.
+
+    The refresh ahead of the `up` writes them too (`kluster.scripts.handed_down`).
+    """
+    where = f'{github_name(DEPLOY)}: up-physical'
+    steps = _chain_steps('up-physical')
+    (kept,) = [index for index, step in enumerate(steps) if 'handed-down keep' in str(step.get('run'))]
+    writes = [
+        index
+        for index, step in enumerate(steps)
+        if 'kubernetes-upgrade apply' in str(step.get('run'))
+        or any(command.subcommand in {'up', 'refresh'} for command in _step_pulumi_commands(step, where))
+    ]
+
+    assert kept < min(writes)
 
 
 #: A program of one stand-in resource, a control plane, which it declares
