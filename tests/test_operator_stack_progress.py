@@ -6,8 +6,8 @@ It is fed events built in the shape the pinned CLI writes to `--event-log`,
 with chosen `timestamp`s and `now` passed in: no case reads the wall clock,
 and no case holds a line's wording. The event log's reader is held over a
 file written in pieces; `live` over the descriptors a run inherits.
-`Cli`'s observation of a run is held against a stand-in `pulumi`, run with
-the driver in a POSIX session of its own; the real engine's is held in
+`Cli`'s observation of a run is held against a stand-in `pulumi`, the driver
+run in this process but where its own terminal decides; the real engine's is held in
 `tests/test_operator_stack.py`.
 """
 
@@ -23,14 +23,15 @@ import struct
 import sys
 import tempfile
 import termios
-from collections.abc import Iterator
+import threading
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
 import process_sessions
 import pytest
 
-from kluster.scripts.operator_stack import progress
+from kluster.scripts.operator_stack import driver, progress
 
 BOX = 'urn:pulumi:probe::kluster-py::pulumi-python:dynamic:Resource::box'
 REPO = 'urn:pulumi:probe::kluster-py::github:index/repository:Repository::repo'
@@ -343,38 +344,30 @@ open(os.environ['STAND_IN_RELEASE']).read()
 sys.exit(int(os.environ.get('STAND_IN_EXIT', '0')))
 """
 
-#: The driver's `Cli`, in a process of its own: it runs one command the way
-#: the driver does, its clock fixed at `NOW`, and writes what the command
-#: returned to `STAND_IN_RESULT`.
-DRIVING = """\
-import json, logging, os, sys
+#: The driver's `Cli` in a process of its own, for the case whose subject is
+#: the descriptors the driver itself runs on: it runs one apply the way the
+#: driver does.
+APPLYING_AT_ITS_TERMINAL = """\
+import os, sys
 from pathlib import Path
-from kluster.scripts.operator_stack import driver, progress
-logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
-progress.INTERVAL = float(os.environ['STAND_IN_INTERVAL'])
-cli = driver.Cli(clock=lambda: float(os.environ['STAND_IN_NOW']))
-how, doing = sys.argv[1], sys.argv[2] or None
-cwd, env = Path.cwd(), dict(os.environ)
-if how == 'events':
-    result = cli.events(['preview', '--refresh', '--json', '--stack', 'probe'], cwd=cwd, env=env, doing=doing)
-elif how == 'stream':
-    result = cli.stream(['up', '--yes', '--stack', 'probe'], cwd=cwd, env=env, doing=doing)
-else:
-    result = cli.capture(['stack', 'export', '--stack', 'probe'], cwd=cwd, env=env)
-Path(os.environ['STAND_IN_RESULT']).write_text(json.dumps(result))
+from kluster.scripts.operator_stack import driver
+sys.exit(driver.Cli().stream(['up', '--stack', 'probe'], cwd=Path.cwd(), env=dict(os.environ), doing=sys.argv[1]))
 """
 
 #: A tick that comes at once, so that several come while the stand-in blocks.
 FAST = 0.01
 
-#: How long a case waits on the driver's process once released: a stop-loss.
+#: How long a case waits on the driver, or on what it says: a stop-loss.
 WAIT = 30
+
+#: What the driver's clock reads, in the seconds the events here are stamped in.
+NOW = 1030.0
 
 
 def _driver(
     tmp_path: Path, *, events: list[dict[str, Any]], prints: str = '', exit_code: int = 0
 ) -> tuple[dict[str, str], Path]:
-    """The environment that runs `DRIVING` against `STAND_IN`, and the FIFO that releases the stand-in."""
+    """The environment a run of the driver's meets `STAND_IN` in, and the FIFO that releases the stand-in."""
     bin_dir = tmp_path / 'bin'
     bin_dir.mkdir()
     stand_in = bin_dir / 'pulumi'
@@ -386,15 +379,11 @@ def _driver(
     env = os.environ | {
         'PATH': f'{bin_dir}:{os.environ["PATH"]}',
         'STAND_IN_RECORD': str(tmp_path / 'record.json'),
-        'STAND_IN_RESULT': str(tmp_path / 'result.json'),
         'STAND_IN_RELEASE': str(release),
         'STAND_IN_READY': str(ready),
         'STAND_IN_EVENTS': json.dumps(events),
         'STAND_IN_PRINTS': prints,
         'STAND_IN_EXIT': str(exit_code),
-        'STAND_IN_INTERVAL': str(FAST),
-        'STAND_IN_NOW': '1030',
-        'TMPDIR': str(tmp_path / 'tmp'),
     }
     (tmp_path / 'tmp').mkdir()
     # The checkout the driver runs from, which the temporary directory is outside.
@@ -408,48 +397,93 @@ def _stand_in_waits(tmp_path: Path) -> None:
         assert ready.readline() == 'waiting\n', 'the stand-in never reached its wait'
 
 
-def _run_driver(
-    tmp_path: Path, how: str, doing: str | None, *, until: tuple[str, ...] | None, **stand_in: Any
-) -> tuple[list[str], dict[str, Any], Any]:
-    """Run `DRIVING`, read its standard error until a line holds every needle in `until`, then release.
+#: `run_driver`'s one function.
+type Driven = Callable[..., tuple[list[str], dict[str, Any], Any]]
 
-    With no `until`, the release follows the stand-in's wait. The read is an
-    event: the driver's own line, or the stand-in's; a line
-    that never comes is the case's bound to end. Returns the lines read, how
-    the stand-in was started, and what the command returned.
+
+class _Said(logging.Handler):
+    """The lines the driver logged, each after its level, and whether one held every needle of `until`."""
+
+    def __init__(self, until: tuple[str, ...]) -> None:
+        super().__init__()
+        self.setFormatter(logging.Formatter('%(levelname)s: %(message)s'))
+        self.lines: list[str] = []
+        self.until = until
+        self.reached = threading.Event()
+
+    def emit(self, record: logging.LogRecord) -> None:
+        line = self.format(record)
+        self.lines.append(line)
+        if self.until and all(needle in line for needle in self.until):
+            self.reached.set()
+
+
+@pytest.fixture
+def run_driver(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Driven:
+    """The driver's `Cli`, run here, its clock fixed at `NOW` and its ticks `FAST` apart, on no live terminal.
+
+    What `progress.live` says has cases of its own above, and that a run asks
+    it is held by `test_an_apply_at_a_live_terminal_is_not_observed`.
     """
-    env, release = _driver(tmp_path, **stand_in)
-    lines: list[str] = []
-    with process_sessions.started(
-        [sys.executable, '-c', DRIVING, how, doing or ''],
-        cwd=tmp_path / 'checkout',
-        env=env,
-        stdout=process_sessions.DEVNULL,
-        stderr=process_sessions.PIPE,
-        text=True,
-    ) as command:
-        assert command.stderr is not None
-        _stand_in_waits(tmp_path)
-        while until is not None:
-            line = command.stderr.readline()
-            assert line, 'the driver ended before the line the case waits for:\n' + ''.join(lines)
-            lines.append(line)
-            if all(needle in line for needle in until):
-                break
-        with release.open('w'):
-            pass
-        _ = command.wait(timeout=WAIT)
-        lines += command.stderr.readlines()
-    record = json.loads((tmp_path / 'record.json').read_text())
-    result = json.loads((tmp_path / 'result.json').read_text()) if (tmp_path / 'result.json').exists() else None
-    return lines, record, result
+    monkeypatch.setattr(progress, 'INTERVAL', FAST)
+
+    def no_terminal(_env: Mapping[str, str]) -> bool:
+        return False
+
+    monkeypatch.setattr(progress, 'live', no_terminal)
+    monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path / 'tmp'))
+
+    def run(
+        how: str, doing: str | None, *, until: tuple[str, ...] = (), **stand_in: Any
+    ) -> tuple[list[str], dict[str, Any], Any]:
+        """Run one command, and release the stand-in once a line the driver logs holds every needle in `until`.
+
+        With no `until`, the release follows the stand-in's wait. Either is an
+        event, the driver's own line or the stand-in's, and one that never
+        comes is the case's bound to end. Returns the lines logged, how the
+        stand-in was started, and what the command returned.
+        """
+        env, release = _driver(tmp_path, **stand_in)
+        cli, cwd = driver.Cli(clock=lambda: NOW), tmp_path / 'checkout'
+        said = _Said(until)
+
+        def releasing() -> None:
+            _stand_in_waits(tmp_path)
+            if until:
+                _ = said.reached.wait(WAIT)
+            with release.open('w'):
+                pass
+
+        releaser = threading.Thread(target=releasing, daemon=True)
+        root = logging.getLogger()
+        level = root.level
+        root.addHandler(said)
+        root.setLevel(logging.INFO)
+        releaser.start()
+        try:
+            match how:
+                case 'events':
+                    argv = ['preview', '--refresh', '--json', '--stack', 'probe']
+                    result: Any = cli.events(argv, cwd=cwd, env=env, doing=doing)
+                case 'stream':
+                    result = cli.stream(['up', '--yes', '--stack', 'probe'], cwd=cwd, env=env, doing=doing)
+                case _:
+                    result = cli.capture(['stack', 'export', '--stack', 'probe'], cwd=cwd, env=env)
+        finally:
+            root.removeHandler(said)
+            root.setLevel(level)
+        releaser.join(WAIT)
+        assert not until or said.reached.is_set(), f'the driver never said {until}: {said.lines}'
+        return said.lines, json.loads((tmp_path / 'record.json').read_text()), result
+
+    return run
 
 
-def test_an_observed_preview_is_narrated_from_its_log_with_the_clock_it_is_handed(tmp_path: Path) -> None:
+def test_an_observed_preview_is_narrated_from_its_log_with_the_clock_it_is_handed(run_driver: Driven) -> None:
     events = [_step('resourcePreEvent', 'refresh', REPO, 1018)]
 
     awaited = (PREVIEWING, REPO, progress.duration(1030 - 1018))
-    lines, record, _ = _run_driver(tmp_path, 'events', PREVIEWING, events=events, until=awaited)
+    lines, record, _ = run_driver('events', PREVIEWING, events=events, until=awaited)
 
     assert [line for line in lines if all(needle in line for needle in awaited) and line.startswith('INFO: ')], lines
     flag = record['args'].index('--event-log')
@@ -459,7 +493,7 @@ def test_an_observed_preview_is_narrated_from_its_log_with_the_clock_it_is_hande
     assert not Path(record['args'][flag + 1]).parent.exists()
 
 
-def test_the_previews_standard_output_is_what_pulumi_printed_and_never_the_log(tmp_path: Path) -> None:
+def test_the_previews_standard_output_is_what_pulumi_printed_and_never_the_log(run_driver: Driven) -> None:
     printed = '{"summaryEvent": {"resourceChanges": {"same": 3}}}\n{"cancelEvent": {}}\n'
     # A summary at 1020 and an event after it: the line awaited is the one
     # only the summary's age, 10 s at the stand-in clock's 1030, can produce.
@@ -468,16 +502,18 @@ def test_the_previews_standard_output_is_what_pulumi_printed_and_never_the_log(t
         {'sequence': 2, 'timestamp': 1025, 'cancelEvent': {}},
     ]
 
-    _, _, result = _run_driver(
-        tmp_path, 'events', PREVIEWING, events=logged, prints=printed, until=(PREVIEWING, progress.duration(10))
+    _, _, result = run_driver(
+        'events', PREVIEWING, events=logged, prints=printed, until=(PREVIEWING, progress.duration(10))
     )
 
-    assert result == [0, printed]
+    assert result == (0, printed)
 
 
 @pytest.mark.parametrize('exit_code', [0, 3])
-def test_an_observed_runs_exit_code_passes_through_and_its_directory_goes(tmp_path: Path, exit_code: int) -> None:
-    _, record, result = _run_driver(tmp_path, 'stream', APPLYING, events=[], exit_code=exit_code, until=(APPLYING,))
+def test_an_observed_runs_exit_code_passes_through_and_its_directory_goes(
+    tmp_path: Path, run_driver: Driven, exit_code: int
+) -> None:
+    _, record, result = run_driver('stream', APPLYING, events=[], exit_code=exit_code, until=(APPLYING,))
 
     assert result == exit_code
     assert '--suppress-progress' in record['args']
@@ -491,9 +527,9 @@ def test_an_observed_runs_exit_code_passes_through_and_its_directory_goes(tmp_pa
     ids=['a-preview-not-asked', 'a-passthrough', 'a-query'],
 )
 def test_a_run_not_asked_to_be_observed_gets_neither_the_flag_nor_the_variable(
-    tmp_path: Path, how: str, doing: str | None
+    run_driver: Driven, how: str, doing: str | None
 ) -> None:
-    lines, record, _ = _run_driver(tmp_path, how, doing, events=[], until=None)
+    lines, record, _ = run_driver(how, doing, events=[])
 
     assert '--event-log' not in record['args']
     assert record['debug'] is None
@@ -508,7 +544,7 @@ def test_an_apply_at_a_live_terminal_is_not_observed(tmp_path: Path) -> None:
     fcntl.ioctl(inherited, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 120, 0, 0))
     try:
         with process_sessions.started(
-            [sys.executable, '-c', DRIVING, 'stream', APPLYING],
+            [sys.executable, '-c', APPLYING_AT_ITS_TERMINAL, APPLYING],
             cwd=tmp_path / 'checkout',
             env=env | {'TERM': 'xterm-256color'},
             stdin=inherited,
@@ -533,10 +569,10 @@ def test_an_apply_at_a_live_terminal_is_not_observed(tmp_path: Path) -> None:
 UNREADABLE = {'sequence': 1, 'timestamp': 1020, 'resourcePreEvent': [1]}
 
 
-def test_an_event_the_narrator_cannot_read_stops_the_narration_and_not_the_run(tmp_path: Path) -> None:
-    lines, record, result = _run_driver(
-        tmp_path, 'stream', APPLYING, events=[UNREADABLE], exit_code=3, until=('WARNING:',)
-    )
+def test_an_event_the_narrator_cannot_read_stops_the_narration_and_not_the_run(
+    tmp_path: Path, run_driver: Driven
+) -> None:
+    lines, record, result = run_driver('stream', APPLYING, events=[UNREADABLE], exit_code=3, until=('WARNING:',))
 
     warned = [at for at, line in enumerate(lines) if line.startswith('WARNING:')]
     assert len(warned) == 1 and APPLYING in lines[warned[0]], lines

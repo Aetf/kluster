@@ -1206,7 +1206,8 @@ EOF
 #: Writes a test value into every file the configuration and the server's
 #: variables read, as the pod's Secrets would: a key pair for the provider, a
 #: client identifier and a hashed secret for each client, a hashed secret for
-#: each connector and an address for each whose own is sealed, and
+#: each connector, one hash for them all, which costs the most of what is
+#: written here, and an address for each connector whose own is sealed, and
 #: `TEST_SECRET` for each of the server's own secrets. The configuration's `secret` paths are
 #: rewritten to where the values are written, since the root is read-only, and
 #: so is the Redis it dials, to `REDIS_AT`.
@@ -1216,15 +1217,10 @@ cd /tmp/config-secrets
 authelia crypto pair rsa generate --directory . >/dev/null
 mv private.pem {jwks}
 for key in {ids}; do printf %s "client-$key" > "$key"; done
-for key in {secrets}; do
-  authelia crypto hash generate pbkdf2 --variant sha512 --password "secret-$key" --no-confirm \\
-    | sed 's/^Digest: //' | tr -d '\\n' > "$key"
-done
+digest=$(authelia crypto hash generate pbkdf2 --variant sha512 --password a-secret --no-confirm | sed 's/^Digest: //')
+for key in {secrets}; do printf %s "$digest" > "$key"; done
 cd /tmp/connector-secrets
-for key in {digests}; do
-  authelia crypto hash generate pbkdf2 --variant sha512 --password "secret-$key" --no-confirm \\
-    | sed 's/^Digest: //' | tr -d '\\n' > "$key"
-done
+for key in {digests}; do printf %s "$digest" > "$key"; done
 for key in {redirects}; do printf %s "https://vendor.example/$key" > "$key"; done
 for variable in {variables}; do
   file=/tmp/secrets/$variable
@@ -1502,19 +1498,28 @@ def _asks() -> dict[str, Ask]:
     }
 
 
+#: The users the client signs in.
+SIGNED_IN = ('admin', 'nobody')
+
+
 def _client_script() -> str:
-    """The client's run: wait for the server, sign each user in, then ask each request and print its answer's head."""
+    """The client's run: wait for the server, sign each user in, then ask each request and print its answer's head.
+
+    The users sign in at once, because the portal holds back its answer to
+    each sign-in for a second, so that the time it took tells nothing.
+    """
     lines = [
         'set -u',
         'A=http://127.0.0.1:9091',
-        'for i in $(seq 60); do curl -fsS -o /dev/null "$A/api/health" && break; sleep 0.5; done',
+        'for i in $(seq 60); do curl -fsS -o /dev/null "$A/api/health" && break; sleep 0.1; done',
         'signin() {',
         f'  curl -sS -D - -o /dev/null -H "Host: {PORTAL_HOST}" -H "X-Forwarded-Proto: https" \\',
         '    -H "Content-Type: application/json" \\',
         '    --data "{\\"username\\":\\"$1\\",\\"password\\":\\"$USER_PASSWORD\\",\\"keepMeLoggedIn\\":false}" \\',
-        '    "$A/api/firstfactor" | sed -n "s/^[Ss]et-[Cc]ookie: \\(authelia_session=[^;]*\\).*/\\1/p"',
+        '    "$A/api/firstfactor" | sed -n "s/^[Ss]et-[Cc]ookie: \\(authelia_session=[^;]*\\).*/$1 \\1/p"',
         '}',
-        *(f'COOKIE_{user}=$(signin {user})' for user in ('admin', 'nobody')),
+        f'COOKIES=$({" & ".join(f"signin {user}" for user in SIGNED_IN)} & wait)',
+        *(f'COOKIE_{user}=$(echo "$COOKIES" | sed -n "s/^{user} //p")' for user in SIGNED_IN),
     ]
     for case, ask in _asks().items():
         flags = [f'-H "Host: {PORTAL_HOST}"', *(f'-H "{header}"' for header in ask.headers)]

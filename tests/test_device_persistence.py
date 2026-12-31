@@ -530,14 +530,36 @@ def test_a_directory_arriving_is_not_an_event_anything_is_told_about(monitor: Re
 #: which is the file the converger saves as the firmware base. A record is not
 #: an installation: `install ok unpacked` and `install ok half-configured` are
 #: what a dpkg run stopped part-way leaves, and `deinstall ok config-files` is
-#: what a removal that was not a purge leaves.
+#: what a removal that was not a purge leaves. The shell reads the file itself,
+#: since a stand-in asks it several times a run and an `awk` for each would be
+#: most of what a run costs.
 DATABASE_SH = """
+field() {{
+    inside=
+    while IFS= read -r line; do
+        case "$line" in
+            "Package: $1") inside=1 ;;
+            "Package: "*) inside= ;;
+            "$2: "*) [ -z "$inside" ] || {{ echo "${{line#*: }}"; return; }} ;;
+        esac
+    done <"$3"
+}}
 state() {{
-    awk -v p="Package: $1" 'BEGIN {{ RS = "" }} {{ split($0, l, "\\n") }} l[1] == p {{ sub(/^Status: /, "", l[2]); print l[2] }}' "$2"
+    field "$1" Status "$2"
+}}
+held() {{
+    field "$1" Version "$2"
 }}
 put() {{
-    awk -v p="Package: $1" 'BEGIN {{ RS = ""; ORS = "\\n\\n" }} {{ split($0, l, "\\n") }} l[1] != p' "$3" >"$3.new"
-    printf 'Package: %s\\nStatus: %s\\nVersion: %s\\n\\n' "$1" "$2" "$4" >>"$3.new"
+    {{
+        skipped=
+        while IFS= read -r line; do
+            [ "$line" != "Package: $1" ] || skipped=1
+            [ -n "$skipped" ] || echo "$line"
+            [ -n "$line" ] || skipped=
+        done <"$3"
+        printf 'Package: %s\\nStatus: %s\\nVersion: %s\\n\\n' "$1" "$2" "$4"
+    }} >"$3.new"
     mv "$3.new" "$3"
 }}
 """
@@ -705,11 +727,8 @@ echo "dpkg $*" >>{calls}
     + DATABASE_SH
     + LOCK_SH
     + """
-held() {{
-    awk -v p="Package: $1" 'BEGIN {{ RS = "" }} {{ split($0, l, "\\n") }} l[1] == p {{ sub(/^Version: /, "", l[3]); print l[3] }}' "$2"
-}}
 newer() {{
-    {python} {compare} "$1" gt "$2"
+    {python} -I -S {compare} "$1" gt "$2"
 }}
 case "$1" in
     -i | --configure)
@@ -723,7 +742,7 @@ case "$1" in
 esac
 case "$1" in
     --compare-versions)
-        exec {python} {compare} "$2" "$3" "$4"
+        exec {python} -I -S {compare} "$2" "$3" "$4"
         ;;
     --configure)
         [ "$2" = -a ] || {{ echo "fake dpkg: --configure $2 is not modeled" >&2; exit 2; }}
@@ -828,14 +847,13 @@ DPKG_QUERY = (
     + DATABASE_SH
     + """
 [ "$1" = -W ] || {{ echo "fake dpkg-query: $1 is not modeled" >&2; exit 2; }}
-record=$(awk -v p="Package: $3" 'BEGIN {{ RS = "" }} {{ split($0, l, "\\n") }} l[1] == p' {status})
-if [ -z "$record" ]; then
+if [ -z "$(state "$3" {status})" ]; then
     echo "dpkg-query: no packages found matching $3" >&2
     exit 1
 fi
 case "$2" in
     '-f=${{Status}}') printf '%s' "$(state "$3" {status})" ;;
-    '-f=${{Version}}') printf '%s' "$(echo "$record" | sed -n 's/^Version: //p')" ;;
+    '-f=${{Version}}') printf '%s' "$(held "$3" {status})" ;;
     *) echo "fake dpkg-query: $2 is not modeled" >&2; exit 2 ;;
 esac
 """

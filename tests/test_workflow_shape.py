@@ -81,6 +81,7 @@ loaders in `workflow_files`.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import re
@@ -2056,9 +2057,9 @@ fi
 exec {uv} "$@"
 """
 
-#: The bound of a case that runs the pinned CLI: its project's set-up, the
-#: stack's creation, a baseline `up`, the plan step, and in some cases the
-#: guarded state-only `up`. On 24 cores at a load average under 10, each case
+#: The bound of a case that runs the pinned CLI: the plan step, in some cases
+#: the guarded state-only `up`, and in the first the module's set-up, a
+#: project, its stack's creation and a baseline `up`. On 24 cores at a load average under 10, each case
 #: took under 10 s. A stop-loss, which nothing asserts on, set as
 #: `tests/test_stack_plan_engine.py` sets its own, which runs the same command
 #: against a larger program.
@@ -2081,9 +2082,10 @@ PINNED_CLI = pytest.mark.skipif(
 
 @dataclass(frozen=True)
 class Launched:
-    """A scratch stack named `physical` after a baseline `up`: its project, and how its steps run."""
+    """A scratch stack named `physical` after a baseline `up`: its project, its backend, and how its steps run."""
 
     directory: Path
+    backend: Path
     env: dict[str, str]
     stand_ins: dict[str, str]
 
@@ -2107,7 +2109,8 @@ class Launched:
         return {str(resource['urn']).rpartition('::')[2]: resource for resource in resources}
 
 
-def _launched(tmp_path: Path) -> Launched:
+@pytest.fixture(scope='module')
+def baseline(tmp_path_factory: pytest.TempPathFactory) -> Launched:
     """`PROTECTED_PROGRAM` over a scratch backend, its stack `physical` after a baseline `up` of it as it was.
 
     Its steps run with `mise` running their command, `uv run` the console
@@ -2115,14 +2118,14 @@ def _launched(tmp_path: Path) -> Launched:
     scratch backend (framework/testing.md §8), under the switches
     `mise.toml` gives every CI run.
     """
-    root = tmp_path / 'scratch'
-    root.mkdir()
+    root = tmp_path_factory.mktemp('scratch')
     scratch = scratch_project(root, PROTECTED_PROGRAM)
     stack = conventions.STACK_NAMES.physical
     uv = shutil.which('uv')
     assert uv is not None
     launched = Launched(
         directory=scratch.directory,
+        backend=root / 'state',
         env=scratch.env | stack_environment.state_switches(),
         stand_ins={
             'mise': MISE_STAND_IN,
@@ -2135,7 +2138,7 @@ def _launched(tmp_path: Path) -> Launched:
             ),
         },
     )
-    # The backend in hand is the case's own, and holds nothing yet
+    # The backend in hand is the module's own, and holds nothing yet
     # (framework/testing.md §5.1): the `up` below is of a stack named
     # `physical`.
     assert json.loads(launched.pulumi('stack', 'ls', '--all', '--json')) == []
@@ -2144,18 +2147,12 @@ def _launched(tmp_path: Path) -> Launched:
     return launched
 
 
-def _verdict(tmp_path: Path, launched: Launched, program: Mapping[str, str]) -> str:
-    """The plan step's verdict, run as written over `launched` with the program under `program`."""
-    code, output, written = _run_plan_step(
-        tmp_path / 'plan',
-        launched.stand_ins,
-        {**launched.env, **program},
-        cwd=launched.directory,
-        timeout=ENGINE_COMMAND_TIMEOUT,
-    )
-    assert code == 0, output
-    assert set(written) == {'verdict'}, output
-    return written['verdict']
+@pytest.fixture
+def launched(baseline: Launched, tmp_path: Path) -> Launched:
+    """The baseline's project over a backend of the case's own, which holds what the baseline's does."""
+    backend = tmp_path / 'state'
+    _ = shutil.copytree(baseline.backend, backend)
+    return dataclasses.replace(baseline, backend=backend, env=baseline.env | {'PULUMI_BACKEND_URL': backend.as_uri()})
 
 
 def _state_only_steps() -> list[dict[str, object]]:
@@ -2170,8 +2167,10 @@ def _state_only_steps() -> list[dict[str, object]]:
 
 def _run_steps(
     tmp_path: Path, launched: Launched, steps: list[dict[str, object]], programs: Sequence[Mapping[str, str]]
-) -> list[tuple[int, str]]:
+) -> tuple[list[tuple[int, str]], dict[str, str]]:
     """Run each step in turn over `launched`, the program under the matching entry of `programs`, until one fails.
+
+    Returns each step's exit and what it printed, and the outputs they wrote.
 
     The steps share a `RUNNER_TEMP` and `GITHUB_OUTPUT`, as a job's do, and
     each takes the variables its own `env:` writes out; a secret it reads is
@@ -2202,7 +2201,7 @@ def _run_steps(
         ran.append((done.returncode, done.stdout + done.stderr))
         if done.returncode != 0:
             break
-    return ran
+    return ran, dict(line.split('=', 1) for line in outputs.read_text().splitlines())
 
 
 #: The program as the baseline `up` declares it, with the control plane
@@ -2212,46 +2211,38 @@ PROTECT_SET = {'PROBE_PROTECT': 'true'}
 PROTECT_SET_AND_INPUT_CHANGED = PROTECT_SET | {'PROBE_VALUE': 'changed'}
 
 
-@pytest.mark.parametrize(
-    ('program', 'reviewed'),
-    [
-        pytest.param({}, {False}, id='unchanged'),
-        pytest.param(PROTECT_SET, {False}, id='protect set and no step'),
-        pytest.param(PROTECT_SET_AND_INPUT_CHANGED, {True}, id='an input changed'),
-    ],
-)
+# The plan step, run as written against the pinned CLI: a changed input waits
+# for a reviewer, and no other plan does. Every plan is routed to an apply, one
+# that finds the program unchanged too: what an `up` writes with no step, a
+# `protect` or a secret output, is `pulumi`'s to find, and a `protect` never
+# written is one the engine, which reads it from the state, does not enforce.
+
+
 @PINNED_CLI
 @pytest.mark.timeout(ENGINE_CASE_TIMEOUT)
-def test_the_plan_step_routes_physicals_plan_by_whether_an_up_could_change_a_resource(
-    tmp_path: Path, program: dict[str, str], reviewed: set[bool]
+def test_the_plan_of_an_unchanged_program_is_routed_to_the_unattended_apply(tmp_path: Path, launched: Launched) -> None:
+    ran, written = _run_steps(tmp_path / 'job', launched, [_plan_step()], [{}])
+
+    assert [code for code, _ in ran] == [0], ran
+    assert set(written) == {'verdict'}, ran
+    assert _waits_for_a_reviewer(_routed(written['verdict'])) == {False}
+
+
+@PINNED_CLI
+@pytest.mark.timeout(ENGINE_CASE_TIMEOUT)
+def test_a_plan_with_no_resource_step_is_applied_unattended_and_lands_in_the_state(
+    tmp_path: Path, launched: Launched
 ) -> None:
-    """The plan step, run as written against the pinned CLI: a changed input waits for a reviewer, and no other plan does.
-
-    Every plan is routed to an apply, one that finds the program unchanged
-    too: what an `up` writes with no step, a `protect` or a secret output, is
-    `pulumi`'s to find, and a `protect` never written is one the engine, which
-    reads it from the state, does not enforce.
-    """
-    launched = _launched(tmp_path)
-
-    routed = _routed(_verdict(tmp_path, launched, program))
-
-    assert _waits_for_a_reviewer(routed) == reviewed, routed
-
-
-@PINNED_CLI
-@pytest.mark.timeout(ENGINE_CASE_TIMEOUT)
-def test_a_plan_with_no_resource_step_is_applied_unattended_and_lands_in_the_state(tmp_path: Path) -> None:
     """`plan-physical`'s plan and apply steps run as written, and what no step carries is in the state.
 
     A `protect`, and the value of a secret output, which no preview shows.
     """
-    launched = _launched(tmp_path)
     steps = _state_only_steps()
 
-    ran = _run_steps(tmp_path / 'job', launched, steps, [PROTECT_SET | {'PROBE_SECRET': 'moved'}] * len(steps))
+    ran, written = _run_steps(tmp_path / 'job', launched, steps, [PROTECT_SET | {'PROBE_SECRET': 'moved'}] * len(steps))
 
     assert [code for code, _ in ran] == [0] * len(steps), ran
+    assert _waits_for_a_reviewer(_routed(written['verdict'])) == {False}
     resources = launched.resources()
     assert resources['control-plane'].get('protect') is True
     (stack,) = [resource for resource in resources.values() if resource['type'] == pulumi_engine.STACK_TYPE]
@@ -2263,7 +2254,7 @@ def test_a_plan_with_no_resource_step_is_applied_unattended_and_lands_in_the_sta
 @PINNED_CLI
 @pytest.mark.timeout(ENGINE_CASE_TIMEOUT)
 def test_a_resource_step_that_appears_after_the_verdict_is_refused_with_every_resource_as_it_was(
-    tmp_path: Path, appears: str
+    tmp_path: Path, launched: Launched, appears: str
 ) -> None:
     """`plan-physical`'s unattended apply makes no resource step, however late the step appears.
 
@@ -2272,17 +2263,15 @@ def test_a_resource_step_that_appears_after_the_verdict_is_refused_with_every_re
     invoked; when an input changes between the two, `pulumi up --plan` refuses
     the step before it runs.
     """
-    launched = _launched(tmp_path)
     steps = _state_only_steps()
-    programs = (
-        [PROTECT_SET_AND_INPUT_CHANGED, PROTECT_SET_AND_INPUT_CHANGED]
-        if appears.startswith('before')
-        else [PROTECT_SET, PROTECT_SET_AND_INPUT_CHANGED]
-    )
+    early = appears.startswith('before')
+    programs = [PROTECT_SET_AND_INPUT_CHANGED if early else PROTECT_SET, PROTECT_SET_AND_INPUT_CHANGED]
     before = launched.resources()
 
-    ran = _run_steps(tmp_path / 'job', launched, steps, programs)
+    ran, written = _run_steps(tmp_path / 'job', launched, steps, programs)
 
+    assert _waits_for_a_reviewer(_routed(written['verdict'])) == {early}
+    assert len(ran) == len(steps), ran
     assert ran[-1][0] != 0, ran
     assert launched.resources() == before
 

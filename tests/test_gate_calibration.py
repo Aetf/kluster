@@ -34,7 +34,7 @@ from gate_stub import RULE, RULE_DOCUMENT, SPEC, GateMemoryForge, commit, git, s
 from kluster.lib import workstation
 from kluster.scripts.dispatch import cli
 from kluster.scripts.dispatch.forge import ForgeError
-from kluster.scripts.dispatch.gates import ask, examples, gate, run
+from kluster.scripts.dispatch.gates import ask, calibration, examples, gate, run
 from kluster.scripts.dispatch.gates.calibrate import (
     CANDIDATE,
     STANDING,
@@ -47,8 +47,6 @@ from kluster.scripts.dispatch.gates.calibrate import (
 )
 from kluster.scripts.dispatch.gates.calibration import (
     FALSE_FINDINGS,
-    FINDINGS,
-    PULL_REQUESTS,
     RECALL,
     Calibration,
     Status,
@@ -62,6 +60,17 @@ from kluster.scripts.dispatch.gates.harvest import HarvestGit, harvest
 from kluster.scripts.dispatch.gates.model import Model, Reply, Request
 from kluster.scripts.dispatch.gates.verdict import SAMPLES, Answer, Verdict
 from kluster.scripts.dispatch.prcheck import Git, PullRequest, PullUnreadable
+
+#: The bar's minimums here, half of the module's own, which each pull request
+#: of a history costs a commit and its asks to reach.
+PULL_REQUESTS = calibration.PULL_REQUESTS // 2
+FINDINGS = calibration.FINDINGS // 2
+
+
+@pytest.fixture(autouse=True)
+def lower_minimums(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(calibration, 'PULL_REQUESTS', PULL_REQUESTS)
+    monkeypatch.setattr(calibration, 'FINDINGS', FINDINGS)
 
 
 def test_every_gates_record_measures_the_gate_as_the_tree_holds_it() -> None:

@@ -35,7 +35,7 @@ import json
 import shlex
 import tomllib
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -658,7 +658,7 @@ def start_prober(prober: str, profile: str, addresses: Sequence[str]) -> None:
     )  # fmt: skip
 
 
-def start_server(monitor: Recorder, name: str, prober: str, configuration: str = KEPT) -> None:
+def start_server(monitor: Recorder, name: str, prober: str, configuration: str) -> None:
     """The server's pod in the prober's network, over a profile that holds `configuration`: its init container run to its end, then the server."""
     reference = pulled(pinned('qbittorrent'))
     pod, merging, serving = (
@@ -731,8 +731,35 @@ def asked(prober: str, callers: Mapping[str, Caller]) -> dict[str, str]:
     return {name: status if ended == '0' else f'curl {ended}' for name, ended, status in lines}
 
 
+@dataclass(frozen=True)
+class Served:
+    """The server run as its pod runs it, over a profile that held `OPENED`, and what is asked of it from beside it."""
+
+    prober: str
+    #: The addresses the prober's network holds: the server's pod's, and its callers'.
+    pod: str
+    cilium_host: str
+    envoy: str
+    watcher: str
+    other_pod: str
+
+
+@pytest.fixture(scope='module')
+def served(declared: Recorder) -> Iterator[Served]:
+    require_podman(WHY)
+    pod, cilium_host, envoy, watcher, other_pod = (str(conventions.POD_CIDR_V4[n]) for n in (10, 1, 20, 30, 40))
+    run = uuid.uuid4().hex[:12]
+    name, prober = f'kluster-test-qbittorrent-{run}', f'kluster-test-qbittorrent-prober-{run}'
+    with process_sessions.removing(name, prober, timeout=COMMAND_TIMEOUT):
+        start_prober(prober, option(declared, 'profile'), [pod, cilium_host, envoy, watcher])
+        start_server(declared, name, prober, OPENED)
+        yield Served(prober, pod, cilium_host, envoy, watcher, other_pod)
+
+
 @pytest.mark.timeout(SERVER_CASE_TIMEOUT)
-def test_the_server_answers_a_request_with_the_api_key_and_asks_every_other_to_sign_in(declared: Recorder) -> None:
+def test_the_server_answers_a_request_with_the_api_key_and_asks_every_other_to_sign_in(
+    declared: Recorder, served: Served
+) -> None:
     """Run as the pod runs it after the merge over a profile opened to the cluster, the server admits the key alone.
 
     Each caller asks from an address of its own in the network the server's
@@ -750,31 +777,23 @@ def test_the_server_answers_a_request_with_the_api_key_and_asks_every_other_to_s
     address the pod does not have, and names the requests do not carry, so a
     server that read it unmerged would answer none.
     """
-    require_podman(WHY)
     probe = container(declared, qbittorrent_app.NAME)['readinessProbe']['httpGet']
     port = int(option(declared, 'webui-port'))
-    pod_address, cilium_host, envoy, watcher, other_pod = (str(conventions.POD_CIDR_V4[n]) for n in (10, 1, 20, 30, 40))
+    envoy, watcher, other_pod = served.envoy, served.watcher, served.other_pod
     seedwatch_host = dialed(declared).netloc
     interface = f'qb-ui.{conventions.ZONE_PRIMARY}'
     keyed = {'Authorization': f'Bearer {API_KEY}'}
-    version = f'http://{pod_address}:{port}/api/v2/app/version'
+    version = f'http://{served.pod}:{port}/api/v2/app/version'
     callers = {
-        'kubelet': Caller(cilium_host, f'http://{pod_address}:{port}{probe["path"]}'),
+        'kubelet': Caller(served.cilium_host, f'http://{served.pod}:{port}{probe["path"]}'),
         'keyed': Caller(watcher, version, {'Host': seedwatch_host, **keyed}),
         'unkeyed': Caller(watcher, version, {'Host': seedwatch_host}),
         'a-pod': Caller(envoy, version, {'Host': interface, 'X-Forwarded-For': other_pod}),
         'forged-loopback': Caller(envoy, version, {'Host': interface, 'X-Forwarded-For': f'127.0.0.1, {other_pod}'}),
         'on-loopback': Caller('127.0.0.1', f'http://127.0.0.1:{port}/api/v2/app/version'),
     }
-    run = uuid.uuid4().hex[:12]
-    name, prober = f'kluster-test-qbittorrent-{run}', f'kluster-test-qbittorrent-prober-{run}'
 
-    with process_sessions.removing(name, prober, timeout=COMMAND_TIMEOUT):
-        start_prober(prober, option(declared, 'profile'), [pod_address, cilium_host, envoy, watcher])
-        start_server(declared, name, prober, OPENED)
-        answers = asked(prober, callers)
-
-    assert answers == {
+    assert asked(served.prober, callers) == {
         'kubelet': '200',
         'keyed': '200',
         'unkeyed': '403',
@@ -785,7 +804,7 @@ def test_the_server_answers_a_request_with_the_api_key_and_asks_every_other_to_s
 
 
 @pytest.mark.timeout(WATCH_CASE_TIMEOUT)
-def test_seedwatch_run_as_its_pod_runs_it_reconciles_against_the_server(declared: Recorder) -> None:
+def test_seedwatch_run_as_its_pod_runs_it_reconciles_against_the_server(declared: Recorder, served: Served) -> None:
     """seedwatch, run as its pod runs it beside the server, reads its policy and finishes a pass through the server's API.
 
     It holds the key the Secret does, and its URL names the server's address in
@@ -795,19 +814,15 @@ def test_seedwatch_run_as_its_pod_runs_it_reconciles_against_the_server(declared
     once the server answers, since a pass that fails waits out the policy's
     interval before the next.
     """
-    require_podman(WHY)
     pod, serving = deployed(declared, seedwatch.NAME), container(declared, seedwatch.NAME)
     env = environment(serving)
-    pod_address = str(conventions.POD_CIDR_V4[10])
     declared_url = dialed(declared)
-    url = declared_url._replace(netloc=f'{pod_address}:{declared_url.port}').geturl()
-    run = uuid.uuid4().hex[:12]
-    server, watch, prober = (f'kluster-test-qbittorrent-{part}-{run}' for part in ('server', 'seedwatch', 'prober'))
+    url = declared_url._replace(netloc=f'{served.pod}:{declared_url.port}').geturl()
+    prober = served.prober
+    watch = f'kluster-test-qbittorrent-seedwatch-{uuid.uuid4().hex[:12]}'
 
-    with process_sessions.removing(server, watch, prober, timeout=COMMAND_TIMEOUT):
-        start_prober(prober, option(declared, 'profile'), [pod_address])
-        start_server(declared, server, prober)
-        _ = asked(prober, {'answering': Caller(pod_address, url)})
+    with process_sessions.removing(watch, timeout=COMMAND_TIMEOUT):
+        _ = asked(prober, {'answering': Caller(served.pod, url)})
         create(
             pulled(pinned('seedwatch')),
             pod,
@@ -828,7 +843,7 @@ def test_seedwatch_run_as_its_pod_runs_it_reconciles_against_the_server(declared
                 'sh',
                 '-c',
                 f'until body=$(curl -sf {report}) && echo "$body" | grep -q \'"report":{{\\|"error":{{\'; '
-                f'do sleep 0.5; done; echo "$body"',
+                f'do sleep 0.1; done; echo "$body"',
             ],
             timeout=COMMAND_TIMEOUT + 60,
             check=True,

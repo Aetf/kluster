@@ -335,18 +335,15 @@ def test_each_volume_of_the_image_is_a_directory_the_pod_mounts_from_the_claim(d
         assert found[path].volume['persistentVolumeClaim']['claimName'] == claim_name
 
 
-def run_as_the_pod(
-    declared: Recorder, *, volumes: Mapping[str, Path] | None = None, command: Sequence[str] | None = None
-) -> subprocess.CompletedProcess[bytes]:
-    """The client's pinned image run to its end as the pod runs the client, or `command` in place of the image's own.
+def run_as_the_pod(declared: Recorder, *, command: Sequence[str]) -> subprocess.CompletedProcess[bytes]:
+    """`command` run to its end in the client's pinned image, as the pod runs the client.
 
-    It has no network, each of `volumes` at its mount of the pod, and a
-    scratch filesystem at each other mount.
+    It has no network, and a scratch filesystem at each mount of the pod.
     """
     reference = pulled(pinned('hath'))
     name = f'kluster-test-hath-{uuid.uuid4().hex[:12]}'
     with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
-        create(reference, *client(declared), name=name, label=LABEL, volumes=volumes, command=command)
+        create(reference, *client(declared), name=name, label=LABEL, command=command)
         return process_sessions.run(['podman', 'start', '--attach', name], timeout=COMMAND_TIMEOUT)
 
 
@@ -356,8 +353,9 @@ def test_the_client_run_as_the_pod_runs_it_reads_the_login_where_the_pod_mounts_
 ) -> None:
     """The client signs in with the login mounted where the pod mounts it.
 
-    The case has no network, so the client stops when it cannot reach the
-    network's server; by then it has read the login and named its ID.
+    The case has no network, so the client would try its server for some
+    seconds and stop. It has read the login and named its ID by then, and the
+    case ends it at that line.
     """
     require_podman(WHY)
     login = tmp_path / 'login'
@@ -365,9 +363,23 @@ def test_the_client_run_as_the_pod_runs_it_reads_the_login_where_the_pod_mounts_
     # The pod's user is none of the case's, and reads the file as anyone.
     login.chmod(0o644)
 
-    ran = run_as_the_pod(declared, volumes={hath_app.LOGIN: login})
+    name = f'kluster-test-hath-{uuid.uuid4().hex[:12]}'
+    printed: list[str] = []
+    with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
+        create(pulled(pinned('hath')), *client(declared), name=name, label=LABEL, volumes={hath_app.LOGIN: login})
+        with process_sessions.started(
+            ['podman', 'start', '--attach', name],
+            stdout=process_sessions.PIPE,
+            stderr=process_sessions.STDOUT,
+            text=True,
+        ) as ran:
+            assert ran.stdout is not None
+            for line in ran.stdout:
+                printed.append(line)
+                if f'client with ID {STAND_IN_ID}' in line:
+                    break
 
-    output = (ran.stdout + ran.stderr).decode()
+    output = ''.join(printed)
     assert 'Loaded login settings from client_login' in output, output
     assert f'client with ID {STAND_IN_ID}' in output, output
 
@@ -736,11 +748,27 @@ def exporting(
             yield running
 
 
+#: The text a pattern of each series matches, and a request's line of each kind.
+CARRIED = (STARTED, STILL_ALIVE, UNANSWERED, REFUSED, START_REFUSED, FILE, PORT_TEST, COMMAND)
+
+#: Request lines that carry, after their method, that text: the requester's
+#: words. One asks for a file, and one for a path of no kind the exporter counts.
+INJECTED = tuple(
+    f'{STAMP}[info] {REQUESTER}Code={code} Bytes=0        GET {path} {line} HTTP/1.1'
+    for line in CARRIED
+    for code, path in (('404', '/h/x'), ('301', '/favicon.ico'))
+)
+
+
 @pytest.mark.timeout(EXPORTER_CASE_TIMEOUT)
 def test_the_exporter_counts_each_line_written_after_its_start_once_in_its_series_by_kind_and_code(
     declared: Recorder, tmp_path: Path
 ) -> None:
     """Each line counts once, in its series, and every other line the client writes counts in none.
+
+    A request that carries another line's text counts as a request and as
+    nothing else: every pattern starts at the client's timestamp and level, and
+    a request's kind is the first path after them.
 
     What the files held at the exporter's start counts in none either: the
     current `log_out`, which a restart of the exporter would otherwise count
@@ -751,42 +779,18 @@ def test_the_exporter_counts_each_line_written_after_its_start_once_in_its_serie
     """
     lines = [*UNCOUNTED, *(line for line, _ in COUNTED), *CLOSING]
     expected = counts(lines)
+    injected = key(REQUESTS, kind='file', code='404')
+    expected[injected] = expected.get(injected, 0) + len(CARRIED)
     held = text([line for line, _ in COUNTED])
 
     with exporting(declared, tmp_path, {'log_out': held, 'log_out.old': held}) as running:
         with (running.log / 'log_out').open('a') as log_out:
-            _ = log_out.write(text(lines))
+            _ = log_out.write(text([*INJECTED, *lines]))
 
         served = running.reports(expected)
     assert served == expected
     # The series the alerts select under the job, each of which the scrape keeps.
     assert {name for name, _ in served} == hath_app.METRICS.kept - {'up'}
-
-
-#: The text a pattern of each series matches, and a request's line of each kind.
-CARRIED = (STARTED, STILL_ALIVE, UNANSWERED, REFUSED, START_REFUSED, FILE, PORT_TEST, COMMAND)
-
-#: Request lines that carry, after their method, that text: the requester's
-#: words. One asks for a file, and one for a path of none of the three kinds.
-INJECTED = tuple(
-    f'{STAMP}[info] {REQUESTER}Code={code} Bytes=0        GET {path} {line} HTTP/1.1'
-    for line in CARRIED
-    for code, path in (('404', '/h/x'), ('301', '/favicon.ico'))
-)
-
-
-@pytest.mark.timeout(EXPORTER_CASE_TIMEOUT)
-def test_a_request_that_carries_another_lines_text_counts_as_a_request_and_as_nothing_else(
-    declared: Recorder, tmp_path: Path
-) -> None:
-    """Every pattern starts at the client's timestamp and level, and a request's kind is the first path after them."""
-    lines = [*INJECTED, *CLOSING]
-    expected = counts(CLOSING) | {key(REQUESTS, kind='file', code='404'): len(CARRIED)}
-
-    with exporting(declared, tmp_path, {}, often=True) as running:
-        (running.log / 'log_out').write_text(text(lines))
-
-        assert running.reports(expected) == expected
 
 
 @pytest.mark.timeout(EXPORTER_CASE_TIMEOUT)

@@ -168,13 +168,26 @@ class Plan:
 #: How long a case waits on the command or the stand-in: a stop-loss, which nothing asserts on.
 WAIT = 30
 
-#: The console script, installed beside the interpreter the suite runs on.
-STACK_PLAN = Path(sys.executable).parent / 'stack-plan'
+#: How often a wait of the command's looks for a signal here (`preview.STEP`),
+#: which is all that a case that signals it would wait for.
+STEP = 0.02
+
+#: What the console script runs, with its waits at `STEP`.
+STACK_PLAN = [
+    sys.executable,
+    '-c',
+    'import sys; from kluster.scripts.stack_plan import cli, preview; '
+    f'preview.STEP = {STEP}; sys.exit(cli.main(sys.argv[1:]))',
+    '--stack',
+    STACK,
+    '--save-plan',
+    os.devnull,
+]
 
 #: The command as a case that signals it starts it: with SIGHUP at its
 #: default, whatever this process inherited. A suite launched under `nohup`
 #: hands its children SIGHUP ignored, which the command keeps ignoring.
-COMMAND = ['env', '--default-signal=HUP', str(STACK_PLAN), '--stack', STACK, '--save-plan', os.devnull]
+COMMAND = ['env', '--default-signal=HUP', *STACK_PLAN]
 
 
 @pytest.fixture
@@ -190,6 +203,7 @@ def stand_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     monkeypatch.setenv('TMPDIR', str(tmp_path))
     monkeypatch.delenv('PULUMI_DEBUG_COMMANDS', raising=False)
     monkeypatch.delenv('GITHUB_ACTIONS', raising=False)
+    monkeypatch.setattr(preview, 'STEP', STEP)
     scenario = tmp_path / 'scenario.json'
     yield scenario
     # A case that fails leaves what it started: the run, and its plugin.
@@ -795,7 +809,7 @@ def test_a_signal_the_run_does_not_answer_is_sent_again_once_the_grace_has_passe
 def test_a_signal_the_command_was_started_ignoring_stays_ignored(stand_in: Path) -> None:
     """As `nohup` starts it: a SIGHUP then a SIGTERM, delivered in that order, and the command dies of the SIGTERM."""
     Scenario(status='cancels on one signal').write(stand_in)
-    with process_sessions.started(['env', '--ignore-signal=HUP', *COMMAND[2:]], env=os.environ) as command:
+    with process_sessions.started(['env', '--ignore-signal=HUP', *STACK_PLAN], env=os.environ) as command:
         hung = _hung(stand_in)
 
         os.kill(command.pid, signal.SIGHUP)
@@ -926,6 +940,9 @@ class Checkouts:
 @pytest.fixture
 def checkouts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Checkouts:
     pinned_tools.require('jj')
+    # Where `jj` keeps a repository's own configuration, which would outlive
+    # the case's repository in the operator's.
+    monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / 'config'))
     remote, primary = repositories(tmp_path, monkeypatch)
     workspace = tmp_path / 'elsewhere'
     _ = run(primary, 'jj', 'workspace', 'add', '-r', 'main', str(workspace))
@@ -965,6 +982,7 @@ def test_a_plan_told_to_stop_leaves_no_working_file_in_the_workspace(
     checkouts: Checkouts, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv('SIGNALLED', '1')
+    monkeypatch.setattr(preview, 'STEP', STEP)
 
     with pytest.raises(preview.Signalled):
         _ = local.run(STACK, checkout=checkouts.workspace, base=os.environ)

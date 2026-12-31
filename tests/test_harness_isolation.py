@@ -26,8 +26,11 @@ import os
 import shutil
 import subprocess
 import sys
+from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
+from xml.etree import ElementTree as ET
 
 import process_sessions
 import pytest
@@ -64,11 +67,25 @@ class Machine(keyring.backends.fail.Keyring):
         Path(__file__).with_name('resolved').write_text('the machine store was resolved')
 """
 
-#: The children that read the store from a module's fixture: set up between
-#: two cases, after the first case's own fixtures have come and gone, and set
-#: up by the module's first case, before any fixture narrower than the session
-#: has run.
-STORE_CHILDREN = {
+#: The modules of the child that read the store from a module's fixture: set up
+#: by the run's first case, before any fixture narrower than the session has
+#: run, and set up between two cases, after the first case's own fixtures have
+#: come and gone.
+STORE_MODULES = {
+    'first-case': """
+import keyring
+import keyring.backends.fail
+import pytest
+
+
+@pytest.fixture(scope='module')
+def store() -> object:
+    return keyring.get_keyring()
+
+
+def test_a_module_fixture_meets_the_closed_store(store: object) -> None:
+    assert type(store) is keyring.backends.fail.Keyring, type(store)
+""",
     'between-cases': """
 import keyring
 import keyring.backends.fail
@@ -87,25 +104,14 @@ def test_a_case_comes_and_goes() -> None:
 def test_a_module_fixture_meets_the_closed_store(store: object) -> None:
     assert type(store) is keyring.backends.fail.Keyring, type(store)
 """,
-    'first-case': """
-import keyring
-import keyring.backends.fail
-import pytest
-
-
-@pytest.fixture(scope='module')
-def store() -> object:
-    return keyring.get_keyring()
-
-
-def test_a_module_fixture_meets_the_closed_store(store: object) -> None:
-    assert type(store) is keyring.backends.fail.Keyring, type(store)
-""",
 }
 
-#: Children whose fixtures and cases change the pickler, each with what its
-#: run must name and must not name.
-PICKLER_CHILDREN: dict[str, tuple[str, list[str], list[str]]] = {
+#: The modules of the child whose fixtures and cases change the pickler, each
+#: with what the failures of its cases must name and must not name. Each leaves
+#: an attribute of its own, so what one left is no change in the next, and the
+#: one that leaks from a session's fixture is the last, whose failure lands on
+#: the run's last case.
+PICKLER_MODULES: dict[str, tuple[str, list[str], list[str]]] = {
     # A module fixture that leaves the pickler changed at its set-up, before
     # any case of the module has begun.
     'module-leaks-at-set-up': (
@@ -198,9 +204,13 @@ def test_the_session_fixture_arrives(module_wide: None, session_leaks: None) -> 
 
 
 def _child(
-    directory: Path, module: str, *, env: Mapping[str, str] | None = None, path: Sequence[Path] = ()
+    directory: Path,
+    modules: Mapping[str, str],
+    *arguments: str,
+    env: Mapping[str, str] | None = None,
+    path: Sequence[Path] = (),
 ) -> subprocess.CompletedProcess[str]:
-    """Run `module` as the only test file of a child pytest under this directory's `conftest`.
+    """Run `modules`, each by its name and in that order, as the only test files of a child pytest under this directory's `conftest`.
 
     The child's `keyring` resolves, wherever it is asked to, to the stand-in
     `MACHINE_STORE`, with its configuration and data directories under
@@ -210,7 +220,9 @@ def _child(
     rest of its `PYTHONPATH`, which is how a child is given a package of the
     case's own to import.
     """
-    (directory / 'test_child.py').write_text(module)
+    files = [directory / f'test_{name.replace("-", "_")}.py' for name in modules]
+    for file, module in zip(files, modules.values(), strict=True):
+        _ = file.write_text(module)
     (directory / 'pytest.ini').write_text(CONFIGURATION)
     (directory / 'machine_store.py').write_text(MACHINE_STORE)
     return process_sessions.run(
@@ -225,7 +237,8 @@ def _child(
             '-p',
             'no:cacheprovider',
             '-q',
-            str(directory / 'test_child.py'),
+            *arguments,
+            *map(str, files),
         ],
         cwd=directory,
         env={
@@ -247,26 +260,54 @@ def _resolved(directory: Path) -> bool:
     return (directory / 'resolved').exists()
 
 
-@pytest.mark.parametrize('child', STORE_CHILDREN)
-def test_a_module_fixture_meets_the_closed_store_and_the_machines_is_never_resolved(child: str, tmp_path: Path) -> None:
-    run = _child(tmp_path, STORE_CHILDREN[child])
+@dataclass(frozen=True)
+class Watched:
+    """The one child run of `STORE_MODULES` and `PICKLER_MODULES`: what it said, and whether it reached the machine's store."""
 
-    assert run.returncode == 0, run.stdout + run.stderr
-    assert not _resolved(tmp_path), 'the child resolved the machine store'
+    #: The text of every failure and error of a module's cases, by the module.
+    failures: Mapping[str, str]
+    #: How many cases of each module ran.
+    cases: Counter[str]
+    output: str
+    resolved: bool
 
 
-@pytest.mark.parametrize('child', PICKLER_CHILDREN)
-def test_a_pickler_change_is_named_on_what_made_it_and_on_nothing_else(child: str, tmp_path: Path) -> None:
-    module, named, unnamed = PICKLER_CHILDREN[child]
+@pytest.fixture(scope='module')
+def watched(tmp_path_factory: pytest.TempPathFactory) -> Watched:
+    directory = tmp_path_factory.mktemp('child')
+    report = directory / 'report.xml'
+    modules = STORE_MODULES | {name: module for name, (module, _, _) in PICKLER_MODULES.items()}
+    run = _child(directory, modules, f'--junit-xml={report}')
+    output = run.stdout + run.stderr
+    assert report.exists(), output
+    failures = dict.fromkeys(modules, '')
+    cases: Counter[str] = Counter()
+    for case in ET.parse(report).getroot().iter('testcase'):
+        name = case.attrib['classname'].removeprefix('test_').replace('_', '-')
+        cases[name] += 1
+        for failure in (*case.iter('failure'), *case.iter('error')):
+            failures[name] += f'{case.attrib["name"]}: {failure.attrib["message"]}\n{failure.text}\n'
+    return Watched(failures, cases, output, _resolved(directory))
 
-    run = _child(tmp_path, module)
 
-    assert run.returncode == (1 if named else 0), run.stdout + run.stderr
-    for text in named:
-        assert text in run.stdout, (text, run.stdout)
-    for text in unnamed:
-        assert text not in run.stdout, (text, run.stdout)
-    assert not _resolved(tmp_path), 'the child resolved the machine store'
+@pytest.mark.parametrize('module', STORE_MODULES)
+def test_a_module_fixture_meets_the_closed_store_and_the_machines_is_never_resolved(
+    module: str, watched: Watched
+) -> None:
+    assert watched.cases[module], watched.output
+    assert watched.failures[module] == ''
+    assert not watched.resolved, 'the child resolved the machine store'
+
+
+@pytest.mark.parametrize('module', PICKLER_MODULES)
+def test_a_pickler_change_is_named_on_what_made_it_and_on_nothing_else(module: str, watched: Watched) -> None:
+    _, named, unnamed = PICKLER_MODULES[module]
+    failures = watched.failures[module]
+
+    assert watched.cases[module], watched.output
+    assert bool(failures) == bool(named), failures
+    assert [text for text in named if text not in failures] == [], failures
+    assert [text for text in unnamed if text in failures] == [], failures
 
 
 #: The child that reads and writes the running checkout's file layer by every
@@ -394,7 +435,7 @@ def test_the_running_checkouts_file_layer_is_closed_to_every_reader(tmp_path: Pa
 
     run = _child(
         work,
-        FILE_LAYER_CHILD,
+        {'file-layer': FILE_LAYER_CHILD},
         env={
             'DECOY_CHECKOUT': str(checkout),
             'DECOY_KIT': str(kit),

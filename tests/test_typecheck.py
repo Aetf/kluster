@@ -4,11 +4,12 @@ A run that kept its cache exits as the check did.
 
 The exits are read against a stand-in: a Python process printing what
 basedpyright prints. The environment is read on the real check, over a tree
-made for it. The rest is read on the real check too, over a generated tree
+made for it, and the heap `main` hands the check on the Node basedpyright runs
+on. The last case runs the real check over a generated tree
 that outgrows a small heap in a few seconds, as a full run of this tree
-outgrows Node's default one: `main` run on it exits `EVICTED`, and the pinned
-basedpyright run on it under that heap still drops the report of a stale
-ignore. That last case is the tripwire of the layer `typecheck` holds: when
+outgrows Node's default one: the pinned
+basedpyright run on it under that heap prints the line `typecheck` looks for,
+and still drops the report of a stale ignore. That case is the tripwire of the layer `typecheck` holds: when
 the defect is fixed upstream, it fails and names the layer to remove.
 
 Node counts its young generation, 192 MiB by default, into the limit
@@ -51,15 +52,16 @@ STALE_IGNORE = 'X: int = 1  # pyright: ignore[reportAttributeAccessIssue]\n'
 UNNECESSARY = 'Unnecessary "# pyright: ignore"'
 
 
-def outgrown_tree(root: Path, *, stale_ignore: bool) -> Path:
-    """A project of 81 files that outgrows `SMALL_HEAP_MB`; with `stale_ignore`, `f0.py` carries one.
+def outgrown_tree(root: Path) -> Path:
+    """A project of 81 files that outgrows `SMALL_HEAP_MB`, whose `f0.py` carries a stale ignore.
 
     Every other file imports `f0`, so a file checked before an eviction is
     parsed again after it, which is the file whose report goes missing.
     """
-    ignore_rule = ', "reportUnnecessaryTypeIgnoreComment": "error"' if stale_ignore else ''
-    _ = (root / 'pyrightconfig.json').write_text(f'{{"typeCheckingMode": "standard"{ignore_rule}}}')
-    _ = (root / 'f0.py').write_text(STALE_IGNORE if stale_ignore else 'X: int = 1\n')
+    _ = (root / 'pyrightconfig.json').write_text(
+        '{"typeCheckingMode": "standard", "reportUnnecessaryTypeIgnoreComment": "error"}'
+    )
+    _ = (root / 'f0.py').write_text(STALE_IGNORE)
     cls = 'class C{j}:\n    def m(self, a: int, b: str) -> dict[str, list[int]]:\n        return {{b: [a, {j}]}}\n'
     body = ''.join(cls.format(j=j) + f'v{j} = C{j}().m({j}, "x")\n' for j in range(40))
     for i in range(1, 81):
@@ -114,31 +116,41 @@ def test_a_stray_venv_does_not_change_the_environment_the_check_reads(tmp_path: 
     assert run.returncode == 0, run.stdout + run.stderr
 
 
-@pytest.mark.parametrize('caller', [SMALL_YOUNG_GENERATION, f'{SMALL_YOUNG_GENERATION} --max-old-space-size=4096'])
-def test_main_fails_a_tree_that_outgrows_its_heap(tmp_path: Path, caller: str) -> None:
-    """`main`, on a tree too large for the heap it hands basedpyright, exits `EVICTED` and keeps the caller's options.
+#: In place of basedpyright, the Node it runs on: it prints the limit of its
+#: heap, in MiB, and the line of an eviction.
+NODE = (
+    sys.executable,
+    '-m',
+    'nodejs_wheel',
+    '-e',
+    f'console.log(v8.getHeapStatistics().heap_size_limit / 2 ** 20); console.log({EVICTION_LINE!r})',
+)
 
-    The tree is one the check passes, so only the eviction can fail it. A
-    larger limit the caller already names gives way to `HEAP_MB`.
+
+@pytest.mark.parametrize('caller', [SMALL_YOUNG_GENERATION, f'{SMALL_YOUNG_GENERATION} --max-old-space-size=4096'])
+def test_main_hands_the_check_its_heap_over_the_callers_and_fails_an_eviction(caller: str) -> None:
+    """`HEAP_MB` is the limit whether or not the caller names a larger one, and the caller's young generation is kept.
+
+    The limit Node gives is the two together, and a young generation of
+    `SMALL_YOUNG_GENERATION` is a few MiB where Node's own is far larger.
     """
-    tree = outgrown_tree(tmp_path, stale_ignore=False)
     program = (
-        'import sys; from kluster.scripts import typecheck as t; '
-        f't.HEAP_MB = {SMALL_HEAP_MB}; t.COMMAND = (*t.COMMAND, "-p", sys.argv[1]); raise SystemExit(t.main([]))'
+        'from kluster.scripts import typecheck as t; '
+        f't.HEAP_MB = {SMALL_HEAP_MB}; t.COMMAND = {NODE!r}; raise SystemExit(t.main([]))'
     )
     run = process_sessions.run(
-        [sys.executable, '-c', program, str(tree)],
+        [sys.executable, '-c', program],
         env={**os.environ, 'NODE_OPTIONS': caller},
         timeout=STOP_LOSS,
         text=True,
     )
     assert run.returncode == typecheck.EVICTED, run.stdout + run.stderr
-    assert '0 errors' in run.stdout
+    assert SMALL_HEAP_MB <= float(run.stdout.splitlines()[0]) <= SMALL_HEAP_MB + 4
 
 
 def test_basedpyright_still_drops_the_report_after_an_eviction(tmp_path: Path) -> None:
     """While this passes, the layer is needed. When it fails, remove the layer that `kluster.scripts.typecheck` lists."""
-    tree = outgrown_tree(tmp_path, stale_ignore=True)
+    tree = outgrown_tree(tmp_path)
 
     def run(heap_mb: int) -> subprocess.CompletedProcess[str]:
         options = f'{SMALL_YOUNG_GENERATION} --max-old-space-size={heap_mb}'
@@ -150,7 +162,10 @@ def test_basedpyright_still_drops_the_report_after_an_eviction(tmp_path: Path) -
         f"the fixture's ignore is not one basedpyright reports:\n{kept}"
     )
     evicted = run(SMALL_HEAP_MB)
-    assert typecheck.EVICTION in evicted.stdout, f'the fixture no longer outgrows {SMALL_HEAP_MB} MiB: resize it'
+    # At the start of a line, where `check` looks for it.
+    assert any(line.startswith(typecheck.EVICTION) for line in evicted.stdout.splitlines()), (
+        f'the fixture no longer outgrows {SMALL_HEAP_MB} MiB: resize it'
+    )
     assert evicted.returncode in (0, 1), (
         f'the run at {SMALL_HEAP_MB} MiB ended without a verdict (exit {evicted.returncode}): resize the fixture'
     )

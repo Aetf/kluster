@@ -25,6 +25,7 @@ a mint for somebody else's user is served by the legacy shim.
 from __future__ import annotations
 
 import base64
+import functools
 import hashlib
 import io
 import ipaddress
@@ -2440,7 +2441,14 @@ class ConnectorCheckout:
 
 
 @pytest.fixture
-def connector_checkout(tmp_path: Path) -> ConnectorCheckout:
+def iterations() -> int:
+    """How many iterations a digest is made with: far fewer than `connectors` spends a tenth of a second on, for each."""
+    return 1000
+
+
+@pytest.fixture
+def connector_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, iterations: int) -> ConnectorCheckout:
+    monkeypatch.setattr(connectors, 'digest', functools.partial(connectors.digest, iterations=iterations))
     _ = (tmp_path / 'Pulumi.yaml').write_text(json.dumps({'name': 'a-project'}))
     return ConnectorCheckout(tmp_path)
 
@@ -2667,10 +2675,11 @@ def test_a_connector_with_no_sealed_redirect_takes_none(connector_checkout: Conn
     assert connector_checkout.handed == []
 
 
+@pytest.mark.parametrize('iterations', [connectors.ITERATIONS])
 def test_the_pinned_authelia_accepts_the_digest_of_the_secret_that_was_shown(
     connector_checkout: ConnectorCheckout,
 ) -> None:
-    """The portal reads the digest out of its configuration, and this is the program that will."""
+    """The portal reads the digest out of its configuration, and this is the program that will, at the iterations it will meet."""
     require_podman('the digest is read by the pinned Authelia')
     ((_, secret),) = connector_checkout.generate(only=CONNECTOR_NAMES[0]).items()
     (digest,) = connector_checkout.sealed

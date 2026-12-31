@@ -440,10 +440,12 @@ class EveryLine:
 
 
 def test_a_run_whose_answers_are_too_many_to_record_is_recorded_as_giving_no_verdict(
-    tmp_path: Path, repository: Path
+    tmp_path: Path, repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # A comment of a sixteenth of the forge's size, which a note a sixteenth as long overflows as well.
+    monkeypatch.setattr(comment, 'LIMIT', comment.LIMIT // 16)
     base = commit(repository, {RULE_DOCUMENT: RULE})
-    head = commit(repository, {NOTE: ''.join(f'Line {n} of a long note.\n' for n in range(1, 9001))})
+    head = commit(repository, {NOTE: ''.join(f'Line {n} of a long note.\n' for n in range(1, 601))})
     forge = GateMemoryForge()
     pull_request(forge, base, head)
     every = EveryLine()
@@ -456,7 +458,7 @@ def test_a_run_whose_answers_are_too_many_to_record_is_recorded_as_giving_no_ver
     assert every.calls > 0
     body = forge.pull_comments(PULL)[0].body
     # It asked, and says so: what it answered was dropped.
-    assert 'gave no verdict, its answers dropped: its 9000 places would not fit in one comment' in body
+    assert 'gave no verdict, its answers dropped: its 600 places would not fit in one comment' in body
     assert 'asked nothing' not in body
     assert not run.refuses(0, posted)
 

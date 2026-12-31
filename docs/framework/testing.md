@@ -746,6 +746,21 @@ module of its own, `tests/committed_stack_files.py`, which
 `tests/conftest.py` loads. The project file `Pulumi.yaml` is not a stack
 file, and a case reads it as it reads any other file.
 
+**A test module does no work as it is collected.** Every worker imports every
+module of the run to collect it, so what one does at its own level is paid
+once for each worker and not once: a package walked for a census, a key drawn,
+a large file parsed, for the parameters of a case. Such a census is a
+module's fixture, and one case goes over what it holds, naming the member
+that fails. A list that costs nothing to read is a parametrization as ever.
+What the collection leaves in memory costs too, since the garbage collector
+walks it at every full pass, so `tests/conftest.py` raises the collector's
+threshold.
+
+**An HTTP server a case runs is served through `tests/local_server.py`.** Its
+`serving` is a block that hands back the URL. The standard library's own
+`shutdown` waits for the server's next look at whether it is to stop, half a
+second apart by default, which would be most of such a case.
+
 **An async fixture scoped wider than a case states its `loop_scope`.** In the
 strict mode the suite runs in, an async fixture is one decorated with
 `pytest_asyncio.fixture`, and `pyproject.toml` sets
@@ -1988,7 +2003,7 @@ are:
     `test_the_probes_project_runs_its_program_from_a_checkout`, at its
     `COMMAND_TIMEOUT` and `CASE_TIMEOUT`;
 -   `tests/test_workflow_shape.py`'s
-    `test_the_plan_step_routes_physicals_plan_by_whether_an_up_could_change_a_resource`,
+    `test_the_plan_of_an_unchanged_program_is_routed_to_the_unattended_apply`,
     `test_a_plan_with_no_resource_step_is_applied_unattended_and_lands_in_the_state`
     and
     `test_a_resource_step_that_appears_after_the_verdict_is_refused_with_every_resource_as_it_was`,

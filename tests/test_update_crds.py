@@ -1653,7 +1653,13 @@ def test_a_project_whose_entry_names_no_one_manifest_is_refused(tmp_path: Path, 
         _ = sources.sdk_manifest_path(project)
 
 
-def test_the_committed_bundle_is_the_scripts_own_output() -> None:
+@pytest.fixture(scope='module')
+def selected() -> list[sources.Definition]:
+    """What the script selects from the committed bundle, whose text takes seconds to parse."""
+    return sources.select_crds([BUNDLE.read_text()])
+
+
+def test_the_committed_bundle_is_the_scripts_own_output(selected: list[sources.Definition]) -> None:
     """Selecting from the committed bundle and dumping it again gives back the same text.
 
     The SDK's manifest is cut from the bundle, and what keeps the bundle
@@ -1664,23 +1670,22 @@ def test_the_committed_bundle_is_the_scripts_own_output() -> None:
     is one, and no offline check reaches it: `test_conventions` holds the
     resources the SDK carries to its manifest's, not their fields.
     """
-    text = BUNDLE.read_text()
-
-    assert sources.dump_definitions(sources.select_crds([text])) == text, (
+    assert sources.dump_definitions(selected) == BUNDLE.read_text(), (
         'packages/crds/crds.yaml is not what update_crds writes; run `mise x -- uv run update_crds`'
     )
 
 
-def test_the_committed_manifest_is_what_the_script_takes_of_the_committed_bundle() -> None:
+def test_the_committed_manifest_is_what_the_script_takes_of_the_committed_bundle(
+    selected: list[sources.Definition],
+) -> None:
     """The SDK is generated from the bundle's own definitions, the ones `pins.SDK_DEFINITIONS` names.
 
     A definition added to the list or taken off it, or a bundle that moved,
     without a run of the script fails here.
     """
     manifest = sources.sdk_manifest_path(ROOT / 'Pulumi.yaml')
-    bundle = sources.select_crds([BUNDLE.read_text()])
 
-    assert sources.dump_definitions(sources.sdk_definitions(bundle)) == manifest.read_text(), (
+    assert sources.dump_definitions(sources.sdk_definitions(selected)) == manifest.read_text(), (
         f'{manifest} is not what update_crds writes; run `mise x -- uv run update_crds`'
     )
 
@@ -1752,14 +1757,14 @@ AGENT_WRITTEN_CILIUM = (
 )
 
 
-def test_the_bundle_carries_the_agent_written_cilium_kinds() -> None:
+def test_the_bundle_carries_the_agent_written_cilium_kinds(selected: list[sources.Definition]) -> None:
     """Nothing declares these four, and the bundle carries them like every definition its sources ship.
 
     The bundle is the cluster's definitions as the pins render them, not a
     list of what the stacks happen to use, so a kind is missing from it only
     by a rule `select_crds` states. None names these.
     """
-    names = {crd.name for crd in sources.select_crds([BUNDLE.read_text()])}
+    names = {crd.name for crd in selected}
 
     assert [name for name in AGENT_WRITTEN_CILIUM if name not in names] == []
 

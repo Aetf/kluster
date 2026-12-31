@@ -24,6 +24,7 @@ from a pin is held to that pin.
 from __future__ import annotations
 
 import copy
+import functools
 import json
 from collections.abc import Awaitable, Iterator, Mapping
 from dataclasses import dataclass
@@ -363,12 +364,11 @@ BUNDLE = Path(__file__).resolve().parents[1] / 'packages' / 'crds' / 'crds.yaml'
 GPU_DEVICE_PLUGINS = 'gpudeviceplugins.deviceplugin.intel.com'
 
 
-def bundled(name: str) -> dict[str, Any]:
-    """The bundled definition `name`, as the cluster installs it."""
-    for document in yaml.load_all(BUNDLE.read_text(), Loader=yaml.CSafeLoader):
-        if isinstance(document, dict) and cast('dict[str, Any]', document).get('metadata', {}).get('name') == name:
-            return cast('dict[str, Any]', document)
-    raise AssertionError(f'{BUNDLE} defines no {name}')
+@functools.cache
+def bundle() -> dict[str, dict[str, Any]]:
+    """Every bundled definition by its name, as the cluster installs it; parsed once, since the text takes seconds."""
+    documents = cast('Iterator[dict[str, Any]]', yaml.load_all(BUNDLE.read_text(), Loader=yaml.CSafeLoader))
+    return {document['metadata']['name']: document for document in documents}
 
 
 def properties(schema: Mapping[str, Any], path: tuple[str, ...] = ()) -> Iterator[tuple[str, ...]]:
@@ -384,7 +384,7 @@ def priority_fields(definition: str) -> list[tuple[str, str]]:
     """Each field of the bundled `definition`'s spec named for a priority, by its version and its path."""
     return [
         (version['name'], '.'.join(path))
-        for version in bundled(definition)['spec']['versions']
+        for version in bundle()[definition]['spec']['versions']
         for path in properties(version['schema']['openAPIV3Schema']['properties']['spec'])
         if 'priorit' in path[-1].lower()
     ]
@@ -472,24 +472,29 @@ class Plugin:
 
 
 @pytest.fixture(scope='module')
-def plugin(applied: Run, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Plugin]:
-    """The control plane's API server, holding the policy the program declares for the GPU plugin's class."""
-    pinned_image.require_podman("the plugin's class policy is applied by the API server image the cluster runs")
-    files = tmp_path_factory.mktemp('apiserver')
-    with running(LABEL, files) as apiserver:
-        namespace = applied.inputs(CHART, INTEL_OPERATOR)['namespace']
-        for each in (namespace, ELSEWHERE):
-            _ = apiserver.must('create', 'namespace', each)
-        _ = apiserver.must('create', '-f', '-', document=policy_documents(applied, INTEL_GPU_PLUGIN))
-        name = operators_daemonset(applied.values(INTEL_GPU)['name'])
-        # The server takes in a policy behind its informers, so the first
-        # writes can come before it applies; this is the first it mutates.
-        _ = waiting.until(
-            lambda: priority_class(written(apiserver, 'create', daemonset(name, namespace))) is not None,
-            'the server applies the policy',
-            within=READY_TIMEOUT,
-        )
-        yield Plugin(apiserver, name, namespace)
+def apiserver(tmp_path_factory: pytest.TempPathFactory) -> Iterator[ApiServer]:
+    """The control plane's API server, for the cases of the GPU plugin's policy, on DaemonSets, and of the movers', on Jobs."""
+    pinned_image.require_podman('the class policies are applied by the API server image the cluster runs')
+    with running(LABEL, tmp_path_factory.mktemp('apiserver')) as server:
+        _ = server.must('create', 'namespace', ELSEWHERE)
+        yield server
+
+
+@pytest.fixture(scope='module')
+def plugin(applied: Run, apiserver: ApiServer) -> Plugin:
+    """The API server holding the policy the program declares for the GPU plugin's class."""
+    namespace = applied.inputs(CHART, INTEL_OPERATOR)['namespace']
+    _ = apiserver.must('create', 'namespace', namespace)
+    _ = apiserver.must('create', '-f', '-', document=policy_documents(applied, INTEL_GPU_PLUGIN))
+    name = operators_daemonset(applied.values(INTEL_GPU)['name'])
+    # The server takes in a policy behind its informers, so the first
+    # writes can come before it applies; this is the first it mutates.
+    _ = waiting.until(
+        lambda: priority_class(written(apiserver, 'create', daemonset(name, namespace))) is not None,
+        'the server applies the policy',
+        within=READY_TIMEOUT,
+    )
+    return Plugin(apiserver, name, namespace)
 
 
 @pytest.mark.timeout(CASE_TIMEOUT)
@@ -676,25 +681,20 @@ def job(mover: str, namespace: str, labels: Mapping[str, str]) -> dict[str, Any]
 
 
 @pytest.fixture(scope='module')
-def movers(applied: Run, tmp_path_factory: pytest.TempPathFactory) -> Iterator[ApiServer]:
-    """The control plane's API server, holding the held class and the policy that sets it, and two claims' namespaces."""
-    pinned_image.require_podman("the movers' class policy is applied by the API server image the cluster runs")
-    with running(LABEL, tmp_path_factory.mktemp('apiserver')) as apiserver:
-        for namespace in ('media', ELSEWHERE):
-            _ = apiserver.must('create', 'namespace', namespace)
-        (declared,) = applied.monitor.of_type(PRIORITY_CLASS)
-        _ = apiserver.must(
-            'create', '-f', '-', document=typed('scheduling.k8s.io/v1', 'PriorityClass', declared.inputs)
-        )
-        _ = apiserver.must('create', '-f', '-', document=policy_documents(applied, VOLSYNC_OPERATOR))
-        # The server takes in a policy behind its informers, so the first
-        # writes can come before it applies; this is the first it mutates.
-        _ = waiting.until(
-            lambda: priority_class(written(apiserver, 'create', job('backup', 'media', MADE_BY_VOLSYNC))) is not None,
-            'the server applies the policy',
-            within=READY_TIMEOUT,
-        )
-        yield apiserver
+def movers(applied: Run, apiserver: ApiServer) -> ApiServer:
+    """The API server holding the held class and the policy that sets it, and the claims' namespace `media` beside `ELSEWHERE`."""
+    _ = apiserver.must('create', 'namespace', 'media')
+    (declared,) = applied.monitor.of_type(PRIORITY_CLASS)
+    _ = apiserver.must('create', '-f', '-', document=typed('scheduling.k8s.io/v1', 'PriorityClass', declared.inputs))
+    _ = apiserver.must('create', '-f', '-', document=policy_documents(applied, VOLSYNC_OPERATOR))
+    # The server takes in a policy behind its informers, so the first
+    # writes can come before it applies; this is the first it mutates.
+    _ = waiting.until(
+        lambda: priority_class(written(apiserver, 'create', job('backup', 'media', MADE_BY_VOLSYNC))) is not None,
+        'the server applies the policy',
+        within=READY_TIMEOUT,
+    )
+    return apiserver
 
 
 @pytest.mark.timeout(CASE_TIMEOUT)

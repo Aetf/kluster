@@ -169,6 +169,9 @@ def _vcs_isolation(tmp_path: Path) -> dict[str, str]:
         'GIT_CONFIG_GLOBAL': os.devnull,
         'GIT_CONFIG_NOSYSTEM': '1',
         'JJ_CONFIG': os.devnull,
+        # Where `jj` keeps a repository's own configuration, whatever `JJ_CONFIG`
+        # names: a directory for each, which outlives the case's repository.
+        'XDG_CONFIG_HOME': str(tmp_path / 'config'),
     }
 
 

@@ -5,7 +5,7 @@ the state table but may not delete from it. That is how a backend that stops
 answering at the end of a run leaves one -- `pulumi` cannot delete its lock,
 says so, and exits as the update made it -- so the value the command reads is
 the one the pinned CLI writes, and the pid and start time it is held to are
-the ones the case recorded of the `pulumi` it started. The release is run
+the ones the module recorded of the `pulumi` it started. The release is run
 the way `stack-up` runs it, through `stack_up.release`, over a client bundle
 whose connection string reaches the box.
 
@@ -232,6 +232,34 @@ def _leave_lock(box: Box, root: Path) -> Left:
     return Left(stack=stack, pid=pid, started=started, key=held[0], taken=dt.datetime.fromisoformat(taken))
 
 
+@dataclass(frozen=True)
+class Held:
+    """The two locks the table holds as a case begins, each of a stack and of a `pulumi` of its own."""
+
+    mine: Left
+    theirs: Left
+
+
+#: Where the rows the two runs left are kept, for each case to begin from.
+KEPT = 'kept_state'
+
+
+@pytest.fixture(scope='module')
+def left(box: Box, tmp_path_factory: pytest.TempPathFactory) -> Held:
+    """The locks two runs of the pinned `pulumi` left, made once: each costs a stack, and a case only reads or deletes its row."""
+    root = tmp_path_factory.mktemp('left')
+    held = Held(mine=_leave_lock(box, root), theirs=_leave_lock(box, root))
+    _ = box.sql(f'CREATE TABLE {KEPT} AS SELECT * FROM {table.STATE_TABLE}')
+    return held
+
+
+@pytest.fixture
+def held(box: Box, left: Held) -> Held:
+    """The table as the two runs left it, whatever the case before did to it."""
+    _ = box.sql(f'TRUNCATE {table.STATE_TABLE}; INSERT INTO {table.STATE_TABLE} SELECT * FROM {KEPT}')
+    return left
+
+
 @pytest.fixture
 def release(box: Box, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The bundle the release reads the box over, and each of its lock statements bounded below the case."""
@@ -270,14 +298,14 @@ def test_a_container_no_armed_teardown_removes_by_name_is_refused_before_podman_
         _ = _podman('create', '--pull=never', '--label', LABEL, *name, ABSENT_IMAGE)
 
 
-def test_the_lock_the_runs_own_pulumi_left_is_deleted_and_nothing_else(box: Box, release: Path, tmp_path: Path) -> None:
+def test_the_lock_the_runs_own_pulumi_left_is_deleted_and_nothing_else(box: Box, release: Path, held: Held) -> None:
     """Beside it, another stack's lock, and one another process holds on the same stack.
 
     The second is the row a `pulumi` whose `Lock` raced the run's would hold
     until it read the directory again: the value another process's `pulumi`
     wrote, under the run's stack.
     """
-    mine, theirs = _leave_lock(box, tmp_path), _leave_lock(box, tmp_path)
+    mine, theirs = held.mine, held.theirs
     racing = f'{mine.key.rsplit("/", 1)[0]}/{uuid.uuid4()}.json'
     _ = box.sql(
         f"INSERT INTO {table.STATE_TABLE} (key, data) SELECT '{racing}', data FROM {table.STATE_TABLE} "
@@ -290,17 +318,16 @@ def test_the_lock_the_runs_own_pulumi_left_is_deleted_and_nothing_else(box: Box,
     assert box.state_keys() == before - {mine.key}
 
 
-def test_a_lock_another_process_took_on_the_stack_is_left(box: Box, release: Path, tmp_path: Path) -> None:
-    theirs, other = _leave_lock(box, tmp_path), _leave_lock(box, tmp_path)
+def test_a_lock_another_process_took_on_the_stack_is_left(box: Box, release: Path, held: Held) -> None:
     before = box.state_keys()
 
-    assert stack_up.release(theirs.stack, _start_at(other.pid, theirs.started), release)
+    assert stack_up.release(held.theirs.stack, _start_at(held.mine.pid, held.theirs.started), release)
 
     assert box.state_keys() == before
 
 
-def test_a_lock_naming_the_pid_on_another_machine_is_left(box: Box, release: Path, tmp_path: Path) -> None:
-    left = _leave_lock(box, tmp_path)
+def test_a_lock_naming_the_pid_on_another_machine_is_left(box: Box, release: Path, held: Held) -> None:
+    left = held.mine
     before = box.state_keys()
 
     status = locks.release(
@@ -315,9 +342,9 @@ def test_a_lock_naming_the_pid_on_another_machine_is_left(box: Box, release: Pat
     assert box.state_keys() == before
 
 
-def test_a_lock_taken_before_the_step_started_is_left(box: Box, release: Path, tmp_path: Path) -> None:
+def test_a_lock_taken_before_the_step_started_is_left(box: Box, release: Path, held: Held) -> None:
     """An earlier run's lock, on a machine that shared this one's hostname and drew the same pid."""
-    left = _leave_lock(box, tmp_path)
+    left = held.mine
     before = box.state_keys()
 
     after = math.floor(left.taken.timestamp()) + 1
@@ -345,9 +372,9 @@ class Clock:
 
 
 def test_a_backend_that_answers_after_refusing_has_the_lock_deleted(
-    box: Box, release: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    box: Box, release: Path, held: Held, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    left = _leave_lock(box, tmp_path)
+    left = held.mine
     answered = locks.listing
     refusals = [table.StateError('the database system is not yet accepting connections')]
 
@@ -422,11 +449,11 @@ def test_listing_and_delete_surface_sql_errors_as_state_error(box: Box) -> None:
         _ = locks.delete(missing, ['pulumi_state/.pulumi/locks/missing.json'])
 
 
+@pytest.mark.usefixtures('held')
 def test_listing_surfaces_server_statement_timeout_as_state_error(
-    box: Box, release: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    box: Box, release: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """With the client timer dormant, the transaction-local `statement_timeout` alone bounds `locks.listing`."""
-    _ = _leave_lock(box, tmp_path)
     timers = dormant_timer.install(monkeypatch, locks.threading)
     with psycopg.connect(box.url('postgres'), connect_timeout=COMMAND_TIMEOUT) as holder, holder.transaction():
         holder.execute(f'LOCK TABLE {table.STATE_TABLE} IN ACCESS EXCLUSIVE MODE'.encode())
@@ -441,11 +468,11 @@ def test_listing_surfaces_server_statement_timeout_as_state_error(
     assert timers[0].cancelled
 
 
+@pytest.mark.usefixtures('held')
 def test_listing_cancels_a_blocked_query_when_the_timer_fires(
-    box: Box, release: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    box: Box, release: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Firing the cancel callback sends a real cancellation to Postgres and surfaces `table.StateError`."""
-    _ = _leave_lock(box, tmp_path)
     timers = dormant_timer.install(monkeypatch, locks.threading)
     target = state.connection(release)
     caught: list[BaseException] = []

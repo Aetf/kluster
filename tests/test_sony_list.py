@@ -10,7 +10,9 @@ trust. What it answers has the shape GitHub's documentation gives for a file,
 a directory and a symlink, with a file in base64 broken into lines of 60
 characters: https://docs.github.com/en/rest/repos/contents#get-repository-content.
 
-The image is arm64, so its `caddy` runs under `pinned_image.EMULATOR`.
+The image is arm64, so its `caddy` runs under `pinned_image.EMULATOR`. One
+proxy serves every case. It keeps no answer of GitHub's, and asks again for
+each list it is asked for, so a case sets what GitHub answers from then on.
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ import json
 import textwrap
 import uuid
 from collections.abc import Generator, Mapping, Sequence
-from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 import process_sessions
@@ -88,24 +90,34 @@ def _symlink(target: str) -> Answer:
 FORGED = '{{ printf `%c,%ccontent%c:%c%s` 34 34 34 34 (b64enc `+.playstation.net`) }}'
 
 
-def _github(answer: Answer) -> tuple[str, dict[str, str]]:
-    """The site block that stands in for GitHub's API with `answer` for the list's path, and the files it reads.
+#: Where the stand-in for GitHub finds what it answers, a directory of the
+#: case's side that a case writes. With no answer there, it hangs up.
+GITHUB = '/github'
+ANSWER = 'answer.json'
+
+
+def _github() -> str:
+    """The site block that stands in for GitHub's API.
 
     It answers the one question the proxy asks: the path, the branch, and the
     JSON form.
     """
     path, _, query = container.SONY_SOURCE_URI.partition('?')
-    block = f"""
+    return f"""
 https://{container.SONY_SOURCE_HOST} {{
 	tls internal
+	root * {GITHUB}
+	@away not file /{ANSWER}
 	@asked {{
 		path {path}
 		query {query}
 		header Accept application/vnd.github+json
 	}}
+	handle @away {{
+		abort
+	}}
 	handle @asked {{
-		root * /github
-		rewrite * /answer.json
+		rewrite * /{ANSWER}
 		file_server
 	}}
 	handle {{
@@ -113,15 +125,31 @@ https://{container.SONY_SOURCE_HOST} {{
 	}}
 }}
 """
-    return block, {'/github/answer.json': json.dumps(answer)}
 
 
-@contextmanager
-def _asking(scratch: Path, upstream: Answer | None) -> Generator[str]:
-    """The proxy running over an upstream that answers `upstream`, or none that answers; yields the container beside it to ask from."""
+@dataclass(frozen=True)
+class Proxy:
+    """The proxy running, the container beside it to ask from, and the directory that holds GitHub's answer."""
+
+    asker: str
+    github: Path
+
+    def upstream(self, answer: Answer | None) -> None:
+        """GitHub answers `answer` for the list's path from here on, or nothing at all."""
+        held = self.github / ANSWER
+        if answer is None:
+            held.unlink(missing_ok=True)
+        else:
+            _ = held.write_text(json.dumps(answer))
+
+
+@pytest.fixture(scope='module')
+def proxy(tmp_path_factory: pytest.TempPathFactory) -> Generator[Proxy]:
     require_podman(WHY)
-    proxy = caddy()
-    block, files = _github(upstream) if upstream is not None else ('', {})
+    scratch = tmp_path_factory.mktemp('sony-list')
+    github = scratch / 'github'
+    github.mkdir()
+    declared = caddy()
     name = f'sony-list-{uuid.uuid4().hex[:12]}'
     asker = f'{name}-asker'
     options = (
@@ -130,7 +158,7 @@ def _asking(scratch: Path, upstream: Answer | None) -> Generator[str]:
         '--label=kluster-test=test_sony_list',
         process_sessions.LOG_TO_FILE,
     )
-    environment = {**proxy.environment, 'SSL_CERT_FILE': AUTHORITY}
+    environment = {**declared.environment, 'SSL_CERT_FILE': AUTHORITY}
     with process_sessions.removing(name, asker, timeout=COMMAND_TIMEOUT):
         _ = podman(
             'run', '--detach', *options, *ALONE, '--name', asker,
@@ -140,6 +168,7 @@ def _asking(scratch: Path, upstream: Answer | None) -> Generator[str]:
             'create', *options, *joining(asker), '--name', name,
             f'--add-host={container.SONY_SOURCE_HOST}:127.0.0.1',
             f'--mount=type=image,source={pulled(EMULATOR)},destination={EMULATOR_ROOT}',
+            f'--mount=type=bind,source={github},destination={GITHUB},ro',
             f'--tmpfs={container.CADDY_STATE}',
             *(f'--env={variable}={value}' for variable, value in environment.items()),
             f'--entrypoint={EMULATOR_ROOT}/{EMULATOR_ARM64}',
@@ -149,10 +178,9 @@ def _asking(scratch: Path, upstream: Answer | None) -> Generator[str]:
         lay_in(
             name,
             {
-                container.CADDY_CONFIG: container.caddyfile(proxy) + block,
+                container.CADDY_CONFIG: container.caddyfile(declared) + _github(),
                 # The shape of a token the plugin accepts.
                 container.CADDY_TOKEN_PATH: 'a' * 40,
-                **files,
             },
         )
         with attached(name, scratch):
@@ -161,7 +189,7 @@ def _asking(scratch: Path, upstream: Answer | None) -> Generator[str]:
                 'exec', asker, 'curl', '--silent', '--retry', '20', '--retry-connrefused', '--retry-delay', '1',
                 '--header', f'Host: {conventions.gateway.CONTROLLER_BARE_NAME}', 'http://127.0.0.1/',
             )  # fmt: skip
-            yield asker
+            yield Proxy(asker, github)
 
 
 def _served(asker: str) -> tuple[int, str]:
@@ -182,11 +210,11 @@ def _served(asker: str) -> tuple[int, str]:
         pytest.param(_file([*FOREIGN, *(f'+.{name}' for name in NAMES), *FOREIGN]), id='foreign rules in it'),
     ],
 )
-def test_every_line_served_blocks_a_name_of_the_upstreams_for_the_ps4_alone(upstream: Answer, tmp_path: Path) -> None:
+def test_every_line_served_blocks_a_name_of_the_upstreams_for_the_ps4_alone(upstream: Answer, proxy: Proxy) -> None:
     ps4 = '|'.join(str(interface.v4) for interface in conventions.PS4)
 
-    with _asking(tmp_path, upstream) as asker:
-        status, body = _served(asker)
+    proxy.upstream(upstream)
+    status, body = _served(proxy.asker)
 
     assert status == 200
     assert body.split() == [f'||{name}^$client={ps4}' for name in NAMES]
@@ -202,10 +230,10 @@ def test_every_line_served_blocks_a_name_of_the_upstreams_for_the_ps4_alone(upst
         pytest.param(None, id='away'),
     ],
 )
-def test_a_list_that_is_none_is_an_error_and_no_line(upstream: Answer | None, tmp_path: Path) -> None:
+def test_a_list_that_is_none_is_an_error_and_no_line(upstream: Answer | None, proxy: Proxy) -> None:
     """A resolver that is answered an error keeps the list it has, and one that is answered anything else replaces it."""
-    with _asking(tmp_path, upstream) as asker:
-        status, body = _served(asker)
+    proxy.upstream(upstream)
+    status, body = _served(proxy.asker)
 
     assert status >= 500
     assert not body

@@ -268,21 +268,18 @@ def bucket_image_fixture(
     return _image(request, tmp_path_factory, _fetch(applied), BUCKET_BINARIES)
 
 
-def _snapshot(image: Image, into: Path, key: str) -> Path:
-    """A snapshot of a fresh etcd holding `key`, saved as `etcdctl` streams a member's, its hash at the end."""
-    saved = into / 'snapshot.db'
-    with fixture_etcd.serving(into, etcd=image.binary('etcd'), etcdctl=image.binary('etcdctl')) as member:
-        _ = member.ctl('put', key, 'a value')
-        _ = member.ctl('snapshot', 'save', str(saved))
-    return saved
-
-
 @pytest.fixture(scope='module', name='snapshots')
 def snapshots_fixture(image: Image, tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
-    """`whole`, a snapshot holding `VERIFY_KEY`; `keyless`, one holding another key alone; `corrupt`, `whole` with a byte flipped."""
-    whole = _snapshot(image, tmp_path_factory.mktemp('whole'), VERIFY_KEY)
-    keyless = _snapshot(image, tmp_path_factory.mktemp('keyless'), '/registry/namespaces/default')
-    corrupt = tmp_path_factory.mktemp('corrupt') / 'snapshot.db'
+    """`keyless`, a snapshot holding another key alone; `whole`, one holding `VERIFY_KEY` too; `corrupt`, `whole` with a byte flipped.
+
+    Each is saved as `etcdctl` streams a member's, its hash at the end.
+    """
+    into = tmp_path_factory.mktemp('snapshots')
+    keyless, whole, corrupt = (into / f'{name}.db' for name in ('keyless', 'whole', 'corrupt'))
+    with fixture_etcd.serving(into, etcd=image.binary('etcd'), etcdctl=image.binary('etcdctl')) as member:
+        for key, saved in (('/registry/namespaces/default', keyless), (VERIFY_KEY, whole)):
+            _ = member.ctl('put', key, 'a value')
+            _ = member.ctl('snapshot', 'save', str(saved))
     data = bytearray(whole.read_bytes())
     data[len(data) // 2] ^= 0xFF
     _ = corrupt.write_bytes(bytes(data))
@@ -434,40 +431,33 @@ def _failed(run: subprocess.CompletedProcess[str], step: str, *named: str) -> st
     return line
 
 
-def test_the_newest_snapshot_restores_and_the_line_names_it(
+def test_the_newest_snapshot_restores_up_to_the_windows_edge_and_the_line_names_it(
     verify: Verify, snapshots: Mapping[str, Path], identities: tuple[age.Identity, age.Identity]
 ) -> None:
-    """Listed under the window, downloaded, decrypted, restored and served."""
-    name = verify.upload(snapshots['whole'], _now() - dt.timedelta(minutes=35), [identities[0].public])
+    """Listed just inside the window, downloaded, decrypted, restored and served, with a corrupt older one never read.
 
-    _ok(verify.run(), name)
-
-
-@pytest.mark.parametrize('corrupt', ['newest', 'older'])
-def test_the_newest_snapshot_is_the_one_read(
-    verify: Verify, snapshots: Mapping[str, Path], identities: tuple[age.Identity, age.Identity], corrupt: str
-) -> None:
-    """A corrupt newest fails at the restore whatever is older, and a corrupt older one is never read.
-
-    The corrupt snapshot has one byte flipped before it was encrypted, so it
-    decrypts and only etcd's own hash refuses it: the first case is what
-    proves that check bites.
+    The next case proves that the corrupt one would have failed the run.
     """
     recipient = [identities[0].public]
-    older = verify.upload(
-        snapshots['corrupt' if corrupt == 'older' else 'whole'], _now() - dt.timedelta(minutes=65), recipient
-    )
-    newest = verify.upload(
-        snapshots['corrupt' if corrupt == 'newest' else 'whole'], _now() - dt.timedelta(minutes=5), recipient
-    )
+    edge = _now() - verify.max_age
+    older = verify.upload(snapshots['corrupt'], edge + MARGIN, recipient)
+    newest = verify.upload(snapshots['whole'], edge + 2 * MARGIN, recipient)
 
     run = verify.run()
 
-    if corrupt == 'newest':
-        _failed(run, 'restore', newest)
-    else:
-        _ok(run, newest)
-        assert older not in run.stdout
+    _ok(run, newest)
+    assert older not in run.stdout
+
+
+def test_a_corrupt_newest_snapshot_fails_at_the_restore_whatever_is_older(
+    verify: Verify, snapshots: Mapping[str, Path], identities: tuple[age.Identity, age.Identity]
+) -> None:
+    """The corrupt snapshot has one byte flipped before it was encrypted, so it decrypts and only etcd's own hash refuses it."""
+    recipient = [identities[0].public]
+    _ = verify.upload(snapshots['whole'], _now() - dt.timedelta(minutes=65), recipient)
+    newest = verify.upload(snapshots['corrupt'], _now() - dt.timedelta(minutes=5), recipient)
+
+    _failed(verify.run(), 'restore', newest)
 
 
 def test_a_snapshot_not_encrypted_to_the_verifys_recipient_fails_naming_the_identity(
@@ -491,14 +481,6 @@ def test_no_snapshot_inside_the_window_is_stale(
     run = verify.run()
 
     _failed(run, 'stale', f'{verify.object_stem.rpartition("/")[0]}/')
-
-
-def test_a_snapshot_just_inside_the_window_passes(
-    verify: Verify, snapshots: Mapping[str, Path], identities: tuple[age.Identity, age.Identity]
-) -> None:
-    name = verify.upload(snapshots['whole'], _now() - verify.max_age + MARGIN, [identities[0].public])
-
-    _ok(verify.run(), name)
 
 
 def test_a_snapshot_without_the_key_fails_naming_the_key(
