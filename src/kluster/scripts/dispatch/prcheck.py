@@ -14,9 +14,10 @@ about, so a run reports every one at once:
     names outside the sweep's patterns occurs in the tree at the head, in a
     file's text or in a path, or in a path at the base, which a change that
     deletes a file names (§1.1 item 6). A host name here is a dotted name
-    whose last label is letters. A name of one label reads like any other
-    word, and one inside a sweep's pattern like any other expression, and
-    reading for either stays the reviewer's.
+    whose last label is letters and which holds no capital letter. One that
+    does reads like an attribute of a class or a file, a name of one label
+    like any other word, and one inside a sweep's pattern like any other
+    expression, and reading for these stays the reviewer's.
 -   **Test names** (`tests`): every `test_…` name the description
     gives whole in a code span, outside the sweep's patterns, is a function
     or a module of Python at the head, or at the base, which a change that
@@ -444,8 +445,9 @@ def owned(
 
 # -- host names ---------------------------------------------------------------
 
-#: A dotted name: labels of letters, digits and hyphens, the last of letters alone.
-_DOTTED = re.compile(r'(?<![\w.-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[a-z]{2,63}(?![\w-])')
+#: A dotted name in lower case: labels of letters, digits and hyphens, the last of letters alone. The labels ahead of
+#: a capital letter, as in `module.Class.attribute`, are no name of their own.
+_DOTTED = re.compile(r'(?<![\w.-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}(?![\w-]|\.[\w.-]*[A-Z])')
 #: Something shaped like an IPv4 address, which `ipaddress` then confirms.
 _IPV4 = re.compile(r'(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w]|\.\d)')
 #: Something shaped like an IPv6 address, which `ipaddress` then confirms.

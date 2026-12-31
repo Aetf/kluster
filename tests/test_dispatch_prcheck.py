@@ -417,7 +417,8 @@ def test_an_undisclosed_new_file_is_found(tmp_path: Path, repository: Path) -> N
 
 def test_a_host_name_or_address_the_tree_does_not_hold_is_found(tmp_path: Path, repository: Path) -> None:
     # `github.com` is in a file of the tree and `operations.md` in a path of
-    # it; the printer's name and address are in neither.
+    # it; the printer's name and address are in neither. Nor are the
+    # attributes, whose capital letter says that they name no host.
     report = _gates(
         tmp_path,
         repository,
@@ -425,7 +426,8 @@ def test_a_host_name_or_address_the_tree_does_not_hold_is_found(tmp_path: Path, 
         owned='[docs/]',
         extra=(
             'See https://github.com/Aetf/kluster and `docs/operations.md`; '
-            'the printer is printer3.lan at 192.168.40.17 or fd12:3456::17.'
+            'the printer is printer3.lan at 192.168.40.17 or fd12:3456::17. '
+            '`Record.posted` and `kluster.scripts.ledger.Record.posted` are read from it.'
         ),
     )
 

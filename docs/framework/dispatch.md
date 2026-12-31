@@ -205,7 +205,9 @@ file, which owns everything under it too should it be a directory; a
 directory, written with its trailing `/`; a pattern, in which `*` and
 `?` match within one path segment and `**` across segments; or a file
 narrowed to one of its sections after a `#`, by the section's number or
-by its heading's whole text. A builder's brief
+by its heading's whole text. A path in another repository begins with
+that repository's name, as `kluster-code/AGENTS.md` does, since the paths
+of a brief are compared with this repository's. A builder's brief
 carries `closes` and owns at least one path. So does the brief of a
 design that opens a pull request, an RFC's ([rfc.md](rfc.md) §3.3): it
 names the `branch` the pull request is opened from, or, for one opened
@@ -1113,9 +1115,9 @@ that did is finished by any session:
     items 2 and 5); every dotted host name and
     address the description names outside the sweep's patterns occurs in
     the tree at the head, in a file or a path (§1.1 item 6), so a key
-    path or an attribute chain is written the way the tree spells it, or
-    in words; every whole `test_…` name in a code span outside the
-    sweep's patterns is a function or a module of Python at the head or
+    path or an attribute chain in lower case is written the way the tree
+    spells it, or in words; every whole `test_…` name in a code span
+    outside the sweep's patterns is a function or a module of Python at the head or
     at the base (§1.1 item 6), so a group of tests is named by a
     pattern, such as `tests/test_x*.py`, and a name that is no test
     there is written outside a code span, where reading for it stays the
@@ -1126,8 +1128,9 @@ that did is finished by any session:
     nothing names a control and every control fires its pattern. The
     commits are read from the local store, which holds them once the
     dispatcher has fetched. A host name of one label reads like any
-    other word, and one inside a sweep's pattern like any other
-    expression, and reading for either stays the reviewer's.
+    other word, one spelled with a capital letter like an attribute or a
+    file, and one inside a sweep's pattern like any other expression, and
+    reading for these stays the reviewer's.
 -   **`dispatch merge <pr> <head> --queue`** puts a pull request in the
     queue at `main`, at the full head SHA its latest review read, and
     returns. **`dispatch merge <pr> <head> --land`** queues it and stays
