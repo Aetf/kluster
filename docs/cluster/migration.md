@@ -1282,9 +1282,11 @@ waves leave it:
     trackers retired here: it retired at the zones' cutover, the `dns`
     up of §1 item 2 (sources-of-truth.md, row R1).
 2.  Homelab host: the legacy cluster stopped and k3s uninstalled after
-    Waves C/D, its retained-volume census finished. **The CI runners a
-    neighboring project runs on the legacy cluster need a home before
-    the uninstall.** The worker keeps its size, and what the legacy
+    Waves C/D, its retained-volume census finished. The CI runners of
+    the neighboring project run on the worker (declarative/workloads.md
+    §4), and the uninstall takes away the way back to their legacy scale
+    set, so it waits until that way is given up (credentials.md §3). The
+    worker keeps its size, and what the legacy
     cluster releases stays with the host (nodes.md §4.2); JuiceFS
     redis/mount residue gone with k3s; `lan.ucw.phd` entries emptied (dns.md §4).
 3.  Trackers: what each wave's retirement leaves (rule 3) — the

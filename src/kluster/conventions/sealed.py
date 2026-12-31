@@ -508,7 +508,6 @@ RUNNER_REGISTRATION = SealedValue(
     keys=('github_token',),
     stack=STACK_NAMES.apps,
     sealed_by=SealingCommand('runner-registration', 'record'),
-    unread="the legacy cluster's set holds the runners' one name at GitHub, until the move wires `components.apps.runners`",
 )
 
 

@@ -3638,6 +3638,24 @@ With the setup above:
     pods mounted have clean logs, and the thin pool's metadata is
     committed.
 
+    **The drain cancels each CI job that runs on the worker**, a job of the
+    neighboring project (declarative/workloads.md §4), and waits for none.
+    What runs is read ahead of it, and a person runs it again after the
+    window:
+
+        kub -n runners get ephemeralrunners
+
+    It lists each runner with its job and the run that is of, or prints `No
+    resources found`. A job that waits keeps its place in GitHub's queue, for
+    a day at the most, and most likely gets a runner once the taint is off.
+    GitHub does not promise it where the runners' listener was drained too:
+    only GitHub can hand the new listener a job that was queued before it
+    ran, and no alert says that it did not. So a job that has no runner some
+    minutes after the listener runs again is cancelled and run again, with
+    `--force`, since a plain cancel can hang on a job that no runner had:
+
+        mise x -- gh run cancel <run> --force --repo <the project's repository>
+
     A drain that goes on printing `Cannot evict pod as it would violate
     the pod's disruption budget` is held by that budget. It is
     interrupted, and the way back below is taken.
@@ -3922,10 +3940,12 @@ With the setup above:
 
     The window closes when `unready`, taken again until it does, names no
     owner the baseline did not. The comparison is by owner, since a pod
-    the drain evicted comes back under another name. After a rebuild that
-    lost the pool disk, it closes with the pods of the worker's claims of
-    `local`, its databases and their applications still listed: those wait
-    on `make-again` and not on the taint.
+    the drain evicted comes back under another name. A pod of `runners` is
+    left out of it: each job has an owner of its own, and its pod starts
+    whenever the job does. After a rebuild that lost the pool disk, it
+    closes with the pods of the worker's claims of `local`, its databases
+    and their applications still listed: those wait on `make-again` and not
+    on the taint.
 
     **The peak recorder runs around the `up`** (§8.5): `mise x uv -- uv
     run perf record .claude/peaks`, from the root of the checkout in a

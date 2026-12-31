@@ -469,7 +469,8 @@ class Runners(Component, pulumi_type='kluster:apps:Runners'):
             namespace=self.namespace.namespace.metadata.name,
             values=chart_values(image),
             opts=pulumi.ResourceOptions.merge(
-                self.child_opts(depends_on=[secret]),
+                # A set takes jobs as soon as it is registered, so what holds its pods is there first.
+                self.child_opts(depends_on=[secret, self.namespace.default_deny, self.namespace.egress_block]),
                 pulumi.ResourceOptions(transforms=[replace_with_the_chart, unguarded]),
             ),
         )

@@ -57,7 +57,6 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 import apps_program
-import apps_runners
 import k8s_base_installation
 import pinned_tools
 import process_sessions
@@ -5833,13 +5832,12 @@ async def groups_fixture() -> dict[str, Group]:
     the program renders a row's. The `apps` program's groups are those that
     hold a rule whose expression names no `kube_cronjob_` series: a group of
     the scheduled-job family's two rules over one CronJob is the templates'
-    that family's cases evaluate. The runners are declared beside the program,
-    as their land wires them.
+    that family's cases evaluate.
     """
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(k8s_base_installation, 'KUBECONFIG', kubeconfig(certificate_user(COPY_NOT_AFTER)))
         run: Run = await applied()
-    apps = await apps_program.declared(apps_runners.declared)
+    apps = await apps_program.declared()
     declared_groups = [
         *(group for rule in run.monitor.of_type(VM_RULE) for group in rule.inputs['spec']['groups']),
         *(

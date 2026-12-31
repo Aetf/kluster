@@ -35,7 +35,6 @@ from typing import Any, cast
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import apps_program
-import apps_runners
 import image_busybox
 import pinned_tools
 import process_sessions
@@ -4202,8 +4201,8 @@ WIRED_NAMESPACE = 'a-namespace'
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def wired() -> Recorder:
-    """The `apps` program as its stack file holds it, and beside it a database, which declares a CronJob and its rules itself, and the runners, which declare theirs."""
-    return await apps_program.declared(lambda: _WiredDatabase('wired'), apps_runners.declared)
+    """The `apps` program as its stack file holds it, and beside it a database, which declares a CronJob and its rules itself."""
+    return await apps_program.declared(lambda: _WiredDatabase('wired'))
 
 
 #: What a scheduled-job family rule selects its CronJob's series by.

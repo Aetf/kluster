@@ -112,6 +112,12 @@ VERSIONS_CONFIG: dict[str, object] = {
         'digest': f'sha256:{"a" * 64}',
         'definitions': False,
     },
+    'versions:chart-gha-runner-scale-set': {
+        'repository': 'oci://registry.example.invalid/charts',
+        'version': '9.41.0',
+        'digest': f'sha256:{"a" * 32}{"b" * 32}',
+        'definitions': False,
+    },
     'versions:chart-cloudnative-pg': {
         'repository': 'oci://registry.example.invalid/charts',
         'version': '9.6.0',
@@ -223,6 +229,7 @@ VERSIONS_CONFIG: dict[str, object] = {
     'versions:image-shoko': f'registry.example.invalid/shoko:v9.48.0@sha256:{"f" * 32}{"8" * 32}',
     'versions:image-qbittorrent': f'registry.example.invalid/qbittorrent-nox:9.53.0-1@sha256:{"b" * 32}{"8" * 32}',
     'versions:image-seedwatch': f'registry.example.invalid/seedwatch:99@sha256:{"c" * 32}{"8" * 32}',
+    'versions:image-actions-runner': f'registry.example.invalid/actions-runner:9.54.0@sha256:{"d" * 32}{"8" * 32}',
     'versions:manifest-gateway-api': {
         'repository': 'example/gateway-api',
         'release': 'v1.6.1',

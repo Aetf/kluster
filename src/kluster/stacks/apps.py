@@ -39,11 +39,12 @@ relay for each row of the census that names a device (`DEVICES`); the doors;
 and the three with a store of their own, golinks, emailproxy and spoolman. Of
 Wave C, immich, jellyfin and shoko are wired (rfc-008 §5.6), and of Wave D
 qbittorrent, with seedwatch in its namespace (rfc-008 §5.7). Of no wave are
-two the legacy cluster does not run. The memory service signs nobody in, and
-takes a call that carries a token of the portal's, whose issuer it is handed
-with the pods that serve it. The library shares the media on the NAS with
-people outside the home, and runs the WebDAV server's image, by its pin. An
-application that signs in through the portal is handed its client of
+the neighboring project's CI runners, whose controller `k8s-base` declares
+(rfc-011 §4.5), and two the legacy cluster does not run. The memory service
+signs nobody in, and takes a call that carries a token of the portal's, whose
+issuer it is handed with the pods that serve it. The library shares the media
+on the NAS with people outside the home, and runs the WebDAV server's image, by
+its pin. An application that signs in through the portal is handed its client of
 `conventions.sso.CLIENTS`, which is named after it as its row of
 `conventions.routes.EXPOSURES` is, and the portal's issuer, which the
 homeserver takes with the portal's workload, since its pod starts after the
@@ -113,6 +114,7 @@ from kluster.components.apps.matrix import Matrix
 from kluster.components.apps.memhub import Memhub
 from kluster.components.apps.qbittorrent import Qbittorrent
 from kluster.components.apps.qbittorrent.seedwatch import Policy, Tracker
+from kluster.components.apps.runners import Runners
 from kluster.components.apps.shoko import Shoko
 from kluster.components.apps.splitpro import SplitPro
 from kluster.components.apps.spoolman import Spoolman
@@ -147,6 +149,7 @@ QBITTORRENT = 'qbittorrent'
 SEEDWATCH = 'seedwatch'
 MEMHUB = 'memhub'
 LIBRARY = 'library'
+RUNNERS = 'runners'
 
 #: The applications that are a device at home, each answered by a relay to it
 #: (`DeviceRelay`): every exposure of the census that names a device. Today
@@ -434,6 +437,13 @@ async def main() -> None:
             opts=opts,
         ),
         Library(LIBRARY, exposure=exposures[LIBRARY], image=versions.image['webdav'], fronts=fronts, opts=opts),
+        Runners(
+            RUNNERS,
+            chart=versions.chart['gha-runner-scale-set'],
+            image=versions.image['actions-runner'],
+            registration=sealed_ciphertext(conventions.sealed.RUNNER_REGISTRATION, sealed),
+            opts=opts,
+        ),
     ]
 
 
