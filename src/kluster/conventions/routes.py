@@ -130,10 +130,6 @@ class Gate(Enum):
     """The portal's session, which a browser follows a redirect to get."""
     BASIC = 'basic'
     """HTTP Basic, for a client that cannot follow a redirect."""
-    EITHER = 'either'
-    """HTTP Basic of a request that carries it, and the session of any other,
-    for a name that browsers share with clients that cannot follow a
-    redirect."""
 
 
 @dataclass(frozen=True)
@@ -654,7 +650,7 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
                 Route(
                     'bt',
                     internet=PROXIED,
-                    lan=Ungated('until the gate admits the applications that dial it'),
+                    lan=Ungated('the applications that dial it sign in at the server itself'),
                     gate=Gate.SESSION,
                     cookies='the session of its own sign-in',
                 ),

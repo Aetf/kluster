@@ -1720,22 +1720,11 @@ All decided behavior from architecture.md §3, expressed as config:
     filter and through the same grant. Each form of the gate asks the
     portal at an endpoint of its own
     (`kluster.components.apps.exposure.PORTAL`): the session form,
-    which redirects a browser to sign in; the Basic form, which
-    answers a challenge for a client that cannot follow a redirect; and
-    the form of a name that both share (`Gate.EITHER`), whose endpoint
-    reads HTTP Basic first and then the session. A request that carries
-    Basic is answered by it alone, a wrong password with the challenge,
-    whatever session the request also holds, and an `Authorization`
-    header the portal cannot read is refused the same way. Any other
-    request, one that carries a `Bearer` token among them, gets the
-    session form's answer, so a client of such a name sends its
-    credential unasked. Whom the portal admits on a gated name is that
-    name's admissions, in order
-    (`kluster.components.apps.authelia.ADMISSIONS`): a subject is held
-    to the first that names it, with one factor or two, and Basic is
-    always one. So the applications of a shared name can pass with one
-    factor while its people need two, and a person's own password
-    then opens nothing by Basic.
+    which redirects a browser to sign in, and the Basic form, which
+    answers a challenge for a client that cannot follow a redirect. Whom
+    the portal admits on a gated name is that name's admission
+    (`kluster.components.apps.authelia.ADMISSIONS`): a group or a user,
+    with one factor or two, and Basic is always one.
     What the filter names — Authelia's namespace, Service, port and
     each form's path — is served by Authelia's component in `apps`,
     with the `ReferenceGrant` that lets a route in an application's
@@ -1764,8 +1753,8 @@ All decided behavior from architecture.md §3, expressed as config:
     no client network while the header is forwarded this way. Regulation
     therefore bars a name and never an address, and each application
     that signs in by Basic is given an account of its own, so that a
-    wrong password in one bars no other and no person. A form that takes
-    Basic counts a wrong password under the account's own name, as the
+    wrong password in one bars no other and no person. The Basic form
+    counts a wrong password under the account's own name, as the
     portal's sign-in does, whichever name the client sent, the account's
     mail address among them.
     **What a client signs in at the portal with stops at the gate**,

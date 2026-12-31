@@ -158,19 +158,15 @@ class Portal:
     own endpoint, because each form is the portal's answer to a different
     client: the session form redirects a browser to the portal to sign in, and
     the Basic form answers `401` with a challenge, for a client that cannot
-    follow a redirect. `Gate.EITHER` answers a request that carries Basic as
-    the Basic form does, and any other as the session form does. So a client
-    of such a name sends its credential with every request, since one that
-    waits for the challenge is never sent it.
+    follow a redirect.
 
     Authelia's component serves what this names (rfc-008 slice 7 and its
     Wave A1): its Service under this namespace, name and port, an `ExtAuthz`
     endpoint at each path -- the session form on the `CookieSession`
     strategy, the Basic form on `HeaderAuthorization` with the Basic scheme
-    alone, `Gate.EITHER` on that one and then on `CookieSession` -- the
-    `ReferenceGrant` that lets a route in an application's namespace name the
-    Service across namespaces, and the allow that admits the checks to the
-    Service's pods (`check_allow`).
+    alone -- the `ReferenceGrant` that lets a route in an application's
+    namespace name the Service across namespaces, and the allow that admits
+    the checks to the Service's pods (`check_allow`).
 
     **Below Cilium 1.20.2 a target that is not declared drops the gate
     rather than closing it.** There a filter whose Service is missing, or
@@ -226,24 +222,19 @@ PORTAL = Portal(
     namespace='serving-system',
     service='authelia',
     port=9091,
-    paths={
-        Gate.SESSION: '/api/authz/ext-authz/',
-        Gate.BASIC: '/api/authz/ext-authz-basic/',
-        Gate.EITHER: '/api/authz/ext-authz-either/',
-    },
+    paths={Gate.SESSION: '/api/authz/ext-authz/', Gate.BASIC: '/api/authz/ext-authz-basic/'},
     identity_headers=('remote-user', 'remote-groups', 'remote-email', 'remote-name'),
 )
 
 #: The request headers each form of the gate hands the portal beside the ones
 #: the filter always sends (`Host`, the method, the path and `Authorization`).
-#: Every form sends the scheme, which the portal builds the address it sends a
+#: Both forms send the scheme, which the portal builds the address it sends a
 #: client back to from, and `X-Forwarded-For`, whose first element the client
-#: wrote (`Portal`). A form that reads the session adds the cookie that
-#: carries it, and the session form the proxy's own credential header.
+#: wrote (`Portal`). The session form adds the cookie that carries the
+#: session and the proxy's own credential header.
 _GATE_REQUEST_HEADERS: Mapping[Gate, tuple[str, ...]] = {
     Gate.SESSION: ('cookie', 'proxy-authorization', 'accept', 'x-forwarded-proto', 'x-forwarded-for'),
     Gate.BASIC: ('accept', 'x-forwarded-proto', 'x-forwarded-for'),
-    Gate.EITHER: ('cookie', 'accept', 'x-forwarded-proto', 'x-forwarded-for'),
 }
 
 

@@ -1346,9 +1346,8 @@ the zone's wildcard listener, and becomes one when the pinned Cilium can
 (the comment on its pin in `versions/k8s-base.yaml`).
 
 **A gate is the row's, and stands on every Gateway the row is on.** It is
-the `gate` of a `Route` — the portal's session, HTTP Basic for a
-client that cannot follow a redirect, or either of them, for a name that
-browsers share with such clients — declared on the row, so the census
+the `gate` of a `Route` — the portal's session, or HTTP Basic for a
+client that cannot follow a redirect — declared on the row, so the census
 says which names are gated (cluster-infra.md §2). A browser at home signs
 in at the portal's own name, whose row has a home side, so signing in there
 needs no uplink. A row at home alone may have a gate,
@@ -1357,9 +1356,9 @@ which is what a page there with no sign-in of its own takes.
 **A home side that stays open says why.** Its value is then `Ungated`, with
 the reason, as `Direct` holds the reason a name is published past the
 proxy. It is for a client that can neither follow a redirect nor present
-an account: `spool`'s is open to the printer, which has none, and `bt`'s to
-the applications that sign in at the server itself, until the gate admits
-them. `internet` takes no such value, so a gated row is gated there always.
+an account at the portal: `spool`'s is open to the printer, which has none,
+and `bt`'s to the applications that sign in at the server itself.
+`internet` takes no such value, so a gated row is gated there always.
 
 **The application behind a gate is not handed what its clients sign in at
 the portal with**, but where its row says so. Its routes take the

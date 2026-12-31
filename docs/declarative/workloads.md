@@ -740,9 +740,8 @@ per-app number:
     publishes or the `dns` stack points at the legacy VPS (rfc-008 §4.4).
     Authelia's access-control rules for the routes its gate guards are its
     own configuration, in its component, keyed by route rather than by
-    client: for each gated row of the census, one rule for each admission
-    the component keys by the row's host, in their order, matching the
-    row's names and admitting that admission's subject
+    client: one rule for each gated row of the census, matching the row's
+    names and admitting the subject the component keys by the row's host
     (`kluster.components.apps.authelia.access_rules`). An admission keyed
     by a host that no gated row has is refused, and so is a gated row
     with no admission, on which the portal would deny everyone.

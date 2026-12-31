@@ -110,7 +110,6 @@ FRONTS = Fronts(
 EXPOSURES: dict[str, Exposure] = {
     'shop': Exposure(routes=(Route('shop', internet=PROXIED, lan=REWRITE, gate=Gate.SESSION),)),
     'dav': Exposure(routes=(Route('dav', internet=PROXIED, gate=Gate.BASIC),)),
-    'feed': Exposure(routes=(Route('feed', internet=PROXIED, gate=Gate.EITHER),)),
     'tv': Exposure(
         routes=(Route('tv', internet=PROXIED, media=REWRITE),),
         ports=(Port('tv-discovery', 7359, conventions.Transports.UDP, media=Heard()),),
@@ -237,7 +236,7 @@ def test_every_route_without_a_gate_removes_the_portals_identity_headers(exposed
             assert removed_headers(route) >= set(PORTAL.identity_headers), route['metadata']['name']
 
 
-@pytest.mark.parametrize(('application', 'gate'), [('shop', Gate.SESSION), ('dav', Gate.BASIC), ('feed', Gate.EITHER)])
+@pytest.mark.parametrize(('application', 'gate'), [('shop', Gate.SESSION), ('dav', Gate.BASIC)])
 def test_each_form_of_the_gate_asks_the_portal_for_its_own_authorization(
     exposed: Recorder, application: str, gate: Gate
 ) -> None:
@@ -266,7 +265,7 @@ def gate_of(monitor: Recorder, application: str) -> dict[str, Any]:
     return auth['http']
 
 
-def test_a_form_that_reads_the_session_hands_it_to_the_portal_and_the_basic_form_does_not(exposed: Recorder) -> None:
+def test_the_session_form_hands_the_portal_the_session_and_the_basic_form_does_not(exposed: Recorder) -> None:
     """The session lives in a cookie, and the portal builds the address it sends a browser back to from the scheme.
 
     Without the cookie every signed-in request is redirected to sign in
@@ -274,13 +273,10 @@ def test_a_form_that_reads_the_session_hands_it_to_the_portal_and_the_basic_form
     Basic form authenticates by the `Authorization` header alone, which the
     filter always sends, and has no session to forward.
     """
-    session, basic, either = (
-        {name.lower() for name in gate_of(exposed, application)['allowedHeaders']}
-        for application in ('shop', 'dav', 'feed')
-    )
+    session = {name.lower() for name in gate_of(exposed, 'shop')['allowedHeaders']}
+    basic = {name.lower() for name in gate_of(exposed, 'dav')['allowedHeaders']}
 
     assert {'cookie', 'x-forwarded-proto'} <= session
-    assert {'cookie', 'x-forwarded-proto'} <= either
     assert 'x-forwarded-proto' in basic
     assert 'cookie' not in basic
 
@@ -831,7 +827,6 @@ def test_a_record_is_declared_for_each_name_on_internet_and_for_no_other(exposed
         [
             f'shop.{primary}',
             f'dav.{primary}',
-            f'feed.{primary}',
             f'tv.{primary}',
             f'files.{primary}',
             f'peer.{primary}',

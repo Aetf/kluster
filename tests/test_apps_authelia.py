@@ -344,12 +344,7 @@ def test_a_portal_path_the_server_serves_no_gate_endpoint_at_is_refused(paths: M
 
 def test_every_basic_strategy_caches_for_the_basic_forms_lifespan(portal: Recorder) -> None:
     """The Basic form's cache rides each endpoint that checks Basic credentials."""
-    (lifespan,) = {
-        it.basic_cache_lifespan
-        for endpoint in gate_endpoints(PORTAL)
-        for it in endpoint.strategies
-        if 'Basic' in it.schemes
-    }
+    (basic,) = [it for endpoint in gate_endpoints(PORTAL) for it in endpoint.strategies if 'Basic' in it.schemes]
     held = [
         strategy
         for endpoint in configuration(portal)['server']['endpoints']['authz'].values()
@@ -359,7 +354,7 @@ def test_every_basic_strategy_caches_for_the_basic_forms_lifespan(portal: Record
 
     assert held
     for strategy in held:
-        assert strategy['scheme_basic_cache_lifespan'] == lifespan
+        assert strategy['scheme_basic_cache_lifespan'] == basic.basic_cache_lifespan
 
 
 # -- the pods --------------------------------------------------------------------
@@ -735,19 +730,18 @@ def test_a_subject_that_names_nobody_is_refused(build: Any) -> None:
         _ = build()
 
 
-#: A census of one gated row and one ungated, and the admissions of each name:
-#: the applications', and then the people's.
+#: A census of one gated row and one ungated, and an admission for each name.
 _CENSUS = (Exposure(routes=(Route('gated', internet=PROXIED, gate=Gate.SESSION), Route('open', internet=PROXIED))),)
-_ADMIT = (Admission(Group('apps'), Factor.ONE), Admission(Group('users'), Factor.TWO))
+_ADMIT = Admission(Group('users'), Factor.ONE)
 
 
 @pytest.mark.parametrize(
     ('admissions', 'named'),
-    [({'gated': _ADMIT, 'open': _ADMIT}, 'open'), ({}, 'gated'), ({'gated': ()}, 'gated')],
-    ids=['ungated-row', 'unadmitted-row', 'row-that-admits-nobody'],
+    [({'gated': _ADMIT, 'open': _ADMIT}, 'open'), ({}, 'gated')],
+    ids=['ungated-row', 'unadmitted-row'],
 )
 def test_an_admission_on_no_gated_row_or_a_gated_row_with_none_is_refused(
-    admissions: Mapping[str, tuple[Admission, ...]], named: str
+    admissions: Mapping[str, Admission], named: str
 ) -> None:
     """A rule exists for each gated row and no other name: one on a name the gate does not guard is refused, and so is a gated row that would deny everyone."""
     with pytest.raises(ValueError, match=rf"\['{named}'\]"):
@@ -758,22 +752,18 @@ def test_an_admission_on_no_gated_row_or_a_gated_row_with_none_is_refused(
     'internet', [pytest.param(PROXIED, id='proxied'), pytest.param(Direct('the case'), id='direct')]
 )
 @pytest.mark.asyncio
-async def test_a_gated_row_gets_the_filter_and_its_access_rules_whichever_way_its_name_is_published(
+async def test_a_gated_row_gets_the_filter_and_its_access_rule_whichever_way_its_name_is_published(
     internet: Proxied | Direct,
 ) -> None:
-    """The gate asks the portal, and the portal denies what no rule admits, so a gated row with one of the two is open or denies everyone.
-
-    The rules are in the order of the row's admissions, since the portal holds
-    a subject to the first rule that names it.
-    """
+    """The gate asks the portal, and the portal denies what no rule admits, so a gated row with one of the two is open or denies everyone."""
     row = Route('gated', internet=internet, gate=Gate.SESSION)
     monitor = await run_with(Recorder(), stack='apps')
     async with declaring():
         route('gated', row, namespace=GATED, backend=Backend(service='application', port=80))
 
     assert [ext['http']['path'] for _, ext in gated_routes(monitor)] == [PORTAL.paths[Gate.SESSION]]
-    assert access_rules((Exposure(routes=(row,)),), {'gated': _ADMIT}) == tuple(
-        AccessRule((f'gated.{conventions.ZONE_PRIMARY}',), admission) for admission in _ADMIT
+    assert access_rules((Exposure(routes=(row,)),), {'gated': _ADMIT}) == (
+        AccessRule((f'gated.{conventions.ZONE_PRIMARY}',), _ADMIT),
     )
 
 
@@ -1493,16 +1483,15 @@ ENVOY_HEADERS = ('X-Forwarded-Proto: https', 'X-Forwarded-For: 192.0.2.1')
 
 @dataclass(frozen=True)
 class Ask:
-    """One request of the client's run: its path, its headers, the user whose session cookie it carries, if any, and the password it sends as HTTP Basic for `admin`, if any, as the client's shell writes it."""
+    """One request of the client's run: its path, its headers, and the user whose session cookie it carries, if any."""
 
     path: str
     headers: tuple[str, ...]
     session: str | None = None
-    basic: str | None = None
 
 
 def _asks() -> dict[str, Ask]:
-    session, basic, either = (PORTAL.paths[it] for it in (Gate.SESSION, Gate.BASIC, Gate.EITHER))
+    session, basic = PORTAL.paths[Gate.SESSION], PORTAL.paths[Gate.BASIC]
     return {
         # Envoy asks at the form's path with the request's own path after it.
         'session-none': Ask(session + CANARY_PATH, ENVOY_HEADERS),
@@ -1510,10 +1499,6 @@ def _asks() -> dict[str, Ask]:
         'session-admin': Ask(session + CANARY_PATH, ENVOY_HEADERS, session='admin'),
         'session-forged-groups': Ask(session + CANARY_PATH, (*ENVOY_HEADERS, 'Remote-Groups: admins'), 'nobody'),
         'session-no-slash': Ask(session.rstrip('/') + CANARY_PATH, ENVOY_HEADERS),
-        'either-none': Ask(either + CANARY_PATH, ENVOY_HEADERS),
-        'either-session': Ask(either + CANARY_PATH, ENVOY_HEADERS, session='admin'),
-        'either-basic': Ask(either + CANARY_PATH, ENVOY_HEADERS, basic='$USER_PASSWORD'),
-        'either-wrong-basic': Ask(either + CANARY_PATH, ENVOY_HEADERS, session='admin', basic='another'),
     }
 
 
@@ -1535,8 +1520,6 @@ def _client_script() -> str:
         flags = [f'-H "Host: {PORTAL_HOST}"', *(f'-H "{header}"' for header in ask.headers)]
         if ask.session:
             flags.append(f'-H "Cookie: $COOKIE_{ask.session}"')
-        if ask.basic:
-            flags.append(f'-u "admin:{ask.basic}"')
         lines += [f'echo "== {case}"', f'curl -sS -o /dev/null -D - {" ".join(flags)} "$A{ask.path}"']
     return '\n'.join(lines) + '\n'
 
@@ -1657,25 +1640,6 @@ def test_the_session_form_redirects_a_request_with_no_session_to_the_portal_nami
 
 def test_the_basic_form_challenges_a_request_with_no_credential(served: dict[str, Answer]) -> None:
     assert served['basic-none'].status == 401
-
-
-def test_the_form_that_takes_either_answers_a_request_with_no_basic_as_the_session_form_does(
-    served: dict[str, Answer],
-) -> None:
-    """A browser is redirected to sign in, never shown a challenge, and passes on its session."""
-    unsigned, session = served['either-none'], served['session-none']
-
-    assert (unsigned.status, unsigned.headers['location']) == (session.status, session.headers['location'])
-    assert 'www-authenticate' not in unsigned.headers
-    assert (served['either-session'].status, served['either-session'].headers['remote-user']) == (200, 'admin')
-
-
-def test_the_form_that_takes_either_answers_a_request_with_basic_by_it_alone(served: dict[str, Answer]) -> None:
-    """A wrong password is refused with the challenge though the request holds a session that would pass."""
-    passed, refused = served['either-basic'], served['either-wrong-basic']
-
-    assert (passed.status, passed.headers['remote-user']) == (200, 'admin')
-    assert (refused.status, refused.headers['www-authenticate'].split()[0]) == (401, 'Basic')
 
 
 def test_the_session_form_passes_an_administrator_to_the_canarys_path_with_the_identity_headers(
