@@ -1,6 +1,7 @@
 """The stack dispatch is the one place a run's blast radius is decided, so an
 unknown stack must fail rather than silently declare nothing, and a known one
-must run its own program and import no other."""
+must run its own program and import no other. And the one door to another
+stack's outputs opens on what the census of reads holds."""
 
 import importlib
 import sys
@@ -11,6 +12,7 @@ import pytest_asyncio
 from mock_monitor import Recorder, run_with
 
 from kluster import conventions, stacks
+from kluster.lib.stacks import reference
 
 #: A stack name the census does not carry, which is what the refusal is about.
 UNKNOWN_STACK = 'dev'
@@ -63,3 +65,16 @@ async def test_an_unknown_stack_is_refused(selected_stack_is_unknown: Recorder) 
         await stacks.run_selected()
 
     assert all(name in str(refused.value) for name in conventions.STACK_NAMES)
+
+
+@pytest.mark.parametrize(
+    ('reader', 'read'),
+    [(conventions.STACK_NAMES.dns, conventions.STACK_NAMES.apps), (UNKNOWN_STACK, conventions.STACK_NAMES.physical)],
+)
+@pytest.mark.asyncio
+async def test_a_read_the_readers_row_does_not_name_is_refused(reader: str, read: str) -> None:
+    """The deploy chain orders applies by the census, so a read outside it would be of outputs still moving."""
+    _ = await run_with(Recorder(), stack=reader)
+
+    with pytest.raises(ValueError, match=f'{reader} reads the outputs of {read}'):
+        _ = reference(read)
