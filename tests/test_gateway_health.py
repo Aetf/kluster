@@ -40,7 +40,7 @@ import json
 import os
 import re
 import textwrap
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from ipaddress import IPv6Address, IPv6Network
@@ -834,14 +834,6 @@ def _findings(reading: _Reading) -> list[re.Match[str]]:
     return [finding for finding in findings if finding is not None]
 
 
-def test_a_healthy_device_gives_no_output_and_exit_status_zero(tmp_path: Path) -> None:
-    device = _device(tmp_path)
-
-    reading = _read(device)
-
-    assert (reading.status, reading.lines, reading.errors) == (0, [], '')
-
-
 def _stop_a_machine(device: _Device) -> None:
     device.systemd.stop(RESOLVERS[-1].unit_name)
 
@@ -964,12 +956,6 @@ def _let_networkd_manage_a_port(device: _Device) -> None:
 
 #: One of the options the declared drop-in turns off.
 GUARDED = next(iter(nspawn.FOREIGN_MANAGEMENT))
-
-
-def _turn_an_option_back_on_in_a_later_drop_in(device: _Device) -> None:
-    later = f'9{nspawn.NETWORKD_DROPIN}'
-    assert later > nspawn.NETWORKD_DROPIN
-    _ = (device.etc_networkd / later).write_text(f'[{nspawn.NETWORKD_SECTION}]\n{GUARDED}=yes\n')
 
 
 #: A /64 of the read prefix that is not the one the read gave the cluster
@@ -1246,652 +1232,1082 @@ def _fetching_the_record_at(at: datetime) -> Callable[[_Device], None]:
     return _rewriting(f'cachedAt: {_milliseconds(FETCHED)}', f'cachedAt: {_milliseconds(at)}')
 
 
-@pytest.mark.parametrize(
-    ('deviation', 'subject', 'playbook'),
-    [
-        (_stop_a_machine, RESOLVERS[-1].unit_name, gateway.PLAYBOOKS.machine),
-        (_detach_a_port, SHORTENED, gateway.PLAYBOOKS.port),
-        (_move_a_port_to_another_bridge, WHOLE, gateway.PLAYBOOKS.port),
-        (_fail_the_boot_chain, persistence.UDM_BOOT_UNIT, gateway.PLAYBOOKS.boot_chain),
-        (_disable_a_unit, nspawn.WATCHDOG_UNIT, gateway.PLAYBOOKS.unit),
-        (_stop_a_unit, gateway.access.CONVERGER_UNIT, gateway.PLAYBOOKS.unit),
-        (_remove_vtysh, str(PEER), gateway.PLAYBOOKS.routing),
-        (_stop_the_suite, str(PEER), gateway.PLAYBOOKS.routing),
-        (_drop_the_neighbor, str(PEER), gateway.PLAYBOOKS.routing),
-        (_peer_at_another_as, str(PEER), gateway.PLAYBOOKS.routing),
-        (_take_the_member_offline, conventions.gateway.OVERLAY.name, gateway.PLAYBOOKS.overlay),
-        (_leave_a_member_uncached, f'{persistence.PACKAGES_SCRIPT} --check', gateway.PLAYBOOKS.packages),
-        (_move_the_debian_release, '/etc/debian_version', gateway.PLAYBOOKS.base),
-        (_revise_dash, 'dash', gateway.PLAYBOOKS.base),
-        (_replace_bin_sh, '/bin/sh', gateway.PLAYBOOKS.base),
-        (_move_systemd_across_the_terminate_release, 'systemd', gateway.PLAYBOOKS.base),
-        (_remove_python3, gateway.PYTHON, gateway.PLAYBOOKS.base),
-        (_downgrade_python3, gateway.PYTHON, gateway.PLAYBOOKS.base),
-        (_losing_the_main_rule('4'), 'ip -4 rule', gateway.PLAYBOOKS.networkd),
-        (_losing_the_main_rule('6'), 'ip -6 rule', gateway.PLAYBOOKS.networkd),
-        (_let_networkd_manage_a_port, PORT, gateway.PLAYBOOKS.networkd),
-        (_turn_an_option_back_on_in_a_later_drop_in, GUARDED, gateway.PLAYBOOKS.networkd),
-        (_change_prefix_length('2001:db8:83:1700::/56', bridge=BRIDGE), BRIDGE, gateway.PLAYBOOKS.prefix_len),
-        (_change_prefix_length('2001:db8:83:1713::/64', bridge=BRIDGE), BRIDGE, gateway.PLAYBOOKS.prefix_len),
-        (_take_the_bridge_away, BRIDGE, gateway.PLAYBOOKS.lease),
-        (_drop_the_bridges_lease_line, BRIDGE, gateway.PLAYBOOKS.lease),
-        (_duplicate_the_bridges_lease_line(), BRIDGE, gateway.PLAYBOOKS.lease),
-        (
-            _duplicate_the_bridges_lease_line('2001:db8:83:1700::/56', '2001:db8:83:1713::/64'),
-            BRIDGE,
-            gateway.PLAYBOOKS.lease,
-        ),
-        (_name_another_subnet_in_the_lease, BRIDGE, gateway.PLAYBOOKS.lease),
-        (_misshape_the_bridges_lease_line, BRIDGE, gateway.PLAYBOOKS.lease),
-        (_rewrite_bridges_lease_field(2, 'not-a-prefix'), BRIDGE, gateway.PLAYBOOKS.lease),
-        (_rewrite_bridges_lease_field(2, '2001:db8::/129'), BRIDGE, gateway.PLAYBOOKS.lease),
-        (_rewrite_bridges_lease_field(2, '2001:db8:83:1713::/80'), BRIDGE, gateway.PLAYBOOKS.lease),
-        (_rewrite_bridges_lease_field(2, '2001:db8:83:1713::/60'), BRIDGE, gateway.PLAYBOOKS.lease),
-        (_rewrite_bridges_lease_field(2, '2001:db8:83:1710::1/60'), BRIDGE, gateway.PLAYBOOKS.lease),
-        (_rewrite_bridges_lease_field(2, '2001:db8:83:1720::/60'), BRIDGE, gateway.PLAYBOOKS.lease),
-        (_rewrite_bridges_lease_field(2, '2001:db8:9999::/60'), BRIDGE, gateway.PLAYBOOKS.lease),
-        (_rewrite_bridges_lease_field(3, '2001:db8:83:1713::/80'), BRIDGE, gateway.PLAYBOOKS.lease),
-        (_rewrite_bridges_lease_field(3, '2001:db8:83:1713::1/64'), BRIDGE, gateway.PLAYBOOKS.lease),
-        (_rewrite_bridges_lease_field(4, 'soon'), BRIDGE, gateway.PLAYBOOKS.lease),
-        (_opt_the_server_lan_out, str(conventions.SERVER_LAN.v4), gateway.PLAYBOOKS.upnp),
-        (_opt_another_network_in, str(conventions.IOT_VLAN.v4), gateway.PLAYBOOKS.upnp),
-        (_stop_the_controller_database, 'networkconf', gateway.PLAYBOOKS.upnp),
-        (_lease_another_address, FRONT, gateway.PLAYBOOKS.uplink),
-        (_publish_no_address, FRONT, gateway.PLAYBOOKS.uplink),
-        (_publish_a_second_address, FRONT, gateway.PLAYBOOKS.uplink),
-        (_fail_at_the_public_resolver, FRONT, gateway.PLAYBOOKS.uplink),
-        (_publish_wrong_aaaa, FRONT, gateway.PLAYBOOKS.uplink),
-        (_publish_no_aaaa, FRONT, gateway.PLAYBOOKS.uplink),
-        (_publish_a_second_aaaa, FRONT, gateway.PLAYBOOKS.uplink),
-        (_fail_aaaa_at_the_public_resolver, FRONT, gateway.PLAYBOOKS.uplink),
-        (_lose_the_sony_list, 'sony-list', gateway.PLAYBOOKS.sony_list),
-        (_lose_carrier_within_the_window, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
-        (_remove_the_kernel_log, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
-        (_start_the_kernel_log_after_the_run_before, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
-        (_empty_the_kernel_log, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
-        (_take_zstd_away, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
-        (_truncate_a_rotated_log, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
-        (_compress_a_rotated_log_in_another_form, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
-        (_run_the_release_before, 'unifi-os', gateway.PLAYBOOKS.offer),
-        (_empty_the_installed_release, 'unifi-os', gateway.PLAYBOOKS.offer_unread),
-        (_remove_the_consoles_record, 'unifi-os', gateway.PLAYBOOKS.offer_unread),
-        (_empty_the_consoles_record, 'unifi-os', gateway.PLAYBOOKS.offer_unread),
-        (_rewriting(f'  version: {RELEASE[0]}\n', ''), 'unifi-os', gateway.PLAYBOOKS.offer_unread),
-        (_rewriting(f'ubnt_version: {RELEASE[1]}', 'ubnt_version:'), 'unifi-os', gateway.PLAYBOOKS.offer_unread),
-        (_rewriting(f'  cachedAt: {_milliseconds(FETCHED)}\n', ''), 'unifi-os', gateway.PLAYBOOKS.offer_unread),
-        (
-            _rewriting(f'cachedAt: {_milliseconds(FETCHED)}', 'cachedAt: never'),
-            'unifi-os',
-            gateway.PLAYBOOKS.offer_unread,
-        ),
-        (_fetching_the_record_at(MORNING - timedelta(hours=73)), 'unifi-os', gateway.PLAYBOOKS.offer_unread),
-        (_fetching_the_record_at(MORNING + timedelta(hours=2)), 'unifi-os', gateway.PLAYBOOKS.offer_unread),
-        (_rewriting('releaseChannel: release', 'releaseChannel: beta'), 'console-updates', gateway.PLAYBOOKS.updates),
-        (_rewriting('releaseChannel: release\n', ''), 'console-updates', gateway.PLAYBOOKS.updates),
-        (_rewriting('  schedule: null', "  schedule: '0 3 * * *'"), 'console-updates', gateway.PLAYBOOKS.updates),
-        (_rewriting('  schedule: null', '  schedule:\n    hour: 3'), 'console-updates', gateway.PLAYBOOKS.updates),
-        (
-            _rewriting('includeApplications: false', 'includeApplications: true'),
-            'console-updates',
-            gateway.PLAYBOOKS.updates,
-        ),
-    ],
-    ids=[
-        'machine',
-        'port-detached',
-        'port-elsewhere',
-        'boot-chain',
-        'unit-disabled',
-        'unit-inactive',
-        'no-vtysh',
-        'no-suite',
-        'no-neighbor',
-        'another-as',
-        'member-offline',
-        'cache',
-        'debian-release',
-        'dash',
-        'bin-sh',
-        'systemd',
-        'no-python3',
-        'old-python3',
-        'no-main-rule-v4',
-        'no-main-rule-v6',
-        'managed-link',
-        'option-on',
-        'prefix-len-56',
-        'prefix-len-64',
-        'no-bridge',
-        'no-lease-line',
-        'lease-duplicate-line',
-        'lease-duplicate-line-other-length',
-        'lease-elsewhere',
-        'lease-misshapen',
-        'lease-bad-prefix',
-        'lease-prefix-len-overflow',
-        'lease-prefix-longer-than-64',
-        'lease-host-bits-in-prefix-boundary',
-        'lease-host-bits-in-prefix-low',
-        'lease-subnet-outside-prefix-boundary',
-        'lease-subnet-outside-prefix-high',
-        'lease-non-64-subnet',
-        'lease-host-bits-in-subnet',
-        'lease-non-integer-lifetime',
-        'upnp-server-lan-out',
-        'upnp-other-network-in',
-        'upnp-no-database',
-        'front-off-the-lease',
-        'front-with-no-record',
-        'front-with-a-second-record',
-        'public-resolver-failing',
-        'front-wrong-aaaa',
-        'front-no-aaaa',
-        'front-second-aaaa',
-        'public-resolver-failing-aaaa',
-        'sony-list-not-served',
-        'carrier-lost',
-        'no-kernel-log',
-        'kernel-log-starts-after-the-run-before',
-        'kernel-log-empty',
-        'no-zstd',
-        'rotated-log-truncated',
-        'rotated-log-in-another-form',
-        'release-offered',
-        'no-installed-release',
-        'no-console-record',
-        'console-record-empty',
-        'no-offered-release',
-        'offered-build-empty',
-        'no-fetch-time',
-        'fetch-time-no-number',
-        'record-too-old',
-        'record-ahead-of-the-clock',
-        'channel-moved',
-        'no-channel',
-        'update-scheduled',
-        'update-scheduled-as-a-mapping',
-        'applications-included',
-    ],
-)
-def test_each_deviation_is_exactly_one_finding_that_names_its_subject_and_its_playbook(
-    tmp_path: Path, deviation: Callable[[_Device], None], subject: str, playbook: str
-) -> None:
-    """One thing wrong is one line, and the line says what is wrong and where its playbook is.
+# -- What each state of the device is read as -----------------------------------------
 
-    The playbook is named by its title in gateway.md §3, which is where the
-    reader of the morning's mail goes next: a title that is not a bullet there
-    is a finding with no procedure behind it (architecture.md §4.3).
+
+def _losses_in(log: str) -> list[datetime]:
+    """The time of each `link down` in `log`, read by its RFC 3339 stamp."""
+    return [datetime.fromisoformat(line.split(' ', 1)[0]) for line in log.splitlines() if line.endswith(' link down')]
+
+
+def _utc(at: datetime) -> str:
+    """`at` as a finding gives a time."""
+    return at.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+#: The last loss of the recorded day, and every one inside the daily run's window.
+LAST_LOSS = max(_losses_in(LOSSES))
+IN_THE_WINDOW = [loss for loss in _losses_in(LOSSES) if loss >= MORNING - gateway.CARRIER_WINDOW]
+
+
+def _rotate(device: _Device, suffix: str, log: str, *, written: datetime, kept: float = 1) -> None:
+    """Put `log` in the file rotated out as `suffix`, last written at `written`, compressed where `suffix` says so.
+
+    `kept` is the part of the file that is there, from its front: less than 1 is a file cut short.
     """
-    device = _device(tmp_path)
-    deviation(device)
-
-    reading = _read(device)
-
-    findings = _findings(reading)
-    assert reading.status == 1
-    assert [(finding['subject'], finding['title']) for finding in findings] == [(subject, playbook)], reading.lines
-    assert playbook in playbook_titles()
+    whole = log.encode()
+    if suffix.endswith('.zst'):
+        whole = process_sessions.run([pinned_tools.located('zstd')], input=whole, timeout=30, check=True).stdout
+    _write_rotated(device, suffix, whole[: int(len(whole) * kept)], written=written)
 
 
-def test_a_member_on_the_tcp_relay_is_online(tmp_path: Path) -> None:
-    """`TUNNELED` is a member that reaches its roots over the relay: reachable, so nothing to report."""
-    device = _device(tmp_path)
-    _ = device.member.write_text(TUNNELED)
-
-    reading = _read(device)
-
-    assert (reading.status, reading.lines) == (0, [])
+def _write_rotated(device: _Device, suffix: str, held: bytes, *, written: datetime) -> None:
+    """Put `held` in the file rotated out as `suffix`, last written at `written`."""
+    rotated = Path(f'{device.kernel_log}{suffix}')
+    _ = rotated.write_bytes(held)
+    os.utime(rotated, (written.timestamp(), written.timestamp()))
 
 
-def test_an_answer_after_a_retry_is_read_as_the_answer_it_is(tmp_path: Path) -> None:
-    """`dig` writes of a try that timed out among its answers, and exits 0 once the next one is answered."""
-    device = _device(tmp_path)
-    _ = (device.published / f'{FRONT}.A').write_text(
-        f';; communications error to {gateway.PUBLIC_RESOLVER}#53: timed out\n{_answered(WAN_ADDRESS, rtype="A")}'
+def _old_losses(count: int) -> str:
+    """A log of `count` losses, all older than the window, from thirty days back on.
+
+    Their stamps carry microseconds, which RFC 3339 allows and a syslog may
+    write. A tagged stamp is then 35 bytes long, so no 4096-byte buffer of the
+    first 35 ends at the end of a line.
+    """
+    start = MORNING - timedelta(days=30, microseconds=-123456)
+    zone = ZoneInfo(DEVICE_ZONE)
+    return ''.join(
+        f'{(start + timedelta(minutes=5 * index)).astimezone(zone).isoformat()} '
+        f'DMSE kernel: r8125: {WAN_INTERFACE}: link down\n'
+        for index in range(count)
     )
 
-    reading = _read(device)
 
-    assert (reading.status, reading.lines) == (0, [])
+#: Losses whose tagged stamps come to 136 kB: more than a pipe holds, which is
+#: 64 KiB, and than `sed` holds back, which is 4096 bytes. A status written
+#: beside the stamps rather than after them then lands inside one.
+MANY = 3900
 
 
-def test_reading_14_ignores_deprecated_and_ula_and_accepts_uncanonicalized_aaaa(tmp_path: Path) -> None:
-    """Flagged /64s and ULAs are ignored even with higher preferred_lft; highest preferred_lft wins; expanded AAAA matches."""
-    device = _device(tmp_path)
-    rejected = (
-        f'9: {BRIDGE}    inet6 2001:db8:83:1700::1/64 scope global deprecated dynamic noprefixroute \\       '
-        'valid_lft 99999sec preferred_lft 99999sec\n'
-        f'9: {BRIDGE}    inet6 2001:db8:83:1701::1/64 scope global tentative dynamic noprefixroute \\       '
-        'valid_lft 99999sec preferred_lft 99999sec\n'
-        f'9: {BRIDGE}    inet6 2001:db8:83:1702::1/64 scope global dadfailed dynamic noprefixroute \\       '
-        'valid_lft 99999sec preferred_lft 99999sec\n'
+@dataclass(frozen=True)
+class _State:
+    """One thing about the device that is not as `_device` leaves it, and what the reading says of it.
+
+    `parts` are the parts of the device it changes, a word each, so that two
+    states with no part in common stand on one device without touching each
+    other. `findings` are the subject and the playbook of each finding, none
+    for a state that is healthy, and `says` checks their words.
+    """
+
+    name: str
+    parts: str
+    arrange: Callable[[_Device], None]
+    findings: Sequence[tuple[str, str]] = ()
+    says: Callable[[_Device, Sequence[str]], None] = lambda _device, _said: None
+
+
+def _words(*words: str) -> Callable[[_Device, Sequence[str]], None]:
+    """Every finding of the state holds each of `words`."""
+
+    def check(_: _Device, said: Sequence[str]) -> None:
+        for state in said:
+            for word in words:
+                assert word in state
+
+    return check
+
+
+def _exactly(state: str) -> Callable[[_Device, Sequence[str]], None]:
+    def check(_: _Device, said: Sequence[str]) -> None:
+        assert list(said) == [state]
+
+    return check
+
+
+def _times(losses: Sequence[datetime]) -> Callable[[_Device, Sequence[str]], None]:
+    """The one finding gives the times of `losses`, in UTC and in that order, and no other."""
+
+    def check(_: _Device, said: Sequence[str]) -> None:
+        (state,) = said
+        assert re.findall(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', state) == [_utc(loss) for loss in losses]
+
+    return check
+
+
+def _all(*arrangements: Callable[[_Device], None]) -> Callable[[_Device], None]:
+    def arrange(device: _Device) -> None:
+        for one in arrangements:
+            one(device)
+
+    return arrange
+
+
+def _machine_states() -> Iterator[_State]:
+    """The machines, and the ports the bridged ones are attached by."""
+    title = gateway.PLAYBOOKS.port
+
+    yield _State(
+        'a machine stopped', 'machines', _stop_a_machine, [(RESOLVERS[-1].unit_name, gateway.PLAYBOOKS.machine)]
     )
-    shorter_valid = (
-        f'9: {BRIDGE}    inet6 2001:db8:83:1703::1/64 scope global dynamic noprefixroute \\       '
-        'valid_lft 86313sec preferred_lft 300sec\n'
+
+    # A firmware update that does not carry `/etc` across takes the machines'
+    # settings files with it, and nothing starts a machine whose settings are
+    # gone. The reading's list is the declaration's, rendered into it, so it
+    # reports every one; a list read off `/etc/systemd/nspawn` would report
+    # nothing at the moment it matters. The proxy is not asked for the list of
+    # Sony's names while it is down.
+    def stop_every_machine(device: _Device) -> None:
+        for unit in MACHINE_UNITS:
+            device.systemd.stop(unit)
+
+    yield _State(
+        'every machine down',
+        'machines member sony-list',
+        stop_every_machine,
+        [(unit, gateway.PLAYBOOKS.machine) for unit in MACHINE_UNITS],
     )
-    preferred = _holding(BRIDGE, DELEGATED[BRIDGE])
-    _ = (device.addresses / BRIDGE).write_text(rejected + shorter_valid + preferred)
-    expanded = IPv6Address(_expected_v6(CLUSTER_UPLINK)).exploded
-    _ = (device.published / f'{FRONT}.AAAA').write_text(_answered(expanded, rtype='AAAA'))
 
-    reading = _read(device)
+    # A port is quoted as the device names it, which is not always
+    # `vb-<machine>`: nspawn shortens a name longer than an interface name may
+    # be, so the reading finds the port from the machine's own end of the pair,
+    # and the operator reaches it by the name the finding quotes. Beside it are
+    # the bridge declared and the master the device reports, where it does.
+    yield _State(
+        'a port with a shortened name off every bridge',
+        'machines',
+        _detach_a_port,
+        [(SHORTENED, title)],
+        _words(port_name(SHORTENED), str(BRIDGED[SHORTENED])),
+    )
+    yield _State(
+        'a port on another bridge',
+        'machines',
+        _move_a_port_to_another_bridge,
+        [(WHOLE, title)],
+        _words(port_name(WHOLE), str(BRIDGED[WHOLE]), 'br0'),
+    )
+    yield _State(
+        "a running machine's end of the pair names no port",
+        'machines',
+        lambda device: (device.netns / LEADERS[WHOLE]).unlink(),
+        [(WHOLE, title)],
+        _words('Device "host0" does not exist.'),
+    )
 
-    assert (reading.status, reading.lines) == (0, [])
+    def warn_first(device: _Device) -> None:
+        _ = (device.netns / f'{LEADERS[WHOLE]}.warn').write_text("nsenter: a warning of the tool's own\n")
+
+    yield _State("a warning on stderr ahead of a namespace's answer", 'machines', warn_first)
+
+    def stop_between_the_questions(device: _Device) -> None:
+        _ = (device.gone / WHOLE).write_text('')
+
+    yield _State(
+        'a machine whose unit read active, and which machined no longer knows',
+        'machines',
+        stop_between_the_questions,
+        [(WHOLE, title)],
+        _words(f"No machine '{WHOLE}' known"),
+    )
+
+    def leave_a_port_unlisted(device: _Device) -> None:
+        device.ports[WHOLE].listed = False
+        _write_ports(device)
+
+    yield _State(
+        'a port the device does not list',
+        'machines',
+        leave_a_port_unlisted,
+        [(WHOLE, title)],
+        lambda device, said: _words(str(device.ports[WHOLE].index))(device, said),
+    )
+
+    # What `ip` said separates a listing that failed from a port the listing did not hold.
+    refusal = 'Cannot send link request: Operation not permitted'
+
+    def fail_the_listing(device: _Device) -> None:
+        _ = device.links_fail.write_text(f'{refusal}\n')
+
+    yield _State(
+        "the device's links cannot be listed",
+        'machines',
+        fail_the_listing,
+        [(machine, title) for machine in BRIDGED],
+        _words(refusal),
+    )
+
+    member = conventions.gateway.OVERLAY.name
+    yield _State(
+        'the overlay member offline',
+        'member',
+        _take_the_member_offline,
+        [(member, gateway.PLAYBOOKS.overlay)],
+        _exactly(f'zerotier-cli info: {OFFLINE}'),
+    )
+
+    # `TUNNELED` is a member that reaches its roots over the TCP relay.
+    def relay(device: _Device) -> None:
+        _ = device.member.write_text(TUNNELED)
+
+    yield _State('the overlay member on the relay', 'member', relay)
 
 
-@pytest.mark.parametrize(
-    ('flags', 'preferred_lft'),
+def _unit_states() -> Iterator[_State]:
+    unit, title = gateway.access.CONVERGER_UNIT, gateway.PLAYBOOKS.unit
+    yield _State(
+        'the boot chain failed',
+        'boot-chain',
+        _fail_the_boot_chain,
+        [(persistence.UDM_BOOT_UNIT, gateway.PLAYBOOKS.boot_chain)],
+    )
+    yield _State('a unit disabled', 'watchdog', _disable_a_unit, [(nspawn.WATCHDOG_UNIT, title)])
+    yield _State('a unit not active', 'converger', _stop_a_unit, [(unit, title)])
+
+    cache = [(f'{persistence.PACKAGES_SCRIPT} --check', gateway.PLAYBOOKS.packages)]
+
+    def refuse_the_cache(device: _Device) -> None:
+        _ = device.check_fails.write_text('packages: first reason\npackages: second reason\n')
+
+    yield _State('a package not cached', 'packages', _leave_a_member_uncached, cache)
+    yield _State(
+        'the package script refuses for two reasons',
+        'packages',
+        refuse_the_cache,
+        cache,
+        _exactly('first reason; second reason'),
+    )
+
+
+def _routing_states() -> Iterator[_State]:
+    finding = [(str(PEER), gateway.PLAYBOOKS.routing)]
+
+    def answering(change: Callable[[dict[str, dict[str, object]]], object]) -> Callable[[_Device], None]:
+        def arrange(device: _Device) -> None:
+            recorded = _recorded()
+            _ = change(recorded)
+            _ = device.neighbor.write_text(_answering(recorded))
+
+        return arrange
+
+    yield _State('no vtysh', 'routing', _remove_vtysh, finding)
+    # The answer the gateway gives with no BGP configuration on the site, which the cure starts from.
+    yield _State(
+        'no daemon of the suite',
+        'routing',
+        _stop_the_suite,
+        finding,
+        _exactly(f'{gateway.VTYSH} answered {NO_SUITE} (exit 1)'),
+    )
+
+    # Whether `vtysh` exits non-zero on that answer was not read on the gateway, so neither is assumed.
+    def drop_the_neighbor_and_exit(device: _Device) -> None:
+        _drop_the_neighbor(device)
+        _ = Path(f'{device.neighbor}.status').write_text('1')
+
+    yield _State('no such neighbor', 'routing', _drop_the_neighbor, finding)
+    yield _State('no such neighbor, and vtysh exits 1', 'routing', drop_the_neighbor_and_exit, finding)
+    at_another = _exactly(f'neighbor at remote AS {conventions.CLUSTER_ASN + 1}, not {conventions.CLUSTER_ASN}')
+    yield _State('the peer at another AS', 'routing', _peer_at_another_as, finding, at_another)
+    # The daemon holding the declared peer is the reading: the session is down until the worker peers.
+    # `Idle` is the recorded answer itself.
+    for state in ('Connect', 'Active', 'Established'):
+        yield _State(
+            f'the session {state}',
+            'routing',
+            answering(lambda recorded, state=state: recorded[str(PEER)].update(bgpState=state)),
+        )
+
+    # The peer's remote AS is its own object's key, whatever an object nested ahead of it says.
+    def nested(inside: int, own: int) -> Callable[[_Device], None]:
+        return answering(
+            lambda recorded: recorded.update(
+                {str(PEER): {'nested': {'remoteAs': inside}, **recorded[str(PEER)], 'remoteAs': own}}
+            )
+        )
+
+    declared, other = conventions.CLUSTER_ASN, conventions.CLUSTER_ASN + 1
+    yield _State('another AS in an object nested in the peer', 'routing', nested(other, declared))
+    yield _State(
+        'the peer at another AS, the declared one in an object nested in it',
+        'routing',
+        nested(declared, other),
+        finding,
+        at_another,
+    )
+    yield _State(
+        'a peer with no remote AS', 'routing', answering(lambda recorded: recorded[str(PEER)].pop('remoteAs')), finding
+    )
+    yield _State(
+        'an answer about another peer',
+        'routing',
+        answering(lambda recorded: recorded.update({'192.0.2.99': recorded.pop(str(PEER))})),
+        finding,
+        _exactly('the BGP daemon holds no such neighbor'),
+    )
+
+
+def _base_states() -> Iterator[_State]:
+    title = gateway.PLAYBOOKS.base
+
+    def quoting(read: str) -> Callable[[_Device, Sequence[str]], None]:
+        """The finding quotes what was read on the device's terms: its own path, with the stand-in's tree taken off it."""
+
+        def check(device: _Device, said: Sequence[str]) -> None:
+            (state,) = said
+            assert read in state
+            assert str(device.root) not in state
+
+        return check
+
+    yield _State(
+        'another Debian release',
+        'debian',
+        _move_the_debian_release,
+        [('/etc/debian_version', title)],
+        quoting(f'{int(gateway.DEVICE_BASE.debian_release) + 1}.1'),
+    )
+
+    # The base is the major release, which is what the dash pin follows.
+    def take_a_point_release(device: _Device) -> None:
+        _ = (device.root / 'etc' / 'debian_version').write_text(f'{gateway.DEVICE_BASE.debian_release}.12\n')
+
+    yield _State('a point release of the declared Debian release', 'debian', take_a_point_release)
+    # The suite runs the device's scripts under the package's own build, so a
+    # revision that adds a patch moves what they may say though the upstream
+    # release and the Debian release stay where they were.
+    yield _State('a revision of dash', 'dash', _revise_dash, [('dash', title)], quoting(DASH_REVISION))
+    yield _State('no dash package', 'dash', lambda device: device.dash_version.unlink(), [('dash', title)])
+    yield _State('another /bin/sh', 'sh', _replace_bin_sh, [('/bin/sh', title)], quoting(_another_shell()))
+    yield _State(
+        'systemd across the release terminate changes at',
+        'systemd',
+        _move_systemd_across_the_terminate_release,
+        [('systemd', title)],
+    )
+
+    # An answer that cannot be placed on either side of the release is not taken for the declared side.
+    def name_no_release(device: _Device) -> None:
+        _ = device.systemd_release.write_text('unknown')
+
+    yield _State('a systemctl that names no release', 'systemd', name_no_release, [('systemd', title)])
+    yield _State('no python3', 'python', _remove_python3, [(gateway.PYTHON, title)])
+    yield _State('an old python3', 'python', _downgrade_python3, [(gateway.PYTHON, title)])
+
+
+def _networkd_states() -> Iterator[_State]:
+    title = gateway.PLAYBOOKS.networkd
+    earlier, later = f'0{nspawn.NETWORKD_DROPIN}', f'9{nspawn.NETWORKD_DROPIN}'
+    assert earlier < nspawn.NETWORKD_DROPIN < later
+
+    def assigning(dropin: str, assignment: str) -> Callable[[_Device], None]:
+        def arrange(device: _Device) -> None:
+            _ = (device.etc_networkd / dropin).write_text(f'[{nspawn.NETWORKD_SECTION}]\n{assignment}\n')
+
+        return arrange
+
+    for family in RULE_FAMILIES:
+        yield _State(
+            f'the main rule of ip -{family} gone',
+            f'rules-{family}',
+            _losing_the_main_rule(family),
+            [(f'ip -{family} rule', title)],
+        )
+    yield _State("networkd manages a machine's port", 'links', _let_networkd_manage_a_port, [(PORT, title)])
+    # Drop-ins apply in name order and the last assignment wins, so only a later file can undo the declared one.
+    yield _State('an option on in a later drop-in', 'options', assigning(later, f'{GUARDED}=yes'), [(GUARDED, title)])
+    yield _State('an option on in an earlier drop-in', 'options', assigning(earlier, f'{GUARDED}=yes'))
+
+    # A boolean has more spellings than `yes`, and the finding says what networkd is left with.
+    def left_on(_: _Device, said: Sequence[str]) -> None:
+        (state,) = said
+        assert state.startswith('reads yes')
+
+    yield _State(
+        'an option on in another spelling', 'options', assigning(later, f'{GUARDED}=on'), [(GUARDED, title)], left_on
+    )
+    # networkd ignores an assignment that does not parse as a boolean, an empty one included, so the declared
+    # value stays in force, and a finding would name an exposure networkd does not have.
+    yield _State('an option emptied', 'options', assigning(later, f'{GUARDED}='))
+    yield _State('an option that does not parse', 'options', assigning(later, f'{GUARDED}=maybe'))
+    # A firmware update that does not carry `/etc` across takes the drop-in, and every option is back at its default.
+    yield _State(
+        'no networkd configuration on disk',
+        'options',
+        lambda device: (device.etc_networkd / nspawn.NETWORKD_DROPIN).unlink(),
+        [(option, title) for option in nspawn.FOREIGN_MANAGEMENT],
+    )
+
+
+def _lease_states() -> Iterator[_State]:
+    """The PD lease, and the bridges held against it, but for what the public records are read against too (`_uplink_states`)."""
+    title, length = gateway.PLAYBOOKS.lease, gateway.PLAYBOOKS.prefix_len
+    held = DELEGATED[BRIDGE]
+
+    def of_the_length(prefix: str) -> Callable[[_Device, Sequence[str]], None]:
+        return _words(prefix, f'/{conventions.DELEGATED_PREFIX_LEN}')
+
+    for prefix in ('2001:db8:83:1700::/56', '2001:db8:83:1713::/64'):
+        yield _State(
+            f"a bridge's prefix {prefix}",
+            'lease',
+            _change_prefix_length(prefix, bridge=BRIDGE),
+            [(BRIDGE, length)],
+            of_the_length(prefix),
+        )
+    yield _State(
+        'every prefix of another length',
+        'lease',
+        _change_prefix_length('2001:db8:83:1700::/56'),
+        [(bridge, length) for bridge in DELEGATED],
+        of_the_length('2001:db8:83:1700::/56'),
+    )
+    yield _State('no lease', 'lease', _remove_the_lease, [(bridge, title) for bridge in DELEGATED])
+    yield _State('no lease line for a bridge', 'lease', _drop_the_bridges_lease_line, [(BRIDGE, title)])
+    yield _State('two lease lines for a bridge', 'lease', _duplicate_the_bridges_lease_line(), [(BRIDGE, title)])
+    yield _State(
+        'two lease lines for a bridge, one of another length',
+        'lease',
+        _duplicate_the_bridges_lease_line('2001:db8:83:1700::/56', '2001:db8:83:1713::/64'),
+        [(BRIDGE, title)],
+    )
+    yield _State(
+        "another /64 in a bridge's lease line",
+        'lease',
+        _name_another_subnet_in_the_lease,
+        [(BRIDGE, title)],
+        _exactly(
+            f'holds {_gateway_address(held)}/{held.prefixlen} fd1a:665f:8bcb:70::1/64, '
+            f'not {_gateway_address(RENUMBERED_SUBNET)}/{RENUMBERED_SUBNET.prefixlen}'
+        ),
+    )
+
+    def quoted_whole(device: _Device, said: Sequence[str]) -> None:
+        (line,) = (line for line in device.leases.read_text().splitlines() if f' {BRIDGE} ' in line)
+        assert list(said) == [f"{device.leases} reads '{line}', which is not a valid PD lease line"]
+
+    yield _State(
+        'a lease line with a field too many',
+        'lease',
+        _misshape_the_bridges_lease_line,
+        [(BRIDGE, title)],
+        quoted_whole,
+    )
+    for name, index, value in (
+        ('no prefix', 2, 'not-a-prefix'),
+        ('a prefix past 128', 2, '2001:db8::/129'),
+        ('a prefix longer than its /64', 2, '2001:db8:83:1713::/80'),
+        ('host bits in the prefix, at its boundary', 2, '2001:db8:83:1713::/60'),
+        ('host bits in the prefix, low', 2, '2001:db8:83:1710::1/60'),
+        ('a /64 outside the prefix, beside it', 2, '2001:db8:83:1720::/60'),
+        ('a /64 outside the prefix, far off', 2, '2001:db8:9999::/60'),
+        ('a subnet that is no /64', 3, '2001:db8:83:1713::/80'),
+        ('host bits in the subnet', 3, '2001:db8:83:1713::1/64'),
+        ('a lifetime that is no number', 4, 'soon'),
+    ):
+        yield _State(
+            f'a lease line with {name}', 'lease', _rewrite_bridges_lease_field(index, value), [(BRIDGE, title)]
+        )
+
+    # The lifetimes move on every renewal, so the reading holds a line's shape and its /64, never its lifetimes.
+    def renew(device: _Device) -> None:
+        _ = device.leases.write_text(LEASE.replace('1794796588156', '1794796590000'))
+
+    yield _State('the lease renewed with the same prefix', 'lease', renew)
+
+
+def _uplink_states() -> Iterator[_State]:
+    """The public records, held against the port's address and against the bridges' own."""
+    title, lease = gateway.PLAYBOOKS.uplink, gateway.PLAYBOOKS.lease
+    front = [(FRONT, title)]
+    host = invented_hosts.SSH_HOSTS[0].name
+
+    def publishing(rtype: str, answer: str) -> Callable[[_Device], None]:
+        def arrange(device: _Device) -> None:
+            _ = (device.published / f'{FRONT}.{rtype}').write_text(answer)
+
+        return arrange
+
+    def holding(addresses: str) -> Callable[[_Device], None]:
+        def arrange(device: _Device) -> None:
+            _ = (device.addresses / BRIDGE).write_text(addresses)
+
+        return arrange
+
+    def held(subnet: str, *, flags: str = '', valid: int = 99999, preferred: int = 99999) -> str:
+        return (
+            f'9: {BRIDGE}    inet6 {subnet} scope global {flags}dynamic noprefixroute \\       '
+            f'valid_lft {valid}sec preferred_lft {preferred}sec\n'
+        )
+
+    yield _State('an A record at another address', 'uplink', _lease_another_address, front)
+
+    # Each name is held to the port by its own record: one name's passing record does not answer for another's.
+    def move_a_host(device: _Device) -> None:
+        _ = (device.published / f'{host}.A').write_text(_answered(FORMER_ADDRESS, rtype='A', name=host))
+
+    yield _State("a host's A record at another address", 'uplink', move_a_host, [(host, title)], _words(FORMER_ADDRESS))
+    yield _State('no A record', 'uplink', _publish_no_address, front)
+    yield _State('a second A record', 'uplink', _publish_a_second_address, front)
+
+    # A failure and a record that is gone send whoever reads the finding to different places.
+    def failing(_: _Device, said: Sequence[str]) -> None:
+        (state,) = said
+        assert 'SERVFAIL' in state
+        assert 'no address' not in state
+
+    yield _State('a resolver that fails on the A record', 'uplink', _fail_at_the_public_resolver, front, failing)
+    yield _State('another AAAA record', 'uplink', _publish_wrong_aaaa, front)
+    yield _State('no AAAA record', 'uplink', _publish_no_aaaa, front)
+    yield _State('a second AAAA record', 'uplink', _publish_a_second_aaaa, front)
+    yield _State('a resolver that fails on the AAAA record', 'uplink', _fail_aaaa_at_the_public_resolver, front)
+    yield _State(
+        'both records at another address',
+        'uplink',
+        _all(_lease_another_address, _publish_wrong_aaaa),
+        front,
+        _words(FORMER_ADDRESS, FORMER_V6),
+    )
+    yield _State('no public resolver', 'uplink', _lose_the_public_resolver, [(name, title) for name in PUBLIC_NAMES])
+    # `dig` writes of a try that timed out among its answers, and exits 0 once the next one is answered.
+    yield _State(
+        'an answer after a retry',
+        'uplink',
+        publishing(
+            'A',
+            f';; communications error to {gateway.PUBLIC_RESOLVER}#53: timed out\n{_answered(WAN_ADDRESS, rtype="A")}',
+        ),
+    )
+
+    # Of the addresses a bridge holds, the record is read against the preferred global one of the longest
+    # preferred lifetime, in whichever spelling, whatever a flagged one's lifetimes are.
+    yield _State(
+        'addresses beside the preferred one, and the record spelled out',
+        'uplink',
+        _all(
+            holding(
+                held('2001:db8:83:1700::1/64', flags='deprecated ')
+                + held('2001:db8:83:1701::1/64', flags='tentative ')
+                + held('2001:db8:83:1702::1/64', flags='dadfailed ')
+                + held('2001:db8:83:1703::1/64', preferred=300)
+                + _holding(BRIDGE, DELEGATED[BRIDGE])
+            ),
+            publishing('AAAA', _answered(IPv6Address(_expected_v6(CLUSTER_UPLINK)).exploded, rtype='AAAA')),
+        ),
+    )
+    # With no address to prefer, none is due, and a record still published is one too many.
+    own = f'{_gateway_address(DELEGATED[BRIDGE])}/{DELEGATED[BRIDGE].prefixlen}'
+    alone = {
+        'deprecated': held(own, flags='deprecated '),
+        'tentative': held(own, flags='tentative '),
+        'dadfailed': held(own, flags='dadfailed '),
+        'past its preferred lifetime': held(own, preferred=0),
+    }
+    for name, addresses in alone.items():
+        yield _State(f"a bridge's one address {name}", 'uplink', holding(addresses), front)
+    yield _State(
+        "a bridge's one address deprecated, and no AAAA record",
+        'uplink',
+        _all(holding(alone['deprecated']), _publish_no_aaaa),
+    )
+    ula = holding(_addresses(BRIDGE, 'fd1a:665f:8bcb:70::1/64'))
+    yield _State('a bridge with its ULA alone', 'uplink lease', ula, [(BRIDGE, lease), *front])
+    yield _State(
+        'a bridge with its ULA alone, and no AAAA record',
+        'uplink lease',
+        _all(ula, _publish_no_aaaa),
+        [(BRIDGE, lease)],
+    )
+    yield _State(
+        'a bridge the device does not have',
+        'uplink lease',
+        _take_the_bridge_away,
+        [(BRIDGE, lease)],
+        _words(f'Device "{BRIDGE}" does not exist.'),
+    )
+
+    subnet = DELEGATED[BRIDGE]
+    yield _State(
+        'the lease and the bridge spelled out',
+        'uplink lease',
+        _all(
+            _rewrite_bridges_lease_field(3, f'{subnet.network_address.exploded}/64'),
+            holding(_addresses(BRIDGE, f'{_gateway_address(subnet).exploded}/64', 'fd1a:665f:8bcb:70::1/64')),
+        ),
+    )
+    # What the ISP and the firmware do in the course of things.
+    yield _State('every network on a new prefix', 'uplink lease', _rotate_the_prefix)
+    yield _State('a bridge numbered anew', 'uplink lease', _renumber_the_bridge)
+    yield _State('every network on its old prefix and its new one', 'uplink lease', _overlap_the_rotation)
+
+
+def _database_states() -> Iterator[_State]:
+    title = gateway.PLAYBOOKS.upnp
+    warning = 'could not change directory to "/root": Permission denied'
+
+    def warn(device: _Device) -> None:
+        _ = device.psql_warns.write_text(f'{warning}\n')
+
+    yield _State(
+        'the server LAN opted out of UPnP', 'upnp', _opt_the_server_lan_out, [(str(conventions.SERVER_LAN.v4), title)]
+    )
+    yield _State(
+        'another network opted in to UPnP', 'upnp', _opt_another_network_in, [(str(conventions.IOT_VLAN.v4), title)]
+    )
+    # A client that answers and warns is an answer: its warning is no network.
+    yield _State('a database client that warns and answers', 'upnp', warn)
+
+    def every_line(_: _Device, said: Sequence[str]) -> None:
+        (state,) = said
+        assert warning.partition(':')[0] in state
+        assert '.s.PGSQL.5434" failed: No such file or directory' in state
+        assert state.endswith('(exit 2)')
+
+    yield _State(
+        'a database that does not answer',
+        'upnp',
+        _all(_stop_the_controller_database, warn),
+        [('networkconf', title)],
+        every_line,
+    )
+    yield _State(
+        "the list of Sony's names not served",
+        'sony-list',
+        _lose_the_sony_list,
+        [('sony-list', gateway.PLAYBOOKS.sony_list)],
+    )
+
+
+def _carrier_states() -> Iterator[_State]:
+    """The kernel's log, and the files rotated out of it."""
+    finding = [(WAN_INTERFACE, gateway.PLAYBOOKS.carrier)]
+    an_hour_ago = MORNING - timedelta(hours=1)
+
+    def logging(log: str) -> Callable[[_Device], None]:
+        def arrange(device: _Device) -> None:
+            _ = device.kernel_log.write_text(log)
+
+        return arrange
+
+    def rotated(suffix: str, log: str, written: datetime, kept: float = 1) -> Callable[[_Device], None]:
+        return lambda device: _rotate(device, suffix, log, written=written, kept=kept)
+
+    def reading_at(now: datetime) -> Callable[[_Device], None]:
+        return _all(_lose_carrier_within_the_window, lambda device: _move_the_clock(device, now))
+
+    assert IN_THE_WINDOW
+    assert _losses_in(LOSSES) != IN_THE_WINDOW
+    yield _State(
+        'carrier lost within the window and before it',
+        'log',
+        _lose_carrier_within_the_window,
+        finding,
+        _times(IN_THE_WINDOW),
+    )
+    # The timer's greatest spacing leaves no time unread, nor do two of them, which is one run lost between.
+    for name, runs in (('the next run', 1), ('the run after one that was lost', 2)):
+        yield _State(
+            f'carrier lost just after a daily run, read by {name}',
+            'log offer updates',
+            reading_at(LAST_LOSS - timedelta(seconds=1) + runs * gateway.CHECK_SPACING),
+            finding,
+            _words(_utc(LAST_LOSS)),
+        )
+    yield _State(
+        'carrier lost before the window',
+        'log offer updates',
+        reading_at(LAST_LOSS + gateway.CARRIER_WINDOW + timedelta(minutes=1)),
+    )
+    # The window can straddle a rotation.
+    for suffix in ('.1', '.2.zst', '-20261204'):
+        yield _State(
+            f'carrier lost in the log rotated to {suffix}',
+            'log',
+            rotated(suffix, LOSSES, an_hour_ago),
+            finding,
+            _words(_utc(LAST_LOSS)),
+        )
+    lines = LOSSES.splitlines(keepends=True)
+    yield _State(
+        'carrier lost in two files, given oldest first',
+        'log',
+        _all(rotated('.1', ''.join(lines[:-6]), an_hour_ago), logging(''.join(lines[-6:]))),
+        finding,
+        _times(IN_THE_WINDOW),
+    )
+    # A log rotated while it is read is read under both its names.
+    yield _State(
+        'a loss two files hold, given once',
+        'log',
+        _all(_lose_carrier_within_the_window, rotated('.1', LOSSES, an_hour_ago)),
+        finding,
+        _times(IN_THE_WINDOW),
+    )
+    yield _State("another port's losses", 'log', logging(LOSSES.replace(f' {WAN_INTERFACE}: ', ' eth9: ')))
+
+    # Where the log starts is the earliest line of its files, so a device whose log just rotated is healthy.
+    late = _link_up(MORNING - timedelta(hours=2))
+    for current, log in (('an empty log', ''), ('a log that starts after the run before', late)):
+        for when, ago in (('inside the window', timedelta(hours=3)), ('before it', gateway.CARRIER_WINDOW)):
+            yield _State(
+                f'{current}, beside one rotated {when}',
+                'log',
+                _all(logging(log), rotated('.1', CLEAN, MORNING - ago - timedelta(hours=1))),
+            )
+    # A rotation that keeps less than the window, and more than the time between two runs, leaves no time unread.
+    yield _State(
+        'a log that reaches the run before and not the whole window',
+        'log',
+        logging(_link_up(LATEST_START - timedelta(minutes=1))),
+    )
+    starts = _words(_utc(LATEST_START + timedelta(minutes=1)))
+    yield _State(
+        'a log that starts after the run before', 'log', _start_the_kernel_log_after_the_run_before, finding, starts
+    )
+    older = MORNING - gateway.CARRIER_WINDOW - timedelta(hours=1)
+    for name, suffix, log in (('no rotation of it', '.bak', CLEAN), ('empty', '.5', '')):
+        yield _State(
+            f'a log that starts after the run before, beside an older file that is {name}',
+            'log',
+            _all(_start_the_kernel_log_after_the_run_before, rotated(suffix, log, older)),
+            finding,
+            starts,
+        )
+    yield _State('no log', 'log', _remove_the_kernel_log, finding)
+    yield _State('an empty log', 'log', _empty_the_kernel_log, finding)
+
+    # A file that is not read cannot say what it holds, so the finding says why it was not.
+    def undecompressed(suffix: str, status: int, word: str = '') -> Callable[[_Device, Sequence[str]], None]:
+        def check(device: _Device, said: Sequence[str]) -> None:
+            (state,) = said
+            assert state.startswith(f'zstd -cdf {device.kernel_log}{suffix} ')
+            assert word in state
+            assert state.endswith(f'(exit {status})')
+
+        return check
+
+    yield _State(
+        'no zstd',
+        'log',
+        _all(_lose_carrier_within_the_window, _take_zstd_away),
+        finding,
+        undecompressed('', 127, NO_ZSTD),
+    )
+    yield _State('a rotated log cut short', 'log', _truncate_a_rotated_log, finding, undecompressed('.2.zst', 1))
+    yield _State('a rotated log in another form', 'log', _compress_a_rotated_log_in_another_form, finding)
+    # The stamps and the status of a file's reading stay apart, however many stamps there are.
+    yield _State('a log of many losses before the window', 'log', logging(_old_losses(MANY)))
+    yield _State(
+        'a rotated log cut short after many losses before the window',
+        'log',
+        rotated('.2.zst', _old_losses(2 * MANY), an_hour_ago, kept=0.9),
+        finding,
+        undecompressed('.2.zst', 1),
+    )
+
+    # A stamp in another format places a loss nowhere in the window, so the finding quotes what `date` said of it.
+    def unstamped(*days: str) -> str:
+        return CLEAN + ''.join(f'{day}  3 12:44:55 DMSE kernel: r8125: {WAN_INTERFACE}: link down\n' for day in days)
+
+    yield _State('a loss whose time date cannot read', 'log', logging(unstamped('Dec')), finding, _words('Dec'))
+    yield _State(
+        'two losses whose times date cannot read',
+        'log',
+        logging(unstamped('Zed', 'Dec')),
+        finding,
+        _words('2 links down', 'Zed'),
+    )
+
+
+def _console_states() -> Iterator[_State]:
+    """The console's record of its last check for a release, and its update settings, which are in the same file."""
+    both = 'offer updates'
+    offered = [('unifi-os', gateway.PLAYBOOKS.offer)]
+    unread = [('unifi-os', gateway.PLAYBOOKS.offer_unread)]
+    settings = [('console-updates', gateway.PLAYBOOKS.updates)]
+    version, build = f'  version: {RELEASE[0]}\n', f'ubnt_version: {RELEASE[1]}'
+    fetched = f'cachedAt: {_milliseconds(FETCHED)}'
+    token = f'token: {TOKEN}'
+
+    # The finding holds what a deferral copies, and what the device runs.
+    yield _State('a release offered', 'offer', _run_the_release_before, offered, _words(RELEASE[0], RELEASE_BEFORE[1]))
+    yield _State('no installed release', 'offer', _empty_the_installed_release, unread)
+    yield _State('no record', both, _remove_the_consoles_record, unread)
+    yield _State('an empty record', both, _empty_the_consoles_record, unread)
+    yield _State('no offered release', 'offer', _rewriting(version, ''), unread)
+    yield _State('an empty build', 'offer', _rewriting(build, 'ubnt_version:'), unread)
+    yield _State('no time of the last fetch', 'offer', _rewriting(f'  {fetched}\n', ''), unread)
+    yield _State('a time of the last fetch that is no number', 'offer', _rewriting(fetched, 'cachedAt: never'), unread)
+    yield _State('a record too old', 'offer', _fetching_the_record_at(MORNING - timedelta(hours=73)), unread)
+    yield _State('a record ahead of the clock', 'offer', _fetching_the_record_at(MORNING + timedelta(hours=2)), unread)
+
+    # The record describes a release once more for each channel, under the same keys a level deeper.
+    def name_another_release_under_a_channel(device: _Device) -> None:
+        latest, channel = (textwrap.indent(_RELEASE_RECORD, indent) for indent in ('  ', '    '))
+        other = channel.replace(RELEASE[0], RELEASE_BEFORE[0]).replace(RELEASE[1], RELEASE_BEFORE[1])
+        record = FIRMWARE_RECORD.replace(f'latest:\n{latest}latestByChannel:\n  release:\n{channel}', '')
+        _ = device.firmware_record.write_text(f'latestByChannel:\n  release:\n{other}latest:\n{latest}{record}')
+
+    yield _State('another release under a channel, ahead of the latest', both, name_another_release_under_a_channel)
+
+    # Each of these is YAML the reading does not read, or no YAML at all, and it says so rather than guess. The
+    # record is the healthy one but for its shape, so a reading that passed over what it does not know would be
+    # silent, as it is where nothing is offered.
+    for name, old, new in (
+        ('an anchor', 'latest:\n', 'latest: &latest\n'),
+        ('a folded release', version, f'  version: >-\n    {RELEASE[0]}\n'),
+        ('a quoted release', version, f"  version: '{RELEASE[0]}'\n"),
+        ('a key twice', version, version * 2),
+        ('a quoted key', version, f'  "version": {RELEASE[0]}\n'),
+        ('a tab', '  tags:\n', '  tags:\n   \tbuild: 1\n'),
+        ('a list', 'latest:\n', 'latest:\n  - a\n'),
+        ('a second document', 'latest:\n', '---\nlatest:\n'),
+    ):
+        yield _State(f'a record with {name}', both, _rewriting(old, new), unread)
+
+    for name, old, new in (
+        ('on another channel', 'releaseChannel: release', 'releaseChannel: beta'),
+        ('with no channel', 'releaseChannel: release\n', ''),
+        ('scheduled', '  schedule: null', "  schedule: '0 3 * * *'"),
+        ('scheduled as a mapping', '  schedule: null', '  schedule:\n    hour: 3'),
+        ('of the applications too', 'includeApplications: false', 'includeApplications: true'),
+    ):
+        yield _State(f'updates {name}', 'updates', _rewriting(old, new), settings)
+    # YAML reads a key with no value as null.
+    yield _State(
+        'a schedule left empty', 'updates', _rewriting('autoUpdate:\n  schedule: null\n', 'autoUpdate:\n  schedule:\n')
+    )
+
+    # The token's line itself in a shape the reading refuses, and the token where a value the reading takes was:
+    # folded under its key, beside it, and in a list. That no finding carries it is held of every state
+    # (`test_each_state_of_the_device_is_read_as_what_it_is`).
+    for name, old, new, findings in (
+        ('under a quoted key', token, f'"{token.replace(":", chr(34) + ":")}', unread),
+        ('on a line alone', token, TOKEN, unread),
+        ('folded and not indented', f'{token}\n', f'token: >-\n{TOKEN}\n', unread),
+        (
+            'folded as the channel',
+            f'{token}\nchannels:\n  - release\nreleaseChannel: release\n',
+            f'releaseChannel: >-\n  {TOKEN}\n',
+            settings,
+        ),
+        ('in a mapping as the channel', 'releaseChannel: release\n', f'releaseChannel: {{{token}}}\n', settings),
+        ('in a list as the schedule', '  schedule: null\n', f'  schedule:\n    - {token}\n', settings),
+        ('in a mapping as the schedule', '  schedule: null\n', f'  schedule:\n    {token}\n', settings),
+        ('in a mapping as the latest release', 'latest:\n', f'latest: {{{token}}}\nnext:\n', unread),
+    ):
+        yield _State(f'the token {name}', both, _rewriting(old, new), findings)
+
+
+def _count_its_findings(device: _Device) -> None:
+    """The program made to exit with the number of findings that reached its exit status, in place of 1 for any.
+
+    A finding printed from a subshell, as one from a loop at the end of a pipe
+    is, prints its line and loses the status. A status that is 1 for any
+    number of findings would not tell where another finding of the device set
+    it, so each is counted.
+    """
+    program = device.program.read_text()
+    sets = '\n    found=1\n'
+    assert program.count(sets) == 1, 'the program sets its status in one place'
+    _ = device.program.write_text(program.replace(sets, '\n    found=$((found + 1))\n'))
+
+
+def _devices(states: Iterable[_State]) -> list[list[_State]]:
+    """`states` over as few devices as hold them, no two on one device that change a part in common.
+
+    A reading asks about each part by itself, so one reading answers for a
+    state of every part, where a device of its own for each state would run the
+    program once for each of them. What a reading has one of, its exit status,
+    is made to answer for each finding (`_count_its_findings`).
+    """
+    devices: list[list[_State]] = []
+    for state in sorted(states, key=lambda one: len(one.parts.split()), reverse=True):
+        parts = set(state.parts.split())
+        for device in devices:
+            if not any(parts & set(other.parts.split()) for other in device):
+                device.append(state)
+                break
+        else:
+            devices.append([state])
+    return devices
+
+
+#: Every state, each on one of the devices the cases below read.
+DEVICES = _devices(
     [
-        ('deprecated ', '14313sec'),
-        ('tentative ', '14313sec'),
-        ('dadfailed ', '14313sec'),
-        ('', '0sec'),
-    ],
-    ids=['deprecated', 'tentative', 'dadfailed', 'preferred-lft-0sec'],
+        *_machine_states(),
+        *_unit_states(),
+        *_routing_states(),
+        *_base_states(),
+        *_networkd_states(),
+        *_lease_states(),
+        *_uplink_states(),
+        *_database_states(),
+        *_carrier_states(),
+        *_console_states(),
+    ]
 )
-def test_reading_14_rejects_non_preferred_bridge_addresses_when_alone(
-    tmp_path: Path, flags: str, preferred_lft: str
-) -> None:
-    """When the bridge holds only a flagged or zero-preferred-lifetime /64, reading 14 derives nothing."""
-    device = _device(tmp_path)
-    addr = f'{_gateway_address(DELEGATED[BRIDGE])}/{DELEGATED[BRIDGE].prefixlen}'
-    _ = (device.addresses / BRIDGE).write_text(
-        f'9: {BRIDGE}    inet6 {addr} scope global {flags}dynamic noprefixroute \\       '
-        f'valid_lft 86313sec preferred_lft {preferred_lft}\n'
-    )
-
-    # Reading 9 sees the expected address; reading 14 derives nothing and flags the still-published AAAA.
-    findings = _findings(_read(device))
-    assert [(f['subject'], f['title']) for f in findings] == [(FRONT, gateway.PLAYBOOKS.uplink)]
-
-    # Once AAAA is absent, reading 14 goes silent.
-    _ = (device.published / f'{FRONT}.AAAA').write_text(_answered(rtype='AAAA'))
-    reading = _read(device)
-    assert (reading.status, reading.lines) == (0, [])
 
 
-def test_reading_14_reports_stale_aaaa_when_bridge_has_no_global_prefix_and_is_silent_once_deleted(
-    tmp_path: Path,
-) -> None:
-    """With only ULA on the bridge, a still-published AAAA is an uplink finding; once deleted, reading 14 is silent."""
-    device = _device(tmp_path)
-    _ = (device.addresses / BRIDGE).write_text(_addresses(BRIDGE, 'fd1a:665f:8bcb:70::1/64'))
+def _tree(root: Path) -> dict[str, tuple[int, bytes | None]]:
+    """Every path under `root` with its mode and its content, the stand-in systemd's own records left out.
 
-    # Bridge lacks global /64 -> reading 9 reports the bridge AND reading 14 reports stale AAAA.
-    findings = _findings(_read(device))
-    assert {(f['subject'], f['title']) for f in findings} == {
-        (BRIDGE, gateway.PLAYBOOKS.lease),
-        (FRONT, gateway.PLAYBOOKS.uplink),
+    Those are read through the stand-in instead: the verbs it was asked, and
+    the enabled and active sets they leave.
+    """
+    tree: dict[str, tuple[int, bytes | None]] = {}
+    for directory, subdirectories, files in os.walk(root):
+        if Path(directory) == root:
+            subdirectories.remove(SYSTEMD)
+        for name in (*subdirectories, *files):
+            path = Path(directory, name)
+            stat = path.lstat()
+            tree[str(path.relative_to(root))] = (stat.st_mode, path.read_bytes() if path.is_file() else None)
+    return tree
+
+
+def _asked(device: _Device) -> dict[str, set[str]]:
+    """What the last reading asked of each stand-in, down to what tells asking from acting."""
+
+    def calls(log: Path) -> list[str]:
+        return log.read_text().splitlines() if log.exists() else []
+
+    return {
+        'systemctl': {call.split()[0] for call in device.systemd.take_calls()},
+        'packages': set(calls(device.check_calls)),
+        'machinectl': {call.split()[0] for call in calls(device.machinectl_calls)},
+        'nsenter': {call.split(' -- ', 1)[1] for call in calls(device.nsenter_calls)},
+        'ip': {call.split(' ', 1)[1] for call in calls(device.ip_calls)},
+        'networkctl': {call.split()[0] for call in device.systemd.take_calls(NETWORKCTL)},
+        'systemd-analyze': {call.split()[-2] for call in device.systemd.take_calls(SYSTEMD_ANALYZE)},
+        'vtysh': set(calls(device.vtysh_calls)),
+        'psql': {
+            'read-only' if 'default_transaction_read_only=on' in call else call for call in calls(device.psql_calls)
+        },
     }
 
-    # Once kluster-ddns deletes AAAA after grace, reading 14 is silent and only reading 9 reports the bridge.
-    _ = (device.published / f'{FRONT}.AAAA').write_text(_answered(rtype='AAAA'))
-    findings = _findings(_read(device))
-    assert [(f['subject'], f['title']) for f in findings] == [(BRIDGE, gateway.PLAYBOOKS.lease)]
+
+#: What a reading asks of each stand-in, and all it asks. The package script is
+#: asked only for `--check`, the mode that writes nothing (its own suite holds
+#: that), the overlay member only for `zerotier-cli info`, run in its leader's
+#: mount namespace, and a bridged machine only to show its `host0`, in its
+#: leader's network namespace. networkd is asked only to list its links and to
+#: assemble its configuration, the kernel only to list its rules, its links and
+#: its addresses, the BGP daemon only to show the session's peer, and the
+#: controller's database only in a session the server holds read-only.
+QUESTIONS = {
+    'systemctl': {'is-active', 'is-enabled'},
+    'packages': {'--check'},
+    'machinectl': {'show'},
+    'nsenter': {f'{gateway.ZEROTIER_CLI} info', 'ip -o link show host0'},
+    'ip': {
+        'rule show',
+        'link show',
+        *(f'-o addr show dev {interface} scope global' for interface in (*DELEGATED, WAN_INTERFACE)),
+    },
+    'networkctl': {'list'},
+    'systemd-analyze': {'cat-config'},
+    'vtysh': {f'-c show bgp neighbors {PEER} json'},
+    'psql': {'read-only'},
+}
 
 
-def test_reading_14_combines_a_and_aaaa_mismatches_into_one_finding_per_name(tmp_path: Path) -> None:
-    """When both A and AAAA disagree for a name, reading 14 emits one combined finding naming both."""
-    device = _device(tmp_path)
-    _lease_another_address(device)
-    _publish_wrong_aaaa(device)
-
-    (finding,) = _findings(_read(device))
-
-    assert (finding['subject'], finding['title']) == (FRONT, gateway.PLAYBOOKS.uplink)
-    assert FORMER_ADDRESS in finding['state']
-    assert FORMER_V6 in finding['state']
-
-
-@pytest.mark.parametrize(
-    ('deviation', 'playbook'),
-    [
-        (_change_prefix_length('2001:db8:83:1700::/56'), gateway.PLAYBOOKS.prefix_len),
-        (_remove_the_lease, gateway.PLAYBOOKS.lease),
-    ],
-    ids=['prefix-length-changed', 'no-lease'],
-)
-def test_what_moves_every_network_is_a_finding_for_each(
-    tmp_path: Path, deviation: Callable[[_Device], None], playbook: str
-) -> None:
-    """A changed delegated prefix length or missing lease affects every bridge, so each declared bridge is named."""
-    device = _device(tmp_path)
-    deviation(device)
-
-    findings = _findings(_read(device))
-
-    assert [(finding['subject'], finding['title']) for finding in findings] == [
-        (bridge, playbook) for bridge in DELEGATED
-    ]
-
-
-@pytest.mark.parametrize(
-    'event',
-    [_rotate_the_prefix, _renumber_the_bridge, _overlap_the_rotation],
-    ids=['prefix-rotated', 'bridge-renumbered', 'rotation-overlap'],
-)
-def test_routine_prefix_changes_and_rotation_overlap_are_no_finding(
-    tmp_path: Path, event: Callable[[_Device], None]
-) -> None:
-    """Routine `/60` rotations, bridge renumbers, and overlap windows with deprecated + new `/64`s produce zero findings."""
-    device = _device(tmp_path)
-    event(device)
+def _watched(device: _Device) -> tuple[_Reading, dict[str, set[str]]]:
+    """One reading, held to change nothing on the device, and what it asked."""
+    before = (_tree(device.root), device.systemd.enabled, device.systemd.active)
+    _ = _asked(device)
 
     reading = _read(device)
 
-    assert (reading.status, reading.lines) == (0, [])
+    assert (_tree(device.root), device.systemd.enabled, device.systemd.active) == before
+    return reading, _asked(device)
 
 
-def test_non_canonical_ipv6_spellings_in_lease_and_bridge_match(tmp_path: Path) -> None:
-    """Expanded IPv6 spellings in `pd.leases` and `ip -6 -o addr show` compare canonically."""
+def test_a_healthy_device_gives_no_output_and_exit_status_zero(tmp_path: Path) -> None:
+    """The reading is silent, and it asked every question it has."""
+    reading, asked = _watched(_device(tmp_path))
+
+    assert (reading.status, reading.lines, reading.errors) == (0, [], '')
+    assert asked == QUESTIONS
+
+
+@pytest.mark.parametrize('states', DEVICES, ids=[f'device-{index}' for index in range(len(DEVICES))])
+def test_each_state_of_the_device_is_read_as_what_it_is(tmp_path: Path, states: Sequence[_State]) -> None:
+    """One thing wrong is one line, which says what is wrong and names its playbook, and what is healthy is no line.
+
+    Each device holds a state of several of its parts at once (`_devices`),
+    and a failure names the states whose findings are not theirs. Each
+    finding sets the exit status (`_count_its_findings`).
+
+    Whatever its state, a reading asks and changes nothing: no verb that acts,
+    no file touched. And no finding carries the token of the file the offer is
+    read from, since the daily mail carries every finding whole.
+    """
     device = _device(tmp_path)
-    subnet = DELEGATED[BRIDGE]
-    expanded_net = f'{subnet.network_address.exploded}/64'
-    expanded_gw = f'{_gateway_address(subnet).exploded}/64'
-    _rewrite_bridges_lease_field(3, expanded_net)(device)
-    _ = (device.addresses / BRIDGE).write_text(_addresses(BRIDGE, expanded_gw, 'fd1a:665f:8bcb:70::1/64'))
+    for state in states:
+        state.arrange(device)
+    _count_its_findings(device)
 
-    reading = _read(device)
+    reading, asked = _watched(device)
 
-    assert (reading.status, reading.lines) == (0, [])
-
-
-def test_delegated_prefix_length_change_quotes_prefix_and_declared_length(tmp_path: Path) -> None:
-    """A changed delegated prefix length emits only `prefix_len` per bridge, quoting the lease prefix and `/60`."""
-    device = _device(tmp_path)
-    _change_prefix_length('2001:db8:83:1700::/56')(device)
-
-    findings = _findings(_read(device))
-
-    assert [(finding['subject'], finding['title']) for finding in findings] == [
-        (bridge, gateway.PLAYBOOKS.prefix_len) for bridge in DELEGATED
-    ]
-    for finding in findings:
-        assert '2001:db8:83:1700::/56' in finding['state']
-        assert f'/{conventions.DELEGATED_PREFIX_LEN}' in finding['state']
+    left = [(finding['subject'], finding['title'], finding['state']) for finding in _findings(reading)]
+    wrong: list[str] = []
+    for state in states:
+        found: list[str] = []
+        for subject, title in state.findings:
+            match = next((one for one in left if one[:2] == (subject, title)), None)
+            if match is None:
+                wrong.append(f'{state.name}: no finding for {subject} under "{title}"')
+            else:
+                left.remove(match)
+                found.append(match[2])
+        if len(found) == len(state.findings):
+            try:
+                state.says(device, found)
+            except AssertionError as error:
+                wrong.append(f'{state.name}: {found}: {error}')
+    names = ', '.join(state.name for state in states)
+    assert not wrong, '\n'.join([*wrong, 'the reading:', *reading.lines])
+    assert not left, f'a finding that is none of those of: {names}'
+    assert reading.errors == '', names
+    assert reading.status == len(reading.lines), f'a finding that does not set the exit status, among: {names}'
+    assert all(asked[tool] <= QUESTIONS[tool] for tool in QUESTIONS), names
+    assert TOKEN not in '\n'.join(reading.lines)
 
 
 def test_every_declared_playbook_title_exists_in_gateway_md_section_3() -> None:
-    """Every title on `Playbooks` resolves to a bullet in `gateway.md §3`."""
+    """Every title on `Playbooks` resolves to a bullet in `gateway.md §3`, where the reader of the morning's mail goes next."""
     assert set(asdict(gateway.PLAYBOOKS).values()) <= playbook_titles()
 
 
-def test_a_host_off_the_wan_address_is_the_one_name_reported(tmp_path: Path) -> None:
-    """Each name is held to the port by its own record: one host's passing record does not answer for another's."""
-    device = _device(tmp_path)
-    name = invented_hosts.SSH_HOSTS[0].name
-    _ = (device.published / f'{name}.A').write_text(_answered(FORMER_ADDRESS, rtype='A', name=name))
+def test_the_base_is_read_against_the_declared_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Another base can be the declared one: a device on it is healthy, and one on today's is not.
 
-    (finding,) = _findings(_read(device))
-
-    assert (finding['subject'], finding['title']) == (name, gateway.PLAYBOOKS.uplink)
-    assert FORMER_ADDRESS in finding['state']
-
-
-def test_with_no_public_resolver_every_public_name_is_a_finding(tmp_path: Path) -> None:
-    """Each name is asked for by itself, so an uplink that is down says so of each."""
-    device = _device(tmp_path)
-    _lose_the_public_resolver(device)
-
-    findings = _findings(_read(device))
-
-    assert [(finding['subject'], finding['title']) for finding in findings] == [
-        (name, gateway.PLAYBOOKS.uplink) for name in PUBLIC_NAMES
-    ]
-
-
-def test_a_resolver_that_fails_is_not_read_as_a_record_that_is_gone(tmp_path: Path) -> None:
-    """The two send whoever reads the finding to different places, so its words tell them apart."""
-    device = _device(tmp_path)
-    _fail_at_the_public_resolver(device)
-
-    (line,) = _read(device).lines
-
-    assert 'SERVFAIL' in line
-    assert 'no address' not in line
-
-
-def test_a_member_offline_is_reported_with_what_its_client_said(tmp_path: Path) -> None:
-    device = _device(tmp_path)
-    _take_the_member_offline(device)
-
-    (finding,) = _findings(_read(device))
-
-    assert finding['state'] == f'zerotier-cli info: {OFFLINE}'
-
-
-@pytest.mark.parametrize(
-    ('deviation', 'machine', 'master'),
-    [(_detach_a_port, SHORTENED, None), (_move_a_port_to_another_bridge, WHOLE, 'br0')],
-    ids=['detached', 'elsewhere'],
-)
-def test_a_port_off_its_bridge_is_reported_by_the_name_the_device_gives_it(
-    tmp_path: Path, deviation: Callable[[_Device], None], machine: str, master: str | None
-) -> None:
-    """The finding names the machine, and quotes the port as the device names it, which is not always `vb-<machine>`.
-
-    nspawn shortens a port name longer than an interface name may be, so the
-    reading finds the port from the machine's own end of the pair; the operator
-    then reaches it by the name the finding quotes. Beside it are the bridge
-    the declaration names and the master the device reports, where it reports
-    one.
+    The dash is a Debian revision of the same release, `/bin/sh` resolves
+    into a merged `/usr`, and systemd is across the release that `machinectl
+    terminate` changes at.
     """
-    device = _device(tmp_path)
-    deviation(device)
-
-    (finding,) = _findings(_read(device))
-
-    assert finding['subject'] == machine
-    assert device.ports[machine].name in finding['state']
-    assert BRIDGED[machine] in finding['state']
-    assert master is None or master in finding['state']
-
-
-def test_a_port_the_reading_cannot_find_is_a_finding(tmp_path: Path) -> None:
-    """A running machine whose end of the pair names no port is reported, not passed over as attached.
-
-    The finding carries what `ip` said in the machine's namespace, which is
-    where the operator starts.
-    """
-    device = _device(tmp_path)
-    (device.netns / LEADERS[WHOLE]).unlink()
-
-    (finding,) = _findings(_read(device))
-
-    assert (finding['subject'], finding['title']) == (WHOLE, gateway.PLAYBOOKS.port)
-    assert 'Device "host0" does not exist.' in finding['state']
-
-
-def test_what_a_namespace_writes_to_stderr_is_not_read_as_its_answer(tmp_path: Path) -> None:
-    """A warning ahead of the `host0` line leaves the line the answer, so a healthy port stays silent."""
-    device = _device(tmp_path)
-    _ = (device.netns / f'{LEADERS[WHOLE]}.warn').write_text("nsenter: a warning of the tool's own\n")
-
-    reading = _read(device)
-
-    assert (reading.status, reading.lines) == (0, [])
-
-
-def test_a_machine_that_stops_between_the_two_questions_is_one_finding(tmp_path: Path) -> None:
-    """Its unit still read active, and machined no longer knows it: one finding, carrying machined's refusal."""
-    device = _device(tmp_path)
-    _ = (device.gone / WHOLE).write_text('')
-
-    (finding,) = _findings(_read(device))
-
-    assert (finding['subject'], finding['title']) == (WHOLE, gateway.PLAYBOOKS.port)
-    assert f"No machine '{WHOLE}' known" in finding['state']
-
-
-def test_a_port_the_device_does_not_list_is_a_finding(tmp_path: Path) -> None:
-    """A `host0` that names a link the device does not hold is reported, not passed over as attached."""
-    device = _device(tmp_path)
-    device.ports[WHOLE].listed = False
-    _write_ports(device)
-
-    (finding,) = _findings(_read(device))
-
-    assert (finding['subject'], finding['title']) == (WHOLE, gateway.PLAYBOOKS.port)
-    assert str(device.ports[WHOLE].index) in finding['state']
-
-
-def test_a_device_whose_links_cannot_be_listed_reports_every_bridged_machine(tmp_path: Path) -> None:
-    """With no list of the device's links, no port can be read as attached, so each machine on a bridge is a finding.
-
-    Each carries what `ip` said, which separates a listing that failed from a
-    port the listing did not hold.
-    """
-    device = _device(tmp_path)
-    refusal = 'Cannot send link request: Operation not permitted'
-    _ = device.links_fail.write_text(f'{refusal}\n')
-
-    findings = _findings(_read(device))
-
-    assert {finding['subject'] for finding in findings} == set(BRIDGED)
-    assert {finding['title'] for finding in findings} == {gateway.PLAYBOOKS.port}
-    assert all(refusal in finding['state'] for finding in findings)
-
-
-def test_the_cache_finding_carries_the_reasons_the_package_script_gave(tmp_path: Path) -> None:
-    device = _device(tmp_path)
-    _ = device.check_fails.write_text('packages: first reason\npackages: second reason\n')
-
-    (finding,) = _findings(_read(device))
-
-    assert finding['state'] == 'first reason; second reason'
-
-
-def test_with_the_settings_files_gone_every_declared_machine_is_a_finding(tmp_path: Path) -> None:
-    """A firmware update that does not carry `/etc` across takes the machines' settings files with it.
-
-    Nothing starts a machine whose settings are gone, so every declared machine
-    is down, and the device holds no list of them any more. The reading's list
-    is the declaration's, rendered into it, so it reports every one; a list read
-    off `/etc/systemd/nspawn` would report nothing at the moment it matters.
-    """
-    device = _device(tmp_path)
-    for unit in MACHINE_UNITS:
-        device.systemd.stop(unit)
-
-    findings = _findings(_read(device))
-
-    assert {finding['subject'] for finding in findings} == set(MACHINE_UNITS)
-    assert {finding['title'] for finding in findings} == {gateway.PLAYBOOKS.machine}
-
-
-def test_a_point_release_of_the_declared_debian_release_is_no_finding(tmp_path: Path) -> None:
-    """The base is the major release, which is what the dash pin follows, so a point release moves nothing."""
-    device = _device(tmp_path)
-    _ = (device.root / 'etc' / 'debian_version').write_text(f'{gateway.DEVICE_BASE.debian_release}.12\n')
-
-    reading = _read(device)
-
-    assert (reading.status, reading.lines) == (0, [])
-
-
-@pytest.mark.parametrize(
-    ('deviation', 'read'),
-    [
-        (_move_the_debian_release, f'{int(gateway.DEVICE_BASE.debian_release) + 1}.1'),
-        (_revise_dash, DASH_REVISION),
-        (_replace_bin_sh, _another_shell()),
-    ],
-    ids=['debian-release', 'dash', 'bin-sh'],
-)
-def test_a_base_finding_says_what_the_device_read_on_the_devices_terms(
-    tmp_path: Path, deviation: Callable[[_Device], None], read: str
-) -> None:
-    """What the finding quotes is the device's own path, with the stand-in's tree taken off it."""
-    device = _device(tmp_path)
-    deviation(device)
-
-    (finding,) = _findings(_read(device))
-
-    assert read in finding['state']
-    assert str(device.root) not in finding['state']
-
-
-#: The declared dash and a Debian revision of it, each of which can be the declared one.
-DASH_VERSIONS = (gateway.DEVICE_BASE.dash_version, DASH_REVISION)
-
-
-@pytest.mark.parametrize('declared', DASH_VERSIONS, ids=['release', 'revision'])
-def test_the_dash_package_is_read_against_the_declared_version_whole(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, declared: str
-) -> None:
-    """The declared version passes, and any other is a finding, a Debian revision within the same release among them.
-
-    The suite runs the device's scripts under the package's own build, so a
-    revision that adds a patch moves what they may say though the upstream
-    release and the Debian release stay where they were.
-    """
-    monkeypatch.setattr(gateway, 'DEVICE_BASE', replace(gateway.DEVICE_BASE, dash_version=declared))
-    device = _device(tmp_path)
-    assert _read(device).lines == []
-
-    other = next(version for version in DASH_VERSIONS if version != declared)
-    _ = device.dash_version.write_text(other)
-
-    (finding,) = _findings(_read(device))
-    assert (finding['subject'], finding['title']) == ('dash', gateway.PLAYBOOKS.base)
-    assert other in finding['state']
-
-
-def test_a_dpkg_that_knows_no_dash_package_is_a_finding(tmp_path: Path) -> None:
-    """A device on which dpkg has no `dash` is not taken for one with the declared version."""
-    device = _device(tmp_path)
-    device.dash_version.unlink()
-
-    reading = _read(device)
-
-    (finding,) = _findings(reading)
-    assert (finding['subject'], finding['title']) == ('dash', gateway.PLAYBOOKS.base)
-    assert reading.errors == ''
-
-
-@pytest.mark.parametrize('shell', ['/bin/dash', '/usr/bin/dash'], ids=['bin', 'merged-usr'])
-def test_the_shell_is_read_against_the_declared_one_wherever_it_lives(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shell: str
-) -> None:
-    """A base with a merged `/usr` resolves `/bin/sh` outside `/bin`, and that is a declaration like any other."""
-    monkeypatch.setattr(gateway, 'DEVICE_BASE', replace(gateway.DEVICE_BASE, shell=shell))
-    device = _device(tmp_path)
-    assert _read(device).lines == []
-
-    _replace_bin_sh(device)
-
-    (finding,) = _findings(_read(device))
-    assert (finding['subject'], finding['title']) == ('/bin/sh', gateway.PLAYBOOKS.base)
-
-
-@pytest.mark.parametrize('terminate_signals_nspawn', [False, True], ids=['below', 'from'])
-def test_systemd_is_read_against_the_declared_side_of_the_terminate_release(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, terminate_signals_nspawn: bool
-) -> None:
-    """Either side can be the declared one: the release next to the boundary on that side passes, and across it is a finding."""
-    monkeypatch.setattr(
-        gateway, 'DEVICE_BASE', replace(gateway.DEVICE_BASE, terminate_signals_nspawn=terminate_signals_nspawn)
+    today = gateway.DEVICE_BASE
+    shell = next(shell for shell in ('/usr/bin/dash', '/bin/dash') if shell != today.shell)
+    another = replace(
+        today, dash_version=DASH_REVISION, shell=shell, terminate_signals_nspawn=not today.terminate_signals_nspawn
     )
+    monkeypatch.setattr(gateway, 'DEVICE_BASE', another)
     device = _device(tmp_path)
     assert _read(device).lines == []
 
-    _move_systemd_across_the_terminate_release(device)
-
-    (finding,) = _findings(_read(device))
-    assert (finding['subject'], finding['title']) == ('systemd', gateway.PLAYBOOKS.base)
-
-
-def test_a_systemctl_that_names_no_release_is_a_finding(tmp_path: Path) -> None:
-    """An answer the reading cannot place on either side of the release is not taken for the declared side."""
-    device = _device(tmp_path)
-    _ = device.systemd_release.write_text('unknown')
+    _ = device.dash_version.write_text(today.dash_version)
+    _link_bin_sh(device.root, today.shell)
+    _ = device.systemd_release.write_text(
+        str(_systemd_release(terminate_signals_nspawn=today.terminate_signals_nspawn))
+    )
 
     reading = _read(device)
-
-    (finding,) = _findings(reading)
-    assert (finding['subject'], finding['title']) == ('systemd', gateway.PLAYBOOKS.base)
-    assert reading.errors == ''
+    assert reading.status == 1
+    assert {(finding['subject'], finding['title']) for finding in _findings(reading)} == {
+        (subject, gateway.PLAYBOOKS.base) for subject in ('dash', '/bin/sh', 'systemd')
+    }
 
 
 def test_a_networkd_that_is_not_running_is_not_asked_about_its_links(tmp_path: Path) -> None:
@@ -1907,137 +2323,48 @@ def test_a_networkd_that_is_not_running_is_not_asked_about_its_links(tmp_path: P
     assert device.systemd.take_calls(NETWORKCTL) == []
 
 
-def test_an_option_turned_on_by_an_earlier_drop_in_is_turned_off_by_the_declared_one(tmp_path: Path) -> None:
-    """Drop-ins apply in name order and the last assignment wins, so only a later file can undo the declared one."""
+@pytest.mark.parametrize(
+    ('deferred', 'reported'),
+    [
+        ({RELEASE[0], 'v5.1.35+0000000'}, False),
+        # Another release, one that a pattern made of the entry would match, one the entry starts with, and a pattern.
+        (
+            {
+                RELEASE_BEFORE[0],
+                RELEASE[0].replace('.', 'x').replace('+', '.'),
+                RELEASE[0][:-1],
+                f'{RELEASE[0][:-1]}?',
+            },
+            True,
+        ),
+    ],
+    ids=['the-release', 'near-it'],
+)
+def test_a_deferred_release_alone_is_passed_over(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, deferred: set[str], reported: bool
+) -> None:
+    monkeypatch.setattr(gateway, 'DEFERRED', frozenset(deferred))
     device = _device(tmp_path)
-    earlier = f'0{nspawn.NETWORKD_DROPIN}'
-    assert earlier < nspawn.NETWORKD_DROPIN
-    _ = (device.etc_networkd / earlier).write_text(f'[{nspawn.NETWORKD_SECTION}]\n{GUARDED}=yes\n')
-
-    reading = _read(device)
-
-    assert (reading.status, reading.lines) == (0, [])
-
-
-def test_an_option_a_later_drop_in_spells_otherwise_is_read_as_networkd_reads_it(tmp_path: Path) -> None:
-    """A boolean has more spellings than `yes`, and the finding says what networkd is left with, not the characters."""
-    device = _device(tmp_path)
-    _ = (device.etc_networkd / f'9{nspawn.NETWORKD_DROPIN}').write_text(f'[{nspawn.NETWORKD_SECTION}]\n{GUARDED}=on\n')
-
-    (finding,) = _findings(_read(device))
-
-    assert finding['subject'] == GUARDED
-    assert finding['state'].startswith('reads yes'), finding['state']
-
-
-@pytest.mark.parametrize('later', [f'{GUARDED}=\n', f'{GUARDED}=maybe\n'], ids=['emptied', 'unparsable'])
-def test_an_assignment_networkd_cannot_parse_leaves_the_earlier_value_standing(tmp_path: Path, later: str) -> None:
-    """networkd ignores an assignment that does not parse as a boolean, an empty one included.
-
-    So a later drop-in holding one leaves the declared value in force, and the
-    reading reports nothing: a finding there would name an exposure networkd
-    does not have.
-    """
-    device = _device(tmp_path)
-    _ = (device.etc_networkd / f'9{nspawn.NETWORKD_DROPIN}').write_text(f'[{nspawn.NETWORKD_SECTION}]\n{later}')
-
-    reading = _read(device)
-
-    assert (reading.status, reading.lines) == (0, [])
-
-
-def test_with_no_networkd_configuration_on_disk_every_guarded_option_is_a_finding(tmp_path: Path) -> None:
-    """A firmware update that does not carry `/etc` across takes the drop-in, and every option is back at its default."""
-    device = _device(tmp_path)
-    (device.etc_networkd / nspawn.NETWORKD_DROPIN).unlink()
+    _run_the_release_before(device)
 
     findings = _findings(_read(device))
 
-    assert {finding['subject'] for finding in findings} == set(nspawn.FOREIGN_MANAGEMENT)
-    assert {finding['title'] for finding in findings} == {gateway.PLAYBOOKS.networkd}
+    assert [finding['title'] for finding in findings] == ([gateway.PLAYBOOKS.offer] if reported else [])
 
 
-@pytest.mark.parametrize('state', ['Idle', 'Connect', 'Active', 'Established'])
-def test_the_sessions_state_is_not_read(tmp_path: Path, state: str) -> None:
-    """The daemon holding the declared peer is the reading; the session is down until the worker peers.
-
-    `Idle` is the recorded answer itself.
-    """
+def test_a_stamp_the_shell_could_expand_is_read_as_it_is(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A first field of `*` is a time `date` cannot read, whatever the working directory holds."""
     device = _device(tmp_path)
-    recorded = _recorded()
-    recorded[str(PEER)]['bgpState'] = state
-    _ = device.neighbor.write_text(_answering(recorded))
+    elsewhere = tmp_path / 'elsewhere'
+    elsewhere.mkdir()
+    (elsewhere / '2020-01-01').touch()
+    monkeypatch.chdir(elsewhere)
+    _ = device.kernel_log.write_text(f'* DMSE kernel: r8125: {WAN_INTERFACE}: link down\n')
 
-    reading = _read(device)
+    start, down = _findings(_read(device))
 
-    assert (reading.status, reading.lines) == (0, [])
-
-
-def test_a_remote_as_inside_another_object_is_not_the_peers(tmp_path: Path) -> None:
-    """The peer's remote AS is its own object's key, whatever an object nested ahead of it says.
-
-    The recorded answer holds nested objects of its own; one ahead of the key,
-    naming another AS, is not what the peer is held at, either way round.
-    """
-    device = _device(tmp_path)
-    recorded = _recorded()
-    peer = recorded[str(PEER)]
-    recorded[str(PEER)] = {'nested': {'remoteAs': conventions.CLUSTER_ASN + 1}, **peer}
-    _ = device.neighbor.write_text(_answering(recorded))
-    assert _read(device).lines == []
-
-    recorded[str(PEER)] = {
-        'nested': {'remoteAs': conventions.CLUSTER_ASN},
-        **peer,
-        'remoteAs': conventions.CLUSTER_ASN + 1,
-    }
-    _ = device.neighbor.write_text(_answering(recorded))
-    (finding,) = _findings(_read(device))
-    assert finding['state'] == f'neighbor at remote AS {conventions.CLUSTER_ASN + 1}, not {conventions.CLUSTER_ASN}'
-
-
-def test_a_peer_with_no_remote_as_is_a_finding(tmp_path: Path) -> None:
-    device = _device(tmp_path)
-    recorded = _recorded()
-    del recorded[str(PEER)]['remoteAs']
-    _ = device.neighbor.write_text(_answering(recorded))
-
-    (finding,) = _findings(_read(device))
-
-    assert (finding['subject'], finding['title']) == (str(PEER), gateway.PLAYBOOKS.routing)
-
-
-def test_a_neighbor_held_for_another_peer_is_not_the_declared_one(tmp_path: Path) -> None:
-    """An answer naming a peer is an answer about that peer."""
-    device = _device(tmp_path)
-    _ = device.neighbor.write_text(_answering({'192.0.2.99': _recorded()[str(PEER)]}))
-
-    (finding,) = _findings(_read(device))
-
-    assert finding['state'] == 'the BGP daemon holds no such neighbor'
-
-
-def test_a_suite_that_is_not_running_is_reported_with_what_vtysh_said(tmp_path: Path) -> None:
-    """The answer the gateway gives with no BGP configuration on the site, which the cure starts from."""
-    device = _device(tmp_path)
-    _stop_the_suite(device)
-
-    (finding,) = _findings(_read(device))
-
-    assert finding['state'] == f'{gateway.VTYSH} answered {NO_SUITE} (exit 1)'
-
-
-@pytest.mark.parametrize('status', [0, 1])
-def test_a_neighbor_the_daemon_does_not_hold_is_one_finding_whatever_vtysh_exits(tmp_path: Path, status: int) -> None:
-    """Whether `vtysh` exits non-zero on that answer was not read on the gateway, so neither is assumed."""
-    device = _device(tmp_path)
-    _drop_the_neighbor(device)
-    _ = Path(f'{device.neighbor}.status').write_text(str(status))
-
-    reading = _read(device)
-
-    (finding,) = _findings(reading)
-    assert (reading.status, finding['subject'], finding['title']) == (1, str(PEER), gateway.PLAYBOOKS.routing)
+    assert down['state'].startswith('1 link down at times date cannot read')
+    assert start['state'].endswith('starts with no time date can read')
 
 
 def _site_blocks(caddyfile: str) -> set[str]:
@@ -2074,158 +2401,6 @@ def test_the_certificate_list_is_one_name_per_site_block_at_the_proxys_address(
     assert len(probes) == (2 if legacy else 1)
 
 
-def _tree(root: Path) -> dict[str, tuple[int, bytes | None]]:
-    """Every path under `root` with its mode and its content, the stand-in systemd's own records left out.
-
-    Those are read through the stand-in instead: the verbs it was asked, and
-    the enabled and active sets they leave.
-    """
-    tree: dict[str, tuple[int, bytes | None]] = {}
-    for directory, subdirectories, files in os.walk(root):
-        if Path(directory) == root:
-            subdirectories.remove(SYSTEMD)
-        for name in (*subdirectories, *files):
-            path = Path(directory, name)
-            stat = path.lstat()
-            tree[str(path.relative_to(root))] = (stat.st_mode, path.read_bytes() if path.is_file() else None)
-    return tree
-
-
-def _healthy(_: _Device) -> None:
-    pass
-
-
-@pytest.mark.parametrize(
-    'deviation',
-    [
-        _healthy,
-        _stop_a_machine,
-        _detach_a_port,
-        _fail_the_boot_chain,
-        _take_the_member_offline,
-        _leave_a_member_uncached,
-        _losing_the_main_rule('6'),
-        _let_networkd_manage_a_port,
-        _turn_an_option_back_on_in_a_later_drop_in,
-        _stop_the_suite,
-        _peer_at_another_as,
-        _rotate_the_prefix,
-        _change_prefix_length('2001:db8:83:1700::/56'),
-        _name_another_subnet_in_the_lease,
-        _opt_another_network_in,
-        _lease_another_address,
-        _lose_carrier_within_the_window,
-        _run_the_release_before,
-    ],
-)
-def test_the_reading_writes_nothing(tmp_path: Path, deviation: Callable[[_Device], None]) -> None:
-    """Healthy or not, a reading asks and changes nothing: no systemctl verb that acts, no file touched.
-
-    The package script is asked only for `--check`, the mode that writes
-    nothing (its own suite holds that), the overlay member only for
-    `zerotier-cli info`, run in its leader's mount namespace, and a bridged
-    machine only to show its `host0`, in its leader's network namespace.
-    networkd is asked only to list its links and to assemble its configuration,
-    the kernel only to list its rules and its links, the BGP daemon only to
-    show the session's peer, a public resolver only for the front's record, and
-    the controller's database only for the
-    networks that opt in to UPnP, in a session the server holds read-only.
-    """
-    device = _device(tmp_path)
-    deviation(device)
-    before = (_tree(device.root), device.systemd.enabled, device.systemd.active)
-    _ = device.systemd.take_calls()
-
-    _ = _read(device)
-
-    assert {call.split()[0] for call in device.systemd.take_calls()} <= {'is-active', 'is-enabled'}
-    assert device.check_calls.read_text().splitlines() == ['--check']
-    assert {call.split()[0] for call in device.machinectl_calls.read_text().splitlines()} == {'show'}
-    assert {call.split(' -- ', 1)[1] for call in device.nsenter_calls.read_text().splitlines()} == {
-        f'{gateway.ZEROTIER_CLI} info',
-        'ip -o link show host0',
-    }
-    assert {call.split(' ', 1)[1] for call in device.ip_calls.read_text().splitlines()} == {
-        'rule show',
-        'link show',
-        *(f'-o addr show dev {interface} scope global' for interface in (*DELEGATED, WAN_INTERFACE)),
-    }
-    assert {call.split()[0] for call in device.systemd.take_calls(NETWORKCTL)} == {'list'}
-    assert {call.split()[-2] for call in device.systemd.take_calls(SYSTEMD_ANALYZE)} == {'cat-config'}
-    assert set(device.vtysh_calls.read_text().splitlines()) == {f'-c show bgp neighbors {PEER} json'}
-    (asked,) = set(device.psql_calls.read_text().splitlines())
-    assert 'default_transaction_read_only=on' in asked
-    assert (_tree(device.root), device.systemd.enabled, device.systemd.active) == before
-
-
-def test_a_bridge_off_its_lease_subnet_is_reported_with_what_it_holds(tmp_path: Path) -> None:
-    """When the bridge and its `pd.leases` line disagree, the finding quotes what the bridge holds beside the lease's `::1/64`."""
-    device = _device(tmp_path)
-    _name_another_subnet_in_the_lease(device)
-    held = DELEGATED[BRIDGE]
-
-    (finding,) = _findings(_read(device))
-
-    assert finding['title'] == gateway.PLAYBOOKS.lease
-    assert finding['state'] == (
-        f'holds {_gateway_address(held)}/{held.prefixlen} fd1a:665f:8bcb:70::1/64, '
-        f'not {_gateway_address(RENUMBERED_SUBNET)}/{RENUMBERED_SUBNET.prefixlen}'
-    )
-
-
-def test_a_bridge_the_device_does_not_have_is_reported_with_what_ip_said(tmp_path: Path) -> None:
-    device = _device(tmp_path)
-    _take_the_bridge_away(device)
-
-    (finding,) = _findings(_read(device))
-
-    assert finding['title'] == gateway.PLAYBOOKS.lease
-    assert f'Device "{BRIDGE}" does not exist.' in finding['state']
-
-
-def test_a_malformed_lease_line_is_quoted_whole(tmp_path: Path) -> None:
-    device = _device(tmp_path)
-    _misshape_the_bridges_lease_line(device)
-
-    (finding,) = _findings(_read(device))
-
-    (line,) = (line for line in device.leases.read_text().splitlines() if f' {BRIDGE} ' in line)
-    assert finding['title'] == gateway.PLAYBOOKS.lease
-    assert finding['state'] == f"{device.leases} reads '{line}', which is not a valid PD lease line"
-
-
-def test_what_the_database_client_writes_to_stderr_is_not_read_as_a_network(tmp_path: Path) -> None:
-    """A client that answers and warns is an answer: its warning is no network, and the networks it printed are read."""
-    device = _device(tmp_path)
-    _ = device.psql_warns.write_text('could not change directory to "/root": Permission denied\n')
-
-    reading = _read(device)
-
-    assert (reading.status, reading.lines) == (0, [])
-
-
-def test_a_database_that_fails_is_quoted_with_its_exit_status(tmp_path: Path) -> None:
-    """A database that does not answer is one finding, with every line the client said and its exit status."""
-    device = _device(tmp_path)
-    _stop_the_controller_database(device)
-    _ = device.psql_warns.write_text('could not change directory to "/root": Permission denied\n')
-
-    (finding,) = _findings(_read(device))
-
-    assert finding['subject'] == 'networkconf'
-    assert 'could not change directory' in finding['state']
-    assert '.s.PGSQL.5434" failed: No such file or directory' in finding['state']
-    assert finding['state'].endswith('(exit 2)')
-
-
-def test_a_lease_renewed_with_the_same_prefix_is_no_finding(tmp_path: Path) -> None:
-    """The lifetimes move on every renewal, so the reading holds the line's shape and its /64, never its lifetimes."""
-    device = _device(tmp_path)
-    _ = device.leases.write_text(LEASE.replace('1794796588156', '1794796590000'))
-
-    assert _read(device).lines == []
-
-
 @pytest.mark.parametrize('args', [('--check',), ('--certificates', 'extra')])
 def test_an_argument_it_does_not_take_reads_nothing(tmp_path: Path, args: tuple[str, ...]) -> None:
     """A mistyped mode is refused on stderr rather than taken for the reading, so its exit status is not a verdict."""
@@ -2239,415 +2414,16 @@ def test_an_argument_it_does_not_take_reads_nothing(tmp_path: Path, args: tuple[
     assert not device.check_calls.exists()
 
 
-def _losses_in(log: str) -> list[datetime]:
-    """The time of each `link down` in `log`, read by its RFC 3339 stamp."""
-    return [datetime.fromisoformat(line.split(' ', 1)[0]) for line in log.splitlines() if line.endswith(' link down')]
-
-
-def _utc(at: datetime) -> str:
-    """`at` as a finding gives a time."""
-    return at.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
-
-
-def test_each_loss_of_carrier_in_the_window_is_reported_by_its_time_in_utc(tmp_path: Path) -> None:
-    """One finding carries every loss of the window, each at its time in UTC, and none from before."""
+def test_the_state_alone_leaves_out_what_is_no_departure_from_the_declaration(tmp_path: Path) -> None:
+    """`--state` holds the device to its declaration, which neither a loss of carrier that the kernel's log records departs from, nor a source of Sony's list that is away, an offer, or a record too old to say what is offered."""
     device = _device(tmp_path)
-    _lose_carrier_within_the_window(device)
-
-    (finding,) = _findings(_read(device))
-
-    since = MORNING - gateway.CARRIER_WINDOW
-    within = [loss for loss in _losses_in(LOSSES) if loss >= since]
-    before = [loss for loss in _losses_in(LOSSES) if loss < since]
-    assert within and before
-    times = re.findall(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', finding['state'])
-    assert times == [_utc(loss) for loss in within]
-
-
-@pytest.mark.parametrize('runs', [1, 2], ids=['the-next-run', 'the-run-after-one-that-was-lost'])
-def test_a_loss_just_after_a_daily_run_is_reported_by_a_later_one(tmp_path: Path, runs: int) -> None:
-    """The timer's greatest spacing leaves no time unread, nor do two of them, which is one run lost between."""
-    device = _device(tmp_path)
-    _lose_carrier_within_the_window(device)
-    last = max(_losses_in(LOSSES))
-    run_before = last - timedelta(seconds=1)
-    _move_the_clock(device, run_before + runs * gateway.CHECK_SPACING)
-
-    (finding,) = _findings(_read(device))
-
-    assert _utc(last) in finding['state']
-
-
-def test_a_loss_older_than_the_window_is_not_reported(tmp_path: Path) -> None:
-    device = _device(tmp_path)
-    _lose_carrier_within_the_window(device)
-    last = max(_losses_in(LOSSES))
-    _move_the_clock(device, last + gateway.CARRIER_WINDOW + timedelta(minutes=1))
-
-    reading = _read(device)
-
-    assert (reading.status, reading.lines) == (0, [])
-
-
-def _rotate(device: _Device, suffix: str, log: str, *, written: datetime, kept: float = 1) -> None:
-    """Put `log` in the file rotated out as `suffix`, last written at `written`, compressed where `suffix` says so.
-
-    `kept` is the part of the file that is there, from its front: less than 1 is a file cut short.
-    """
-    whole = log.encode()
-    if suffix.endswith('.zst'):
-        whole = process_sessions.run([pinned_tools.located('zstd')], input=whole, timeout=30, check=True).stdout
-    _write_rotated(device, suffix, whole[: int(len(whole) * kept)], written=written)
-
-
-def _write_rotated(device: _Device, suffix: str, held: bytes, *, written: datetime) -> None:
-    """Put `held` in the file rotated out as `suffix`, last written at `written`."""
-    rotated = Path(f'{device.kernel_log}{suffix}')
-    _ = rotated.write_bytes(held)
-    os.utime(rotated, (written.timestamp(), written.timestamp()))
-
-
-@pytest.mark.parametrize('suffix', ['.1', '.2.zst', '-20261204'])
-def test_a_loss_in_a_rotated_log_is_read_with_the_current_one(tmp_path: Path, suffix: str) -> None:
-    """The window can straddle a rotation, so a loss a rotated file holds is reported as one the current file holds."""
-    device = _device(tmp_path)
-    _rotate(device, suffix, LOSSES, written=MORNING - timedelta(hours=1))
-
-    (finding,) = _findings(_read(device))
-
-    assert finding['subject'] == WAN_INTERFACE
-    assert _utc(max(_losses_in(LOSSES))) in finding['state']
-
-
-def test_losses_in_two_files_are_given_oldest_first(tmp_path: Path) -> None:
-    device = _device(tmp_path)
-    lines = LOSSES.splitlines(keepends=True)
-    _rotate(device, '.1', ''.join(lines[:-6]), written=MORNING - timedelta(hours=1))
-    _ = device.kernel_log.write_text(''.join(lines[-6:]))
-
-    (finding,) = _findings(_read(device))
-
-    times = re.findall(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', finding['state'])
-    within = [loss for loss in _losses_in(LOSSES) if loss >= MORNING - gateway.CARRIER_WINDOW]
-    assert times == [_utc(loss) for loss in within]
-
-
-@pytest.mark.parametrize(
-    'current',
-    ['', _link_up(MORNING - timedelta(hours=2))],
-    ids=['current-empty', 'current-starts-after-the-run-before'],
-)
-@pytest.mark.parametrize(
-    'written',
-    [timedelta(hours=3), gateway.CARRIER_WINDOW + timedelta(hours=1)],
-    ids=['rotated-inside-the-window', 'rotated-before-it'],
-)
-def test_a_rotated_log_that_reaches_past_the_run_before_covers_a_current_one_that_does_not(
-    tmp_path: Path, written: timedelta, current: str
-) -> None:
-    """Where the log starts is the earliest line of its files, so a device whose log just rotated is healthy."""
-    device = _device(tmp_path)
-    _ = device.kernel_log.write_text(current)
-    _rotate(device, '.1', CLEAN, written=MORNING - written)
-
-    reading = _read(device)
-
-    assert (reading.status, reading.lines) == (0, [])
-
-
-def test_a_log_that_reaches_the_run_before_and_not_the_whole_window_is_no_finding(tmp_path: Path) -> None:
-    """A rotation that keeps less than the window, and more than the time between two runs, leaves no time unread."""
-    device = _device(tmp_path)
-    _ = device.kernel_log.write_text(_link_up(LATEST_START - timedelta(minutes=1)))
-
-    reading = _read(device)
-
-    assert (reading.status, reading.lines) == (0, [])
-
-
-@pytest.mark.parametrize(('suffix', 'log'), [('.bak', CLEAN), ('.5', '')], ids=['no-rotation', 'rotated-empty'])
-def test_an_older_file_that_shows_no_earlier_start_covers_nothing(tmp_path: Path, suffix: str, log: str) -> None:
-    device = _device(tmp_path)
-    _start_the_kernel_log_after_the_run_before(device)
-    _rotate(device, suffix, log, written=MORNING - gateway.CARRIER_WINDOW - timedelta(hours=1))
-
-    (finding,) = _findings(_read(device))
-
-    assert _utc(LATEST_START + timedelta(minutes=1)) in finding['state']
-
-
-def test_a_loss_two_files_hold_is_given_once(tmp_path: Path) -> None:
-    """A log rotated while it is read is read under both its names, and each of its losses is one all the same."""
-    device = _device(tmp_path)
-    _lose_carrier_within_the_window(device)
-    _rotate(device, '.1', LOSSES, written=MORNING - timedelta(hours=1))
-
-    (finding,) = _findings(_read(device))
-
-    times = re.findall(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', finding['state'])
-    assert times == [_utc(loss) for loss in _losses_in(LOSSES) if loss >= MORNING - gateway.CARRIER_WINDOW]
-
-
-def _old_losses(count: int) -> str:
-    """A log of `count` losses, all older than the window, from thirty days back on.
-
-    Their stamps carry microseconds, which RFC 3339 allows and a syslog may
-    write. A tagged stamp is then 35 bytes long, so no 4096-byte buffer of the
-    first 35 ends at the end of a line.
-    """
-    start = MORNING - timedelta(days=30, microseconds=-123456)
-    zone = ZoneInfo(DEVICE_ZONE)
-    return ''.join(
-        f'{(start + timedelta(minutes=5 * index)).astimezone(zone).isoformat()} '
-        f'DMSE kernel: r8125: {WAN_INTERFACE}: link down\n'
-        for index in range(count)
-    )
-
-
-#: Losses whose tagged stamps come to 136 kB: more than a pipe holds, which is
-#: 64 KiB, and than `sed` holds back, which is 4096 bytes. A status written
-#: beside the stamps rather than after them then lands inside one.
-MANY = 3900
-
-
-def test_a_log_of_many_old_losses_is_healthy(tmp_path: Path) -> None:
-    """The stamps and the status of a file's reading stay apart, however many stamps there are."""
-    device = _device(tmp_path)
-    _ = device.kernel_log.write_text(_old_losses(MANY))
-
-    reading = _read(device)
-
-    assert (reading.status, reading.lines, reading.errors) == (0, [], '')
-
-
-def test_a_rotated_log_cut_short_after_many_old_losses_is_quoted(tmp_path: Path) -> None:
-    device = _device(tmp_path)
-    _rotate(device, '.2.zst', _old_losses(2 * MANY), written=MORNING - timedelta(hours=1), kept=0.9)
-
-    reading = _read(device)
-
-    (finding,) = _findings(reading)
-    assert finding['state'].startswith(f'zstd -cdf {device.kernel_log}.2.zst ')
-    assert finding['state'].endswith('(exit 1)')
-    assert reading.errors == ''
-
-
-def test_a_stamp_the_shell_could_expand_is_read_as_it_is(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A first field of `*` is a time `date` cannot read, whatever the working directory holds."""
-    device = _device(tmp_path)
-    elsewhere = tmp_path / 'elsewhere'
-    elsewhere.mkdir()
-    (elsewhere / '2020-01-01').touch()
-    monkeypatch.chdir(elsewhere)
-    _ = device.kernel_log.write_text(f'* DMSE kernel: r8125: {WAN_INTERFACE}: link down\n')
-
-    start, down = _findings(_read(device))
-
-    assert down['state'].startswith('1 link down at times date cannot read')
-    assert start['state'].endswith('starts with no time date can read')
-
-
-def test_a_decompression_that_fails_is_quoted_with_its_exit_status(tmp_path: Path) -> None:
-    """The log is not read, so a loss it holds cannot be reported, and the finding says why."""
-    device = _device(tmp_path)
-    _lose_carrier_within_the_window(device)
-    _take_zstd_away(device)
-
-    (finding,) = _findings(_read(device))
-
-    assert finding['state'].startswith(f'zstd -cdf {device.kernel_log} ')
-    assert NO_ZSTD in finding['state']
-    assert finding['state'].endswith('(exit 127)')
-
-
-def test_the_state_alone_leaves_a_loss_of_carrier_out(tmp_path: Path) -> None:
-    """`--state` holds the device to its declaration, which a loss the kernel's log records is no departure from."""
-    device = _device(tmp_path)
-    _lose_carrier_within_the_window(device)
-
-    reading = _read(device, '--state')
-
-    assert (reading.status, reading.lines, reading.errors) == (0, [], '')
-
-
-def test_the_state_alone_leaves_the_sony_list_out(tmp_path: Path) -> None:
-    """`--state` holds the device to its declaration, which a source of the list that is away is no departure from."""
-    device = _device(tmp_path)
-    _lose_the_sony_list(device)
-
-    reading = _read(device, '--state')
-
-    assert (reading.status, reading.lines, reading.errors) == (0, [], '')
-
-
-def test_a_link_down_on_another_port_is_not_the_wans(tmp_path: Path) -> None:
-    device = _device(tmp_path)
-    _ = device.kernel_log.write_text(LOSSES.replace(f' {WAN_INTERFACE}: ', ' eth9: '))
-
-    reading = _read(device)
-
-    assert (reading.status, reading.lines) == (0, [])
-
-
-def test_a_loss_whose_time_date_cannot_read_is_quoted(tmp_path: Path) -> None:
-    """A stamp in another format places the loss nowhere in the window, so the finding quotes what `date` said of it."""
-    device = _device(tmp_path)
-    _ = device.kernel_log.write_text(f'{CLEAN}Dec  3 12:44:55 DMSE kernel: r8125: {WAN_INTERFACE}: link down\n')
-
-    (finding,) = _findings(_read(device))
-
-    assert (finding['subject'], finding['title']) == (WAN_INTERFACE, gateway.PLAYBOOKS.carrier)
-    assert 'Dec' in finding['state']
-
-
-def test_the_first_loss_whose_time_date_cannot_read_is_the_one_quoted(tmp_path: Path) -> None:
-    device = _device(tmp_path)
-    losses = ''.join(f'{day}  3 12:44:55 DMSE kernel: r8125: {WAN_INTERFACE}: link down\n' for day in ('Zed', 'Dec'))
-    _ = device.kernel_log.write_text(CLEAN + losses)
-
-    (finding,) = _findings(_read(device))
-
-    assert '2 links down' in finding['state']
-    assert 'Zed' in finding['state']
-
-
-def test_an_offer_quotes_the_release_as_the_vendor_names_it_and_the_installed_one(tmp_path: Path) -> None:
-    """The finding holds what a deferral copies, and what the device runs."""
-    device = _device(tmp_path)
-    _run_the_release_before(device)
-
-    (finding,) = _findings(_read(device))
-
-    assert RELEASE[0] in finding['state']
-    assert RELEASE_BEFORE[1] in finding['state']
-
-
-@pytest.mark.parametrize(
-    ('deferred', 'reported'),
-    [
-        (RELEASE[0], False),
-        (RELEASE_BEFORE[0], True),
-        # A release that a pattern made of the entry would match, and one the entry starts with.
-        (RELEASE[0].replace('.', 'x').replace('+', '.'), True),
-        (RELEASE[0][:-1], True),
-        (f'{RELEASE[0][:-1]}?', True),
-    ],
-    ids=['the-release', 'another-release', 'near-it', 'its-start', 'a-pattern'],
-)
-def test_a_deferred_release_alone_is_passed_over(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, deferred: str, reported: bool
-) -> None:
-    monkeypatch.setattr(gateway, 'DEFERRED', frozenset({deferred, 'v5.1.35+0000000'}))
-    device = _device(tmp_path)
-    _run_the_release_before(device)
-
-    findings = _findings(_read(device))
-
-    assert [finding['title'] for finding in findings] == ([gateway.PLAYBOOKS.offer] if reported else [])
-
-
-def test_a_schedule_left_empty_is_none(tmp_path: Path) -> None:
-    """YAML reads a key with no value as null, which is how the console says that it schedules no update."""
-    device = _device(tmp_path)
-    _rewriting('autoUpdate:\n  schedule: null\n', 'autoUpdate:\n  schedule:\n')(device)
-
-    assert _read(device).lines == []
-
-
-def test_the_release_read_is_the_latest_and_not_a_channels(tmp_path: Path) -> None:
-    """The record describes a release once more for each channel, under the same keys a level deeper."""
-    device = _device(tmp_path)
-    latest, channel = (textwrap.indent(_RELEASE_RECORD, indent) for indent in ('  ', '    '))
-    other = channel.replace(RELEASE[0], RELEASE_BEFORE[0]).replace(RELEASE[1], RELEASE_BEFORE[1])
-    record = FIRMWARE_RECORD.replace(f'latest:\n{latest}latestByChannel:\n  release:\n{channel}', '')
-    _ = device.firmware_record.write_text(f'latestByChannel:\n  release:\n{other}latest:\n{latest}{record}')
-
-    assert _read(device).lines == []
-
-
-@pytest.mark.parametrize(
-    'reshape',
-    [
-        _rewriting('latest:\n', 'latest: &latest\n'),
-        _rewriting(f'  version: {RELEASE[0]}\n', f'  version: >-\n    {RELEASE[0]}\n'),
-        _rewriting(f'  version: {RELEASE[0]}\n', f"  version: '{RELEASE[0]}'\n"),
-        _rewriting(f'  version: {RELEASE[0]}\n', f'  version: {RELEASE[0]}\n  version: {RELEASE[0]}\n'),
-        _rewriting(f'  version: {RELEASE[0]}\n', f'  "version": {RELEASE[0]}\n'),
-        _rewriting('  tags:\n', '  tags:\n   \tbuild: 1\n'),
-        _rewriting('latest:\n', 'latest:\n  - a\n'),
-        _rewriting('latest:\n', '---\nlatest:\n'),
-    ],
-    ids=['anchor', 'folded', 'quoted', 'key-twice', 'key-quoted', 'tab', 'list', 'second-document'],
-)
-def test_a_record_in_another_shape_is_unreadable_and_never_nothing_offered(
-    tmp_path: Path, reshape: Callable[[_Device], None]
-) -> None:
-    """Each of these is YAML the reading does not read, or no YAML at all, and says so rather than guess.
-
-    The record is the healthy one but for its shape, so a reading that passed
-    over what it does not know would be silent, as it is where nothing is offered.
-    """
-    device = _device(tmp_path)
-    reshape(device)
-
-    findings = _findings(_read(device))
-
-    assert [finding['title'] for finding in findings] == [gateway.PLAYBOOKS.offer_unread]
-
-
-@pytest.mark.parametrize(
-    'deviation',
-    [
+    for arrange in (
+        _lose_carrier_within_the_window,
+        _lose_the_sony_list,
         _run_the_release_before,
-        _empty_the_installed_release,
         _fetching_the_record_at(MORNING - timedelta(hours=73)),
-        _rewriting('includeApplications: false', 'includeApplications: true'),
-        # The token's line itself in a shape the reading refuses, and the token
-        # where a value the reading takes was: folded under its key, beside it,
-        # and in a list.
-        _rewriting(f'token: {TOKEN}', f'"token": {TOKEN}'),
-        _rewriting(f'token: {TOKEN}', TOKEN),
-        _rewriting(f'token: {TOKEN}\n', f'token: >-\n{TOKEN}\n'),
-        _rewriting(
-            f'token: {TOKEN}\nchannels:\n  - release\nreleaseChannel: release\n', f'releaseChannel: >-\n  {TOKEN}\n'
-        ),
-        _rewriting('releaseChannel: release\n', f'releaseChannel: {{token: {TOKEN}}}\n'),
-        _rewriting('  schedule: null\n', f'  schedule:\n    - token: {TOKEN}\n'),
-        _rewriting('  schedule: null\n', f'  schedule:\n    token: {TOKEN}\n'),
-        _rewriting('latest:\n', f'latest: {{token: {TOKEN}}}\nnext:\n'),
-    ],
-    ids=[
-        'offer',
-        'no-installed-release',
-        'too-old',
-        'setting',
-        'key-quoted',
-        'line-alone',
-        'line-dedented',
-        'folded',
-        'flow',
-        'list',
-        'mapping',
-        'latest-flow',
-    ],
-)
-def test_no_finding_carries_the_consoles_token(tmp_path: Path, deviation: Callable[[_Device], None]) -> None:
-    """The file the offer is read from holds a token, and the daily mail carries every finding whole."""
-    device = _device(tmp_path)
-    deviation(device)
-    assert TOKEN in device.firmware_record.read_text()
-
-    reading = _read(device)
-
-    assert _findings(reading)
-    assert TOKEN not in '\n'.join((*reading.lines, reading.errors))
-
-
-def test_the_state_alone_leaves_an_offer_out(tmp_path: Path) -> None:
-    """An offer is no departure from the declaration, and neither is a record too old to say what is offered."""
-    device = _device(tmp_path)
-    _run_the_release_before(device)
-    _fetching_the_record_at(MORNING - timedelta(hours=73))(device)
+    ):
+        arrange(device)
 
     reading = _read(device, '--state')
 

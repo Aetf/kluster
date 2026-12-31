@@ -44,10 +44,12 @@ case set, and `systemd-analyze cat-config`, from the files on disk, assembled
 the way systemd assembles them. Neither changes anything, and each refuses
 what it does not model, as `systemctl` does.
 
-The same module is the executable: each tool in `tools` is a stub that hands
-its arguments to the function below of its name, with the state directory
-baked in. It runs once per call, so this module imports nothing beyond `os`
-and `sys`.
+Each tool in `tools` is a shell stub with the state directory baked in. The two
+verbs that only read, `is-active` and `is-enabled`, are answered in the stub
+itself (`_READING`): a script under test asks one of them many times over, and
+an interpreter's start would be most of what each question takes. Every other
+invocation is handed to the function below of its tool's name, in this module,
+which then runs once per call and so imports nothing beyond `os` and `sys`.
 """
 
 from __future__ import annotations
@@ -81,8 +83,6 @@ _SEPARATOR = '\0'
 #: What separates a start's definition from what its process read.
 _PART = '\x1e'
 
-#: What `is-active` exits with for a unit that is not running.
-_INACTIVE = 3
 #: What `start`, `stop`, `restart` and `try-restart` exit with for a unit systemd has no file for.
 _NOT_FOUND = 5
 
@@ -93,11 +93,59 @@ SYSTEMD_ANALYZE = 'systemd-analyze'
 _PROGRAMS = (SYSTEMCTL, NETWORKCTL, SYSTEMD_ANALYZE)
 
 _OPTIONS = {
-    'is-active': {'--quiet'},
-    'is-enabled': {'--quiet'},
     'enable': {'--quiet'},
     'disable': {'--quiet', '--now'},
 }
+
+
+#: The part of the `systemctl` stub that answers `is-active` and `is-enabled`,
+#: and leaves every other verb to what follows it. `state` is the state
+#: directory, and `search` is a function that calls its argument with each
+#: directory of the unit path, in order, up to the first call that succeeds. A unit that is
+#: not running exits 3, one with no unit file, or that is disabled, 1. Builtins
+#: alone, for the device's `/bin/sh` and any other POSIX one.
+_READING = """\
+verb='' unit='' units=0 quiet='' unmodeled=''
+for argument; do
+    case $argument in
+    --quiet) quiet=1 ;;
+    -*) unmodeled=${unmodeled:-$argument} ;;
+    *) if [ -z "$verb" ]; then verb=$argument; else unit=$argument units=$((units + 1)); fi ;;
+    esac
+done
+answer() { [ -n "$quiet" ] || echo "$1"; exit "$2"; }
+refuse() { echo "$1" >&2; exit 1; }
+# A unit file of the name `$name` in the directory `$1`.
+held() { file=$1/$name; [ -f "$file" ]; }
+case $verb in
+is-active | is-enabled)
+    printf '%s\\n' "$*" >>"$calls"
+    [ -z "$unmodeled" ] || refuse "fake systemctl: $unmodeled is not modeled for $verb"
+    [ "$units" = 1 ] || refuse "fake systemctl: $verb is modeled for one unit at a time, not: $*"
+    ;;
+esac
+case $verb in
+is-active)
+    [ ! -e "$state/active/$unit" ] || answer active 0
+    answer inactive 3
+    ;;
+is-enabled)
+    # An instance is found under its own name first, and then its template's.
+    name=$unit
+    if ! search held; then
+        case $unit in *@?*.*) name=${unit%%@*}@.${unit##*.} ;; esac
+        search held || refuse "Failed to get unit file state for $unit: No such file or directory"
+    fi
+    while IFS= read -r line || [ -n "$line" ]; do
+        [ "$line" != '[Install]' ] || {
+            [ ! -e "$state/enabled/$unit" ] || answer enabled 0
+            answer disabled 1
+        }
+    done <"$file"
+    answer static 0
+    ;;
+esac
+"""
 
 
 def _names(unit: str) -> tuple[str, ...]:
@@ -224,7 +272,7 @@ def _record(state: str, program: str, argv: list[str]) -> None:
 
 
 def systemctl(state: str, search: tuple[str, ...], argv: list[str]) -> int:
-    """One invocation: what the real `systemctl` would do and exit with."""
+    """One invocation of a verb that changes something: what the real `systemctl` would do and exit with."""
     _record(state, SYSTEMCTL, argv)
 
     options = [argument for argument in argv if argument.startswith('-')]
@@ -237,28 +285,13 @@ def systemctl(state: str, search: tuple[str, ...], argv: list[str]) -> int:
     if verb == 'daemon-reload':
         _reload(state, search)
         return 0
-    if verb not in {'is-active', 'is-enabled', 'enable', 'disable', 'start', 'stop', 'restart', 'try-restart'}:
+    if verb not in {'enable', 'disable', 'start', 'stop', 'restart', 'try-restart'}:
         return _refuse(f'fake systemctl: the verb {verb!r} is not modeled')
     if len(units) != 1:
         return _refuse(f'fake systemctl: {verb} is modeled for one unit at a time, not {units}')
     unit = units[0]
     quiet = '--quiet' in options
     unit_file = _unit_file(search, unit)
-
-    if verb == 'is-active':
-        active = _is(state, _ACTIVE, unit)
-        if not quiet:
-            print('active' if active else 'inactive')
-        return 0 if active else _INACTIVE
-
-    if verb == 'is-enabled':
-        if unit_file is None:
-            return _refuse(f'Failed to get unit file state for {unit}: No such file or directory')
-        static = '[Install]' not in _read(unit_file).splitlines()
-        answer = 'static' if static else 'enabled' if _is(state, _ENABLED, unit) else 'disabled'
-        if not quiet:
-            print(answer)
-        return 1 if answer == 'disabled' else 0
 
     if verb in {'enable', 'disable'}:
         if unit_file is None:
@@ -442,8 +475,17 @@ class FakeSystemd:
                 f'sys.exit(fake_systemd.{call})'
             )
             stub = os.path.join(self.tools, tool)
-            _write(stub, f'#!/bin/sh\nexec {shlex.quote(sys.executable)} -IS -c {shlex.quote(program)} "$@"\n')
+            reading = '' if tool != SYSTEMCTL else self._reading()
+            _write(stub, f'#!/bin/sh\n{reading}exec {shlex.quote(sys.executable)} -IS -c {shlex.quote(program)} "$@"\n')
             os.chmod(stub, 0o755)
+
+    def _reading(self) -> str:
+        """`_READING` over this stand-in's state and unit path."""
+        import shlex  # as in `__init__`
+
+        calls = os.path.join(self._state, f'{_CALLS}-{SYSTEMCTL}')
+        asked = ' || '.join(f'"$1" {shlex.quote(directory)}' for directory in self._search)
+        return f'state={shlex.quote(self._state)} calls={shlex.quote(calls)}\nsearch() {{ {asked}; }}\n{_READING}'
 
     def ship(self, unit: str, content: str = INSTALLABLE, *, reads: tuple[os.PathLike[str], ...] = ()) -> None:
         """A unit the firmware carries, which no converger writes, and the files its process reads at start."""
