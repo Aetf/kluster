@@ -3146,16 +3146,16 @@ requires-dist = [
 
 [[package]]
 name = "pulumi-github"
-version = "6.15.1"
+version = "6.15.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "packaging" },
     { name = "pulumi" },
     { name = "semver" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d8/74/ecf839d52ad13cfb231c936cff114173d921e4c4bb2e35a36b936202461e/pulumi_github-6.15.1.tar.gz", hash = "sha256:1f9650fa5880a17fb8b1f169f8a9fcebe514fe74b19277aabe07eb53ecdf25c2", size = 272284, upload-time = "2026-11-02T12:02:27.058Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/39/36/c95dfd4e018e5bc8c4c15ef54a6efd25740da94ce6e289dc2b4dd2577be9/pulumi_github-6.15.2.tar.gz", hash = "sha256:de7d1185cf488e5f9d5ffc1ff6cec96727e28bb3513fcbdcc5494087ba5b63da", size = 279978, upload-time = "2026-12-24T11:20:15.118Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ba/60/277eb4e3c3ba4c4926055ace8b9e2daad3ec3b3076e4fdc273aa8075cb09/pulumi_github-6.15.1-py3-none-any.whl", hash = "sha256:af4a11b5bfd4cc44489d338ec4e7ff71cb5a7d6a85b8e63d9f833122c7a2b14c", size = 477263, upload-time = "2026-11-02T12:02:25.459Z" },
+    { url = "https://files.pythonhosted.org/packages/6a/76/2b2d7b510975b376b33e284d8f564820bdc919ac9894cf276417b66342bc/pulumi_github-6.15.2-py3-none-any.whl", hash = "sha256:66b9fb161aa10ae195683ebbe29cf6cbedefa7e00dcf42eaab94fd5e93fd14eb", size = 486221, upload-time = "2026-12-24T11:20:13.147Z" },
 ]
 
 [[package]]
