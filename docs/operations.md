@@ -9742,6 +9742,13 @@ its reader of the kubelet's files, `app/vlagent/tail/`.
     vl '_time:[<first land>, <end>) kubernetes.pod_namespace:="<namespace>" | stats by (kubernetes.pod_name, kubernetes.container_name, kubernetes.container_id) count() lines, min(_time) first, max(_time) last'
     vl '_time:[<first land>, <end>) kubernetes.pod_namespace:="<namespace>" | delete kubernetes.pod_labels.*'
 
+Grafana reads the same store, away from the workstation: in Explore, the
+data source `VictoriaLogs`, with a query as `vl` takes it. It asks for the
+span the page is set to, which a `_time` in the query only narrows, and
+shows the newest 1,000 lines, or up to 10,000 where its options say so. So
+it serves a look at a line, and a wave's reading and its counts are taken
+with `vl`, whose answer holds every line.
+
 -   **The store's reach** is its oldest line, which the first query
     prints with the four after it. It reaches back 31 days, less where
     its bound on disk dropped its oldest day sooner, and a store that
@@ -10926,6 +10933,12 @@ each request, and a refresh reads less of it** (Authelia v4.39.28):
     good once it has gone unused for `CONNECTOR_REFRESH_TOKEN`. A row
     back under another name is another client to the portal, which the
     grant does not serve.
+
+**A group that gives a role in Grafana, `admins`, `dev` or
+`grafana-users`, gives the log of every container and every node's kernel to
+read** ([declarative/cluster-infra.md](declarative/cluster-infra.md) §1
+item 6), and a line can hold a secret that its program printed. So none of
+them goes to an account whose owner may not read one.
 
 **An account signs an agent surface in to the memory service from the
 group `memory-users`**, which the connectors' policy in
@@ -12529,7 +12542,14 @@ nothing.
     -   **The log store, with no answer that can be read.** Nothing is known
         of any node. A store that is down is read by §6.4 for its scrape,
         `log-store`, and by §13.3 for its Deployment. One that runs and
-        refuses the query says why in the line. **Once it answers again, ask
+        refuses the query says why in the line. Where the store's scrape
+        is up and `vl` (§8.7) gets its answer, what refuses the check, or
+        lets it run out of time, is most likely the Envoy of the store's
+        node, which the check's requests cross and those do not: §13.9
+        step 1 reads it, with `<node>` the node that runs the store's pod.
+        A query that is too slow for the store ends in that time-out as
+        well, since Envoy asks it again, and the store's log names it.
+        **Once it answers again, ask
         it for the time it was away**, with step 3's query and `_time:3h` in
         it made `_time:[<from>, <to>]`, in UTC and ending `Z`: a run finds only
         what the agents read in the last three hours, and the alert resolves

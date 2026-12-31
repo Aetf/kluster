@@ -62,11 +62,12 @@ its position and a buffer bounded at a GiB in a directory on the node's disk,
 in the same blockio class. A line an agent or the store counts as dropped
 raises `LogsDropped` (`rules`), and one lost any other way raises nothing
 (`logs`). A policy of its own admits to its port the scraper, the namespace's
-log agents, the nodes' disk check and every other node, and refuses every other
-pod. Another node is how an API server there arrives with the request of a
-reader at the workstation, so every process in that node's host network
-namespace reaches the port: Cilium tells such a request by its node alone, and
-nothing narrower exists without a change to Cilium's configuration (`logs`).
+log agents and every other node, and to its reading paths alone the nodes' disk
+check and Grafana, and refuses every other pod. Another node is how an API
+server there arrives with the request of a reader at the workstation, so every
+process in that node's host network namespace reaches the port: Cilium tells
+such a request by its node alone, and nothing narrower exists without a change
+to Cilium's configuration (`logs`).
 
 **OCI's volume and VNIC series are pulled into the stores every hour**
 (`oci_metrics`): a CronJob runs `oci_pull`, a program of this repository
@@ -193,16 +194,22 @@ since Grafana keeps no volume here, so it is escrowed nowhere.
 its memory and CPU from `memory.CONTAINERS`**, metrics-server too, and a
 job's container is no row of it (`memory`); what monitoring is planned to
 take at the home site is nodes.md §4.4's. Grafana is trimmed to stay within
-that plan. It reads its datasources, the two stores, from its own chart's
+that plan. It reads its datasources, the three stores, from its own chart's
 configuration when it starts, rather than through a second sidecar watching
 for them, a Python process as large as the dashboards' one: the chart's
 checksum of that configuration is on Grafana's pod template, so a change to a
 datasource rolls Grafana and it reads them again.
 The dashboards' sidecar stays, since dashboards are declared by the components
-that own them, under the `grafana_dashboard` label (workloads.md §1). Grafana
+that own them, each in its own namespace, under the `grafana_dashboard` label
+(workloads.md §1). So whoever can write a ConfigMap in any namespace can put a
+dashboard into Grafana: the stacks' programs, an administrator of the cluster,
+and a controller whose role covers them. No role this repository writes gives
+that to an application's pod. A dashboard's queries run as the person who opens
+it. Grafana
 installs no plugin at start: by default it downloads a set from grafana.com on
 every start, into its pod's disk, so that what runs would depend on the day it
-started, and none of them reads a datasource this cluster has.
+started, and none of them reads a datasource this cluster has. The one plugin
+it does take, the log store's data source, is a volume of its pod (`grafana`).
 
 **The alert leg** is alertmanager's two receivers and the routes between
 them (`receiver_spec`, cluster/architecture.md §4.3). One is Home Assistant's
@@ -301,6 +308,7 @@ from kluster.lib.k8s import (
     namespace,
     sealed_value,
 )
+from kluster.lib.monitoring.grafana import LOGS_DATASOURCE, LOGS_DATASOURCE_TYPE, SIDECAR_LABEL
 from kluster.lib.monitoring.jobs import (
     CILIUM_AGENT_JOB,
     CILIUM_ENVOY_JOB,
@@ -566,6 +574,10 @@ RECENT_DATASOURCE = 'VictoriaMetrics'
 #: The history store as Grafana's datasource, beside the recent store's.
 HISTORY_DATASOURCE = 'VictoriaMetrics history'
 
+#: The log store as Grafana's datasource, by the name a person picks it by in
+#: Explore. A panel names it by its `uid` (`LOGS_DATASOURCE`).
+LOGS_DATASOURCE_NAME = 'VictoriaLogs'
+
 
 #: Alertmanager's constraints: the home site, since it posts to Home
 #: Assistant at Home Assistant's own address, which no cloud node has a
@@ -626,7 +638,7 @@ def stack_values(
     """The VictoriaMetrics stack chart's values, installed as `release` from `chart`.
 
     Each pod under its constraints, the chart's extras off, every container's
-    resources from `memory.CONTAINERS`, Grafana trimmed and given the two
+    resources from `memory.CONTAINERS`, Grafana trimmed and given the three
     stores as its datasources, the recent store's retention and keys, and the
     history store written to and read. `restore` holds the
     recent store's restore containers, and `grafana_values` what Grafana takes
@@ -783,13 +795,24 @@ def _stack_values(release: str, chart: ChartPin, restore: Sequence[Mapping[str, 
             # they change; the sidecar that would follow them is off.
             'sidecar': {
                 'datasources': {'enabled': False},
+                # A file of the one directory Grafana reads is named by its
+                # ConfigMap's namespace and name before its key, so no
+                # dashboard takes another's place.
+                'enableUniqueFilenames': True,
                 # The dashboards' sidecar writes them to the root of the volume
                 # it shares with Grafana, and the chart renders where Grafana
                 # reads them from this same value. The stack's default is a
                 # folder under that root which only the sidecar's first write
                 # creates, and a Grafana that starts ahead of that write logs
                 # an error for the folder it cannot read.
-                'dashboards': {'defaultFolderName': ''},
+                #
+                # It watches the ConfigMaps of every namespace, where the
+                # chart's default is its own namespace, since a component
+                # declares its dashboard in its own (workloads.md §1). The
+                # chart's ClusterRole lets it read them all already
+                # (`templates/clusterrole.yaml`, grafana chart 12.7.3).
+                # Secrets, which the default collects as well, it leaves alone.
+                'dashboards': {'defaultFolderName': '', 'searchNamespace': ['ALL'], 'resource': 'configmap'},
             },
             'datasources': {
                 'datasources.yaml': {
@@ -809,6 +832,14 @@ def _stack_values(release: str, chart: ChartPin, restore: Sequence[Mapping[str, 
                             'type': 'prometheus',
                             'access': 'proxy',
                             'url': history.url,
+                            'isDefault': False,
+                        },
+                        {
+                            'name': LOGS_DATASOURCE_NAME,
+                            'uid': LOGS_DATASOURCE,
+                            'type': LOGS_DATASOURCE_TYPE,
+                            'access': 'proxy',
+                            'url': logs.URL,
                             'isDefault': False,
                         },
                     ],
@@ -940,7 +971,8 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
     the pins the history store, `vmbackup`, `vmrestore`, the bucket's client
     and the steps that take and delete a backup's snapshot run, and
     `logs_image` and `logs_agent_image` the pins the log store and its
-    agents run.
+    agents run. `logs_datasource_image` is the pin of Grafana's data source for
+    the log store, a volume of Grafana's pod (`grafana`).
 
     `after` is what the stack is installed behind: Cilium, and the sealing
     controller, whose chart defines the receiver's SealedSecret. It is stated
@@ -1005,6 +1037,7 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
         snapshot_image: ImagePin,
         logs_image: ImagePin,
         logs_agent_image: ImagePin,
+        logs_datasource_image: ImagePin,
         oci_metrics_key: Ciphertext,
         volume_ids: pulumi.Output[dict[str, dict[str, str]]],
         vnic_ids: pulumi.Output[dict[str, str]],
@@ -1021,7 +1054,7 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
         behind = self.child_opts(depends_on=list(after))
         recent, history = stores.stores(name, stack_chart.name)
         # Refused, naming what is wrong, before anything is declared.
-        grafana_values = grafana.values(routes, client)
+        grafana_values = memory.merged(grafana.values(routes, client), grafana.plugin_values(logs_datasource_image))
 
         self.namespace = namespace(
             f'{name}-namespace',
@@ -1324,7 +1357,7 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
             metadata=k8s.meta.v1.ObjectMetaArgs(
                 name=dashboard.CONFIGMAP,
                 namespace=self.namespace.metadata.name,
-                labels=dict([dashboard.SIDECAR_LABEL]),
+                labels=dict([SIDECAR_LABEL]),
             ),
             data={dashboard.FILE: json.dumps(dashboard.model(conventions.HISTORY_STORE), indent=1)},
             opts=self.child_opts(depends_on=[self.namespace]),
@@ -1375,7 +1408,7 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
         self.log_store_policy = crds.cilium.v2.CiliumNetworkPolicy(
             f'{name}-{logs.NAME}-policy',
             metadata=k8s.meta.v1.ObjectMetaArgs(name=logs.WORKLOAD, namespace=self.namespace.metadata.name),
-            spec=logs.policy_spec(readers=[node_disks.READER]),
+            spec=logs.policy_spec(readers=[node_disks.READER, grafana.READER]),
             opts=self.child_opts(depends_on=[*after, self.namespace]),
         )
 

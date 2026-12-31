@@ -22,10 +22,9 @@ query is evaluated as of that earlier time, a subquery `offset` by the
 variable at the panel's own step, since an expression takes no `offset` of
 its own.
 
-**The component declares it as a `ConfigMap`** in Grafana's namespace,
-labeled as the stack's dashboard sidecar looks for (`SIDECAR_LABEL`), which
-watches the namespace it runs in and hands Grafana each dashboard it finds
-(rfc-007 §7.1).
+**The component declares it as a `ConfigMap`** labeled as the stack's
+dashboard sidecar looks for (`kluster.lib.monitoring.grafana.SIDECAR_LABEL`),
+which hands Grafana each dashboard it finds.
 """
 
 from __future__ import annotations
@@ -42,7 +41,6 @@ __all__ = (
     'DEFAULT_OFFSET',
     'FILE',
     'OFFSET_VARIABLE',
-    'SIDECAR_LABEL',
     'TITLE',
     'UID',
     'earlier',
@@ -57,11 +55,6 @@ UID = 'control-planes'
 #: The `ConfigMap` holding it, and its file there.
 CONFIGMAP = 'dashboard-control-planes'
 FILE = 'control-planes.json'
-
-#: The label, and its value, the stack's dashboard sidecar collects a
-#: `ConfigMap` by (`values.yaml`, `grafana.sidecar.dashboards`, L2124-2125 at
-#: stack chart 0.91.2).
-SIDECAR_LABEL = ('grafana_dashboard', '1')
 
 #: The variable a panel's second period is offset by, and its first value.
 OFFSET_VARIABLE = 'offset'

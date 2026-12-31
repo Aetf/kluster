@@ -38,13 +38,49 @@ start on a node, or what they buffered while the store was away. Its row
 says how the two figures were read (`memory.LOG_STORE`).
 
 **Who reaches its port** is a policy of its own (`policy_spec`): the scraper,
-the namespace's log agents, the pods the component names as its readers, and
-every other node, which is how an API server on another node arrives with a
-request of someone at the workstation, through its service proxy. Every other
-pod is refused, the other pods of the monitoring namespace among them. The
-store's own node is the one peer no policy decides: Cilium admits it whatever
-the policies say (`kluster.lib.k8s.application_namespace`), which is how the
-kubelet's probes, and an API server on that node, arrive.
+the namespace's log agents and every other node, which is how an API server on
+another node arrives with a request of someone at the workstation, through its
+service proxy; and the pods the component names as its readers, to the paths
+that read alone (`READING_PATHS`). Every other pod is refused, the other pods
+of the monitoring namespace among them. The store's own node is the one peer no
+policy decides: Cilium admits it whatever the policies say
+(`kluster.lib.k8s.application_namespace`), which is how the kubelet's probes,
+and an API server on that node, arrive.
+
+**A reader reads and does nothing else.** The store's port takes lines under
+any pod's name (`/insert/`) and has endpoints that manage it (`/internal/`),
+which detach a day's partition among other things and which this store sets no
+key on. Grafana passes on what its people ask it for, by rules of its own and
+its plugin's, and the policy is what holds whatever they let through. So a
+reader's request is read by the Envoy of the store's node, which answers `403`
+for any path outside `READING_PATHS`, while the scraper's, the agents' and the
+nodes' requests go to the store as they are: Cilium redirects by peer
+(`makeMapStateEntry`, `pkg/policy/l4.go` L672-701 at v1.20.4). So while that
+Envoy is away, or cannot read Cilium's maps, the readers get no answer, and
+the others notice nothing (operations.md §12.5). Nothing under
+those paths writes or deletes (`selectHandler`, `app/vlselect/main.go`
+L189-277 at VictoriaLogs v1.56.0), and a query cannot either, since the
+language it is written in only reads. Deleting is an endpoint of its own,
+`/delete/`, which the store refuses to everybody unless it is started with
+`-delete.enable`, which this one is not.
+
+**What a query costs is bounded at the store**, at VictoriaLogs' own defaults
+and by the container's limits, whoever asks. The store sees one CPU
+(`memory.LOG_STORE_CACHES`), so it runs two queries at once
+(`-search.maxConcurrentRequests`), a third waits up to 10 seconds for its turn,
+and each ends after 30 (`-search.maxQueryDuration`); their state in memory is
+half the bound on the caches (`memory.LOG_STORE_CACHES`), past which a query is
+refused. Those times are each try's for a reader the policy holds to
+`READING_PATHS`: Envoy sends a request that was answered `5xx` up to three
+times more (`http-retry-count`, `pkg/envoy/model.go` L1048-1052 at v1.20.4),
+and a query past its time is answered so. Together they take no more than the
+container's half a core, on whichever node the store stands. Lines followed as
+they arrive (`/select/logsql/tail`) count as no query and share that CPU. The
+store ends them with their reader alone, and Envoy after five minutes with no
+line and after an hour in any case (`http-stream-idle-timeout` and
+`http-request-timeout`, `pkg/envoy/config/config.go` L115-120 there). A query that reads much from the disk reads it uncapped, since
+the pod's blockio class caps writes alone. While queries take the CPU, the
+store takes the agents' lines more slowly, which they buffer.
 
 **An API server arrives as its node**, `REMOTE_NODE_ENTITY`, and not as the
 `kube-apiserver` identity. Under the cluster's tunnel routing
@@ -211,6 +247,7 @@ __all__ = (
     'KERNEL_LOG',
     'NAME',
     'PORT',
+    'READING_PATHS',
     'REFUSED',
     'RETENTION',
     'ROWS_DROPPED',
@@ -241,6 +278,11 @@ PORT = 9428
 
 #: Where the store answers, inside the cluster: its Service, at its port.
 URL = f'http://{WORKLOAD}.{conventions.MONITORING_NAMESPACE}.svc:{PORT}'
+
+#: The paths the store answers its readers at, as a policy writes them: an
+#: expression the whole of a request's path matches, its query string with it.
+#: Everything VictoriaLogs serves under `/select/` reads.
+READING_PATHS = '/select/.*'
 
 #: How long the store keeps a line: the recent metrics store's retention.
 RETENTION = stores.RECENT_RETENTION
@@ -445,10 +487,17 @@ def agent_spec(*, image: ImagePin) -> dict[str, object]:
     }
 
 
-def policy_spec(*, readers: Sequence[conventions.PolicyPeer]) -> crds.cilium.v2.CiliumNetworkPolicySpecArgs:
-    """The policy on the store's pods: its port, over TCP, to the scraper, the namespace's log agents, `readers` and every other node.
+def _endpoints(
+    *peers: conventions.PolicyPeer,
+) -> list[crds.cilium.v2.CiliumNetworkPolicySpecIngressFromEndpointsArgs]:
+    return [crds.cilium.v2.CiliumNetworkPolicySpecIngressFromEndpointsArgs(match_labels=it.selector) for it in peers]
 
-    `readers` are pods that query the store. Another node is how an API server
+
+def policy_spec(*, readers: Sequence[conventions.PolicyPeer]) -> crds.cilium.v2.CiliumNetworkPolicySpecArgs:
+    """The policy on the store's pods: its port, over TCP, to the scraper, the namespace's log agents and every other node, and its reading paths there to `readers`.
+
+    `readers` are pods that query the store, each held to `READING_PATHS` by
+    a rule on its requests (the module's docstring). Another node is how an API server
     there arrives with a request made at the workstation, and with it every
     process in that node's host network namespace (the module's docstring says
     why nothing narrower exists). Each policy peer is matched on its label and
@@ -458,22 +507,24 @@ def policy_spec(*, readers: Sequence[conventions.PolicyPeer]) -> crds.cilium.v2.
     it is left off.
     """
     agents = conventions.PolicyPeer(conventions.MONITORING_NAMESPACE, AGENT_LABELS)
-    port = [
+    ports = [crds.cilium.v2.CiliumNetworkPolicySpecIngressToPortsPortsArgs(port=str(PORT), protocol='TCP')]
+    port = [crds.cilium.v2.CiliumNetworkPolicySpecIngressToPortsArgs(ports=ports)]
+    reading = [
         crds.cilium.v2.CiliumNetworkPolicySpecIngressToPortsArgs(
-            ports=[crds.cilium.v2.CiliumNetworkPolicySpecIngressToPortsPortsArgs(port=str(PORT), protocol='TCP')]
+            ports=ports,
+            rules=crds.cilium.v2.CiliumNetworkPolicySpecIngressToPortsRulesArgs(
+                http=[crds.cilium.v2.CiliumNetworkPolicySpecIngressToPortsRulesHttpArgs(path=READING_PATHS)]
+            ),
         )
     ]
     return crds.cilium.v2.CiliumNetworkPolicySpecArgs(
-        description='Admit the scraper, the log agents, the readers and every other node to the log store, at its port alone.',
+        description='Admit the scraper, the log agents and every other node to the port of the log store, and the readers to its reading paths there.',
         endpoint_selector=crds.cilium.v2.CiliumNetworkPolicySpecEndpointSelectorArgs(match_labels=dict(STORE_LABELS)),
         ingress=[
             crds.cilium.v2.CiliumNetworkPolicySpecIngressArgs(
-                from_endpoints=[
-                    crds.cilium.v2.CiliumNetworkPolicySpecIngressFromEndpointsArgs(match_labels=peer.selector)
-                    for peer in (conventions.SCRAPER, agents, *readers)
-                ],
-                to_ports=port,
+                from_endpoints=_endpoints(conventions.SCRAPER, agents), to_ports=port
             ),
+            crds.cilium.v2.CiliumNetworkPolicySpecIngressArgs(from_endpoints=_endpoints(*readers), to_ports=reading),
             crds.cilium.v2.CiliumNetworkPolicySpecIngressArgs(from_entities=[REMOTE_NODE_ENTITY], to_ports=port),
         ],
         enable_default_deny=crds.cilium.v2.CiliumNetworkPolicySpecEnableDefaultDenyArgs(ingress=True, egress=False),

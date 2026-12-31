@@ -313,6 +313,7 @@ async def main() -> None:
         snapshot_image=versions.image['metrics-snapshot'],
         logs_image=versions.image['logs-store'],
         logs_agent_image=versions.image['logs-agent'],
+        logs_datasource_image=versions.image['logs-datasource'],
         oci_metrics_key=sealed_ciphertext(conventions.sealed.OCI_METRICS, sealed),
         volume_ids=stack_volumes.volume_ids(physical, conventions.PHYSICAL_OUTPUTS.volume_ids),
         vnic_ids=stack_vnics.vnic_ids(physical, conventions.PHYSICAL_OUTPUTS.vnic_ids),

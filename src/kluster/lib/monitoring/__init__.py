@@ -1,8 +1,9 @@
-"""The monitoring stack's definitions a script can read as well as the component, kept out of the component for that.
+"""The monitoring stack's definitions that something beside its component reads, kept out of the component for that.
 
-`kluster.components.monitoring` declares the monitoring stack, and a script
-imports no component (docs/style/pulumi.md, "Layering"), so what the two of
-them read lives here:
+`kluster.components.monitoring` declares the monitoring stack. A script
+imports no component (docs/style/pulumi.md, "Layering"), and an application
+that declares a dashboard needs none of what declares the stack, so what
+either reads as well as the component lives here:
 
 -   `readings`: what the control planes and the workloads are measured by,
     each reading defined once, which the component's recording rules, SLO
@@ -12,6 +13,7 @@ them read lives here:
     scraped at.
 -   `selectors`: which series a PromQL expression selects, which the rules'
     scrape-target family and `perf` both read off an expression.
+-   `grafana`: what a dashboard names of the Grafana that shows it.
 -   `vmsingle`: how the operator names a vmsingle's Deployment, Service and
     claim, and the port it serves one at, which the component's stores and a
     reader outside the program address a store by.

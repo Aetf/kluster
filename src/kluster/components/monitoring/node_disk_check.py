@@ -118,8 +118,9 @@ SILENCE = dt.timedelta(days=7)
 #: say what was hit.
 QUOTED = 5
 
-#: How long the store may take to answer. Wall-clock: it ends a query at 30 s,
-#: and one past this is a store that did not answer.
+#: How long an answer may take. Wall-clock. The store ends a query at 30 s, and
+#: the Envoy in front of it asks one that ended so again (`logs`), so a query
+#: too slow for the store runs into this, without the store's word for it.
 _TIMEOUT = 60
 
 

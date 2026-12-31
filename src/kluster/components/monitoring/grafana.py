@@ -1,4 +1,4 @@
-"""Grafana's route and its sign-in: what the monitoring component declares from its roll of route rows and its client.
+"""Grafana's route, its sign-in and its plugin: what the monitoring component declares from its roll of route rows, its client and the plugin's image.
 
 **Grafana answers at its row's name.** The component is handed a roll of route
 rows, each a `Route` of `conventions.routes`, held by the legacy VPS or not,
@@ -30,12 +30,44 @@ A client is refused unless the roll gives Grafana the address the client is
 served at (`Client.served`), since the portal sends a browser back under that
 address and Grafana sends it under its own. Handed no client, Grafana's values
 carry no sign-in and the component reads no sealed value for one.
+
+**Grafana reads the log store through a plugin**, its data source for
+VictoriaLogs, which Grafana does not come with. The plugin is an image of its
+own, holding nothing else, and Grafana's pod mounts that image as a volume
+where Grafana looks for its plugins (`plugin_values`). So a start downloads
+no plugin, and what runs is the pin's. Grafana checks the plugin's files
+against Grafana Labs' signature at each start, and leaves out a plugin that
+does not hold; the image is built from a release that does
+(`docker/victorialogs-datasource.Containerfile`). Grafana runs the plugin's
+binary as a process of its own, in the same container and within its limits
+(`memory.GRAFANA`).
+
+**The plugin's process runs with what that container holds**, the pod's service
+account among it, whose role is the chart's and reads every ConfigMap and every
+Secret of the cluster. That is accepted under threat-model.md §4 on its second
+clause: the actor is a poisoned release (§2.5), and the operator from the same
+publisher already holds every Secret of the cluster through its `ClusterRole`.
+The dashboards' sidecar needs the ConfigMaps alone, and no value of the chart
+takes the Secrets out of the rule while the sidecar runs: `rbac.namespaced`
+narrows it to one namespace with both kinds, and `rbac.extraClusterRoleRules`
+adds to it (`templates/clusterrole.yaml` and `templates/role.yaml`, grafana
+chart 12.7.3). Only a role of our own in its place would.
+
+**Whoever has a role in Grafana reads every line the store holds**, of every
+container and of the nodes' kernels: Grafana's open-source release gives a
+data source to every member of the organization alike. That is the members of
+the groups of `ROLES` whom the portal lets in, with a second factor, by the
+groups its own policy for Grafana names (`conventions.sso.CLIENTS`). A line is whatever a program printed, so it can
+hold a secret that its program did not keep out of its log. What Grafana can do
+at the store beyond reading is held by the store's policy, and not by a role
+(`logs.policy_spec`).
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 
 from kluster import conventions
 from kluster.components.apps import issuer_aliases
@@ -44,10 +76,12 @@ from kluster.components.apps.sign_in import SignIn, refuse_sign_in
 from kluster.components.monitoring import memory
 from kluster.conventions.routes import Held, Route
 from kluster.lib.k8s import Ciphertext
+from kluster.lib.versions import ImagePin
 
 __all__ = (
     'GRAFANA_PORT',
     'GRAFANA_SIGN_IN',
+    'READER',
     'ROLES',
     'SECRETS_DIR',
     'TOKEN_FILTER_CHART_LINE',
@@ -55,6 +89,7 @@ __all__ = (
     'PortalClient',
     'address',
     'backend',
+    'plugin_values',
     'role_attribute_path',
     'server_values',
     'service',
@@ -69,6 +104,18 @@ type GrafanaRoute = Route | Held[Route]
 #: (`values.yaml` `service.port`, grafana chart 12.7.3).
 GRAFANA_PORT = 80
 
+#: Grafana's pods, as the log store's policy admits them: by the label the
+#: grafana chart gives them (`grafana.selectorLabels`, `templates/_helpers.tpl`,
+#: grafana chart 12.7.3).
+READER = conventions.PolicyPeer(
+    conventions.MONITORING_NAMESPACE, MappingProxyType({'app.kubernetes.io/name': 'grafana'})
+)
+
+#: Where Grafana looks for the plugins that are not its own, a directory each:
+#: the grafana chart's setting (`values.yaml` `grafana.ini.paths.plugins`,
+#: grafana chart 12.7.3).
+_PLUGINS_DIR = '/var/lib/grafana/plugins'
+
 #: What Grafana's server holds fixed of its sign-in: the path its generic
 #: OAuth login sends a browser back to, and the `groups` scope, whose claim
 #: its roles are read from (`ROLES`). The scopes it asks for, the token
@@ -78,7 +125,9 @@ GRAFANA_SIGN_IN = SignIn(paths=('/login/generic_oauth',), scopes=(conventions.ss
 
 #: Grafana's role for a subject, by the first group of these that holds it, as
 #: the legacy cluster's Grafana maps them; a subject in none of them is
-#: refused (`role_attribute_strict`). `GrafanaAdmin` is the server's own
+#: refused (`role_attribute_strict`). Any of these roles reads every
+#: container's log (the module's docstring), so a group added here is one
+#: whose members may. `GrafanaAdmin` is the server's own
 #: administrator, which Grafana assigns from the mapping only where
 #: `allow_assign_grafana_admin` is on.
 ROLES: tuple[tuple[str, str], ...] = (
@@ -240,6 +289,22 @@ def sign_in_values(client: PortalClient) -> dict[str, object]:
     if aliases := issuer_aliases(issuer):
         values['hostAliases'] = [{'ip': alias.ip, 'hostnames': alias.hostnames} for alias in aliases]
     return values
+
+
+def plugin_values(image: ImagePin) -> dict[str, object]:
+    """Grafana's values for the plugin in `image`: the image as a read-only volume, mounted as Grafana's directory of plugins.
+
+    An image volume holds the image's files as they are, with nothing run to
+    put them there. Grafana runs the plugin's binary from it, which the
+    volume allows: containerd mounts it read-only and not `noexec`
+    (`internal/cri/server/container_image_mount.go` at v2.2.10).
+    """
+    name = 'plugins'
+    return {
+        # The one of the chart's lists of volumes that takes any kind of source.
+        'extraContainerVolumes': [{'name': name, 'image': {'reference': str(image), 'pullPolicy': 'IfNotPresent'}}],
+        'extraVolumeMounts': [{'name': name, 'mountPath': _PLUGINS_DIR, 'readOnly': True}],
+    }
 
 
 def values(routes: Sequence[GrafanaRoute], client: PortalClient | None) -> dict[str, object]:

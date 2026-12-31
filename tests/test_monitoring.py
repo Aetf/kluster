@@ -77,6 +77,7 @@ from kluster.components.monitoring import (
     dashboard,
     grafana,
     issues,
+    logs,
     memory,
     rules,
     scrape_jobs,
@@ -383,9 +384,9 @@ def test_each_store_writes_in_the_class_that_caps_what_it_writes_to_the_disk_etc
     """
     recent = _values(applied)['vmsingle']['spec']
     history = _history(applied)['spec']
-    logs = _log_store(applied)['spec']
+    log_store = _log_store(applied)['spec']
 
-    for spec in (recent, history, logs):
+    for spec in (recent, history, log_store):
         annotations = spec['podMetadata']['annotations']
         assert annotations[conventions.BLOCKIO_POD_ANNOTATION] == conventions.ETCD_DISK_WRITER.name
 
@@ -1729,10 +1730,11 @@ def _offset(expr: str) -> str:
 
 
 def test_the_dashboard_is_a_configmap_the_charts_sidecar_hands_to_grafana(applied: Run) -> None:
-    """The stack's sidecar collects a `ConfigMap` labeled `grafana_dashboard: "1"` in the namespace it runs in.
+    """The stack's sidecar collects a `ConfigMap` labeled `grafana_dashboard: "1"`, in every namespace.
 
     `values.yaml`, `grafana.sidecar.dashboards`, at stack chart 0.91.2, with
-    the grafana chart's `searchNamespace` left unset (12.7.3).
+    `searchNamespace` at the value the grafana chart reads as every one
+    (12.7.3): an application declares its dashboard in its own.
     """
     (declared,) = [
         it for it in applied.monitor.of_type(CONFIGMAP) if it.inputs['metadata'].get('name') == dashboard.CONFIGMAP
@@ -1740,10 +1742,10 @@ def test_the_dashboard_is_a_configmap_the_charts_sidecar_hands_to_grafana(applie
     metadata = declared.inputs['metadata']
 
     assert metadata['labels'] == {'grafana_dashboard': '1'}
-    assert metadata['namespace'] == conventions.MONITORING_NAMESPACE
-    # The values leave what the sidecar collects at those defaults.
-    collected = {'enabled', 'label', 'labelValue', 'resource', 'resourceName', 'searchNamespace'}
-    assert collected.isdisjoint(_values(applied)['grafana']['sidecar'].get('dashboards', {}))
+    sidecar = _values(applied)['grafana']['sidecar']['dashboards']
+    assert (sidecar['resource'], sidecar['searchNamespace']) == ('configmap', ['ALL'])
+    # The values leave the rest of what the sidecar collects at those defaults.
+    assert {'enabled', 'label', 'labelValue', 'resourceName'}.isdisjoint(sidecar)
 
 
 def test_every_reading_has_a_panel_computing_it_and_an_earlier_period_from_the_history(
@@ -2659,6 +2661,30 @@ def test_grafana_reads_the_history_store(applied: Run) -> None:
 
     assert history['type'] == 'prometheus'
     assert not history['isDefault']
+
+
+def test_a_reader_of_the_log_store_reaches_the_paths_that_read_and_no_other(applied: Run) -> None:
+    """Grafana and the disk check get an answer to a query, and to nothing that writes a line or manages the store.
+
+    A path is matched whole, its query string with it, as Envoy matches the
+    rule Cilium writes from the policy (`getHTTPRule`,
+    `pkg/envoy/policy/envoy_l7_rules_translator.go` at v1.20.4). The paths are
+    those VictoriaLogs v1.56.0 serves. Whoever sends lines is held to no path.
+    """
+    (policy,) = _named(applied, POLICY, logs.WORKLOAD)
+    paths: dict[str, list[str]] = {}
+    for rule in policy['spec']['ingress']:
+        http = [it['path'] for ports in rule['toPorts'] for it in ports.get('rules', {}).get('http', [])]
+        paths |= {it['matchLabels']['app.kubernetes.io/name']: http for it in rule.get('fromEndpoints', [])}
+
+    assert paths.pop('vlagent') == paths.pop('vmagent') == []
+    assert paths.keys() == {'grafana', schedule.NODE_DISK_CHECK.cronjob}
+    for allowed in paths.values():
+        (path,) = allowed
+        assert re.fullmatch(path, '/select/logsql/query?query=*&limit=1')
+        assert re.fullmatch(path, '/select/buildinfo')
+        for refused in ('/insert/jsonline', '/internal/partition/detach?name=x', '/delete/run_task', '/metrics'):
+            assert not re.fullmatch(path, refused), refused
 
 
 #: The release each metrics store and its backups run, as `update_crds` recorded the

@@ -113,8 +113,9 @@ class Container:
 
 
 _GRAFANA_START = (
-    'a start of Grafana 13.1.1 under podman on the i9 host the worker runs on, read 2026-12-13 with a database '
-    'of its own made afresh, its binary charged to it, and timed to its first `/api/health` 200'
+    'a start of Grafana 13.1.1 with the plugin of the log store, 0.36.1, under podman on the i9 host the worker '
+    'runs on, read 2026-12-31 with a database of its own made afresh, its files charged to it, and timed to its '
+    'first `/api/health` 200'
 )
 
 #: Grafana itself, its Go runtime collecting at `GRAFANA_GOGC`. The chart sets
@@ -125,14 +126,26 @@ _GRAFANA_START = (
 #: as it nears the limit, does not help before it. The readings stay under the
 #: threshold. Its CPU comes in bursts of queries while a dashboard is open;
 #: between them it idles. A start maps its 487.6 MiB binary and runs the
-#: bundled plugins' own processes, whose pages the kernel charges to it beside
-#: its heap.
+#: bundled plugins' own processes and that of the log store's plugin
+#: (`grafana.plugin_values`), whose pages the kernel charges to it beside its
+#: heap.
+#:
+#: What a query of the log store returns is held whole here, by the plugin's
+#: process and by Grafana's. A page asks for 1,000 lines unless its options
+#: say otherwise, and for 10,000 at the most (`LOGS_LIMIT_HARD_CAP`,
+#: `src/constants.ts` of the plugin at v0.36.1), which is far inside the
+#: limit: an answer of 20,000 took the container's own memory to 304 MiB. The
+#: plugin's download of a whole answer passes in pieces and is not held. Only
+#: a request written by hand asks for more: 100,000 lines, 75 MB, took it to
+#: 469 MiB, so several times that is stopped at the limit. That ends the
+#: container, which starts again, and nothing but the pages open in it is
+#: lost: no alert is evaluated here.
 GRAFANA = Container(
     'grafana',
     STACK_CHART,
     ('grafana', 'resources'),
     Resources(
-        Memory(request=144, limit=640),
+        Memory(request=160, limit=640),
         Cpu(request=15, limit=750),
         Measured(
             working_set=484.7,
@@ -145,9 +158,9 @@ GRAFANA = Container(
             window=_DAY_OVER,
             source=_READ_IN,
             start=Start(
-                memory=497.2,
+                memory=554,
                 cpu_limit=750,
-                seconds=8.0,
+                seconds=3.3,
                 window=150,
                 nodes=(NodeClass.WORKER,),
                 source=_GRAFANA_START,
@@ -157,7 +170,9 @@ GRAFANA = Container(
                 ),
             ),
             note=(
-                'its own memory had a median of 141.4 MiB, so most of the working set is page cache, and its CPU rate '
+                'its own memory had a median of 141.4 MiB, so most of the working set is page cache. That is without the '
+                "log store's plugin, whose process adds about 15 MiB of its own while it idles, read beside the start, "
+                'so the request is the sum of the two. Its CPU rate had '
                 f'a 99th percentile of 0.0138 cores. Its pod is held to no node class: over {_READ_OVER} it ran on '
                 'both under the same CPU limit, and its rate peaked at 0.0537 cores'
             ),

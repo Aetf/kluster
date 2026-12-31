@@ -237,11 +237,12 @@ classes its objects fall into (§1.2):
     table there and a job's or a restore's beside it, since the scheduler
     may place every pod but those four on a cloud node;
     how the figures are sized is nodes.md §4.4. Grafana stays within the plan by
-    reading its data sources, the two stores, from its own chart's
+    reading its data sources, the three stores, from its own chart's
     configuration when it starts, which rolls it when they change,
     rather than through a second sidecar, and by downloading no plugin
-    at start. **Two stores keep what is scraped**, so that every period
-    of the last two years compares with every other
+    at start: the one it takes is a volume of its pod (below). **Two
+    stores keep what is scraped**, so that every period of the last two
+    years compares with every other
     ([Aetf/kluster-ops#790](https://github.com/Aetf/kluster-ops/issues/790)).
     The chart's vmsingle is the *recent* store: every series, kept 31
     days. The *history* store is a second vmsingle the component
@@ -379,8 +380,9 @@ classes its objects fall into (§1.2):
     `VictoriaLogs` asks to find. The two newest days are
     kept whatever they take, so the bound holds while two days' lines
     fit in it. **A policy of its own admits to its port** the scraper,
-    the monitoring namespace's log agents, the check of the nodes' disks
-    below and every other node, and refuses every other pod, the
+    the monitoring namespace's log agents and every other node, admits its
+    readers, Grafana and the check of the nodes' disks below, to the
+    paths that read alone, and refuses every other pod, the
     namespace's others among them. Another node is how an API server there
     arrives with the request of a reader at the workstation, through its
     service proxy: under the cluster's tunnel routing that request leaves
@@ -395,9 +397,44 @@ classes its objects fall into (§1.2):
     cilium component leaves off (`components/monitoring/logs.py`). That
     policy is what guards the store's management endpoints, which detach
     a day's partition among other things and which this store sets no
-    key on. Whoever reads the store reads the kernel log of every node,
-    which names the node's devices and addresses of the home network and
-    which is otherwise read through Talos' API or from the node itself.
+    key on, and the one that takes lines, under any pod's name. It holds
+    Grafana off both, whatever Grafana passes on for the people who use
+    it: a reader's request goes through the Envoy of the store's node,
+    which answers `403` outside the reading paths. While that Envoy is
+    away the readers get no answer, and the scraper, the agents and the
+    other nodes, whose requests do not cross it, notice nothing. No query
+    deletes, and the endpoint that does is off.
+    **Grafana reads the store**, as its data source `VictoriaLogs`, and
+    is how a person reads it without a workstation. The data source is a
+    plugin of the store's publisher. It is an image of this repository's
+    that holds nothing else ([ci.md](../framework/ci.md) §4), mounted into
+    Grafana's pod as a volume, so a start downloads nothing.
+    **Whoever has a role in Grafana reads every line the store holds**, of
+    every container and every node's kernel, since Grafana's open-source
+    release gives a data source to all its members alike. Those are the
+    members of `admins`, `dev` and `grafana-users` whom the portal lets
+    in, with a second factor. Its policy for Grafana names `admins`,
+    `users` and `grafana-users`. **A line is what a program printed, so
+    it can hold a secret**: a program that prints an address it was given
+    prints the key inside it, as a torrent server does with the passkey in
+    a tracker's address. So those groups are given to nobody who may not
+    see that ([operations.md](../operations.md) §10.3), and a program's
+    log goes to its output with that in mind.
+    The kernel logs name the nodes' devices and addresses of the home
+    network, and are otherwise read through Talos' API or from the node
+    itself.
+    **A heavy query is bounded at the store.** It runs two queries at
+    once, each for 30 seconds at the most, with a bound on what their
+    state takes of its memory and within its half a core, so the node it
+    stands on gives a query no more than that. Envoy asks a reader's
+    query that failed at the store up to three times more, so one that is
+    too slow takes that time over again. The agents buffer what the store
+    is slower to take meanwhile. A page of Grafana's asks for 1,000 lines
+    unless its options say otherwise, and for 10,000 at the most. Only a
+    request written by hand asks for more, and an answer of several
+    hundred thousand lines ends Grafana's container, which starts again
+    with nothing lost but the open pages
+    (`components/monitoring/memory.py`).
     The store's memory, a 64 Mi request, is a line of its own in the
     same table, beside the history store's (nodes.md §4.4), read once the
     agents' first backlog was in. Its caches are bounded by a figure of
@@ -571,7 +608,8 @@ classes its objects fall into (§1.2):
     a tier and a playbook ([operations.md](../operations.md) §8 and
     §13); and
     the `Control planes` dashboard, a `ConfigMap` the chart's dashboard
-    sidecar hands to Grafana, with a row per resource and a panel per
+    sidecar hands to Grafana, as it does each that a component declares in
+    its own namespace ([workloads.md](workloads.md) §1), with a row per resource and a panel per
     reading. A panel computes its reading's expression over the history
     store, so it draws every period the history holds, series imported
     after their minute included, under one definition; beside it, the

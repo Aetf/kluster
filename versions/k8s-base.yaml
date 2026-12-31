@@ -68,6 +68,11 @@ versions:image-metrics-snapshot: docker.io/curlimages/curl:8.23.0@sha256:3fb7e13
 # a renovate group of their own. Each digest is the image index's.
 versions:image-logs-store: docker.io/victoriametrics/victoria-logs:v1.56.0@sha256:66f069eca6c23ac2480e4344df62e70875834d90659d54897ab8ab46380ab673
 versions:image-logs-agent: docker.io/victoriametrics/vlagent:v1.56.0@sha256:e23adaea225dfbccb1c7667779e48389225b398570485b43d587e00c46312063
+# Grafana's data source for the log store, a plugin of the store's publisher,
+# built by this repository (`docker/victorialogs-datasource.conf`): a volume of
+# Grafana's pod that starts nothing itself (`components/monitoring/grafana.py`).
+# The digest is the image index's.
+versions:image-logs-datasource: ghcr.io/aetf/victorialogs-datasource:0.36.1@sha256:2ee0c466d47f5625567133c198f11472e41f9e8a3a44ac549ffa25bbeb62ae15
 # The runtime the pull of OCI's volume and VNIC series runs in: the interpreter
 # and the `oci` SDK, built by this repository (`docker/oci-sdk.conf`), with
 # the program a ConfigMap of the monitoring component's. The digest is the

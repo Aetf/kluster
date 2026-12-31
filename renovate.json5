@@ -598,6 +598,7 @@
       groupSlug: 'victoriametrics',
       prBodyNotes: [
         'A release of the stack chart may move the operator its `victoria-metrics-operator` dependency installs. If it does, move `VICTORIA_METRICS_OPERATOR` in `tests/pinned_image.py` in this pull request to the tag `packages/crds/app-versions.json` holds under `subcharts` once `update_crds` has run on the branch, and to the digest the registry serves for it; `test_the_operators_pin_names_the_release_the_stack_chart_installs` and `test_the_operator_image_the_tripwire_runs_is_the_release_the_stack_chart_installs` are red until then.',
+        'A release of the stack chart may move Grafana too. No check runs the log store\'s plugin under it: after the apply, open the dashboard `qBittorrent`. A panel that names an error, or a data source that is not found, is the plugin, whose newer release `docker/victorialogs-datasource.conf` pins.',
       ],
     },
     {
@@ -1540,6 +1541,32 @@
       prBodyNotes: [
         'This has a date to reach the runners by, with its merge and then with the move of the image\'s pin. GitHub refuses a runner that is not updated within 63 days of a newer release being available, a patch included, and right away where that release is a critical security update ([its documents](https://docs.github.com/en/actions/reference/runners/self-hosted-runners#runner-software-updates-on-self-hosted-runners)). A refusal takes every runner down at once, and no job fails to say it: each waits in the queue. docs/framework/ci.md §4 says how to read the day.',
         'Upstream publishes an image for a pre-release too: read on [its releases](https://github.com/actions/runner/releases) that this is none. Read also whether the image is still on Ubuntu 24.04, by `FROM` in `images/Dockerfile` at the new tag. Another one brings another podman, and the settings in `docker/actions-runner.Containerfile` each say what lets them go.',
+      ],
+    },
+    {
+      // The image of Grafana's data source for the log store, out of the
+      // in-cluster group and into one of its own: what tells whether it fits is
+      // a look at Grafana after its apply, which a pull request that moves
+      // every chart would bury, and it waits on no other pin. A rebuild under
+      // one version stays with the other self-built images', in the rule above.
+      //
+      // Position is load-bearing, as for the Cilium rule: this sits *after*
+      // the in-cluster rule, so its group wins.
+      matchFileNames: [
+        'versions/k8s-base.yaml',
+      ],
+      matchDepNames: [
+        'ghcr.io/aetf/victorialogs-datasource',
+      ],
+      matchUpdateTypes: [
+        'major',
+        'minor',
+        'patch',
+      ],
+      groupName: 'victorialogs-datasource',
+      groupSlug: 'victorialogs-datasource',
+      prBodyNotes: [
+        'This replaces the plugin by which Grafana reads the log store, and restarts Grafana. After the apply, open the dashboard `qBittorrent`: a panel that names an error, or a data source that is not found, is the plugin.',
       ],
     },
     {
