@@ -16,10 +16,11 @@ the same member.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from enum import nonmember, unique
 from types import MappingProxyType
 
-from kluster.conventions.identity import Name
+from kluster.conventions.identity import STACK_NAMES, Name
 
 #: The name a cloud node's boot volume is under in `volume_ids`, beside the rows
 #: of `cloud.NODE_VOLUMES`, so no row may take it.
@@ -125,3 +126,15 @@ class _DnsOutputs(Name):
 
 
 DNS_OUTPUTS = _DnsOutputs
+
+#: Which stacks' outputs each stack reads: one row for each reader. The apply of
+#: a stack named here comes ahead of its reader's (framework/pulumi.md §3.1), so
+#: a new read is a row here first, and `kluster.lib.stacks.reference` refuses a
+#: read that has none.
+STACK_READS: Mapping[str, frozenset[str]] = MappingProxyType(
+    {
+        STACK_NAMES.dns: frozenset({STACK_NAMES.physical}),
+        STACK_NAMES.k8s_base: frozenset({STACK_NAMES.physical, STACK_NAMES.dns}),
+        STACK_NAMES.apps: frozenset({STACK_NAMES.physical, STACK_NAMES.dns}),
+    }
+)

@@ -454,7 +454,7 @@ from kluster.conventions.identity import (
     STATE_BACKEND,
     StateHome,
 )
-from kluster.conventions.outputs import BOOT_VOLUME, DNS_OUTPUTS, PHYSICAL_OUTPUTS
+from kluster.conventions.outputs import BOOT_VOLUME, DNS_OUTPUTS, PHYSICAL_OUTPUTS, STACK_READS
 from kluster.conventions.providers import (
     B2_ACCOUNT,
     CLOUDFLARE_ACCOUNT,
@@ -643,6 +643,7 @@ __all__ = (
     'SITE_ULA',
     'SNAPSHOT_CONTROLLER_NAMESPACE',
     'STACK_NAMES',
+    'STACK_READS',
     'STANDARD',
     'STATE_BACKEND',
     'STATE_DUMP_PREFIX',

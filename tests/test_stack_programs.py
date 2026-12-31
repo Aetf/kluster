@@ -450,6 +450,18 @@ async def dns_run() -> Physical:
     return monitor
 
 
+def test_each_program_references_the_stacks_its_row_of_the_census_names(
+    applied: dict[str, Run], dns_run: Physical
+) -> None:
+    """The deploy chain orders its applies by the census, so a reference made past `stacks.reference` would be missed."""
+    runs: dict[str, Physical] = {**applied, conventions.STACK_NAMES.dns: dns_run}
+
+    assert {
+        name: {reference.name.rpartition('/')[2] for reference in run.of_type('pulumi:pulumi:StackReference')}
+        for name, run in runs.items()
+    } == conventions.STACK_READS
+
+
 @pytest.mark.asyncio
 async def test_dns_apps_and_k8s_base_open_cloudflare_with_the_zones_token_only_where_its_row_delivers_it(
     applied: dict[str, Run], dns_run: Physical
