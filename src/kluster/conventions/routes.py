@@ -748,10 +748,10 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
             ports=(Port('jellyfin-discovery', 7359, Transports.UDP, media=Heard()),),
         ),
         # The anime library's metadata server (rfc-008 §5.6), at home on `lan`
-        # alone, since its own sign-in is all that guards it. The web
-        # interface in the pinned image (Shoko-WebUI 2.5.1) keeps a SignalR
-        # connection to the server's `/signalr/aggregate`, a socket or a long
-        # poll, open for as long as a page is.
+        # alone, since its own sign-in is all that guards it. Its web
+        # interface keeps a SignalR connection to the server's
+        # `/signalr/aggregate`, a socket or a long poll, open for as long as a
+        # page is.
         'shoko': Exposure(routes=(Route('shoko', lan=REWRITE, answers=Answers.HELD_OPEN),)),
         # The media library shared with people outside the home
         # (declarative/workloads.md §4), behind the portal's HTTP Basic, for

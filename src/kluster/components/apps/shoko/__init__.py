@@ -5,7 +5,39 @@ database, AniDB, and serves what it learns through its web interface and its
 API. It is reached by its route row alone, which the Gateway terminates TLS for,
 speaking plain HTTP to the pod. **Its own sign-in is all that guards its
 interface**, so a row whose `internet` side asks the portal for no gate is
-refused: from outside, only a signed-in user reaches it.
+refused: from outside, only a signed-in user reaches it. It lets in a user
+with an empty password, and a store first made by a 5.x server holds such a
+user, `Family Friendly`, an administrator: it is deleted, or given a password.
+
+**A server that has not started is not served.** One that waits for its first
+setup, or whose start failed, a failed migration of its database included, has
+no users to sign in, and gives its settings and its plugins to whoever reaches
+it (`Shoko.Server/API/Authentication/CustomAuthHandler.cs`). Its status page
+answers `200` all the same, so the startup probe asks that page for the state
+it names: until it reads `Started` the pod is not ready, and the Gateway
+forwards to ready pods alone. A server in either state is set up or repaired
+through a port-forward, which the cluster's sign-in guards. The kubelet ends
+one that has not started within a day, far above what a migration takes, and
+starts it again.
+
+**Version 2 of its API is off**, since it hands a file of the library to
+whoever asks for it by its number (`Shoko.Server/API/v2/Modules/StreamModule.cs`).
+Upstream marks it deprecated and keeps it on for older clients, Kodi's add-on
+among them, whose player is handed a bare address; no such client is declared
+here. The web interface asks version 3 alone, which wants the sign-in for what
+it changes and for the library's files.
+
+**Its start replaces no plugin.** By default the server fetches the newest
+release of each of its plugins from their catalog at every start, those its
+image ships among them, since upstream releases them apart from the server.
+Here the image's pin names what runs, so a fix of such a plugin comes with the
+next image.
+
+**It takes a client's address from the Gateway.** The server counts failed
+sign-ins by client and by user, and bars either for a while. The Gateway's
+Envoy connects from the pod range, and only for a proxy listed as trusted does
+the server read the address that it forwards; unlisted, it is the one client
+that every sign-in comes from, and one device's failures bar all of them.
 
 **The library is read-only.** `Media` is mounted through `nas_claim`, read-only,
 at the path the legacy pod mounted it at, `/media`, because the import folders
@@ -21,11 +53,11 @@ as the legacy claim was, so the copy is the legacy claim's contents whole. One
 process holds the database, so a rollout stops the old pod before it starts
 the new one.
 
-**It ports no Secret.** The pinned server reads its settings from
-`settings-server.json` alone (`Shoko.Server/Settings/SettingsProvider.cs`), its
-AniDB AVDump key among them, so everything it keeps is in the copied
-configuration, and its namespace is named after it (declarative/workloads.md
-§5).
+**It ports no Secret.** The server keeps its settings in its configuration,
+its AniDB password and AVDump key among them, so everything it keeps is in the
+copied configuration, and its namespace is named after it
+(declarative/workloads.md §5). The variables the container states are no
+secrets.
 
 The image is `shokoanime/server`, pinned as `versions:image-shoko`. Its
 entrypoint creates the image's user and switches to it, and both need root, so
@@ -39,6 +71,7 @@ configuration.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 
 import pulumi
@@ -153,8 +186,24 @@ _RESOURCES = Resources(
 #: runtime writes its diagnostic pipes there.
 _TMP = '/tmp'
 
+#: The settings the container states, which win over the configuration's.
+_SETTINGS: Mapping[str, str] = {
+    'SHOKO_API_V2_ENABLED': 'false',
+    'SHOKO_PLUGIN_UPGRADE_ON_START_ENABLED': 'false',
+    'SHOKO_TRUSTED_PROXIES': json.dumps([str(conventions.POD_CIDR_V4), str(conventions.POD_CIDR_V6)]),
+}
+
 #: What answers once the web host listens, without a key: the server's state.
 _STATUS = '/api/v3/Init/Status'
+
+#: Passes once that state is `Started`: the page is a `200` in every state.
+_STARTED = f'curl --silent http://127.0.0.1:{PORT}{_STATUS} | grep --quiet \'"State":"Started"\''
+
+#: How often the startup probe asks, and how long a start may take, in seconds.
+#: A failed start stands for repair that long, and each new try of a migration
+#: copies the database first.
+_START_PERIOD = 10
+_START_BOUND = 24 * 60 * 60
 
 
 def _route(exposure: Exposure) -> Route:
@@ -278,8 +327,15 @@ class Shoko(Component, pulumi_type='kluster:apps:Shoko'):
                     env=[
                         k8s.core.v1.EnvVarArgs(name='HOME', value=HOME),
                         k8s.core.v1.EnvVarArgs(name='TZ', value=_TIME_ZONE),
+                        *(k8s.core.v1.EnvVarArgs(name=key, value=value) for key, value in _SETTINGS.items()),
                     ],
                     ports=[k8s.core.v1.ContainerPortArgs(name='http', container_port=PORT, protocol='TCP')],
+                    startup_probe=k8s.core.v1.ProbeArgs(
+                        exec_=k8s.core.v1.ExecActionArgs(command=['sh', '-c', _STARTED]),
+                        period_seconds=_START_PERIOD,
+                        timeout_seconds=5,
+                        failure_threshold=_START_BOUND // _START_PERIOD,
+                    ),
                     readiness_probe=k8s.core.v1.ProbeArgs(http_get=status, period_seconds=10),
                     liveness_probe=k8s.core.v1.ProbeArgs(http_get=status, period_seconds=60, timeout_seconds=10),
                     resources=_RESOURCES.requirements(),

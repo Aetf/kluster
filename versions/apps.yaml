@@ -100,7 +100,7 @@ versions:image-immich-vchord: ghcr.io/pgsty/cnpg/vchord:1.5.0-19@sha256:b153163e
 versions:image-jellyfin: ghcr.io/jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771
 # The source of jellyfin's live TV.
 versions:image-iptv: docker.io/guovern/iptv-api:3.1.0@sha256:f1ddb8285f22c0bde82b3562c49836f5f481ccf6498075265c797dcdaaac1866
-versions:image-shoko: docker.io/shokoanime/server:v5.3.0@sha256:1e7304146c1a8a24345a0be55896fae5d2b12515960564ae8afbb9345131b70a
+versions:image-shoko: docker.io/shokoanime/server:v6.0.1@sha256:bbecc1a8e5257469accd1577268ed250260fedac7b209292a23ee780f49e39f1
 
 # The restore drill every database shape carries (rfc-008 §4.3), in the
 # database's namespace, on either architecture.
