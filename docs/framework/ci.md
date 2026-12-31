@@ -1489,17 +1489,17 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     nothing of the change, and its run is re-run whole.
     An `images` failure leaves a build's tag missing or half stitched, and
     the version's tag on an earlier build, until the next run on `main`:
-    every one selects every image, publishes whichever build is missing
-    and points the version's tag (§4), but a push triggers it only when it
-    touches `docker/**` or the machinery. So once the cause is gone, re-run
-    the failed jobs of the newest run on `main`, or dispatch the workflow
-    from `main`. An older run builds the commit it was started for, so where
-    `main` has changed an image's recipe since, a re-run of it leaves that
-    image's version tag alone (§4), and the build of `main`'s recipe is as
-    missing as it was. It also takes the group's one waiting place, and
-    cancels a newer push's run that has not started. That raises no alert
-    and leaves the newer recipe with no build, so dispatch the workflow
-    from `main` after it.
+    every one asks the registry about every image, publishes whichever
+    build is missing and points the version's tag (§4), but a push triggers
+    it only when it touches `docker/**` or the machinery. So once the cause
+    is gone, re-run the failed jobs of the newest run on `main`, or dispatch
+    the workflow from `main`. An older run builds the commit it was started
+    for, so where `main` has changed an image's recipe since, a re-run of it
+    leaves that image's version tag alone (§4), and the build of `main`'s
+    recipe is as missing as it was. It also takes the group's one waiting
+    place, and cancels a newer push's run that has not started. That raises
+    no alert and leaves the newer recipe with no build, so dispatch the
+    workflow from `main` after it.
 -   **Version control is `jj`, and nothing here notices**: the forge
     sees git objects, so every workflow, check and merge behaves as it
     would under git. A merge the forge makes, by `noop-automerge` or in its
@@ -2266,10 +2266,20 @@ and `.Containerfile` (below), so an image the change does not touch
 keeps the tag it has; a change to the machinery — the workflow, the
 `image-conf` action, or the script the two of them run — selects
 everything instead. Every other run — a push to `main`, a dispatch —
-selects every image, and the published check (below) skips each one
-the registry already serves. A push cannot narrow by its diff: the
-concurrency group keeps one run waiting, a newer push cancels it, and
-an image changed only by the cancelled run would never be selected.
+asks the registry about every image, side by side, and has a job only for
+an image that the registry lacks something of: a `build` job for each
+architecture where it does not serve the build's tag, and a `manifest` job
+there and where the version's tag does not serve what the build's tag does
+(both tags below). A push cannot narrow by its diff: the concurrency group
+keeps one run waiting, a newer push cancels it, and an image changed only
+by the cancelled run would never be selected. Nor would one whose run
+failed after its build was published and before the version's tag moved. A
+registry that does not answer for an image, or answers with what is no
+manifest, fails the job, because an image left out for want of an answer
+would be a green run that published nothing. The job logs in, since without a login the registry refuses to
+say whether a package that is private, or not there yet, has a tag. A
+`build` and a `manifest` job read the registry again before they push, so
+what was selected decides which jobs start, and never what a tag serves.
 The selection, the `image-conf` action's whole step, and the comparison
 with `main` (below) are `kluster.scripts.images` (`select`, `conf` and
 `current`), run by path from the checkout under the runner's own
@@ -2282,11 +2292,12 @@ the pull requests that touch `docker/**`. **`build`** is a matrix of
 image × architecture, each entry on its native runner (`ubuntu-26.04`,
 `ubuntu-26.04-arm`), publishing `:<tag>-amd64` / `:<tag>-arm64`.
 **`manifest`** stitches those two into the build's tag, and points the
-version's tag, the one the cluster pins, at it (below). Only a run on `main`
-publishes: a PR builds both architectures and publishes nothing, and so
-does a dispatch from any other branch, which would otherwise publish an
-unreviewed image under a well-formed tag, or race `main`'s own run for
-the same one.
+version's tag, the one the cluster pins, at it (below). It runs where
+`build` was skipped because every build is published, and not where one
+failed. Only a run on `main` publishes: a PR builds both architectures and
+publishes nothing, and so does a dispatch from any other branch, which
+would otherwise publish an unreviewed image under a well-formed tag, or
+race `main`'s own run for the same one.
 
 The per-image `.conf` is the contract: it is *sourced*, and beyond the
 build args it declares **`IMAGE`** (the image's name, which the
@@ -2343,9 +2354,10 @@ rules hold that, and `tests/test_images.py` holds each:
     `<TAG>-<12 hex digits>`, of the `.Containerfile` without its
     comments and blank lines and of every resolved build argument. A
     change to what the image is built from moves the tag, a comment edit
-    does not, and a push run whose tag the registry already serves (the
-    `image-conf` action reads the manifest with `skopeo`) builds and
-    pushes nothing for that image. Only the registry's answer that the
+    does not, and a push run has no `build` job for an image whose tag the
+    registry already serves. The job reads the manifest again, in the
+    `image-conf` action, and builds and pushes nothing where the tag is
+    there by then. Only the registry's answer that the
     manifest is unknown counts as unpublished; any other failure stops
     the job rather than risk a push over what the tag serves. The
     workflow, the action and the script are not in the fingerprint, so
@@ -2358,8 +2370,8 @@ rules hold that, and `tests/test_images.py` holds each:
     run pushes them again from the same inputs. Nothing pins them.
 -   **The version's tag, `<TAG>` alone, is the build of the recipe `main`
     holds.** It moves, so only the fingerprinted tag says which build a
-    digest is. Each run on `main` ends by copying every image's
-    fingerprinted tag to it with
+    digest is. A run on `main` ends by copying the fingerprinted tag to it,
+    for each image where the two do not serve one manifest, with
     `skopeo copy --all --preserve-digests`, which gives both tags one
     digest, the index's, or fails. The copy runs even where the run built
     nothing. So a run that failed after its build was published is repaired

@@ -12,8 +12,8 @@ name: images
 #
 # A build's tag is never pushed again. The tag carries a fingerprint of what
 # the image is built from (the image-conf action), so a change to that moves
-# the tag and a comment edit does not, and a push run whose tag the registry
-# already serves builds and pushes nothing for that image. The version's tag,
+# the tag and a comment edit does not, and a push run starts no build for an
+# image whose tag the registry already serves. The version's tag,
 # the conf's `TAG` alone, does move: a run on `main` points it at the build of
 # the recipe `main` holds.
 #
@@ -42,7 +42,7 @@ on:
 # Renovate rebases push in quick succession; don't stack stale runs. A running
 # push to main is not canceled — an interrupted publish would leave a manifest
 # half stitched — but a waiting one is, by the next push to queue behind it,
-# which is why a push selects every image (select-images). One run on `main` at
+# which is why a push looks at every image (select-images). One run on `main` at
 # a time is also half of what keeps the version's tag from going back; the
 # other half is the manifest job's comparison with `main`.
 concurrency:
@@ -65,24 +65,35 @@ jobs:
     # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
     # for the runner's own phases: a backstop for what no step bound reaches
     # (framework/ci.md §3).
-    timeout-minutes: 20
+    timeout-minutes: 25
     outputs:
-      # A JSON array of docker/*.Containerfile basenames, which is the shape
-      # the matrices below need: a job-level `if` cannot read the `matrix`
-      # context at all, so selecting images has to happen by building the
-      # matrix rather than by filtering it afterwards.
-      images: ${{ steps.select.outputs.images }}
+      # Each a JSON array of docker/*.Containerfile basenames, which is the
+      # shape the matrices below need: a job-level `if` cannot read the
+      # `matrix` context at all, so selecting images has to happen by building
+      # the matrix rather than by filtering it afterwards.
+      build: ${{ steps.select.outputs.build }}
+      manifest: ${{ steps.select.outputs.manifest }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
         with:
-          # A pull request's selection diffs against the merge commit's first
-          # parent, which a shallow clone does not have.
-          fetch-depth: 0
+          # The merge commit and its parents: a pull request's selection diffs
+          # against the first of them.
+          fetch-depth: 2
+
+      # With a login the registry answers for a package that is private or not
+      # there yet as it does for any other; without one it refuses.
+      - name: Log in to ghcr
+        timeout-minutes: 5
+        if: github.event_name != 'pull_request'
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$REGISTRY_TOKEN" | buildah login -u "$REGISTRY_USER" --password-stdin ghcr.io
 
       # A pull request builds the images whose own files it changes; every
-      # other run selects every image, and the image-conf action's published
-      # check skips each one the registry already serves. Which, and why, is
+      # other run asks the registry about every image, and has a job only for
+      # the ones it lacks something of. Which, and why, is
       # `kluster.scripts.images select`, run by path under the runner's own
       # `python3`: this job has no environment of this project's.
       #
@@ -92,7 +103,7 @@ jobs:
       # request's creation and never moves, so the diff would carry every
       # file `main` gained since -- an image `main` changed rebuilt on pull
       # requests that never touched it.
-      - name: Select the images to build
+      - name: Select the images with work
         timeout-minutes: 5
         id: select
         env:
@@ -104,7 +115,7 @@ jobs:
     # An empty matrix is not an error but it is also not a job, and a matrix
     # built from an empty array would be one — so the whole job stands down
     # when nothing matched.
-    if: needs.select-images.outputs.images != '[]'
+    if: needs.select-images.outputs.build != '[]'
     runs-on: ${{ matrix.platform.runner }}
     # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
     # for the runner's own phases: a backstop for what no step bound reaches
@@ -113,7 +124,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ${{ fromJSON(needs.select-images.outputs.images) }}
+        image: ${{ fromJSON(needs.select-images.outputs.build) }}
         platform:
           - arch: amd64
             runner: ubuntu-26.04
@@ -183,8 +194,15 @@ jobs:
   manifest:
     needs: [select-images, build]
     # PR builds publish nothing, and only `main` publishes (the Publish step
-    # above), so there is nothing to stitch anywhere else.
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    # above), so there is nothing to stitch anywhere else. `build` is skipped
+    # where every build is published, which leaves a version's tag to point all
+    # the same; without `always()` GitHub would skip this job with it. It runs
+    # through a cancel as well, once the builds have ended: it is short, and the
+    # next run makes the same writes.
+    if: >-
+      always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      && needs.select-images.result == 'success' && needs.select-images.outputs.manifest != '[]'
+      && (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: ubuntu-26.04
     # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
     # for the runner's own phases: a backstop for what no step bound reaches
@@ -193,7 +211,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ${{ fromJSON(needs.select-images.outputs.images) }}
+        image: ${{ fromJSON(needs.select-images.outputs.manifest) }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5

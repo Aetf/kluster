@@ -1,4 +1,4 @@
-"""`images`: which self-built images a run builds, each one's references and build arguments, and what is published.
+"""`images`: which self-built images a run has work for, each one's references and build arguments, and what is published.
 
     python3 -I -S src/kluster/scripts/images.py select <event> [<base>]
     python3 -I -S src/kluster/scripts/images.py conf <image> [--arch <arch>]
@@ -9,18 +9,24 @@ Run from the root of a checkout. Each writes its results to the file
 `images.yml` hands a value to the steps and jobs after it. What the
 subcommands decide, and why, is framework/ci.md §4.
 
-**`select`** writes `images`, a JSON array of the `docker/*.Containerfile`
-basenames the run builds. A pull request (`<event>` `pull_request`) builds the
-images whose own files the commits from `<base>` to `HEAD` changed: a
-fingerprinted tag is a function of the image's own `.conf` and
-`.Containerfile`, so an image the change does not touch keeps the tag it has.
-Every other event builds every image, and the published check skips each one
-the registry already serves: a push cannot narrow by its diff, because the
-workflow's concurrency group keeps one run waiting and a newer push cancels it,
-so an image changed only by the cancelled run would be selected by no run at
-all. A pull request whose `<base>` names no commit, or that changes the
-machinery (`MACHINERY`), which has to be proven against every image, builds
-every image too.
+**`select`** writes `build` and `manifest`, each a JSON array of
+`docker/*.Containerfile` basenames: the images the run builds, and the ones
+whose manifest it stitches or whose version's tag it points. A pull request
+(`<event>` `pull_request`) builds the images whose own files the commits from
+`<base>` to `HEAD` changed, and publishes none: a fingerprinted tag is a
+function of the image's own `.conf` and `.Containerfile`, so an image the
+change does not touch keeps the tag it has. A pull request whose `<base>` names
+no commit, or that changes the machinery (`MACHINERY`), which has to be proven
+against every image, builds every image.
+
+Every other event asks the registry about every image. `build` has each one
+whose `ref` it does not serve, and `manifest` has those and each one whose
+`version-ref` does not serve what `ref` does (both under `conf`, below). A push
+cannot narrow by its diff: the workflow's concurrency group keeps one run
+waiting and a newer push cancels it, so an image changed only by the cancelled
+run would be selected by no run at all, and neither would one whose run failed
+before the version's tag moved. A registry that does not answer for an image
+fails the run without writing either list.
 
 **`conf`** writes `ref`, the ghcr reference to build and publish, whose tag is
 the conf's `TAG` and a fingerprint; `version-ref`, the same image at `TAG`
@@ -63,7 +69,9 @@ import re
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import NamedTuple, cast
 
@@ -153,10 +161,10 @@ def _rebuilds(image: str, changed: Sequence[str]) -> bool:
     return any(_machinery(path) or path.startswith(f'{DOCKER}/{image}.') for path in changed)
 
 
-def selected(checkout: Path, runner: Runner, event: str, base: str) -> list[str]:
-    """The images a run of `event` builds, a pull request's narrowed to what the commits from `base` changed."""
+def touched(checkout: Path, runner: Runner, base: str) -> list[str]:
+    """The images a pull request builds: those the commits from `base` changed, or every one where `base` is no commit."""
     images = every_image(checkout)
-    if event != 'pull_request' or not base or runner(['git', 'cat-file', '-e', f'{base}^{{commit}}']).returncode:
+    if not base or runner(['git', 'cat-file', '-e', f'{base}^{{commit}}']).returncode:
         return images
     changed = _changed(runner, base, 'HEAD')
     return [image for image in images if _rebuilds(image, changed)]
@@ -237,18 +245,54 @@ def conf(checkout: Path, runner: Runner, image: str, arch: str, owner: str) -> C
     return Conf(ref=f'{version_ref}-{digest}', version_ref=version_ref, args=args)
 
 
-def published(runner: Runner, ref: str) -> bool:
-    """Whether the registry serves `ref`: its manifest read, or its answer that the tag is unknown.
+def _is_manifest(body: str) -> bool:
+    """Whether `body` is an image's manifest or index: a JSON object with the `schemaVersion` each form of them has."""
+    try:
+        document = cast('object', json.loads(body))
+    except ValueError:
+        return False
+    return isinstance(document, dict) and 'schemaVersion' in document
 
-    Any other failure raises `Refused`. The caller logs in first, so a package
-    that is not public reads the same way.
+
+def served(runner: Runner, ref: str) -> str | None:
+    """The manifest the registry serves as `ref`, or `None` on its answer that the tag is unknown.
+
+    Anything else raises `Refused`, a body that is no manifest included, which
+    `skopeo` prints as it came: read as one, the same page at both tags of an
+    image would pass for a finished publish. The caller logs in first: without a
+    login the registry refuses to say that a package which is private, or not
+    there yet, has no such tag.
     """
     ran = runner(['skopeo', 'inspect', '--raw', f'docker://{ref}'])
     if ran.returncode == 0:
-        return True
+        if not _is_manifest(ran.stdout):
+            raise Refused(f'the registry answered for {ref} with what is no manifest: {ran.stdout[:200]!r}')
+        return ran.stdout
     if UNKNOWN in ran.stderr.lower():
-        return False
+        return None
     raise Refused(f'could not tell whether {ref} is published:\n{ran.stderr.strip()}')
+
+
+class Work(NamedTuple):
+    """What is left to do for one image on `main`."""
+
+    #: The registry does not serve the build's tag.
+    build: bool
+    #: The build's tag is to be stitched, or the version's tag to be pointed at it.
+    manifest: bool
+
+
+def work(checkout: Path, runner: Runner, owner: str, image: str) -> Work:
+    """What the registry lacks of `image` as `checkout` has it.
+
+    A tag's digest is its manifest's, so the version's tag is the build's
+    where the registry serves one manifest as both.
+    """
+    refs = conf(checkout, runner, image, '', owner)
+    build = served(runner, refs.ref)
+    if build is None:
+        return Work(build=True, manifest=True)
+    return Work(build=False, manifest=served(runner, refs.version_ref) != build)
 
 
 def _write_outputs(environ: Mapping[str, str], outputs: Mapping[str, str]) -> None:
@@ -263,12 +307,29 @@ def _conf(environ: Mapping[str, str], runner: Runner, image: str, arch: str) -> 
     _ = args_file.write_text(found.args)
     _write_outputs(environ, {'ref': found.ref, 'version-ref': found.version_ref, 'args-file': str(args_file)})
     print(f'Checking whether {found.ref} is already published...', flush=True)
-    if published(runner, found.ref):
+    if served(runner, found.ref) is not None:
         print(f'{found.ref} is already published; a push run leaves it alone.', flush=True)
         _write_outputs(environ, {'published': 'true'})
     else:
         print(f'{found.ref} is not published yet.', flush=True)
         _write_outputs(environ, {'published': 'false'})
+
+
+def _select(environ: Mapping[str, str], runner: Runner, event: str, base: str) -> None:
+    checkout = Path.cwd()
+    if event == 'pull_request':
+        build, manifest = touched(checkout, runner, base), list[str]()
+    else:
+        images, owner = every_image(checkout), environ['GITHUB_REPOSITORY_OWNER']
+        print(f'Asking the registry for the tags of {len(images)} images...', flush=True)
+        with ThreadPoolExecutor() as pool:
+            found = dict(zip(images, pool.map(partial(work, checkout, runner, owner), images), strict=True))
+        build = [image for image, left in found.items() if left.build]
+        manifest = [image for image, left in found.items() if left.manifest]
+    print(f'to build: {", ".join(build) or "no image"}', flush=True)
+    print(f'to stitch or point: {", ".join(manifest) or "no image"}', flush=True)
+    lists = {'build': build, 'manifest': manifest}
+    _write_outputs(environ, {name: json.dumps(listed, separators=(',', ':')) for name, listed in lists.items()})
 
 
 def _current(environ: Mapping[str, str], runner: Runner, image: str) -> None:
@@ -286,7 +347,7 @@ def _current(environ: Mapping[str, str], runner: Runner, image: str) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog='images', description=__doc__.splitlines()[0] if __doc__ else None)
     commands = parser.add_subparsers(dest='command', required=True)
-    selecting = commands.add_parser('select', help='write the images this run builds')
+    selecting = commands.add_parser('select', help='write the images this run builds, and those it publishes')
     _ = selecting.add_argument('event', help='the event the run is for, as `github.event_name` names it')
     _ = selecting.add_argument(
         'base', nargs='?', default='', help="the commit a pull request's change is diffed against"
@@ -308,9 +369,7 @@ def main(argv: list[str] | None = None, runner: Runner = run, environ: Mapping[s
     try:
         match cast('str', arguments.command):
             case 'select':
-                images = selected(Path.cwd(), runner, cast('str', arguments.event), cast('str', arguments.base))
-                print(f'building {", ".join(images) or "no image"}', flush=True)
-                _write_outputs(environ, {'images': json.dumps(images, separators=(',', ':'))})
+                _select(environ, runner, cast('str', arguments.event), cast('str', arguments.base))
             case 'current':
                 _current(environ, runner, cast('str', arguments.image))
             case _:

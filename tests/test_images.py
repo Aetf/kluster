@@ -12,6 +12,10 @@ derives. The cases below hold these properties of it (framework/ci.md §4):
   those files, so a change to what the image is built from moves the tag and a
   comment edit does not; and a push run whose tag the registry already serves
   pushes no build for that image.
+- **A run on `main` has a job for each image the registry lacks something of,
+  and for no other.** What it lacks is read off the registry for every image,
+  so a run answers for whatever an earlier one was cancelled or failed before
+  publishing.
 - **The version's tag never goes back.** The conf's `TAG` alone names the build
   of the recipe `main` holds, so only a run whose recipe is still `main`'s
   points it.
@@ -30,6 +34,7 @@ that sources a conf -- running for real, and the one that reaches the network,
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -569,35 +574,176 @@ def _changed(tmp_path: Path, changed: str) -> Path:
     return tree
 
 
-def _select(tmp_path: Path, event: str, changed: str) -> list[str]:
-    """What the selection picks when the last commit changed `changed`, as a run of `event` sees it."""
+def _touched(tmp_path: Path, changed: str) -> list[str]:
+    """What a pull request builds when it changed `changed`."""
     tree = _changed(tmp_path, changed)
-    return images.selected(tree, _runner(tree), event, 'HEAD^1')
-
-
-@pytest.mark.parametrize('event', ['push', 'workflow_dispatch'])
-def test_a_run_on_main_selects_every_image(event: str, tmp_path: Path) -> None:
-    """The published check skips what is there; a push narrowed by its diff would lose images.
-
-    The concurrency group keeps one push run waiting and a newer push cancels
-    it, so an image changed only by the cancelled run would be selected by no
-    run at all, and nothing would report it.
-    """
-    assert _select(tmp_path, event, 'docker/alpha.Containerfile') == ['alpha', 'beta']
+    return images.touched(tree, _runner(tree), 'HEAD^1')
 
 
 def test_a_pull_request_selects_the_images_it_changes(tmp_path: Path) -> None:
-    assert _select(tmp_path, 'pull_request', 'docker/alpha.Containerfile') == ['alpha']
+    assert _touched(tmp_path, 'docker/alpha.Containerfile') == ['alpha']
 
 
 @pytest.mark.parametrize('machine', MACHINE_FILES)
 def test_a_pull_request_changing_the_machinery_selects_every_image(machine: str, tmp_path: Path) -> None:
-    assert _select(tmp_path, 'pull_request', machine) == ['alpha', 'beta']
+    assert _touched(tmp_path, machine) == ['alpha', 'beta']
 
 
 def test_a_pull_request_with_no_base_selects_every_image(tmp_path: Path) -> None:
     tree = _changed(tmp_path, 'docker/alpha.Containerfile')
-    assert images.selected(tree, _runner(tree), 'pull_request', 'a0' * 20) == ['alpha', 'beta']
+    assert images.touched(tree, _runner(tree), 'a0' * 20) == ['alpha', 'beta']
+
+
+#: What the registry serves of an image as a run on `main` starts: the
+#: manifest at the build's tag and the one at the version's, `None` for a tag
+#: it does not know. With each, whether the image is to be built, and whether
+#: it is to be stitched or pointed.
+SERVED: dict[str, tuple[str | None, str | None, bool, bool]] = {
+    'done': ('its build', 'its build', False, False),
+    'never-published': (None, None, True, True),
+    'changed-since': (None, 'an earlier build', True, True),
+    'never-pointed': ('its build', None, False, True),
+    'pointed-elsewhere': ('its build', 'another build', False, True),
+}
+
+
+def _select_on_main(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    event: str,
+    unanswered: tuple[str, str] | None = None,
+    answer: str = '',
+) -> tuple[int, dict[str, list[str]]]:
+    """The exit and the lists of a selection over one image in each state of `SERVED`.
+
+    The registry gives `answer`, of `NO_ANSWER`, for `unanswered`, an image and
+    which of its tags, `build` or `version`. The tree is no repository, so nothing here can
+    be read off a commit.
+    """
+    tree = tmp_path / 'tree'
+    (tree / 'docker').mkdir(parents=True)
+    for image in SERVED:
+        (tree / 'docker' / f'{image}.Containerfile').write_text('FROM scratch\n')
+        (tree / 'docker' / f'{image}.conf').write_text(f'IMAGE={image}\nTAG=1.0\n')
+    real = _runner(tree)
+
+    def run(command: Sequence[str]) -> images.Ran:
+        if command[0] != 'skopeo':
+            return real(command)
+        name, tag = command[-1].removeprefix(f'docker://ghcr.io/{OWNER.lower()}/').split(':')
+        kind = 'version' if tag == '1.0' else 'build'
+        if (name, kind) == unanswered:
+            return NO_ANSWER[answer]
+        build, version, _, _ = SERVED[name]
+        manifest = {'build': build, 'version': version}[kind]
+        if manifest is None:
+            return REGISTRY['unknown']
+        return images.Ran(0, json.dumps({'schemaVersion': 2, 'annotations': {'served': manifest}}), '')
+
+    output = tmp_path / 'output'
+    output.write_text('')
+    monkeypatch.chdir(tree)
+    environ = {'GITHUB_OUTPUT': str(output), 'GITHUB_REPOSITORY_OWNER': OWNER}
+    code = images.main(['select', event, 'HEAD^1'], runner=run, environ=environ)
+    written = dict(line.split('=', 1) for line in output.read_text().splitlines())
+    return code, {name: cast('list[str]', json.loads(listed)) for name, listed in written.items()}
+
+
+@pytest.mark.parametrize('event', ['push', 'workflow_dispatch'])
+def test_a_run_on_main_selects_the_images_the_registry_lacks_something_of(
+    event: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every state a cancelled or a failed run can leave an image in is one the next run has a job for.
+
+    The concurrency group keeps one push run waiting and a newer push cancels
+    it, so a selection by the push's own diff would leave an image changed
+    only by the cancelled run to no run at all, and nothing would report it.
+    """
+    assert _select_on_main(tmp_path, monkeypatch, event) == (
+        0,
+        {
+            'build': sorted(image for image, (_, _, build, _) in SERVED.items() if build),
+            'manifest': sorted(image for image, (_, _, _, manifest) in SERVED.items() if manifest),
+        },
+    )
+
+
+#: What `skopeo inspect --raw` does where the registry says neither what the
+#: tag serves nor that it is unknown. It prints the body of a 200 whatever it is.
+NO_ANSWER = {
+    'no connection': images.Ran(1, '', 'level=fatal msg="pinging container registry ghcr.io: dial tcp: i/o timeout"\n'),
+    'an empty body': images.Ran(0, '', ''),
+    'JSON that is no manifest': images.Ran(0, '{"errors": []}', ''),
+}
+
+
+@pytest.mark.parametrize('tag', ['build', 'version'])
+@pytest.mark.parametrize('answer', NO_ANSWER)
+def test_a_selection_the_registry_does_not_answer_fails(
+    answer: str, tag: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Read as nothing to do, an outage would end the run green with an image left unpublished."""
+    assert _select_on_main(tmp_path, monkeypatch, 'push', ('done', tag), answer) == (1, {})
+
+
+@dataclass(frozen=True)
+class Selected:
+    """How a run's selection ended and what it listed, how its builds ended, and whether its manifest job runs."""
+
+    selection: str
+    build: str
+    to_build: tuple[str, ...]
+    to_point: tuple[str, ...]
+    points: bool
+
+
+SELECTED = {
+    'an image to build and a version to point': Selected('success', 'success', ('alpha',), ('alpha', 'beta'), True),
+    'a version to point alone': Selected('success', 'skipped', (), ('beta',), True),
+    'nothing to do': Selected('success', 'skipped', (), (), False),
+    'a build failed': Selected('success', 'failure', ('alpha',), ('alpha',), False),
+    'a build was cancelled': Selected('success', 'cancelled', ('alpha',), ('alpha',), False),
+    'the selection failed': Selected('failure', 'skipped', (), (), False),
+}
+
+#: The list a matrix takes its images from.
+IMAGE_MATRIX = re.compile(r'^\$\{\{ fromJSON\((?P<path>[\w.-]+)\) \}\}$')
+
+
+def _matrix_images(job: str, given: dict[str, str], *, succeeded: bool) -> list[str] | None:
+    """The images `job` runs for, with every path its condition and its matrix read as in `given`; `None` where it is skipped."""
+    shape = _load(WORKFLOW)['jobs'][job]
+    if not Condition(str(shape['if']), f'images.yml: {job}').runs(given, succeeded=succeeded):
+        return None
+    found = IMAGE_MATRIX.match(str(shape['strategy']['matrix']['image']))
+    assert found is not None, f'{job} takes its images from no list'
+    return cast('list[str]', json.loads(given[found.group('path')]))
+
+
+@pytest.mark.parametrize('case', SELECTED)
+def test_each_job_runs_for_its_own_list_and_a_version_is_never_pointed_past_a_failed_build(case: str) -> None:
+    """A job is skipped where its list is empty, which GitHub would fail as a matrix of nothing.
+
+    GitHub skips a job whose needed job was skipped unless its condition says
+    otherwise, and one that says so runs past a failed one too.
+    """
+    ended = SELECTED[case]
+    listed = {'build': ended.to_build, 'manifest': ended.to_point}
+    given = {
+        'github.event_name': 'push',
+        REF: MAIN,
+        'needs.select-images.result': ended.selection,
+        'needs.build.result': ended.build,
+        **{
+            f'needs.select-images.outputs.{name}': json.dumps(names) if ended.selection == 'success' else ''
+            for name, names in listed.items()
+        },
+    }
+    selection = ended.selection == 'success'
+    assert _matrix_images('build', given, succeeded=selection) == (list(ended.to_build) or None)
+    assert _matrix_images('manifest', given, succeeded=selection and ended.build == 'success') == (
+        list(ended.to_point) if ended.points else None
+    )
 
 
 def test_a_change_to_the_machinery_runs_the_workflow() -> None:
@@ -617,8 +763,8 @@ def test_a_change_to_the_machinery_runs_the_workflow() -> None:
 def test_the_selection_run_by_path_writes_its_output(tmp_path: Path) -> None:
     """The job has no environment of this project's: the script runs on the standard library and `kluster.lib`.
 
-    Run as the job runs it, by path under `python3 -I -S`, and its output is
-    the JSON array the matrices read.
+    Run as the job runs it, by path under `python3 -I -S`, and its outputs are
+    the JSON arrays the matrices read.
     """
     tree = _changed(tmp_path, 'docker/beta.Containerfile')
     output = tmp_path / 'output'
@@ -630,7 +776,7 @@ def test_the_selection_run_by_path_writes_its_output(tmp_path: Path) -> None:
         timeout=COMMAND_TIMEOUT,
         check=True,
     )
-    assert output.read_text() == 'images=["beta"]\n'
+    assert output.read_text() == 'build=["beta"]\nmanifest=[]\n'
 
 
 #: What `main` changed after the commit a run was started for, and whether the
@@ -672,11 +818,11 @@ def test_a_run_behind_main_sees_whether_its_recipe_still_stands(
 #: it: that one exits 1 for an unknown manifest, where later releases exit 2,
 #: so the words are what the step can rely on.
 REGISTRY = {
-    'serves': images.Ran(0, '{}', ''),
+    'serves': images.Ran(0, '{"schemaVersion": 2}', ''),
     'unknown': images.Ran(
         1, '', 'level=fatal msg="Error parsing image name: reading manifest x in y: manifest unknown"\n'
     ),
-    'unreachable': images.Ran(1, '', 'level=fatal msg="pinging container registry ghcr.io: dial tcp: i/o timeout"\n'),
+    'unreachable': NO_ANSWER['no connection'],
 }
 
 
@@ -695,18 +841,18 @@ def _registry(answer: str, asked: list[list[str]]) -> images.Runner:
 
 def test_a_tag_the_registry_serves_reads_as_published() -> None:
     asked: list[list[str]] = []
-    assert images.published(_registry('serves', asked), 'ghcr.io/o/i:t-0') is True
+    assert images.served(_registry('serves', asked), 'ghcr.io/o/i:t-0') == REGISTRY['serves'].stdout
     assert asked == [['skopeo', 'inspect', '--raw', 'docker://ghcr.io/o/i:t-0']]
 
 
 def test_a_tag_the_registry_does_not_know_reads_as_unpublished() -> None:
-    assert images.published(_registry('unknown', []), 'ghcr.io/o/i:t-0') is False
+    assert images.served(_registry('unknown', []), 'ghcr.io/o/i:t-0') is None
 
 
 def test_a_registry_that_does_not_answer_stops_the_job() -> None:
     """Fail closed: read as absent, an outage would push over whatever the tag serves."""
     with pytest.raises(Refused, match='i/o timeout'):
-        _ = images.published(_registry('unreachable', []), 'ghcr.io/o/i:t-0')
+        _ = images.served(_registry('unreachable', []), 'ghcr.io/o/i:t-0')
 
 
 #: An output of the action, as it passes on one the conf step writes.
