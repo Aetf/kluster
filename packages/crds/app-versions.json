@@ -4,8 +4,8 @@
     "version": "v1.22.0"
   },
   "versions:chart-cilium": {
-    "appVersion": "1.20.4",
-    "version": "1.20.4"
+    "appVersion": "1.20.6",
+    "version": "1.20.6"
   },
   "versions:chart-cloudnative-pg": {
     "appVersion": "1.30.0",

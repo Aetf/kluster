@@ -159,8 +159,8 @@ versions:image-volsync-mover: quay.io/backube/volsync:0.16.0@sha256:0d03a6aad575
 # accepts, so the bump's preview run reads it (operations.md §2.2).
 versions:chart-cilium:
   repository: oci://quay.io/cilium/charts
-  version: 1.20.4
-  digest: sha256:712e1f65bf30533d117d1996ac3ace3efdb2521302d31ee887b1e45806bd6b64
+  version: 1.20.6
+  digest: sha256:f80f4a768cbf51123d989f9efcb3185143b8e372d5913a4c8ac70c090b414708
   # The chart installs no definitions: the agent registers its own at
   # runtime, and `update_crds` reads them from the source tree at this
   # version's tag instead.

@@ -11194,12 +11194,17 @@ class CiliumClusterwideNetworkPolicySpecEgressDenyToCIDRSetArgsDict(TypedDict):
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumClusterwideNetworkPolicySpecEgressDenyToCIDRSetCidrGroupSelectorArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -11219,12 +11224,17 @@ class CiliumClusterwideNetworkPolicySpecEgressDenyToCIDRSetArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -11275,12 +11285,17 @@ class CiliumClusterwideNetworkPolicySpecEgressDenyToCIDRSetArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -11607,12 +11622,17 @@ class CiliumClusterwideNetworkPolicySpecEgressDenyToCIDRSetPatchArgsDict(TypedDi
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumClusterwideNetworkPolicySpecEgressDenyToCIDRSetCidrGroupSelectorPatchArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -11632,12 +11652,17 @@ class CiliumClusterwideNetworkPolicySpecEgressDenyToCIDRSetPatchArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -11688,12 +11713,17 @@ class CiliumClusterwideNetworkPolicySpecEgressDenyToCIDRSetPatchArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -12666,7 +12696,8 @@ class CiliumClusterwideNetworkPolicySpecEgressDenyToPortsPortsArgsDict(TypedDict
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -12700,7 +12731,8 @@ class CiliumClusterwideNetworkPolicySpecEgressDenyToPortsPortsArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -12729,7 +12761,8 @@ class CiliumClusterwideNetworkPolicySpecEgressDenyToPortsPortsArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -12782,7 +12815,8 @@ class CiliumClusterwideNetworkPolicySpecEgressDenyToPortsPortsPatchArgsDict(Type
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -12816,7 +12850,8 @@ class CiliumClusterwideNetworkPolicySpecEgressDenyToPortsPortsPatchArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -12845,7 +12880,8 @@ class CiliumClusterwideNetworkPolicySpecEgressDenyToPortsPortsPatchArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -14194,12 +14230,17 @@ class CiliumClusterwideNetworkPolicySpecEgressToCIDRSetArgsDict(TypedDict):
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumClusterwideNetworkPolicySpecEgressToCIDRSetCidrGroupSelectorArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -14219,12 +14260,17 @@ class CiliumClusterwideNetworkPolicySpecEgressToCIDRSetArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -14275,12 +14321,17 @@ class CiliumClusterwideNetworkPolicySpecEgressToCIDRSetArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -14607,12 +14658,17 @@ class CiliumClusterwideNetworkPolicySpecEgressToCIDRSetPatchArgsDict(TypedDict):
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumClusterwideNetworkPolicySpecEgressToCIDRSetCidrGroupSelectorPatchArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -14632,12 +14688,17 @@ class CiliumClusterwideNetworkPolicySpecEgressToCIDRSetPatchArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -14688,12 +14749,17 @@ class CiliumClusterwideNetworkPolicySpecEgressToCIDRSetPatchArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -16679,7 +16745,8 @@ class CiliumClusterwideNetworkPolicySpecEgressToPortsPortsArgsDict(TypedDict):
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -16713,7 +16780,8 @@ class CiliumClusterwideNetworkPolicySpecEgressToPortsPortsArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -16742,7 +16810,8 @@ class CiliumClusterwideNetworkPolicySpecEgressToPortsPortsArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -16795,7 +16864,8 @@ class CiliumClusterwideNetworkPolicySpecEgressToPortsPortsPatchArgsDict(TypedDic
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -16829,7 +16899,8 @@ class CiliumClusterwideNetworkPolicySpecEgressToPortsPortsPatchArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -16858,7 +16929,8 @@ class CiliumClusterwideNetworkPolicySpecEgressToPortsPortsPatchArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -20202,12 +20274,17 @@ class CiliumClusterwideNetworkPolicySpecIngressDenyFromCIDRSetArgsDict(TypedDict
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumClusterwideNetworkPolicySpecIngressDenyFromCIDRSetCidrGroupSelectorArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -20227,12 +20304,17 @@ class CiliumClusterwideNetworkPolicySpecIngressDenyFromCIDRSetArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -20283,12 +20365,17 @@ class CiliumClusterwideNetworkPolicySpecIngressDenyFromCIDRSetArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -20615,12 +20702,17 @@ class CiliumClusterwideNetworkPolicySpecIngressDenyFromCIDRSetPatchArgsDict(Type
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumClusterwideNetworkPolicySpecIngressDenyFromCIDRSetCidrGroupSelectorPatchArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -20640,12 +20732,17 @@ class CiliumClusterwideNetworkPolicySpecIngressDenyFromCIDRSetPatchArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -20696,12 +20793,17 @@ class CiliumClusterwideNetworkPolicySpecIngressDenyFromCIDRSetPatchArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -22331,7 +22433,8 @@ class CiliumClusterwideNetworkPolicySpecIngressDenyToPortsPortsArgsDict(TypedDic
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -22365,7 +22468,8 @@ class CiliumClusterwideNetworkPolicySpecIngressDenyToPortsPortsArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -22394,7 +22498,8 @@ class CiliumClusterwideNetworkPolicySpecIngressDenyToPortsPortsArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -22447,7 +22552,8 @@ class CiliumClusterwideNetworkPolicySpecIngressDenyToPortsPortsPatchArgsDict(Typ
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -22481,7 +22587,8 @@ class CiliumClusterwideNetworkPolicySpecIngressDenyToPortsPortsPatchArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -22510,7 +22617,8 @@ class CiliumClusterwideNetworkPolicySpecIngressDenyToPortsPortsPatchArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -22577,12 +22685,17 @@ class CiliumClusterwideNetworkPolicySpecIngressFromCIDRSetArgsDict(TypedDict):
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumClusterwideNetworkPolicySpecIngressFromCIDRSetCidrGroupSelectorArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -22602,12 +22715,17 @@ class CiliumClusterwideNetworkPolicySpecIngressFromCIDRSetArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -22658,12 +22776,17 @@ class CiliumClusterwideNetworkPolicySpecIngressFromCIDRSetArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -22990,12 +23113,17 @@ class CiliumClusterwideNetworkPolicySpecIngressFromCIDRSetPatchArgsDict(TypedDic
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumClusterwideNetworkPolicySpecIngressFromCIDRSetCidrGroupSelectorPatchArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -23015,12 +23143,17 @@ class CiliumClusterwideNetworkPolicySpecIngressFromCIDRSetPatchArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -23071,12 +23204,17 @@ class CiliumClusterwideNetworkPolicySpecIngressFromCIDRSetPatchArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -25520,7 +25658,8 @@ class CiliumClusterwideNetworkPolicySpecIngressToPortsPortsArgsDict(TypedDict):
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -25554,7 +25693,8 @@ class CiliumClusterwideNetworkPolicySpecIngressToPortsPortsArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -25583,7 +25723,8 @@ class CiliumClusterwideNetworkPolicySpecIngressToPortsPortsArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -25636,7 +25777,8 @@ class CiliumClusterwideNetworkPolicySpecIngressToPortsPortsPatchArgsDict(TypedDi
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -25670,7 +25812,8 @@ class CiliumClusterwideNetworkPolicySpecIngressToPortsPortsPatchArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -25699,7 +25842,8 @@ class CiliumClusterwideNetworkPolicySpecIngressToPortsPortsPatchArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -29755,12 +29899,17 @@ class CiliumClusterwideNetworkPolicySpecsEgressDenyToCIDRSetArgsDict(TypedDict):
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumClusterwideNetworkPolicySpecsEgressDenyToCIDRSetCidrGroupSelectorArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -29780,12 +29929,17 @@ class CiliumClusterwideNetworkPolicySpecsEgressDenyToCIDRSetArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -29836,12 +29990,17 @@ class CiliumClusterwideNetworkPolicySpecsEgressDenyToCIDRSetArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -30168,12 +30327,17 @@ class CiliumClusterwideNetworkPolicySpecsEgressDenyToCIDRSetPatchArgsDict(TypedD
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumClusterwideNetworkPolicySpecsEgressDenyToCIDRSetCidrGroupSelectorPatchArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -30193,12 +30357,17 @@ class CiliumClusterwideNetworkPolicySpecsEgressDenyToCIDRSetPatchArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -30249,12 +30418,17 @@ class CiliumClusterwideNetworkPolicySpecsEgressDenyToCIDRSetPatchArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -31227,7 +31401,8 @@ class CiliumClusterwideNetworkPolicySpecsEgressDenyToPortsPortsArgsDict(TypedDic
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -31261,7 +31436,8 @@ class CiliumClusterwideNetworkPolicySpecsEgressDenyToPortsPortsArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -31290,7 +31466,8 @@ class CiliumClusterwideNetworkPolicySpecsEgressDenyToPortsPortsArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -31343,7 +31520,8 @@ class CiliumClusterwideNetworkPolicySpecsEgressDenyToPortsPortsPatchArgsDict(Typ
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -31377,7 +31555,8 @@ class CiliumClusterwideNetworkPolicySpecsEgressDenyToPortsPortsPatchArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -31406,7 +31585,8 @@ class CiliumClusterwideNetworkPolicySpecsEgressDenyToPortsPortsPatchArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -32755,12 +32935,17 @@ class CiliumClusterwideNetworkPolicySpecsEgressToCIDRSetArgsDict(TypedDict):
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumClusterwideNetworkPolicySpecsEgressToCIDRSetCidrGroupSelectorArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -32780,12 +32965,17 @@ class CiliumClusterwideNetworkPolicySpecsEgressToCIDRSetArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -32836,12 +33026,17 @@ class CiliumClusterwideNetworkPolicySpecsEgressToCIDRSetArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -33168,12 +33363,17 @@ class CiliumClusterwideNetworkPolicySpecsEgressToCIDRSetPatchArgsDict(TypedDict)
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumClusterwideNetworkPolicySpecsEgressToCIDRSetCidrGroupSelectorPatchArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -33193,12 +33393,17 @@ class CiliumClusterwideNetworkPolicySpecsEgressToCIDRSetPatchArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -33249,12 +33454,17 @@ class CiliumClusterwideNetworkPolicySpecsEgressToCIDRSetPatchArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -35240,7 +35450,8 @@ class CiliumClusterwideNetworkPolicySpecsEgressToPortsPortsArgsDict(TypedDict):
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -35274,7 +35485,8 @@ class CiliumClusterwideNetworkPolicySpecsEgressToPortsPortsArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -35303,7 +35515,8 @@ class CiliumClusterwideNetworkPolicySpecsEgressToPortsPortsArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -35356,7 +35569,8 @@ class CiliumClusterwideNetworkPolicySpecsEgressToPortsPortsPatchArgsDict(TypedDi
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -35390,7 +35604,8 @@ class CiliumClusterwideNetworkPolicySpecsEgressToPortsPortsPatchArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -35419,7 +35634,8 @@ class CiliumClusterwideNetworkPolicySpecsEgressToPortsPortsPatchArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -38763,12 +38979,17 @@ class CiliumClusterwideNetworkPolicySpecsIngressDenyFromCIDRSetArgsDict(TypedDic
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumClusterwideNetworkPolicySpecsIngressDenyFromCIDRSetCidrGroupSelectorArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -38788,12 +39009,17 @@ class CiliumClusterwideNetworkPolicySpecsIngressDenyFromCIDRSetArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -38844,12 +39070,17 @@ class CiliumClusterwideNetworkPolicySpecsIngressDenyFromCIDRSetArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -39176,12 +39407,17 @@ class CiliumClusterwideNetworkPolicySpecsIngressDenyFromCIDRSetPatchArgsDict(Typ
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumClusterwideNetworkPolicySpecsIngressDenyFromCIDRSetCidrGroupSelectorPatchArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -39201,12 +39437,17 @@ class CiliumClusterwideNetworkPolicySpecsIngressDenyFromCIDRSetPatchArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -39257,12 +39498,17 @@ class CiliumClusterwideNetworkPolicySpecsIngressDenyFromCIDRSetPatchArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -40892,7 +41138,8 @@ class CiliumClusterwideNetworkPolicySpecsIngressDenyToPortsPortsArgsDict(TypedDi
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -40926,7 +41173,8 @@ class CiliumClusterwideNetworkPolicySpecsIngressDenyToPortsPortsArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -40955,7 +41203,8 @@ class CiliumClusterwideNetworkPolicySpecsIngressDenyToPortsPortsArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -41008,7 +41257,8 @@ class CiliumClusterwideNetworkPolicySpecsIngressDenyToPortsPortsPatchArgsDict(Ty
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -41042,7 +41292,8 @@ class CiliumClusterwideNetworkPolicySpecsIngressDenyToPortsPortsPatchArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -41071,7 +41322,8 @@ class CiliumClusterwideNetworkPolicySpecsIngressDenyToPortsPortsPatchArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -41138,12 +41390,17 @@ class CiliumClusterwideNetworkPolicySpecsIngressFromCIDRSetArgsDict(TypedDict):
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumClusterwideNetworkPolicySpecsIngressFromCIDRSetCidrGroupSelectorArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -41163,12 +41420,17 @@ class CiliumClusterwideNetworkPolicySpecsIngressFromCIDRSetArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -41219,12 +41481,17 @@ class CiliumClusterwideNetworkPolicySpecsIngressFromCIDRSetArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -41551,12 +41818,17 @@ class CiliumClusterwideNetworkPolicySpecsIngressFromCIDRSetPatchArgsDict(TypedDi
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumClusterwideNetworkPolicySpecsIngressFromCIDRSetCidrGroupSelectorPatchArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -41576,12 +41848,17 @@ class CiliumClusterwideNetworkPolicySpecsIngressFromCIDRSetPatchArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -41632,12 +41909,17 @@ class CiliumClusterwideNetworkPolicySpecsIngressFromCIDRSetPatchArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -44081,7 +44363,8 @@ class CiliumClusterwideNetworkPolicySpecsIngressToPortsPortsArgsDict(TypedDict):
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -44115,7 +44398,8 @@ class CiliumClusterwideNetworkPolicySpecsIngressToPortsPortsArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -44144,7 +44428,8 @@ class CiliumClusterwideNetworkPolicySpecsIngressToPortsPortsArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -44197,7 +44482,8 @@ class CiliumClusterwideNetworkPolicySpecsIngressToPortsPortsPatchArgsDict(TypedD
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -44231,7 +44517,8 @@ class CiliumClusterwideNetworkPolicySpecsIngressToPortsPortsPatchArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -44260,7 +44547,8 @@ class CiliumClusterwideNetworkPolicySpecsIngressToPortsPortsPatchArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -56899,12 +57187,17 @@ class CiliumNetworkPolicySpecEgressDenyToCIDRSetArgsDict(TypedDict):
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumNetworkPolicySpecEgressDenyToCIDRSetCidrGroupSelectorArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -56924,12 +57217,17 @@ class CiliumNetworkPolicySpecEgressDenyToCIDRSetArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -56980,12 +57278,17 @@ class CiliumNetworkPolicySpecEgressDenyToCIDRSetArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -57312,12 +57615,17 @@ class CiliumNetworkPolicySpecEgressDenyToCIDRSetPatchArgsDict(TypedDict):
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumNetworkPolicySpecEgressDenyToCIDRSetCidrGroupSelectorPatchArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -57337,12 +57645,17 @@ class CiliumNetworkPolicySpecEgressDenyToCIDRSetPatchArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -57393,12 +57706,17 @@ class CiliumNetworkPolicySpecEgressDenyToCIDRSetPatchArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -58371,7 +58689,8 @@ class CiliumNetworkPolicySpecEgressDenyToPortsPortsArgsDict(TypedDict):
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -58405,7 +58724,8 @@ class CiliumNetworkPolicySpecEgressDenyToPortsPortsArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -58434,7 +58754,8 @@ class CiliumNetworkPolicySpecEgressDenyToPortsPortsArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -58487,7 +58808,8 @@ class CiliumNetworkPolicySpecEgressDenyToPortsPortsPatchArgsDict(TypedDict):
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -58521,7 +58843,8 @@ class CiliumNetworkPolicySpecEgressDenyToPortsPortsPatchArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -58550,7 +58873,8 @@ class CiliumNetworkPolicySpecEgressDenyToPortsPortsPatchArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -59899,12 +60223,17 @@ class CiliumNetworkPolicySpecEgressToCIDRSetArgsDict(TypedDict):
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumNetworkPolicySpecEgressToCIDRSetCidrGroupSelectorArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -59924,12 +60253,17 @@ class CiliumNetworkPolicySpecEgressToCIDRSetArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -59980,12 +60314,17 @@ class CiliumNetworkPolicySpecEgressToCIDRSetArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -60312,12 +60651,17 @@ class CiliumNetworkPolicySpecEgressToCIDRSetPatchArgsDict(TypedDict):
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumNetworkPolicySpecEgressToCIDRSetCidrGroupSelectorPatchArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -60337,12 +60681,17 @@ class CiliumNetworkPolicySpecEgressToCIDRSetPatchArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -60393,12 +60742,17 @@ class CiliumNetworkPolicySpecEgressToCIDRSetPatchArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -62384,7 +62738,8 @@ class CiliumNetworkPolicySpecEgressToPortsPortsArgsDict(TypedDict):
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -62418,7 +62773,8 @@ class CiliumNetworkPolicySpecEgressToPortsPortsArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -62447,7 +62803,8 @@ class CiliumNetworkPolicySpecEgressToPortsPortsArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -62500,7 +62857,8 @@ class CiliumNetworkPolicySpecEgressToPortsPortsPatchArgsDict(TypedDict):
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -62534,7 +62892,8 @@ class CiliumNetworkPolicySpecEgressToPortsPortsPatchArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -62563,7 +62922,8 @@ class CiliumNetworkPolicySpecEgressToPortsPortsPatchArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -65907,12 +66267,17 @@ class CiliumNetworkPolicySpecIngressDenyFromCIDRSetArgsDict(TypedDict):
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumNetworkPolicySpecIngressDenyFromCIDRSetCidrGroupSelectorArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -65932,12 +66297,17 @@ class CiliumNetworkPolicySpecIngressDenyFromCIDRSetArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -65988,12 +66358,17 @@ class CiliumNetworkPolicySpecIngressDenyFromCIDRSetArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -66320,12 +66695,17 @@ class CiliumNetworkPolicySpecIngressDenyFromCIDRSetPatchArgsDict(TypedDict):
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumNetworkPolicySpecIngressDenyFromCIDRSetCidrGroupSelectorPatchArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -66345,12 +66725,17 @@ class CiliumNetworkPolicySpecIngressDenyFromCIDRSetPatchArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -66401,12 +66786,17 @@ class CiliumNetworkPolicySpecIngressDenyFromCIDRSetPatchArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -68036,7 +68426,8 @@ class CiliumNetworkPolicySpecIngressDenyToPortsPortsArgsDict(TypedDict):
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -68070,7 +68461,8 @@ class CiliumNetworkPolicySpecIngressDenyToPortsPortsArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -68099,7 +68491,8 @@ class CiliumNetworkPolicySpecIngressDenyToPortsPortsArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -68152,7 +68545,8 @@ class CiliumNetworkPolicySpecIngressDenyToPortsPortsPatchArgsDict(TypedDict):
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -68186,7 +68580,8 @@ class CiliumNetworkPolicySpecIngressDenyToPortsPortsPatchArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -68215,7 +68610,8 @@ class CiliumNetworkPolicySpecIngressDenyToPortsPortsPatchArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -68282,12 +68678,17 @@ class CiliumNetworkPolicySpecIngressFromCIDRSetArgsDict(TypedDict):
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumNetworkPolicySpecIngressFromCIDRSetCidrGroupSelectorArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -68307,12 +68708,17 @@ class CiliumNetworkPolicySpecIngressFromCIDRSetArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -68363,12 +68769,17 @@ class CiliumNetworkPolicySpecIngressFromCIDRSetArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -68695,12 +69106,17 @@ class CiliumNetworkPolicySpecIngressFromCIDRSetPatchArgsDict(TypedDict):
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumNetworkPolicySpecIngressFromCIDRSetCidrGroupSelectorPatchArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -68720,12 +69136,17 @@ class CiliumNetworkPolicySpecIngressFromCIDRSetPatchArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -68776,12 +69197,17 @@ class CiliumNetworkPolicySpecIngressFromCIDRSetPatchArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -71225,7 +71651,8 @@ class CiliumNetworkPolicySpecIngressToPortsPortsArgsDict(TypedDict):
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -71259,7 +71686,8 @@ class CiliumNetworkPolicySpecIngressToPortsPortsArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -71288,7 +71716,8 @@ class CiliumNetworkPolicySpecIngressToPortsPortsArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -71341,7 +71770,8 @@ class CiliumNetworkPolicySpecIngressToPortsPortsPatchArgsDict(TypedDict):
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -71375,7 +71805,8 @@ class CiliumNetworkPolicySpecIngressToPortsPortsPatchArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -71404,7 +71835,8 @@ class CiliumNetworkPolicySpecIngressToPortsPortsPatchArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -75460,12 +75892,17 @@ class CiliumNetworkPolicySpecsEgressDenyToCIDRSetArgsDict(TypedDict):
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumNetworkPolicySpecsEgressDenyToCIDRSetCidrGroupSelectorArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -75485,12 +75922,17 @@ class CiliumNetworkPolicySpecsEgressDenyToCIDRSetArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -75541,12 +75983,17 @@ class CiliumNetworkPolicySpecsEgressDenyToCIDRSetArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -75873,12 +76320,17 @@ class CiliumNetworkPolicySpecsEgressDenyToCIDRSetPatchArgsDict(TypedDict):
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumNetworkPolicySpecsEgressDenyToCIDRSetCidrGroupSelectorPatchArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -75898,12 +76350,17 @@ class CiliumNetworkPolicySpecsEgressDenyToCIDRSetPatchArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -75954,12 +76411,17 @@ class CiliumNetworkPolicySpecsEgressDenyToCIDRSetPatchArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -76932,7 +77394,8 @@ class CiliumNetworkPolicySpecsEgressDenyToPortsPortsArgsDict(TypedDict):
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -76966,7 +77429,8 @@ class CiliumNetworkPolicySpecsEgressDenyToPortsPortsArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -76995,7 +77459,8 @@ class CiliumNetworkPolicySpecsEgressDenyToPortsPortsArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -77048,7 +77513,8 @@ class CiliumNetworkPolicySpecsEgressDenyToPortsPortsPatchArgsDict(TypedDict):
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -77082,7 +77548,8 @@ class CiliumNetworkPolicySpecsEgressDenyToPortsPortsPatchArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -77111,7 +77578,8 @@ class CiliumNetworkPolicySpecsEgressDenyToPortsPortsPatchArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -78460,12 +78928,17 @@ class CiliumNetworkPolicySpecsEgressToCIDRSetArgsDict(TypedDict):
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumNetworkPolicySpecsEgressToCIDRSetCidrGroupSelectorArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -78485,12 +78958,17 @@ class CiliumNetworkPolicySpecsEgressToCIDRSetArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -78541,12 +79019,17 @@ class CiliumNetworkPolicySpecsEgressToCIDRSetArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -78873,12 +79356,17 @@ class CiliumNetworkPolicySpecsEgressToCIDRSetPatchArgsDict(TypedDict):
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumNetworkPolicySpecsEgressToCIDRSetCidrGroupSelectorPatchArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -78898,12 +79386,17 @@ class CiliumNetworkPolicySpecsEgressToCIDRSetPatchArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -78954,12 +79447,17 @@ class CiliumNetworkPolicySpecsEgressToCIDRSetPatchArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -80945,7 +81443,8 @@ class CiliumNetworkPolicySpecsEgressToPortsPortsArgsDict(TypedDict):
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -80979,7 +81478,8 @@ class CiliumNetworkPolicySpecsEgressToPortsPortsArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -81008,7 +81508,8 @@ class CiliumNetworkPolicySpecsEgressToPortsPortsArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -81061,7 +81562,8 @@ class CiliumNetworkPolicySpecsEgressToPortsPortsPatchArgsDict(TypedDict):
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -81095,7 +81597,8 @@ class CiliumNetworkPolicySpecsEgressToPortsPortsPatchArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -81124,7 +81627,8 @@ class CiliumNetworkPolicySpecsEgressToPortsPortsPatchArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -84468,12 +84972,17 @@ class CiliumNetworkPolicySpecsIngressDenyFromCIDRSetArgsDict(TypedDict):
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumNetworkPolicySpecsIngressDenyFromCIDRSetCidrGroupSelectorArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -84493,12 +85002,17 @@ class CiliumNetworkPolicySpecsIngressDenyFromCIDRSetArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -84549,12 +85063,17 @@ class CiliumNetworkPolicySpecsIngressDenyFromCIDRSetArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -84881,12 +85400,17 @@ class CiliumNetworkPolicySpecsIngressDenyFromCIDRSetPatchArgsDict(TypedDict):
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumNetworkPolicySpecsIngressDenyFromCIDRSetCidrGroupSelectorPatchArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -84906,12 +85430,17 @@ class CiliumNetworkPolicySpecsIngressDenyFromCIDRSetPatchArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -84962,12 +85491,17 @@ class CiliumNetworkPolicySpecsIngressDenyFromCIDRSetPatchArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -86597,7 +87131,8 @@ class CiliumNetworkPolicySpecsIngressDenyToPortsPortsArgsDict(TypedDict):
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -86631,7 +87166,8 @@ class CiliumNetworkPolicySpecsIngressDenyToPortsPortsArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -86660,7 +87196,8 @@ class CiliumNetworkPolicySpecsIngressDenyToPortsPortsArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -86713,7 +87250,8 @@ class CiliumNetworkPolicySpecsIngressDenyToPortsPortsPatchArgsDict(TypedDict):
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -86747,7 +87285,8 @@ class CiliumNetworkPolicySpecsIngressDenyToPortsPortsPatchArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -86776,7 +87315,8 @@ class CiliumNetworkPolicySpecsIngressDenyToPortsPortsPatchArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -86843,12 +87383,17 @@ class CiliumNetworkPolicySpecsIngressFromCIDRSetArgsDict(TypedDict):
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumNetworkPolicySpecsIngressFromCIDRSetCidrGroupSelectorArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -86868,12 +87413,17 @@ class CiliumNetworkPolicySpecsIngressFromCIDRSetArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -86924,12 +87474,17 @@ class CiliumNetworkPolicySpecsIngressFromCIDRSetArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -87256,12 +87811,17 @@ class CiliumNetworkPolicySpecsIngressFromCIDRSetPatchArgsDict(TypedDict):
     cidr_group_selector: NotRequired[pulumi.Input[Optional['CiliumNetworkPolicySpecsIngressFromCIDRSetCidrGroupSelectorPatchArgsDict']]]
     except_: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-    is not allowed to initiate connections to. These CIDR prefixes should be
-    contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-    supported yet.
-    These exceptions are only applied to the Cidr in this CIDRRule, and do not
-    apply to any other CIDR prefixes in any other CIDRRules.
+    ExceptCIDRs is a list of IP blocks that this rule does not match, even
+    though they fall within Cidr or the selected CiliumCIDRGroups.
+
+    With Cidr, each entry must be contained within the prefix.
+    With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+    every selected group without strict validation against prefixes in
+    referenced objects: an entry outside the groups has no effect,
+    and an entry that covers a group CIDR removes all of it.
+
+    Exceptions apply only to this CIDRRule. Other rules can still match the
+    same IP blocks.
     """
 
 @pulumi.input_type
@@ -87281,12 +87841,17 @@ class CiliumNetworkPolicySpecsIngressFromCIDRSetPatchArgs:
                A CiliumCIDRGroup contains a list of CIDRs that the endpoint, subject to
                the rule, can (Ingress/Egress) or cannot (IngressDeny/EgressDeny) receive
                connections from.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-               is not allowed to initiate connections to. These CIDR prefixes should be
-               contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-               supported yet.
-               These exceptions are only applied to the Cidr in this CIDRRule, and do not
-               apply to any other CIDR prefixes in any other CIDRRules.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] except_: ExceptCIDRs is a list of IP blocks that this rule does not match, even
+               though they fall within Cidr or the selected CiliumCIDRGroups.
+               
+               With Cidr, each entry must be contained within the prefix.
+               With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+               every selected group without strict validation against prefixes in
+               referenced objects: an entry outside the groups has no effect,
+               and an entry that covers a group CIDR removes all of it.
+               
+               Exceptions apply only to this CIDRRule. Other rules can still match the
+               same IP blocks.
         """
         if cidr is not None:
             pulumi.set(__self__, "cidr", cidr)
@@ -87337,12 +87902,17 @@ class CiliumNetworkPolicySpecsIngressFromCIDRSetPatchArgs:
     @pulumi.getter(name="except")
     def except_(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        ExceptCIDRs is a list of IP blocks which the endpoint subject to the rule
-        is not allowed to initiate connections to. These CIDR prefixes should be
-        contained within Cidr, using ExceptCIDRs together with CIDRGroupRef is not
-        supported yet.
-        These exceptions are only applied to the Cidr in this CIDRRule, and do not
-        apply to any other CIDR prefixes in any other CIDRRules.
+        ExceptCIDRs is a list of IP blocks that this rule does not match, even
+        though they fall within Cidr or the selected CiliumCIDRGroups.
+
+        With Cidr, each entry must be contained within the prefix.
+        With CIDRGroupRef or CIDRGroupSelector, the entries are removed from
+        every selected group without strict validation against prefixes in
+        referenced objects: an entry outside the groups has no effect,
+        and an entry that covers a group CIDR removes all of it.
+
+        Exceptions apply only to this CIDRRule. Other rules can still match the
+        same IP blocks.
         """
         return pulumi.get(self, "except_")
 
@@ -89786,7 +90356,8 @@ class CiliumNetworkPolicySpecsIngressToPortsPortsArgsDict(TypedDict):
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -89820,7 +90391,8 @@ class CiliumNetworkPolicySpecsIngressToPortsPortsArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -89849,7 +90421,8 @@ class CiliumNetworkPolicySpecsIngressToPortsPortsArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
@@ -89902,7 +90475,8 @@ class CiliumNetworkPolicySpecsIngressToPortsPortsPatchArgsDict(TypedDict):
     """
     end_port: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
-    EndPort can only be an L4 port number.
+    A nonzero EndPort specifies the inclusive end of a range.
+    It requires a numeric Port and must be greater than or equal to Port.
     """
     port: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
@@ -89936,7 +90510,8 @@ class CiliumNetworkPolicySpecsIngressToPortsPortsPatchArgs:
         """
         PortProtocol specifies an L4 port with an optional transport protocol
 
-        :param pulumi.Input[_builtins.int] end_port: EndPort can only be an L4 port number.
+        :param pulumi.Input[_builtins.int] end_port: A nonzero EndPort specifies the inclusive end of a range.
+               It requires a numeric Port and must be greater than or equal to Port.
         :param pulumi.Input[_builtins.str] port: Port can be an L4 port number, or a name in the form of "http"
                or "http-8080".
         :param pulumi.Input[_builtins.str] protocol: Protocol is the L4 protocol. If "ANY", omitted or empty, any protocols
@@ -89965,7 +90540,8 @@ class CiliumNetworkPolicySpecsIngressToPortsPortsPatchArgs:
     @pulumi.getter(name="endPort")
     def end_port(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        EndPort can only be an L4 port number.
+        A nonzero EndPort specifies the inclusive end of a range.
+        It requires a numeric Port and must be greater than or equal to Port.
         """
         return pulumi.get(self, "end_port")
 
