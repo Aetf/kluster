@@ -1096,6 +1096,19 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
     The rule, and the restores that are drilled on a
     clock, etcd's, the databases' and the state backend's, are
     operations.md §4.
+7.  **immich's library has its copies in layers**, each for a loss that the
+    one above it does not outlast:
+
+    | Layer | What it answers | Kept | Declared in |
+    | --- | --- | --- | --- |
+    | immich's trash | a deletion noticed soon | 30 days | `apps`, immich's configuration |
+    | ZFS snapshots of `nas/immich`, on the pool itself: the whole library, thumbnails and what is still in `upload/` among it | a trash that was emptied, a bad upgrade, a client that rewrites files | 30 daily and 3 monthly, and one taken by hand until it is removed | the host's configuration management (physical/homelab-host.md §4); the alert on their age, `HostSnapshotStale`, in `k8s-base` |
+    | the archive bucket: `library` and `upload`, the originals with their sidecars and what is not yet moved there (item 5) | the loss of the pool or of the house, or of the host to somebody else, and a date that the snapshots do not reach | its retention class, `PRECIOUS`, as the database's | `apps`, beside immich |
+    | the database's archive (item 3) | the rows that name the files | its retention class, `PRECIOUS` | `apps`, beside immich |
+
+    A snapshot is taken daily, so a file that came and was destroyed within a
+    day can be in none. operations.md §10.8 brings one file, or the whole
+    library, back from a snapshot, in step with the database.
 
 **A land's rollback hides what the land wrote to the backup buckets.** A land
 that is reverted (rfc-008 §3.6) leaves its backed claims'
