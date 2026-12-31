@@ -1106,7 +1106,9 @@ def _redis(image: ImagePin, secrets: pulumi.Input[str], constraints: Constraints
         # substitution drops from its output. The kubelet passes the script on
         # as it is, since it leaves a `$(...)` that names none of the
         # container's variables alone. `redis-server` is the script's `$0`, and
-        # the args are its `$@`.
+        # the args are its `$@`. The shell stands in for the image's
+        # entrypoint, which would load every module the image ships, for data
+        # types that sessions do not use.
         command=[
             'sh',
             '-c',
@@ -1142,7 +1144,7 @@ def _redis(image: ImagePin, secrets: pulumi.Input[str], constraints: Constraints
                 window=_READ_OVER,
                 source=_READ_IN,
                 start=Start.bounded(
-                    binary=24.0,
+                    binary=37.2,
                     heap=3.0,
                     cpu_limit=100,
                     seconds=0,

@@ -727,20 +727,6 @@
       enabled: true,
     },
     {
-      // The portal's Redis, whose release line moves by patches: 7.4 is the
-      // last minor of its major, so each of its fixes is a patch, which the
-      // global `patch: enabled: false` drops, and the pin would move only on a
-      // major. Its patches are re-enabled here, and the updates travel in the
-      // in-cluster group.
-      matchDepNames: [
-        'docker.io/library/redis',
-      ],
-      matchUpdateTypes: [
-        'patch',
-      ],
-      enabled: true,
-    },
-    {
       // What answers the internet (docs/operations.md §1): the image of every
       // container behind a route or a raw port on its internet side; Cilium's
       // chart, whose Envoy answers every route; the stack chart, which brings
