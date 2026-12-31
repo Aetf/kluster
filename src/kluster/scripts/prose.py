@@ -1,4 +1,4 @@
-"""`prose`: the prose gate, `ltex-cli-plus` over the markdown a change touched, one file at a time.
+"""`prose`: the prose gate, `ltex-cli-plus` over the markdown a change touched.
 
     mise x uv -- uv run prose [<base>]
 
@@ -12,36 +12,23 @@ so it is no more this repository's prose to reword than their code is its to
 annotate -- the directory basedpyright and ruff exclude for the same reason.
 No file left prints `no markdown changed` and passes.
 
-Each file is handed to the checker alone, under the client configuration
-`ltex-config` writes (`kluster.scripts.ltex_config`), because a batch large
-enough stops making progress and dies at the bound instead of finishing
-(framework/ci.md §3). The exit is 0 when every file passed, and otherwise the
-last failing file's exit.
-
-A checker that hangs on one file is killed at `LIMIT` and named, rather than
-holding the required check pending until the step's own bound fails it without
-saying which file; a file takes seconds. Findings carry their path and a kill
-carries nothing, and the log group it happened inside is closed, so the two
-are told apart by exit code -- `TIMED_OUT` is `timeout`'s and nothing else's
--- and a kill prints the file and the elapsed seconds on one line outside the
-group, as an annotation so it also reaches the run summary.
-
-A kill is retried once, on that file alone and under the same bound: the
-checker has been seen past the bound on a file it checks in under 20 seconds,
-with nothing changed (framework/ci.md §3). A retry that passes prints its own
-duration, which is what tells a slow file from a stalled checker. A second kill
-fails the run naming the file; any other exit, a finding or the checker
-failing, is its verdict and is not retried.
+One run of the checker reads all of them, under the client configuration
+`ltex-config` writes (`kluster.scripts.ltex_config`), and its exit is this
+script's: 0 where it found nothing, 3 where it reported a finding, and 1 where
+it failed. Its output is printed as it comes, each finding followed by an
+annotation of its file and line, which reaches the page of a workflow run. The
+checker is asked to name each file as it comes to it, so the last line of a
+run that hangs names the file it hangs on.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import tempfile
-import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -67,19 +54,12 @@ MACHINERY = (
 #: the generated SDKs.
 MARKDOWN = ('*.md', ':(exclude)sdks/')
 
-#: The per-file bound on the checker, in seconds; the bound and the messages
-#: both read it.
-LIMIT = 120
-
-#: `timeout`'s exit when it killed the command at the bound.
-TIMED_OUT = 124
+#: A finding as the checker prints it: `<file>:<line>:<column>: <severity>: <message> [<RULE>]`.
+FINDING = re.compile(r'(?P<file>.+?):(?P<line>\d+):(?P<column>\d+): \w+: (?P<message>.* \[[^\]]+\])\n?')
 
 #: Runs git with the given arguments in the checkout and returns its output;
 #: a non-zero exit raises `CalledProcessError`.
 Git = Callable[[Sequence[str]], str]
-
-#: Checks one file, under the bound, and returns the checker's exit.
-Checker = Callable[[str], int]
 
 
 def git_in(checkout: Path) -> Git:
@@ -116,61 +96,38 @@ def chosen(git: Git, base: str) -> list[str]:
     return [file for file in listed.split('\0') if file]
 
 
-def checker_under(configuration: Path) -> Checker:
-    """The pinned `ltex-cli-plus` under `configuration`, killed with everything it started at `LIMIT`."""
-
-    def check(file: str) -> int:
-        command = [
-            'timeout',
-            str(LIMIT),
-            *('mise', 'x', '--', 'ltex-cli-plus'),
-            f'--client-configuration={configuration}',
-            file,
-        ]
-        return subprocess.run(command, check=False).returncode
-
-    return check
+def annotation(line: str) -> str | None:
+    """The workflow command that annotates the finding `line` reports, or `None` where it reports none."""
+    found = FINDING.fullmatch(line)
+    if found is None:
+        return None
+    # A workflow command decodes `%` and two digits in its message, so the character itself is written so.
+    message = found['message'].replace('%', '%25')
+    return f'::error file={found["file"]},line={found["line"]},col={found["column"]}::{message}'
 
 
-def check_each(files: Sequence[str], check: Checker) -> int:
-    """Check each of `files` in its own log group, retrying a kill once; the exit the run ends with."""
-    if not files:
-        print('no markdown changed', flush=True)
-        return 0
-
-    def grouped(file: str, label: str) -> tuple[int, int]:
-        print(f'::group::{file}{label}', flush=True)
-        started = time.monotonic()
-        code = check(file)
-        print('::endgroup::', flush=True)
-        return code, int(time.monotonic() - started)
-
-    status = 0
-    for file in files:
-        code, elapsed = grouped(file, '')
-        if code == TIMED_OUT:
-            print(
-                f'::warning file={file}::ltex-cli-plus timed out on {file} after {elapsed}s'
-                f' (bound {LIMIT}s); retrying it once',
-                flush=True,
-            )
-            code, elapsed = grouped(file, ' (retry)')
-            if code == TIMED_OUT:
-                print(
-                    f'::error file={file}::ltex-cli-plus timed out on {file} again after {elapsed}s (bound {LIMIT}s)',
-                    flush=True,
-                )
-            elif code == 0:
-                print(f'::notice file={file}::ltex-cli-plus passed {file} on retry after {elapsed}s', flush=True)
-        if code != 0:
-            status = code
-    return status
+def check(files: Sequence[str], configuration: Path) -> int:
+    """Run the pinned checker over `files` under `configuration`, print what it prints, and return its exit."""
+    command = [
+        *('mise', 'x', '--', 'ltex-cli-plus'),
+        # Names each file as the checker comes to it.
+        '--verbose',
+        f'--client-configuration={configuration}',
+        *files,
+    ]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as checker:
+        assert checker.stdout is not None
+        for line in checker.stdout:
+            print(line, end='', flush=True)
+            if (annotated := annotation(line)) is not None:
+                print(annotated, flush=True)
+    return checker.returncode
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog='prose',
-        description='Check the markdown a change touched with ltex-cli-plus, one file at a time.',
+        description='Check the markdown a change touched with ltex-cli-plus.',
     )
     _ = parser.add_argument(
         'base',
@@ -185,10 +142,14 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     base: str = args.base
     checkout = Path.cwd()
+    files = chosen(git_in(checkout), base)
+    if not files:
+        print('no markdown changed')
+        return 0
     with tempfile.TemporaryDirectory(prefix='prose-') as scratch:
         configuration = Path(scratch) / 'ltex.json'
         _ = configuration.write_text(json.dumps(ltex_config.configuration(checkout)))
-        return check_each(chosen(git_in(checkout), base), checker_under(configuration))
+        return check(files, configuration)
 
 
 if __name__ == '__main__':

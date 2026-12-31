@@ -114,7 +114,7 @@ jobs:
       cancel-in-progress: true
     runs-on: ubuntu-26.04
     # The sum of its steps' bounds and the runner's phases, as `static`'s.
-    timeout-minutes: 100
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
@@ -136,15 +136,13 @@ jobs:
       # The prose gate AGENTS.md describes, run the way it says: the
       # `prose` script (`kluster.scripts.prose`) decides which markdown the
       # event changed, writes the checker's configuration from the two word
-      # lists under `.vscode/`, and hands the checker one file per
-      # invocation, under a per-file bound it tells from a finding --
-      # framework/ci.md §3 says why each, and the module how.
+      # lists under `.vscode/`, and hands the checker every file in one run,
+      # annotating each finding -- framework/ci.md §3 says why.
       #
-      # The step's own bound sits above a whole-tree pass, the longest a
-      # healthy run of it gets, with room for files that stall and are
-      # killed at the per-file bound.
+      # The step's bound is an order of magnitude above a whole-tree pass, the
+      # longest a healthy run of it gets.
       - name: Prose
-        timeout-minutes: 60
+        timeout-minutes: 25
         env:
           # push: the commit `main` moved from. PR: the checkout is GitHub's
           # merge of the head into `main`, so its first parent is the `main`

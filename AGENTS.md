@@ -58,10 +58,9 @@ except where a bullet says otherwise:
   form and why:
   [docs/framework/testing.md](docs/framework/testing.md) §1.
 * `ltex-cli-plus` on every markdown file touched outside the generated
-  `sdks/`, one file at a time — how it reaches the repository's word
-  lists is under "Writing the prose". CI runs it the same way, over the
-  markdown the pull request changed, or over every markdown file in the
-  cases that section names.
+  `sdks/` — how it reaches the repository's word lists is under "Writing
+  the prose". CI runs it the same way, over the markdown the pull request
+  changed, or over every markdown file in the cases that section names.
 * a claim the change made false is swept for — not the identifier that
   moved. How to shape the patterns, and what a sweep that found nothing
   owes the pull request, are in
@@ -141,15 +140,15 @@ ships with it rather than after it.
   by `mise install` and reached the same way on a workstation and in
   CI. It reads neither word list on its own, so a
   run is two steps — build a client configuration carrying the contents
-  of both lists, which the `ltex-config` script writes, then check one
-  file against it. From the workspace root:
+  of both lists, which the `ltex-config` script writes, then check the
+  files against it. From the workspace root:
 
       mkdir -p .claude && mise x uv -- uv run ltex-config .claude/ltex.json
-      mise x -- ltex-cli-plus --client-configuration=.claude/ltex.json <file.md>
+      mise x -- ltex-cli-plus --client-configuration=.claude/ltex.json <file.md> …
 
   The `checks` workflow runs exactly that through the `prose` script
-  (`kluster.scripts.prose`), one invocation per markdown file, and any
-  finding fails it — the checker exits non-zero on `info` findings too.
+  (`kluster.scripts.prose`), and any finding fails it — the checker
+  exits non-zero on `info` findings too.
   Which files is decided in that script. Ordinarily it is the markdown
   the change touched. It is **every** markdown file in the tree when the
   run has no base commit to diff against, and when the change touches
@@ -191,7 +190,7 @@ ships with it rather than after it.
     `.claude/ltex.json`, and a second file holding only `{}`. On a file
     that is clean on `main` — `docs/framework/github.md` is one — the
     built configuration reports nothing and the empty one reports dozens
-    of findings, the word lists being all that separates the two runs.
+    of findings, the word lists being all that makes them differ there.
     Two runs that agree mean the word lists never reached the checker,
     and every finding on the file actually under review is then
     suspect. Skip this check and a misconfigured run reads
@@ -212,8 +211,11 @@ ships with it rather than after it.
   - Disable a rule only when it is systematically wrong for this repo (a
     firewall `ACCEPT`, a `.phd` domain, `key id`, the dot in `A1.Flex`,
     alice/bob as instance names). A one-off gets the prose fixed instead.
-  - Run it **one file at a time**: given many files at once it hangs
-    rather than finishing.
+  - **Run it under a configuration `ltex-config` wrote**, whatever the
+    files. That one also quiets the checker's language server, whose log
+    the checker never reads: at the server's default level, one long
+    document or many files at once can fill that pipe, and the run then
+    hangs rather than finishing.
   - Some findings are **artifacts of the checker** and are answered by
     neither a dictionary entry nor a disabled rule. Each kind below comes
     from the conversion the checker runs before it reads a file: inline

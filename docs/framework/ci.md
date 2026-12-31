@@ -453,14 +453,12 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     longest of three. The number is the count of the `tests-<n>` jobs,
     and the cases' durations each part's log prints are what it is read
     again from.
--   **The prose gate's whole-tree pass is the longest job of the gate,
-    and only an event with no base commit, or a change to the prose
-    gate's machinery, runs it; one file per invocation is a measured
-    constraint rather than caution.**
+-   **The prose gate checks the markdown that an event changed, and the
+    whole tree where the event has no base commit or changes the gate's
+    machinery; one run of the checker reads all of it.**
     `ltex-cli-plus` checks the markdown files an event added or
     modified — a pull request's against the `main` it merges onto, a
-    push's against the commit `main` moved from — one file per
-    invocation under a 120-second bound. An event checks **every**
+    push's against the commit `main` moved from. An event checks **every**
     markdown file in the tree instead when it has no base commit to
     diff against, or when it changes the prose gate's machinery: a file,
     other than the prose it judges, that decides which checker runs or
@@ -477,33 +475,25 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     up the generated SDKs under `sdks/`: their markdown is the
     generator's text, written back as it was on every regeneration, and
     the script leaves the directory out the way `basedpyright` and `ruff` do,
-    which `tests/test_prose_scope.py` holds. That whole-tree pass
-    is where the cost sits: a file is five to eight seconds on a
-    workstation and longer on a runner, nearly all of it the checker's
-    startup rather than the document's length, which puts a tree of this
-    size at minutes — and a checker that stalls adds its whole bound, and
-    a retry, on top of that. **Batching is the obvious remedy, and it does not
-    hold.** Four files per invocation runs the tree in a third of the
-    time; eight at once is where the checker stops. Handed the eight
-    that include this repository's two longest documents it makes no
-    further progress and is killed at the bound, while those same eight
-    as two invocations of four finish in under ten seconds each — and
-    other eight-file batches of the same tree pass, so the cliff follows
-    what is in a batch rather than how many files are in it, and no
-    batch size stays safe as documents grow. The serial cost is
-    accepted. What it buys is a bound that fires per file and a log that
-    says so: the script tells `timeout`'s exit 124 from the checker's own
-    exit 3 for findings, and prints the stalled file and the elapsed
-    seconds as an annotation, so a kill names its file the way a finding
-    does. A kill is then retried once, on that file alone and under the
-    same bound, because the checker has been seen past the bound on a
-    file it checks in under twenty seconds, with nothing changed
-    (kluster-ops#465). A retry that passes prints its own duration as a
-    notice, the number that tells a slow file from a stalled checker; a
-    second kill fails the step naming the file, and any other exit is
-    the checker's verdict and is not retried. `tests/test_prose_step.py`
-    runs the script's checking against a stand-in checker and holds each
-    annotation whole.
+    which `tests/test_prose_scope.py` holds. **All the files go to one
+    run**, because what a run costs beyond its text is its start: a Java
+    machine, a language server and the loading of the rules, most of the
+    time that a file of ordinary length takes when it is checked alone.
+    A run for each core, with a share of the files, ends no sooner: every
+    process pays for that start and compiles the checker's code again, and
+    together they take more than twice the processor time of one.
+    **The run ends only because its server is told to log next to
+    nothing**: `ltex-cli-plus` never reads what its server logs, and a
+    server that has filled that pipe waits for good. The setting is in the
+    configuration that `ltex-config` writes, whose module
+    (`kluster.scripts.ltex_config`) says how the defect works and when the
+    setting goes. The script annotates each finding with its file and line,
+    so that it stands on the page of the workflow run, which shows the
+    first ten; the log has them all. The checker names each file as it
+    comes to it, so where a run hangs for another reason, and the step's
+    bound ends it, the last line of the log names the file.
+    `tests/test_prose_step.py` holds the annotation, and that a finding
+    fails the step, against the pinned checker.
 
 -   **The images the appliance's roles are tested in are on the runner
     before the tests start.** `tests/test_state_roles.py` runs the
@@ -1347,13 +1337,13 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     phase runs under the same bound, plus five minutes for the runner's
     own phases. A hang in any step is then a failed job and an alert.
     Where a step wraps a bound of its own — the `timeout` around
-    `pytest`, the prose step's per-file bound — that sets the step's
-    bound instead of the order-of-magnitude rule: it sits above the
-    longest healthy run those allow, so a hang they can catch is
-    reported by them and by name. A composite action's inner steps run
-    under the bound of the step that uses it, and carry none of their
-    own. One that exceeds it fails that step and the job, and its
-    annotation reads `The action has timed out.`, naming neither the
+    `pytest` — that sets the step's bound instead of the
+    order-of-magnitude rule: it sits above the longest healthy run that
+    one allows, so a hang it can catch is reported by it and by name.
+    A composite action's inner steps run under the bound of the step that
+    uses it, and carry none of their own. One that exceeds it fails that
+    step and the job, and its annotation reads
+    `The action has timed out.`, naming neither the
     inner step nor the minutes. So the step that uses a composite is
     bounded for the whole action, covering every inner step: the twenty
     minutes of a `stack-tools` step cover the restore of its install, or

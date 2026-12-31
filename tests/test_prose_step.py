@@ -1,89 +1,125 @@
-"""The prose gate retries a file the checker was killed on, once.
+"""The prose gate's one run of the checker reads what it is given, reports it, and ends.
 
-`prose` runs `ltex-cli-plus` one markdown file at a time under a per-file
-`timeout`, and tells that bound's exit 124 from the checker's own verdicts
-(framework/ci.md §3). A 124 on a file is retried once, on that file alone. A
-retry that passes prints its own duration as a notice, a second 124 fails the
-run naming the file, and any other exit is a verdict and not retried. Each
-annotation is held whole, since a search over annotations is how a recurrence
-is found.
+`prose` hands every file to one run of `ltex-cli-plus` under the
+configuration `ltex-config` writes, and reads the findings off what it prints
+(framework/ci.md §3). One start of the pinned checker, over four documents,
+answers for each claim of this module, and each claim fails by its own name:
 
-The checker is a stand-in that answers each file from a script of exit codes,
-one per invocation, and logs every invocation, so a case reads how many times
-a file was checked and what the run printed.
+- The checker reads both word lists. It drops a reference to a list file in
+  silence, so a configuration that lost either would read as a run with
+  nothing to say about it (AGENTS.md, "Writing the prose"). Two copies of a
+  document hold one word only the dictionary admits and one finding only a
+  disabled rule raises. The copy checked as `en-US`, the language both lists
+  are keyed by, reports nothing. The one that opens with the checker's magic
+  comment for `en-GB`, which no list is keyed by, reports both, which shows
+  that the document raises them at all.
+- Each finding is annotated with its file and line, one whose rule has a
+  hyphen in its name included.
+- A finding fails the step.
+- Neither document the checker can hang on hangs it (`ltex_checker`). What
+  names the document a run hangs on is what `prose` leaves in the log for a
+  reader of a hung step: the last file the checker says it comes to.
+
+That the checker needs both workarounds is `tests/test_ltex_stack.py`.
 """
 
 from __future__ import annotations
 
+import contextlib
+import os
 import re
+import subprocess
+import sys
+from pathlib import Path
 
+import ltex_checker
+import process_sessions
 import pytest
 
+from kluster.scripts import ltex_config
+
+ROOT = Path(__file__).parent.parent
+
+#: A word no dictionary but this one holds, written with the capital the
+#: entry has, since the dictionary is case-sensitive.
+WORD = 'Frobnicatorix'
+#: The rule the repeated word below raises.
+REPEATED = 'ENGLISH_WORD_REPEAT_RULE'
+#: The rule `en-GB` raises on a word outside its dictionary.
+SPELLING = 'MORFOLOGIK_RULE_EN_GB'
+DOCUMENT = f'# Notes\n\nThe {WORD} is is ready.\n'
+#: The magic comment that has the checker read the rest of a file as `en-GB`.
+EN_GB = '<!-- LTeX: language=en-GB -->\n\n'
+#: A sentence, and the rule it raises.
+HYPHENATED = ('\nThey asked my mother in low.\n', 'MOTHER-IN-LOW')
+
+#: `ltex-cli-plus`'s exit when it reports a finding.
+FINDINGS = 3
+
+#: `prose`'s check of the files named after the configuration.
+STEP = """
+import sys
+from pathlib import Path
 from kluster.scripts import prose
+sys.exit(prose.check(sys.argv[2:], Path(sys.argv[1])))
+"""
 
 
-def run(script: dict[str, list[int]], capsys: pytest.CaptureFixture[str]) -> tuple[int, str, list[str]]:
-    """Check one file per key of `script`; the exit, what was printed, and the files checked, in order."""
-    checked: list[str] = []
-
-    def check(file: str) -> int:
-        checked.append(file)
-        return script[file].pop(0)
-
-    code = prose.check_each(list(script), check)
-    return code, capsys.readouterr().out, checked
+def _rules(output: str, document: Path) -> list[str]:
+    """The rule of each finding the checker reported on `document`, sorted."""
+    return sorted(re.findall(rf'^{re.escape(str(document))}:\d+:\d+: \w+: .*\[(.+)\]$', output, re.M))
 
 
-def test_a_file_killed_once_is_retried_and_its_pass_is_the_verdict(capsys: pytest.CaptureFixture[str]) -> None:
-    code, output, checked = run({'a.md': [124, 0], 'b.md': [0]}, capsys)
-
-    assert code == 0, output
-    assert checked == ['a.md', 'a.md', 'b.md']
-    # Whole lines: the file, the elapsed seconds and the bound are what a
-    # search over annotations finds a recurrence by. The numbers are matched
-    # as numbers, since the elapsed time is wall-clock seconds.
-    assert re.search(
-        r'^::warning file=a\.md::ltex-cli-plus timed out on a\.md after \d+s \(bound \d+s\); retrying it once$',
-        output,
-        re.M,
-    ), output
-    assert re.search(r'^::notice file=a\.md::ltex-cli-plus passed a\.md on retry after \d+s$', output, re.M), output
+def _annotated(output: str, document: Path) -> list[str]:
+    """The line of each annotation on `document`, in order."""
+    return re.findall(rf'^::error file={re.escape(str(document))},line=(\d+),col=\d+::', output, re.M)
 
 
-def test_a_file_killed_twice_fails_the_run_naming_it(capsys: pytest.CaptureFixture[str]) -> None:
-    code, output, checked = run({'a.md': [124, 124, 124], 'b.md': [0]}, capsys)
+def test_one_run_of_the_checker_reads_every_file_and_reports_each_finding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests
+) -> None:
+    (tmp_path / '.vscode').mkdir()
+    _ = ltex_config.word_list(tmp_path, 'dictionary').write_text(f'Homelab\n{WORD}\nhomelab\n')
+    _ = ltex_config.word_list(tmp_path, 'disabledRules').write_text(f'GITHUB {REPEATED}\n')
+    with monkeypatch.context() as inside:
+        inside.chdir(tmp_path)
+        assert ltex_config.main(['ltex.json']) == 0
+    sentence, hyphenated = HYPHENATED
+    texts = {
+        'listed': DOCUMENT,
+        'control': EN_GB + DOCUMENT + sentence,
+        'lone-dollar': ltex_checker.LONE_DOLLAR,
+        'logged': ltex_checker.LOGGED,
+    }
+    documents = {name: tmp_path / f'{name}.md' for name in texts}
+    for name, document in documents.items():
+        _ = document.write_text(texts[name])
+    argv = [sys.executable, '-c', STEP, str(tmp_path / 'ltex.json'), *map(str, documents.values())]
+    # Empty, the archive's launcher runs the JRE it bundles, which is the pinned one.
+    environment = {**os.environ, 'JAVA_HOME': ''}
 
-    assert code == 124, output
-    # One retry, not a loop: the third code in the script is never read.
-    assert checked == ['a.md', 'a.md', 'b.md']
-    assert re.search(
-        r'^::error file=a\.md::ltex-cli-plus timed out on a\.md again after \d+s \(bound \d+s\)$', output, re.M
-    ), output
-    assert '::notice' not in output
+    exited = None
+    with (
+        (tmp_path / 'output').open('a') as log,
+        contextlib.suppress(subprocess.TimeoutExpired),
+        # From the checkout, whose `mise.toml` gives the checker its stack.
+        process_sessions.started(argv, cwd=ROOT, env=environment, stdout=log, stderr=log) as step,
+    ):
+        exited = step.wait(timeout=ltex_checker.STOP_LOSS)
+    output = (tmp_path / 'output').read_text()
+    reached = re.findall(r"Checking '(.+)'\.\.\.$", output, re.M)
+    hung_on = (reached or ['no file'])[-1] if exited is None else None
 
-
-def test_a_verdict_on_the_retry_is_the_verdict(capsys: pytest.CaptureFixture[str]) -> None:
-    code, output, checked = run({'a.md': [124, 3], 'b.md': [0]}, capsys)
-
-    assert code == 3, output
-    assert checked == ['a.md', 'a.md', 'b.md']
-    assert '::notice' not in output
-    assert '::error' not in output
-
-
-def test_a_verdict_is_not_retried(capsys: pytest.CaptureFixture[str]) -> None:
-    code, output, checked = run({'a.md': [1, 0], 'b.md': [0]}, capsys)
-
-    assert code == 1, output
-    assert checked == ['a.md', 'b.md']
-    assert '::warning' not in output
-    assert '::notice' not in output
-
-
-def test_every_file_passing_passes_with_no_retry(capsys: pytest.CaptureFixture[str]) -> None:
-    code, output, checked = run({'a.md': [0], 'b.md': [0]}, capsys)
-
-    assert code == 0, output
-    assert checked == ['a.md', 'b.md']
-    assert '::warning' not in output
-    assert '::notice' not in output
+    with subtests.test('both word lists reach the checker'):
+        assert _rules(output, documents['listed']) == [], output
+        assert _rules(output, documents['control']) == sorted([SPELLING, REPEATED, hyphenated]), output
+    with subtests.test('each finding is annotated with its file and line'):
+        assert _annotated(output, documents['control']) == ['5', '5', '7'], output
+    with subtests.test('a finding fails the step'):
+        # A run that hung has no exit. On either document that can hang the
+        # checker it fails by that document's claim below, and here otherwise.
+        assert exited == FINDINGS or hung_on in (str(documents['lone-dollar']), str(documents['logged'])), output
+    with subtests.test('the stack of mise.toml clears the overflow'):
+        assert hung_on != str(documents['lone-dollar']), output
+    with subtests.test('the configuration keeps the log of the server short'):
+        assert hung_on != str(documents['logged']), output
