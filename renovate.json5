@@ -752,7 +752,7 @@
       ],
       versioning: 'regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-(?<build>\\d+)$',
       prBodyNotes: [
-        'This moves qBittorrent. Re-read `src/app/upgrade.cpp` and `src/base/preferences.cpp` at the new release: a migration that moves or renames a key `owned_settings` in `src/kluster/components/apps/qbittorrent/__init__.py` sets, or one of the keys it replaces, moves with it there. Re-read `Utils::APIKey::isValid` in `src/base/utils/apikey.cpp` too: a key in another form moves `QBITTORRENT_API_KEY_FORM` and its parts in `src/kluster/conventions/sealed.py`, and the key is drawn again. Re-read `processRequest` and `isAuthNeeded` in `src/webui/webapplication.cpp` too: a new exemption from the sign-in is a setting `owned_settings` turns off.',
+        'This moves qBittorrent. Re-read `src/app/upgrade.cpp` and `src/base/preferences.cpp` at the new release: a migration that moves or renames a key `owned_settings` in `src/kluster/components/apps/qbittorrent/__init__.py` sets, or one of the keys it replaces, moves with it there. Re-read `Utils::APIKey::isValid` in `src/base/utils/apikey.cpp` too: a key in another form moves `QBITTORRENT_API_KEY_FORM` and its parts in `src/kluster/conventions/sealed.py`, and the key is drawn again. Re-read `processRequest` and `isAuthNeeded` in `src/webui/webapplication.cpp` too: a new exemption from the sign-in is a setting `owned_settings` turns off. Re-read `addLogMessage` in `src/app/filelogger.cpp` too: the mark a line opens with for a warning is what the dashboard finds the warnings by (`src/kluster/components/apps/qbittorrent/board.py`).',
       ],
     },
     {

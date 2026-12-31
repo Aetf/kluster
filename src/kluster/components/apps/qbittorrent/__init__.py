@@ -82,6 +82,9 @@ The image is `qbittorrentofficial/qbittorrent-nox`, pinned as
 whose interpreter the server carries for its search plugins. Its image config
 names no user, so the pod states one, as the namespace's `restricted` level
 requires: `USER`, the host service's, which owns every file of the profile.
+
+Its dashboard in Grafana shows what the server's container writes to its output
+(`board`).
 """
 
 from __future__ import annotations
@@ -97,6 +100,7 @@ import pulumi_kubernetes as k8s
 from kluster import conventions
 from kluster.components.apps import Backend, BulkEgress, Fronts, declared_constraints, expose
 from kluster.components.apps.pod import pod
+from kluster.components.apps.qbittorrent import board
 from kluster.components.apps.qbittorrent import seedwatch as seedwatch_app
 from kluster.components.apps.qbittorrent.seedwatch import Policy, Seedwatch
 from kluster.components.apps.qbittorrent.settings import FromEnvironment, OwnedSetting
@@ -116,6 +120,7 @@ from kluster.lib.k8s import (
     restricted_container,
     sealed_value,
 )
+from kluster.lib.monitoring.grafana import SIDECAR_LABEL
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -354,6 +359,7 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
     settings: k8s.core.v1.ConfigMap
     deployment: k8s.apps.v1.Deployment
     service: k8s.core.v1.Service
+    board: k8s.core.v1.ConfigMap
     seedwatch: Seedwatch
 
     def __init__(
@@ -437,6 +443,14 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
             backend=Backend(service=self.service.metadata.name, port=HTTP_PORT),
             selector=LABELS,
             fronts=fronts,
+            opts=self.child_opts(),
+        )
+        self.board = k8s.core.v1.ConfigMap(
+            f'{name}-dashboard',
+            metadata=k8s.meta.v1.ObjectMetaArgs(
+                name=board.CONFIGMAP, namespace=namespace, labels=dict([SIDECAR_LABEL])
+            ),
+            data={board.FILE: json.dumps(board.model(namespace=NAME, container=NAME), indent=1)},
             opts=self.child_opts(),
         )
         self.seedwatch = Seedwatch(
