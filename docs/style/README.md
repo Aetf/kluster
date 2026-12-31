@@ -87,13 +87,16 @@ service or a device, is none of this: what it models is said in
 **Time is saved where it is lost.** A change made for speed names what the
 time goes to, and mends that at its root, such as work that is done twice,
 a dependency that nothing needs, or a tool's setting that does not fit the
-use. It may fail to save time, and may not change what happens: a case in
-which it is known to skip work that ought to be done is a fault, however
-rare. So it adds no logic that foretells what a tool would find, and skips
-work only on a whole answer, read from whoever holds it, as the registry's
-of what it serves or the forge's of which paths changed. Where all this
-does not reach the time that was asked for, the change says what it does
-reach.
+use. It may fail to save time. It may not skip work that ought to be done,
+nor lose a behavior that is good, such as a check that says when it was cut
+short: a case in which it is known to do either is a fault, however rare.
+So it adds no logic that foretells what a tool would find, and skips work
+only on a whole answer, read from whoever holds it, as the registry's of
+what it serves or the forge's of which paths changed. A behavior that is
+bad in itself, such as a long wait for a device that is gone, is not kept
+for being old: the change mends it, and its description says so. Where all
+this does not reach the time that was asked for, the change says what it
+does reach.
 
 ## A workaround for an upstream defect is a layer of its own
 
