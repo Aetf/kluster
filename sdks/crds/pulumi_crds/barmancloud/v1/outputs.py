@@ -49,6 +49,8 @@ __all__ = [
     'ObjectStoreSpecConfigurationS3CredentialsSecretAccessKeyPatch',
     'ObjectStoreSpecConfigurationS3CredentialsSessionToken',
     'ObjectStoreSpecConfigurationS3CredentialsSessionTokenPatch',
+    'ObjectStoreSpecConfigurationS3CredentialsSseCustomerKey',
+    'ObjectStoreSpecConfigurationS3CredentialsSseCustomerKeyPatch',
     'ObjectStoreSpecConfigurationWal',
     'ObjectStoreSpecConfigurationWalPatch',
     'ObjectStoreSpecInstanceSidecarConfiguration',
@@ -214,6 +216,8 @@ class ObjectStoreSpecConfiguration(dict):
             suggest = "google_credentials"
         elif key == "historyTags":
             suggest = "history_tags"
+        elif key == "s3AddressingStyle":
+            suggest = "s3_addressing_style"
         elif key == "s3Credentials":
             suggest = "s3_credentials"
         elif key == "serverName":
@@ -238,6 +242,7 @@ class ObjectStoreSpecConfiguration(dict):
                  endpoint_url: Optional[_builtins.str] = None,
                  google_credentials: Optional['outputs.ObjectStoreSpecConfigurationGoogleCredentials'] = None,
                  history_tags: Optional[Mapping[str, _builtins.str]] = None,
+                 s3_addressing_style: Optional[_builtins.str] = None,
                  s3_credentials: Optional['outputs.ObjectStoreSpecConfigurationS3Credentials'] = None,
                  server_name: Optional[_builtins.str] = None,
                  tags: Optional[Mapping[str, _builtins.str]] = None,
@@ -255,6 +260,8 @@ class ObjectStoreSpecConfiguration(dict):
             pulumi.set(__self__, "google_credentials", google_credentials)
         if history_tags is not None:
             pulumi.set(__self__, "history_tags", history_tags)
+        if s3_addressing_style is not None:
+            pulumi.set(__self__, "s3_addressing_style", s3_addressing_style)
         if s3_credentials is not None:
             pulumi.set(__self__, "s3_credentials", s3_credentials)
         if server_name is not None:
@@ -298,6 +305,11 @@ class ObjectStoreSpecConfiguration(dict):
     @pulumi.getter(name="historyTags")
     def history_tags(self) -> Optional[Mapping[str, _builtins.str]]:
         return pulumi.get(self, "history_tags")
+
+    @_builtins.property
+    @pulumi.getter(name="s3AddressingStyle")
+    def s3_addressing_style(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "s3_addressing_style")
 
     @_builtins.property
     @pulumi.getter(name="s3Credentials")
@@ -965,6 +977,8 @@ class ObjectStoreSpecConfigurationPatch(dict):
             suggest = "google_credentials"
         elif key == "historyTags":
             suggest = "history_tags"
+        elif key == "s3AddressingStyle":
+            suggest = "s3_addressing_style"
         elif key == "s3Credentials":
             suggest = "s3_credentials"
         elif key == "serverName":
@@ -989,6 +1003,7 @@ class ObjectStoreSpecConfigurationPatch(dict):
                  endpoint_url: Optional[_builtins.str] = None,
                  google_credentials: Optional['outputs.ObjectStoreSpecConfigurationGoogleCredentialsPatch'] = None,
                  history_tags: Optional[Mapping[str, _builtins.str]] = None,
+                 s3_addressing_style: Optional[_builtins.str] = None,
                  s3_credentials: Optional['outputs.ObjectStoreSpecConfigurationS3CredentialsPatch'] = None,
                  server_name: Optional[_builtins.str] = None,
                  tags: Optional[Mapping[str, _builtins.str]] = None,
@@ -1007,6 +1022,8 @@ class ObjectStoreSpecConfigurationPatch(dict):
             pulumi.set(__self__, "google_credentials", google_credentials)
         if history_tags is not None:
             pulumi.set(__self__, "history_tags", history_tags)
+        if s3_addressing_style is not None:
+            pulumi.set(__self__, "s3_addressing_style", s3_addressing_style)
         if s3_credentials is not None:
             pulumi.set(__self__, "s3_credentials", s3_credentials)
         if server_name is not None:
@@ -1052,6 +1069,11 @@ class ObjectStoreSpecConfigurationPatch(dict):
         return pulumi.get(self, "history_tags")
 
     @_builtins.property
+    @pulumi.getter(name="s3AddressingStyle")
+    def s3_addressing_style(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "s3_addressing_style")
+
+    @_builtins.property
     @pulumi.getter(name="s3Credentials")
     def s3_credentials(self) -> Optional['outputs.ObjectStoreSpecConfigurationS3CredentialsPatch']:
         return pulumi.get(self, "s3_credentials")
@@ -1085,6 +1107,8 @@ class ObjectStoreSpecConfigurationS3Credentials(dict):
             suggest = "secret_access_key"
         elif key == "sessionToken":
             suggest = "session_token"
+        elif key == "sseCustomerKey":
+            suggest = "sse_customer_key"
 
         if suggest:
             pulumi.log.warn(f"Key '{key}' not found in ObjectStoreSpecConfigurationS3Credentials. Access the value via the '{suggest}' property getter instead.")
@@ -1102,7 +1126,8 @@ class ObjectStoreSpecConfigurationS3Credentials(dict):
                  inherit_from_iam_role: Optional[_builtins.bool] = None,
                  region: Optional['outputs.ObjectStoreSpecConfigurationS3CredentialsRegion'] = None,
                  secret_access_key: Optional['outputs.ObjectStoreSpecConfigurationS3CredentialsSecretAccessKey'] = None,
-                 session_token: Optional['outputs.ObjectStoreSpecConfigurationS3CredentialsSessionToken'] = None):
+                 session_token: Optional['outputs.ObjectStoreSpecConfigurationS3CredentialsSessionToken'] = None,
+                 sse_customer_key: Optional['outputs.ObjectStoreSpecConfigurationS3CredentialsSseCustomerKey'] = None):
         if access_key_id is not None:
             pulumi.set(__self__, "access_key_id", access_key_id)
         if inherit_from_iam_role is not None:
@@ -1113,6 +1138,8 @@ class ObjectStoreSpecConfigurationS3Credentials(dict):
             pulumi.set(__self__, "secret_access_key", secret_access_key)
         if session_token is not None:
             pulumi.set(__self__, "session_token", session_token)
+        if sse_customer_key is not None:
+            pulumi.set(__self__, "sse_customer_key", sse_customer_key)
 
     @_builtins.property
     @pulumi.getter(name="accessKeyId")
@@ -1138,6 +1165,11 @@ class ObjectStoreSpecConfigurationS3Credentials(dict):
     @pulumi.getter(name="sessionToken")
     def session_token(self) -> Optional['outputs.ObjectStoreSpecConfigurationS3CredentialsSessionToken']:
         return pulumi.get(self, "session_token")
+
+    @_builtins.property
+    @pulumi.getter(name="sseCustomerKey")
+    def sse_customer_key(self) -> Optional['outputs.ObjectStoreSpecConfigurationS3CredentialsSseCustomerKey']:
+        return pulumi.get(self, "sse_customer_key")
 
 
 @pulumi.output_type
@@ -1193,6 +1225,8 @@ class ObjectStoreSpecConfigurationS3CredentialsPatch(dict):
             suggest = "secret_access_key"
         elif key == "sessionToken":
             suggest = "session_token"
+        elif key == "sseCustomerKey":
+            suggest = "sse_customer_key"
 
         if suggest:
             pulumi.log.warn(f"Key '{key}' not found in ObjectStoreSpecConfigurationS3CredentialsPatch. Access the value via the '{suggest}' property getter instead.")
@@ -1210,7 +1244,8 @@ class ObjectStoreSpecConfigurationS3CredentialsPatch(dict):
                  inherit_from_iam_role: Optional[_builtins.bool] = None,
                  region: Optional['outputs.ObjectStoreSpecConfigurationS3CredentialsRegionPatch'] = None,
                  secret_access_key: Optional['outputs.ObjectStoreSpecConfigurationS3CredentialsSecretAccessKeyPatch'] = None,
-                 session_token: Optional['outputs.ObjectStoreSpecConfigurationS3CredentialsSessionTokenPatch'] = None):
+                 session_token: Optional['outputs.ObjectStoreSpecConfigurationS3CredentialsSessionTokenPatch'] = None,
+                 sse_customer_key: Optional['outputs.ObjectStoreSpecConfigurationS3CredentialsSseCustomerKeyPatch'] = None):
         if access_key_id is not None:
             pulumi.set(__self__, "access_key_id", access_key_id)
         if inherit_from_iam_role is not None:
@@ -1221,6 +1256,8 @@ class ObjectStoreSpecConfigurationS3CredentialsPatch(dict):
             pulumi.set(__self__, "secret_access_key", secret_access_key)
         if session_token is not None:
             pulumi.set(__self__, "session_token", session_token)
+        if sse_customer_key is not None:
+            pulumi.set(__self__, "sse_customer_key", sse_customer_key)
 
     @_builtins.property
     @pulumi.getter(name="accessKeyId")
@@ -1246,6 +1283,11 @@ class ObjectStoreSpecConfigurationS3CredentialsPatch(dict):
     @pulumi.getter(name="sessionToken")
     def session_token(self) -> Optional['outputs.ObjectStoreSpecConfigurationS3CredentialsSessionTokenPatch']:
         return pulumi.get(self, "session_token")
+
+    @_builtins.property
+    @pulumi.getter(name="sseCustomerKey")
+    def sse_customer_key(self) -> Optional['outputs.ObjectStoreSpecConfigurationS3CredentialsSseCustomerKeyPatch']:
+        return pulumi.get(self, "sse_customer_key")
 
 
 @pulumi.output_type
@@ -1349,6 +1391,46 @@ class ObjectStoreSpecConfigurationS3CredentialsSessionToken(dict):
 
 @pulumi.output_type
 class ObjectStoreSpecConfigurationS3CredentialsSessionTokenPatch(dict):
+    def __init__(__self__, *,
+                 key: Optional[_builtins.str] = None,
+                 name: Optional[_builtins.str] = None):
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if name is not None:
+            pulumi.set(__self__, "name", name)
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "key")
+
+    @_builtins.property
+    @pulumi.getter
+    def name(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "name")
+
+
+@pulumi.output_type
+class ObjectStoreSpecConfigurationS3CredentialsSseCustomerKey(dict):
+    def __init__(__self__, *,
+                 key: _builtins.str,
+                 name: _builtins.str):
+        pulumi.set(__self__, "key", key)
+        pulumi.set(__self__, "name", name)
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> _builtins.str:
+        return pulumi.get(self, "key")
+
+    @_builtins.property
+    @pulumi.getter
+    def name(self) -> _builtins.str:
+        return pulumi.get(self, "name")
+
+
+@pulumi.output_type
+class ObjectStoreSpecConfigurationS3CredentialsSseCustomerKeyPatch(dict):
     def __init__(__self__, *,
                  key: Optional[_builtins.str] = None,
                  name: Optional[_builtins.str] = None):

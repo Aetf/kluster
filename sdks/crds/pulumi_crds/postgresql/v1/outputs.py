@@ -120,6 +120,8 @@ __all__ = [
     'ClusterSpecBackupBarmanObjectStoreS3CredentialsSecretAccessKeyPatch',
     'ClusterSpecBackupBarmanObjectStoreS3CredentialsSessionToken',
     'ClusterSpecBackupBarmanObjectStoreS3CredentialsSessionTokenPatch',
+    'ClusterSpecBackupBarmanObjectStoreS3CredentialsSseCustomerKey',
+    'ClusterSpecBackupBarmanObjectStoreS3CredentialsSseCustomerKeyPatch',
     'ClusterSpecBackupBarmanObjectStoreWal',
     'ClusterSpecBackupBarmanObjectStoreWalPatch',
     'ClusterSpecBackupPatch',
@@ -159,6 +161,8 @@ __all__ = [
     'ClusterSpecBootstrapPg_basebackupPatch',
     'ClusterSpecBootstrapPg_basebackupSecret',
     'ClusterSpecBootstrapPg_basebackupSecretPatch',
+    'ClusterSpecBootstrapPg_basebackupTablespaceMapping',
+    'ClusterSpecBootstrapPg_basebackupTablespaceMappingPatch',
     'ClusterSpecBootstrapRecovery',
     'ClusterSpecBootstrapRecoveryBackup',
     'ClusterSpecBootstrapRecoveryBackupEndpointCA',
@@ -246,6 +250,8 @@ __all__ = [
     'ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsSecretAccessKeyPatch',
     'ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsSessionToken',
     'ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsSessionTokenPatch',
+    'ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsSseCustomerKey',
+    'ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsSseCustomerKeyPatch',
     'ClusterSpecExternalClustersBarmanObjectStoreWal',
     'ClusterSpecExternalClustersBarmanObjectStoreWalPatch',
     'ClusterSpecExternalClustersPassword',
@@ -525,8 +531,24 @@ __all__ = [
     'DatabaseSpecFdwsUsage',
     'DatabaseSpecFdwsUsagePatch',
     'DatabaseSpecPatch',
+    'DatabaseSpecPermissions',
+    'DatabaseSpecPermissionsAll',
+    'DatabaseSpecPermissionsAllPatch',
+    'DatabaseSpecPermissionsConnect',
+    'DatabaseSpecPermissionsConnectPatch',
+    'DatabaseSpecPermissionsCreate',
+    'DatabaseSpecPermissionsCreatePatch',
+    'DatabaseSpecPermissionsPatch',
+    'DatabaseSpecPermissionsTemporary',
+    'DatabaseSpecPermissionsTemporaryPatch',
     'DatabaseSpecSchemas',
     'DatabaseSpecSchemasPatch',
+    'DatabaseSpecSchemasPermissions',
+    'DatabaseSpecSchemasPermissionsCreate',
+    'DatabaseSpecSchemasPermissionsCreatePatch',
+    'DatabaseSpecSchemasPermissionsPatch',
+    'DatabaseSpecSchemasPermissionsUsage',
+    'DatabaseSpecSchemasPermissionsUsagePatch',
     'DatabaseSpecServers',
     'DatabaseSpecServersOptions',
     'DatabaseSpecServersOptionsPatch',
@@ -539,6 +561,8 @@ __all__ = [
     'DatabaseStatusFdws',
     'DatabaseStatusFdwsPatch',
     'DatabaseStatusPatch',
+    'DatabaseStatusPermissions',
+    'DatabaseStatusPermissionsPatch',
     'DatabaseStatusSchemas',
     'DatabaseStatusSchemasPatch',
     'DatabaseStatusServers',
@@ -657,6 +681,8 @@ class ClusterSpec(dict):
             suggest = "image_pull_policy"
         elif key == "imagePullSecrets":
             suggest = "image_pull_secrets"
+        elif key == "immediateShutdownTimeout":
+            suggest = "immediate_shutdown_timeout"
         elif key == "inheritedMetadata":
             suggest = "inherited_metadata"
         elif key == "livenessProbeTimeout":
@@ -689,6 +715,8 @@ class ClusterSpec(dict):
             suggest = "projected_volume_template"
         elif key == "replicationSlots":
             suggest = "replication_slots"
+        elif key == "resourcesUpdateStrategy":
+            suggest = "resources_update_strategy"
         elif key == "schedulerName":
             suggest = "scheduler_name"
         elif key == "seccompProfile":
@@ -744,6 +772,7 @@ class ClusterSpec(dict):
                  image_name: Optional[_builtins.str] = None,
                  image_pull_policy: Optional[_builtins.str] = None,
                  image_pull_secrets: Optional[Sequence['outputs.ClusterSpecImagePullSecrets']] = None,
+                 immediate_shutdown_timeout: Optional[_builtins.int] = None,
                  inherited_metadata: Optional['outputs.ClusterSpecInheritedMetadata'] = None,
                  liveness_probe_timeout: Optional[_builtins.int] = None,
                  log_level: Optional[_builtins.str] = None,
@@ -767,6 +796,7 @@ class ClusterSpec(dict):
                  replica: Optional['outputs.ClusterSpecReplica'] = None,
                  replication_slots: Optional['outputs.ClusterSpecReplicationSlots'] = None,
                  resources: Optional['outputs.ClusterSpecResources'] = None,
+                 resources_update_strategy: Optional[_builtins.str] = None,
                  scheduler_name: Optional[_builtins.str] = None,
                  seccomp_profile: Optional['outputs.ClusterSpecSeccompProfile'] = None,
                  security_context: Optional['outputs.ClusterSpecSecurityContext'] = None,
@@ -816,6 +846,8 @@ class ClusterSpec(dict):
             pulumi.set(__self__, "image_pull_policy", image_pull_policy)
         if image_pull_secrets is not None:
             pulumi.set(__self__, "image_pull_secrets", image_pull_secrets)
+        if immediate_shutdown_timeout is not None:
+            pulumi.set(__self__, "immediate_shutdown_timeout", immediate_shutdown_timeout)
         if inherited_metadata is not None:
             pulumi.set(__self__, "inherited_metadata", inherited_metadata)
         if liveness_probe_timeout is not None:
@@ -862,6 +894,8 @@ class ClusterSpec(dict):
             pulumi.set(__self__, "replication_slots", replication_slots)
         if resources is not None:
             pulumi.set(__self__, "resources", resources)
+        if resources_update_strategy is not None:
+            pulumi.set(__self__, "resources_update_strategy", resources_update_strategy)
         if scheduler_name is not None:
             pulumi.set(__self__, "scheduler_name", scheduler_name)
         if seccomp_profile is not None:
@@ -982,6 +1016,11 @@ class ClusterSpec(dict):
         return pulumi.get(self, "image_pull_secrets")
 
     @_builtins.property
+    @pulumi.getter(name="immediateShutdownTimeout")
+    def immediate_shutdown_timeout(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "immediate_shutdown_timeout")
+
+    @_builtins.property
     @pulumi.getter(name="inheritedMetadata")
     def inherited_metadata(self) -> Optional['outputs.ClusterSpecInheritedMetadata']:
         return pulumi.get(self, "inherited_metadata")
@@ -1095,6 +1134,11 @@ class ClusterSpec(dict):
     @pulumi.getter
     def resources(self) -> Optional['outputs.ClusterSpecResources']:
         return pulumi.get(self, "resources")
+
+    @_builtins.property
+    @pulumi.getter(name="resourcesUpdateStrategy")
+    def resources_update_strategy(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "resources_update_strategy")
 
     @_builtins.property
     @pulumi.getter(name="schedulerName")
@@ -4141,6 +4185,8 @@ class ClusterSpecBackupBarmanObjectStore(dict):
             suggest = "google_credentials"
         elif key == "historyTags":
             suggest = "history_tags"
+        elif key == "s3AddressingStyle":
+            suggest = "s3_addressing_style"
         elif key == "s3Credentials":
             suggest = "s3_credentials"
         elif key == "serverName":
@@ -4165,6 +4211,7 @@ class ClusterSpecBackupBarmanObjectStore(dict):
                  endpoint_url: Optional[_builtins.str] = None,
                  google_credentials: Optional['outputs.ClusterSpecBackupBarmanObjectStoreGoogleCredentials'] = None,
                  history_tags: Optional[Mapping[str, _builtins.str]] = None,
+                 s3_addressing_style: Optional[_builtins.str] = None,
                  s3_credentials: Optional['outputs.ClusterSpecBackupBarmanObjectStoreS3Credentials'] = None,
                  server_name: Optional[_builtins.str] = None,
                  tags: Optional[Mapping[str, _builtins.str]] = None,
@@ -4182,6 +4229,8 @@ class ClusterSpecBackupBarmanObjectStore(dict):
             pulumi.set(__self__, "google_credentials", google_credentials)
         if history_tags is not None:
             pulumi.set(__self__, "history_tags", history_tags)
+        if s3_addressing_style is not None:
+            pulumi.set(__self__, "s3_addressing_style", s3_addressing_style)
         if s3_credentials is not None:
             pulumi.set(__self__, "s3_credentials", s3_credentials)
         if server_name is not None:
@@ -4225,6 +4274,11 @@ class ClusterSpecBackupBarmanObjectStore(dict):
     @pulumi.getter(name="historyTags")
     def history_tags(self) -> Optional[Mapping[str, _builtins.str]]:
         return pulumi.get(self, "history_tags")
+
+    @_builtins.property
+    @pulumi.getter(name="s3AddressingStyle")
+    def s3_addressing_style(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "s3_addressing_style")
 
     @_builtins.property
     @pulumi.getter(name="s3Credentials")
@@ -4576,6 +4630,8 @@ class ClusterSpecBackupBarmanObjectStoreData(dict):
             suggest = "additional_command_args"
         elif key == "immediateCheckpoint":
             suggest = "immediate_checkpoint"
+        elif key == "restoreAdditionalCommandArgs":
+            suggest = "restore_additional_command_args"
 
         if suggest:
             pulumi.log.warn(f"Key '{key}' not found in ClusterSpecBackupBarmanObjectStoreData. Access the value via the '{suggest}' property getter instead.")
@@ -4593,7 +4649,8 @@ class ClusterSpecBackupBarmanObjectStoreData(dict):
                  compression: Optional[_builtins.str] = None,
                  encryption: Optional[_builtins.str] = None,
                  immediate_checkpoint: Optional[_builtins.bool] = None,
-                 jobs: Optional[_builtins.int] = None):
+                 jobs: Optional[_builtins.int] = None,
+                 restore_additional_command_args: Optional[Sequence[_builtins.str]] = None):
         if additional_command_args is not None:
             pulumi.set(__self__, "additional_command_args", additional_command_args)
         if compression is not None:
@@ -4604,6 +4661,8 @@ class ClusterSpecBackupBarmanObjectStoreData(dict):
             pulumi.set(__self__, "immediate_checkpoint", immediate_checkpoint)
         if jobs is not None:
             pulumi.set(__self__, "jobs", jobs)
+        if restore_additional_command_args is not None:
+            pulumi.set(__self__, "restore_additional_command_args", restore_additional_command_args)
 
     @_builtins.property
     @pulumi.getter(name="additionalCommandArgs")
@@ -4630,6 +4689,11 @@ class ClusterSpecBackupBarmanObjectStoreData(dict):
     def jobs(self) -> Optional[_builtins.int]:
         return pulumi.get(self, "jobs")
 
+    @_builtins.property
+    @pulumi.getter(name="restoreAdditionalCommandArgs")
+    def restore_additional_command_args(self) -> Optional[Sequence[_builtins.str]]:
+        return pulumi.get(self, "restore_additional_command_args")
+
 
 @pulumi.output_type
 class ClusterSpecBackupBarmanObjectStoreDataPatch(dict):
@@ -4640,6 +4704,8 @@ class ClusterSpecBackupBarmanObjectStoreDataPatch(dict):
             suggest = "additional_command_args"
         elif key == "immediateCheckpoint":
             suggest = "immediate_checkpoint"
+        elif key == "restoreAdditionalCommandArgs":
+            suggest = "restore_additional_command_args"
 
         if suggest:
             pulumi.log.warn(f"Key '{key}' not found in ClusterSpecBackupBarmanObjectStoreDataPatch. Access the value via the '{suggest}' property getter instead.")
@@ -4657,7 +4723,8 @@ class ClusterSpecBackupBarmanObjectStoreDataPatch(dict):
                  compression: Optional[_builtins.str] = None,
                  encryption: Optional[_builtins.str] = None,
                  immediate_checkpoint: Optional[_builtins.bool] = None,
-                 jobs: Optional[_builtins.int] = None):
+                 jobs: Optional[_builtins.int] = None,
+                 restore_additional_command_args: Optional[Sequence[_builtins.str]] = None):
         if additional_command_args is not None:
             pulumi.set(__self__, "additional_command_args", additional_command_args)
         if compression is not None:
@@ -4668,6 +4735,8 @@ class ClusterSpecBackupBarmanObjectStoreDataPatch(dict):
             pulumi.set(__self__, "immediate_checkpoint", immediate_checkpoint)
         if jobs is not None:
             pulumi.set(__self__, "jobs", jobs)
+        if restore_additional_command_args is not None:
+            pulumi.set(__self__, "restore_additional_command_args", restore_additional_command_args)
 
     @_builtins.property
     @pulumi.getter(name="additionalCommandArgs")
@@ -4693,6 +4762,11 @@ class ClusterSpecBackupBarmanObjectStoreDataPatch(dict):
     @pulumi.getter
     def jobs(self) -> Optional[_builtins.int]:
         return pulumi.get(self, "jobs")
+
+    @_builtins.property
+    @pulumi.getter(name="restoreAdditionalCommandArgs")
+    def restore_additional_command_args(self) -> Optional[Sequence[_builtins.str]]:
+        return pulumi.get(self, "restore_additional_command_args")
 
 
 @pulumi.output_type
@@ -4872,6 +4946,8 @@ class ClusterSpecBackupBarmanObjectStorePatch(dict):
             suggest = "google_credentials"
         elif key == "historyTags":
             suggest = "history_tags"
+        elif key == "s3AddressingStyle":
+            suggest = "s3_addressing_style"
         elif key == "s3Credentials":
             suggest = "s3_credentials"
         elif key == "serverName":
@@ -4896,6 +4972,7 @@ class ClusterSpecBackupBarmanObjectStorePatch(dict):
                  endpoint_url: Optional[_builtins.str] = None,
                  google_credentials: Optional['outputs.ClusterSpecBackupBarmanObjectStoreGoogleCredentialsPatch'] = None,
                  history_tags: Optional[Mapping[str, _builtins.str]] = None,
+                 s3_addressing_style: Optional[_builtins.str] = None,
                  s3_credentials: Optional['outputs.ClusterSpecBackupBarmanObjectStoreS3CredentialsPatch'] = None,
                  server_name: Optional[_builtins.str] = None,
                  tags: Optional[Mapping[str, _builtins.str]] = None,
@@ -4914,6 +4991,8 @@ class ClusterSpecBackupBarmanObjectStorePatch(dict):
             pulumi.set(__self__, "google_credentials", google_credentials)
         if history_tags is not None:
             pulumi.set(__self__, "history_tags", history_tags)
+        if s3_addressing_style is not None:
+            pulumi.set(__self__, "s3_addressing_style", s3_addressing_style)
         if s3_credentials is not None:
             pulumi.set(__self__, "s3_credentials", s3_credentials)
         if server_name is not None:
@@ -4959,6 +5038,11 @@ class ClusterSpecBackupBarmanObjectStorePatch(dict):
         return pulumi.get(self, "history_tags")
 
     @_builtins.property
+    @pulumi.getter(name="s3AddressingStyle")
+    def s3_addressing_style(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "s3_addressing_style")
+
+    @_builtins.property
     @pulumi.getter(name="s3Credentials")
     def s3_credentials(self) -> Optional['outputs.ClusterSpecBackupBarmanObjectStoreS3CredentialsPatch']:
         return pulumi.get(self, "s3_credentials")
@@ -4992,6 +5076,8 @@ class ClusterSpecBackupBarmanObjectStoreS3Credentials(dict):
             suggest = "secret_access_key"
         elif key == "sessionToken":
             suggest = "session_token"
+        elif key == "sseCustomerKey":
+            suggest = "sse_customer_key"
 
         if suggest:
             pulumi.log.warn(f"Key '{key}' not found in ClusterSpecBackupBarmanObjectStoreS3Credentials. Access the value via the '{suggest}' property getter instead.")
@@ -5009,7 +5095,8 @@ class ClusterSpecBackupBarmanObjectStoreS3Credentials(dict):
                  inherit_from_iam_role: Optional[_builtins.bool] = None,
                  region: Optional['outputs.ClusterSpecBackupBarmanObjectStoreS3CredentialsRegion'] = None,
                  secret_access_key: Optional['outputs.ClusterSpecBackupBarmanObjectStoreS3CredentialsSecretAccessKey'] = None,
-                 session_token: Optional['outputs.ClusterSpecBackupBarmanObjectStoreS3CredentialsSessionToken'] = None):
+                 session_token: Optional['outputs.ClusterSpecBackupBarmanObjectStoreS3CredentialsSessionToken'] = None,
+                 sse_customer_key: Optional['outputs.ClusterSpecBackupBarmanObjectStoreS3CredentialsSseCustomerKey'] = None):
         if access_key_id is not None:
             pulumi.set(__self__, "access_key_id", access_key_id)
         if inherit_from_iam_role is not None:
@@ -5020,6 +5107,8 @@ class ClusterSpecBackupBarmanObjectStoreS3Credentials(dict):
             pulumi.set(__self__, "secret_access_key", secret_access_key)
         if session_token is not None:
             pulumi.set(__self__, "session_token", session_token)
+        if sse_customer_key is not None:
+            pulumi.set(__self__, "sse_customer_key", sse_customer_key)
 
     @_builtins.property
     @pulumi.getter(name="accessKeyId")
@@ -5045,6 +5134,11 @@ class ClusterSpecBackupBarmanObjectStoreS3Credentials(dict):
     @pulumi.getter(name="sessionToken")
     def session_token(self) -> Optional['outputs.ClusterSpecBackupBarmanObjectStoreS3CredentialsSessionToken']:
         return pulumi.get(self, "session_token")
+
+    @_builtins.property
+    @pulumi.getter(name="sseCustomerKey")
+    def sse_customer_key(self) -> Optional['outputs.ClusterSpecBackupBarmanObjectStoreS3CredentialsSseCustomerKey']:
+        return pulumi.get(self, "sse_customer_key")
 
 
 @pulumi.output_type
@@ -5100,6 +5194,8 @@ class ClusterSpecBackupBarmanObjectStoreS3CredentialsPatch(dict):
             suggest = "secret_access_key"
         elif key == "sessionToken":
             suggest = "session_token"
+        elif key == "sseCustomerKey":
+            suggest = "sse_customer_key"
 
         if suggest:
             pulumi.log.warn(f"Key '{key}' not found in ClusterSpecBackupBarmanObjectStoreS3CredentialsPatch. Access the value via the '{suggest}' property getter instead.")
@@ -5117,7 +5213,8 @@ class ClusterSpecBackupBarmanObjectStoreS3CredentialsPatch(dict):
                  inherit_from_iam_role: Optional[_builtins.bool] = None,
                  region: Optional['outputs.ClusterSpecBackupBarmanObjectStoreS3CredentialsRegionPatch'] = None,
                  secret_access_key: Optional['outputs.ClusterSpecBackupBarmanObjectStoreS3CredentialsSecretAccessKeyPatch'] = None,
-                 session_token: Optional['outputs.ClusterSpecBackupBarmanObjectStoreS3CredentialsSessionTokenPatch'] = None):
+                 session_token: Optional['outputs.ClusterSpecBackupBarmanObjectStoreS3CredentialsSessionTokenPatch'] = None,
+                 sse_customer_key: Optional['outputs.ClusterSpecBackupBarmanObjectStoreS3CredentialsSseCustomerKeyPatch'] = None):
         if access_key_id is not None:
             pulumi.set(__self__, "access_key_id", access_key_id)
         if inherit_from_iam_role is not None:
@@ -5128,6 +5225,8 @@ class ClusterSpecBackupBarmanObjectStoreS3CredentialsPatch(dict):
             pulumi.set(__self__, "secret_access_key", secret_access_key)
         if session_token is not None:
             pulumi.set(__self__, "session_token", session_token)
+        if sse_customer_key is not None:
+            pulumi.set(__self__, "sse_customer_key", sse_customer_key)
 
     @_builtins.property
     @pulumi.getter(name="accessKeyId")
@@ -5153,6 +5252,11 @@ class ClusterSpecBackupBarmanObjectStoreS3CredentialsPatch(dict):
     @pulumi.getter(name="sessionToken")
     def session_token(self) -> Optional['outputs.ClusterSpecBackupBarmanObjectStoreS3CredentialsSessionTokenPatch']:
         return pulumi.get(self, "session_token")
+
+    @_builtins.property
+    @pulumi.getter(name="sseCustomerKey")
+    def sse_customer_key(self) -> Optional['outputs.ClusterSpecBackupBarmanObjectStoreS3CredentialsSseCustomerKeyPatch']:
+        return pulumi.get(self, "sse_customer_key")
 
 
 @pulumi.output_type
@@ -5256,6 +5360,46 @@ class ClusterSpecBackupBarmanObjectStoreS3CredentialsSessionToken(dict):
 
 @pulumi.output_type
 class ClusterSpecBackupBarmanObjectStoreS3CredentialsSessionTokenPatch(dict):
+    def __init__(__self__, *,
+                 key: Optional[_builtins.str] = None,
+                 name: Optional[_builtins.str] = None):
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if name is not None:
+            pulumi.set(__self__, "name", name)
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "key")
+
+    @_builtins.property
+    @pulumi.getter
+    def name(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "name")
+
+
+@pulumi.output_type
+class ClusterSpecBackupBarmanObjectStoreS3CredentialsSseCustomerKey(dict):
+    def __init__(__self__, *,
+                 key: _builtins.str,
+                 name: _builtins.str):
+        pulumi.set(__self__, "key", key)
+        pulumi.set(__self__, "name", name)
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> _builtins.str:
+        return pulumi.get(self, "key")
+
+    @_builtins.property
+    @pulumi.getter
+    def name(self) -> _builtins.str:
+        return pulumi.get(self, "name")
+
+
+@pulumi.output_type
+class ClusterSpecBackupBarmanObjectStoreS3CredentialsSseCustomerKeyPatch(dict):
     def __init__(__self__, *,
                  key: Optional[_builtins.str] = None,
                  name: Optional[_builtins.str] = None):
@@ -5767,7 +5911,9 @@ class ClusterSpecBootstrapInitdb(dict):
     @staticmethod
     def __key_warning(key: str):
         suggest = None
-        if key == "builtinLocale":
+        if key == "allowPublicConnectToPostgres":
+            suggest = "allow_public_connect_to_postgres"
+        elif key == "builtinLocale":
             suggest = "builtin_locale"
         elif key == "dataChecksums":
             suggest = "data_checksums"
@@ -5810,6 +5956,7 @@ class ClusterSpecBootstrapInitdb(dict):
         return super().get(key, default)
 
     def __init__(__self__, *,
+                 allow_public_connect_to_postgres: Optional[_builtins.bool] = None,
                  builtin_locale: Optional[_builtins.str] = None,
                  data_checksums: Optional[_builtins.bool] = None,
                  database: Optional[_builtins.str] = None,
@@ -5831,6 +5978,8 @@ class ClusterSpecBootstrapInitdb(dict):
                  post_init_template_sql_refs: Optional['outputs.ClusterSpecBootstrapInitdbPostInitTemplateSQLRefs'] = None,
                  secret: Optional['outputs.ClusterSpecBootstrapInitdbSecret'] = None,
                  wal_segment_size: Optional[_builtins.int] = None):
+        if allow_public_connect_to_postgres is not None:
+            pulumi.set(__self__, "allow_public_connect_to_postgres", allow_public_connect_to_postgres)
         if builtin_locale is not None:
             pulumi.set(__self__, "builtin_locale", builtin_locale)
         if data_checksums is not None:
@@ -5873,6 +6022,11 @@ class ClusterSpecBootstrapInitdb(dict):
             pulumi.set(__self__, "secret", secret)
         if wal_segment_size is not None:
             pulumi.set(__self__, "wal_segment_size", wal_segment_size)
+
+    @_builtins.property
+    @pulumi.getter(name="allowPublicConnectToPostgres")
+    def allow_public_connect_to_postgres(self) -> Optional[_builtins.bool]:
+        return pulumi.get(self, "allow_public_connect_to_postgres")
 
     @_builtins.property
     @pulumi.getter(name="builtinLocale")
@@ -6285,7 +6439,9 @@ class ClusterSpecBootstrapInitdbPatch(dict):
     @staticmethod
     def __key_warning(key: str):
         suggest = None
-        if key == "builtinLocale":
+        if key == "allowPublicConnectToPostgres":
+            suggest = "allow_public_connect_to_postgres"
+        elif key == "builtinLocale":
             suggest = "builtin_locale"
         elif key == "dataChecksums":
             suggest = "data_checksums"
@@ -6328,6 +6484,7 @@ class ClusterSpecBootstrapInitdbPatch(dict):
         return super().get(key, default)
 
     def __init__(__self__, *,
+                 allow_public_connect_to_postgres: Optional[_builtins.bool] = None,
                  builtin_locale: Optional[_builtins.str] = None,
                  data_checksums: Optional[_builtins.bool] = None,
                  database: Optional[_builtins.str] = None,
@@ -6349,6 +6506,8 @@ class ClusterSpecBootstrapInitdbPatch(dict):
                  post_init_template_sql_refs: Optional['outputs.ClusterSpecBootstrapInitdbPostInitTemplateSQLRefsPatch'] = None,
                  secret: Optional['outputs.ClusterSpecBootstrapInitdbSecretPatch'] = None,
                  wal_segment_size: Optional[_builtins.int] = None):
+        if allow_public_connect_to_postgres is not None:
+            pulumi.set(__self__, "allow_public_connect_to_postgres", allow_public_connect_to_postgres)
         if builtin_locale is not None:
             pulumi.set(__self__, "builtin_locale", builtin_locale)
         if data_checksums is not None:
@@ -6391,6 +6550,11 @@ class ClusterSpecBootstrapInitdbPatch(dict):
             pulumi.set(__self__, "secret", secret)
         if wal_segment_size is not None:
             pulumi.set(__self__, "wal_segment_size", wal_segment_size)
+
+    @_builtins.property
+    @pulumi.getter(name="allowPublicConnectToPostgres")
+    def allow_public_connect_to_postgres(self) -> Optional[_builtins.bool]:
+        return pulumi.get(self, "allow_public_connect_to_postgres")
 
     @_builtins.property
     @pulumi.getter(name="builtinLocale")
@@ -7034,23 +7198,53 @@ class ClusterSpecBootstrapPatch(dict):
 
 @pulumi.output_type
 class ClusterSpecBootstrapPg_basebackup(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "additionalArgs":
+            suggest = "additional_args"
+        elif key == "tablespaceMapping":
+            suggest = "tablespace_mapping"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ClusterSpecBootstrapPg_basebackup. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ClusterSpecBootstrapPg_basebackup.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ClusterSpecBootstrapPg_basebackup.__key_warning(key)
+        return super().get(key, default)
+
     def __init__(__self__, *,
                  source: _builtins.str,
+                 additional_args: Optional[Sequence[_builtins.str]] = None,
                  database: Optional[_builtins.str] = None,
                  owner: Optional[_builtins.str] = None,
-                 secret: Optional['outputs.ClusterSpecBootstrapPg_basebackupSecret'] = None):
+                 secret: Optional['outputs.ClusterSpecBootstrapPg_basebackupSecret'] = None,
+                 tablespace_mapping: Optional[Sequence['outputs.ClusterSpecBootstrapPg_basebackupTablespaceMapping']] = None):
         pulumi.set(__self__, "source", source)
+        if additional_args is not None:
+            pulumi.set(__self__, "additional_args", additional_args)
         if database is not None:
             pulumi.set(__self__, "database", database)
         if owner is not None:
             pulumi.set(__self__, "owner", owner)
         if secret is not None:
             pulumi.set(__self__, "secret", secret)
+        if tablespace_mapping is not None:
+            pulumi.set(__self__, "tablespace_mapping", tablespace_mapping)
 
     @_builtins.property
     @pulumi.getter
     def source(self) -> _builtins.str:
         return pulumi.get(self, "source")
+
+    @_builtins.property
+    @pulumi.getter(name="additionalArgs")
+    def additional_args(self) -> Optional[Sequence[_builtins.str]]:
+        return pulumi.get(self, "additional_args")
 
     @_builtins.property
     @pulumi.getter
@@ -7067,14 +7261,42 @@ class ClusterSpecBootstrapPg_basebackup(dict):
     def secret(self) -> Optional['outputs.ClusterSpecBootstrapPg_basebackupSecret']:
         return pulumi.get(self, "secret")
 
+    @_builtins.property
+    @pulumi.getter(name="tablespaceMapping")
+    def tablespace_mapping(self) -> Optional[Sequence['outputs.ClusterSpecBootstrapPg_basebackupTablespaceMapping']]:
+        return pulumi.get(self, "tablespace_mapping")
+
 
 @pulumi.output_type
 class ClusterSpecBootstrapPg_basebackupPatch(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "additionalArgs":
+            suggest = "additional_args"
+        elif key == "tablespaceMapping":
+            suggest = "tablespace_mapping"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ClusterSpecBootstrapPg_basebackupPatch. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ClusterSpecBootstrapPg_basebackupPatch.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ClusterSpecBootstrapPg_basebackupPatch.__key_warning(key)
+        return super().get(key, default)
+
     def __init__(__self__, *,
+                 additional_args: Optional[Sequence[_builtins.str]] = None,
                  database: Optional[_builtins.str] = None,
                  owner: Optional[_builtins.str] = None,
                  secret: Optional['outputs.ClusterSpecBootstrapPg_basebackupSecretPatch'] = None,
-                 source: Optional[_builtins.str] = None):
+                 source: Optional[_builtins.str] = None,
+                 tablespace_mapping: Optional[Sequence['outputs.ClusterSpecBootstrapPg_basebackupTablespaceMappingPatch']] = None):
+        if additional_args is not None:
+            pulumi.set(__self__, "additional_args", additional_args)
         if database is not None:
             pulumi.set(__self__, "database", database)
         if owner is not None:
@@ -7083,6 +7305,13 @@ class ClusterSpecBootstrapPg_basebackupPatch(dict):
             pulumi.set(__self__, "secret", secret)
         if source is not None:
             pulumi.set(__self__, "source", source)
+        if tablespace_mapping is not None:
+            pulumi.set(__self__, "tablespace_mapping", tablespace_mapping)
+
+    @_builtins.property
+    @pulumi.getter(name="additionalArgs")
+    def additional_args(self) -> Optional[Sequence[_builtins.str]]:
+        return pulumi.get(self, "additional_args")
 
     @_builtins.property
     @pulumi.getter
@@ -7103,6 +7332,11 @@ class ClusterSpecBootstrapPg_basebackupPatch(dict):
     @pulumi.getter
     def source(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "source")
+
+    @_builtins.property
+    @pulumi.getter(name="tablespaceMapping")
+    def tablespace_mapping(self) -> Optional[Sequence['outputs.ClusterSpecBootstrapPg_basebackupTablespaceMappingPatch']]:
+        return pulumi.get(self, "tablespace_mapping")
 
 
 @pulumi.output_type
@@ -7128,6 +7362,80 @@ class ClusterSpecBootstrapPg_basebackupSecretPatch(dict):
     @pulumi.getter
     def name(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "name")
+
+
+@pulumi.output_type
+class ClusterSpecBootstrapPg_basebackupTablespaceMapping(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "sourceLocation":
+            suggest = "source_location"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ClusterSpecBootstrapPg_basebackupTablespaceMapping. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ClusterSpecBootstrapPg_basebackupTablespaceMapping.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ClusterSpecBootstrapPg_basebackupTablespaceMapping.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 name: _builtins.str,
+                 source_location: _builtins.str):
+        pulumi.set(__self__, "name", name)
+        pulumi.set(__self__, "source_location", source_location)
+
+    @_builtins.property
+    @pulumi.getter
+    def name(self) -> _builtins.str:
+        return pulumi.get(self, "name")
+
+    @_builtins.property
+    @pulumi.getter(name="sourceLocation")
+    def source_location(self) -> _builtins.str:
+        return pulumi.get(self, "source_location")
+
+
+@pulumi.output_type
+class ClusterSpecBootstrapPg_basebackupTablespaceMappingPatch(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "sourceLocation":
+            suggest = "source_location"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ClusterSpecBootstrapPg_basebackupTablespaceMappingPatch. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ClusterSpecBootstrapPg_basebackupTablespaceMappingPatch.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ClusterSpecBootstrapPg_basebackupTablespaceMappingPatch.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 name: Optional[_builtins.str] = None,
+                 source_location: Optional[_builtins.str] = None):
+        if name is not None:
+            pulumi.set(__self__, "name", name)
+        if source_location is not None:
+            pulumi.set(__self__, "source_location", source_location)
+
+    @_builtins.property
+    @pulumi.getter
+    def name(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "name")
+
+    @_builtins.property
+    @pulumi.getter(name="sourceLocation")
+    def source_location(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "source_location")
 
 
 @pulumi.output_type
@@ -9714,6 +10022,8 @@ class ClusterSpecExternalClustersBarmanObjectStore(dict):
             suggest = "google_credentials"
         elif key == "historyTags":
             suggest = "history_tags"
+        elif key == "s3AddressingStyle":
+            suggest = "s3_addressing_style"
         elif key == "s3Credentials":
             suggest = "s3_credentials"
         elif key == "serverName":
@@ -9738,6 +10048,7 @@ class ClusterSpecExternalClustersBarmanObjectStore(dict):
                  endpoint_url: Optional[_builtins.str] = None,
                  google_credentials: Optional['outputs.ClusterSpecExternalClustersBarmanObjectStoreGoogleCredentials'] = None,
                  history_tags: Optional[Mapping[str, _builtins.str]] = None,
+                 s3_addressing_style: Optional[_builtins.str] = None,
                  s3_credentials: Optional['outputs.ClusterSpecExternalClustersBarmanObjectStoreS3Credentials'] = None,
                  server_name: Optional[_builtins.str] = None,
                  tags: Optional[Mapping[str, _builtins.str]] = None,
@@ -9755,6 +10066,8 @@ class ClusterSpecExternalClustersBarmanObjectStore(dict):
             pulumi.set(__self__, "google_credentials", google_credentials)
         if history_tags is not None:
             pulumi.set(__self__, "history_tags", history_tags)
+        if s3_addressing_style is not None:
+            pulumi.set(__self__, "s3_addressing_style", s3_addressing_style)
         if s3_credentials is not None:
             pulumi.set(__self__, "s3_credentials", s3_credentials)
         if server_name is not None:
@@ -9798,6 +10111,11 @@ class ClusterSpecExternalClustersBarmanObjectStore(dict):
     @pulumi.getter(name="historyTags")
     def history_tags(self) -> Optional[Mapping[str, _builtins.str]]:
         return pulumi.get(self, "history_tags")
+
+    @_builtins.property
+    @pulumi.getter(name="s3AddressingStyle")
+    def s3_addressing_style(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "s3_addressing_style")
 
     @_builtins.property
     @pulumi.getter(name="s3Credentials")
@@ -10149,6 +10467,8 @@ class ClusterSpecExternalClustersBarmanObjectStoreData(dict):
             suggest = "additional_command_args"
         elif key == "immediateCheckpoint":
             suggest = "immediate_checkpoint"
+        elif key == "restoreAdditionalCommandArgs":
+            suggest = "restore_additional_command_args"
 
         if suggest:
             pulumi.log.warn(f"Key '{key}' not found in ClusterSpecExternalClustersBarmanObjectStoreData. Access the value via the '{suggest}' property getter instead.")
@@ -10166,7 +10486,8 @@ class ClusterSpecExternalClustersBarmanObjectStoreData(dict):
                  compression: Optional[_builtins.str] = None,
                  encryption: Optional[_builtins.str] = None,
                  immediate_checkpoint: Optional[_builtins.bool] = None,
-                 jobs: Optional[_builtins.int] = None):
+                 jobs: Optional[_builtins.int] = None,
+                 restore_additional_command_args: Optional[Sequence[_builtins.str]] = None):
         if additional_command_args is not None:
             pulumi.set(__self__, "additional_command_args", additional_command_args)
         if compression is not None:
@@ -10177,6 +10498,8 @@ class ClusterSpecExternalClustersBarmanObjectStoreData(dict):
             pulumi.set(__self__, "immediate_checkpoint", immediate_checkpoint)
         if jobs is not None:
             pulumi.set(__self__, "jobs", jobs)
+        if restore_additional_command_args is not None:
+            pulumi.set(__self__, "restore_additional_command_args", restore_additional_command_args)
 
     @_builtins.property
     @pulumi.getter(name="additionalCommandArgs")
@@ -10203,6 +10526,11 @@ class ClusterSpecExternalClustersBarmanObjectStoreData(dict):
     def jobs(self) -> Optional[_builtins.int]:
         return pulumi.get(self, "jobs")
 
+    @_builtins.property
+    @pulumi.getter(name="restoreAdditionalCommandArgs")
+    def restore_additional_command_args(self) -> Optional[Sequence[_builtins.str]]:
+        return pulumi.get(self, "restore_additional_command_args")
+
 
 @pulumi.output_type
 class ClusterSpecExternalClustersBarmanObjectStoreDataPatch(dict):
@@ -10213,6 +10541,8 @@ class ClusterSpecExternalClustersBarmanObjectStoreDataPatch(dict):
             suggest = "additional_command_args"
         elif key == "immediateCheckpoint":
             suggest = "immediate_checkpoint"
+        elif key == "restoreAdditionalCommandArgs":
+            suggest = "restore_additional_command_args"
 
         if suggest:
             pulumi.log.warn(f"Key '{key}' not found in ClusterSpecExternalClustersBarmanObjectStoreDataPatch. Access the value via the '{suggest}' property getter instead.")
@@ -10230,7 +10560,8 @@ class ClusterSpecExternalClustersBarmanObjectStoreDataPatch(dict):
                  compression: Optional[_builtins.str] = None,
                  encryption: Optional[_builtins.str] = None,
                  immediate_checkpoint: Optional[_builtins.bool] = None,
-                 jobs: Optional[_builtins.int] = None):
+                 jobs: Optional[_builtins.int] = None,
+                 restore_additional_command_args: Optional[Sequence[_builtins.str]] = None):
         if additional_command_args is not None:
             pulumi.set(__self__, "additional_command_args", additional_command_args)
         if compression is not None:
@@ -10241,6 +10572,8 @@ class ClusterSpecExternalClustersBarmanObjectStoreDataPatch(dict):
             pulumi.set(__self__, "immediate_checkpoint", immediate_checkpoint)
         if jobs is not None:
             pulumi.set(__self__, "jobs", jobs)
+        if restore_additional_command_args is not None:
+            pulumi.set(__self__, "restore_additional_command_args", restore_additional_command_args)
 
     @_builtins.property
     @pulumi.getter(name="additionalCommandArgs")
@@ -10266,6 +10599,11 @@ class ClusterSpecExternalClustersBarmanObjectStoreDataPatch(dict):
     @pulumi.getter
     def jobs(self) -> Optional[_builtins.int]:
         return pulumi.get(self, "jobs")
+
+    @_builtins.property
+    @pulumi.getter(name="restoreAdditionalCommandArgs")
+    def restore_additional_command_args(self) -> Optional[Sequence[_builtins.str]]:
+        return pulumi.get(self, "restore_additional_command_args")
 
 
 @pulumi.output_type
@@ -10445,6 +10783,8 @@ class ClusterSpecExternalClustersBarmanObjectStorePatch(dict):
             suggest = "google_credentials"
         elif key == "historyTags":
             suggest = "history_tags"
+        elif key == "s3AddressingStyle":
+            suggest = "s3_addressing_style"
         elif key == "s3Credentials":
             suggest = "s3_credentials"
         elif key == "serverName":
@@ -10469,6 +10809,7 @@ class ClusterSpecExternalClustersBarmanObjectStorePatch(dict):
                  endpoint_url: Optional[_builtins.str] = None,
                  google_credentials: Optional['outputs.ClusterSpecExternalClustersBarmanObjectStoreGoogleCredentialsPatch'] = None,
                  history_tags: Optional[Mapping[str, _builtins.str]] = None,
+                 s3_addressing_style: Optional[_builtins.str] = None,
                  s3_credentials: Optional['outputs.ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsPatch'] = None,
                  server_name: Optional[_builtins.str] = None,
                  tags: Optional[Mapping[str, _builtins.str]] = None,
@@ -10487,6 +10828,8 @@ class ClusterSpecExternalClustersBarmanObjectStorePatch(dict):
             pulumi.set(__self__, "google_credentials", google_credentials)
         if history_tags is not None:
             pulumi.set(__self__, "history_tags", history_tags)
+        if s3_addressing_style is not None:
+            pulumi.set(__self__, "s3_addressing_style", s3_addressing_style)
         if s3_credentials is not None:
             pulumi.set(__self__, "s3_credentials", s3_credentials)
         if server_name is not None:
@@ -10532,6 +10875,11 @@ class ClusterSpecExternalClustersBarmanObjectStorePatch(dict):
         return pulumi.get(self, "history_tags")
 
     @_builtins.property
+    @pulumi.getter(name="s3AddressingStyle")
+    def s3_addressing_style(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "s3_addressing_style")
+
+    @_builtins.property
     @pulumi.getter(name="s3Credentials")
     def s3_credentials(self) -> Optional['outputs.ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsPatch']:
         return pulumi.get(self, "s3_credentials")
@@ -10565,6 +10913,8 @@ class ClusterSpecExternalClustersBarmanObjectStoreS3Credentials(dict):
             suggest = "secret_access_key"
         elif key == "sessionToken":
             suggest = "session_token"
+        elif key == "sseCustomerKey":
+            suggest = "sse_customer_key"
 
         if suggest:
             pulumi.log.warn(f"Key '{key}' not found in ClusterSpecExternalClustersBarmanObjectStoreS3Credentials. Access the value via the '{suggest}' property getter instead.")
@@ -10582,7 +10932,8 @@ class ClusterSpecExternalClustersBarmanObjectStoreS3Credentials(dict):
                  inherit_from_iam_role: Optional[_builtins.bool] = None,
                  region: Optional['outputs.ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsRegion'] = None,
                  secret_access_key: Optional['outputs.ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsSecretAccessKey'] = None,
-                 session_token: Optional['outputs.ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsSessionToken'] = None):
+                 session_token: Optional['outputs.ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsSessionToken'] = None,
+                 sse_customer_key: Optional['outputs.ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsSseCustomerKey'] = None):
         if access_key_id is not None:
             pulumi.set(__self__, "access_key_id", access_key_id)
         if inherit_from_iam_role is not None:
@@ -10593,6 +10944,8 @@ class ClusterSpecExternalClustersBarmanObjectStoreS3Credentials(dict):
             pulumi.set(__self__, "secret_access_key", secret_access_key)
         if session_token is not None:
             pulumi.set(__self__, "session_token", session_token)
+        if sse_customer_key is not None:
+            pulumi.set(__self__, "sse_customer_key", sse_customer_key)
 
     @_builtins.property
     @pulumi.getter(name="accessKeyId")
@@ -10618,6 +10971,11 @@ class ClusterSpecExternalClustersBarmanObjectStoreS3Credentials(dict):
     @pulumi.getter(name="sessionToken")
     def session_token(self) -> Optional['outputs.ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsSessionToken']:
         return pulumi.get(self, "session_token")
+
+    @_builtins.property
+    @pulumi.getter(name="sseCustomerKey")
+    def sse_customer_key(self) -> Optional['outputs.ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsSseCustomerKey']:
+        return pulumi.get(self, "sse_customer_key")
 
 
 @pulumi.output_type
@@ -10673,6 +11031,8 @@ class ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsPatch(dict):
             suggest = "secret_access_key"
         elif key == "sessionToken":
             suggest = "session_token"
+        elif key == "sseCustomerKey":
+            suggest = "sse_customer_key"
 
         if suggest:
             pulumi.log.warn(f"Key '{key}' not found in ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsPatch. Access the value via the '{suggest}' property getter instead.")
@@ -10690,7 +11050,8 @@ class ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsPatch(dict):
                  inherit_from_iam_role: Optional[_builtins.bool] = None,
                  region: Optional['outputs.ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsRegionPatch'] = None,
                  secret_access_key: Optional['outputs.ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsSecretAccessKeyPatch'] = None,
-                 session_token: Optional['outputs.ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsSessionTokenPatch'] = None):
+                 session_token: Optional['outputs.ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsSessionTokenPatch'] = None,
+                 sse_customer_key: Optional['outputs.ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsSseCustomerKeyPatch'] = None):
         if access_key_id is not None:
             pulumi.set(__self__, "access_key_id", access_key_id)
         if inherit_from_iam_role is not None:
@@ -10701,6 +11062,8 @@ class ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsPatch(dict):
             pulumi.set(__self__, "secret_access_key", secret_access_key)
         if session_token is not None:
             pulumi.set(__self__, "session_token", session_token)
+        if sse_customer_key is not None:
+            pulumi.set(__self__, "sse_customer_key", sse_customer_key)
 
     @_builtins.property
     @pulumi.getter(name="accessKeyId")
@@ -10726,6 +11089,11 @@ class ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsPatch(dict):
     @pulumi.getter(name="sessionToken")
     def session_token(self) -> Optional['outputs.ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsSessionTokenPatch']:
         return pulumi.get(self, "session_token")
+
+    @_builtins.property
+    @pulumi.getter(name="sseCustomerKey")
+    def sse_customer_key(self) -> Optional['outputs.ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsSseCustomerKeyPatch']:
+        return pulumi.get(self, "sse_customer_key")
 
 
 @pulumi.output_type
@@ -10829,6 +11197,46 @@ class ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsSessionToken(dict
 
 @pulumi.output_type
 class ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsSessionTokenPatch(dict):
+    def __init__(__self__, *,
+                 key: Optional[_builtins.str] = None,
+                 name: Optional[_builtins.str] = None):
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if name is not None:
+            pulumi.set(__self__, "name", name)
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "key")
+
+    @_builtins.property
+    @pulumi.getter
+    def name(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "name")
+
+
+@pulumi.output_type
+class ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsSseCustomerKey(dict):
+    def __init__(__self__, *,
+                 key: _builtins.str,
+                 name: _builtins.str):
+        pulumi.set(__self__, "key", key)
+        pulumi.set(__self__, "name", name)
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> _builtins.str:
+        return pulumi.get(self, "key")
+
+    @_builtins.property
+    @pulumi.getter
+    def name(self) -> _builtins.str:
+        return pulumi.get(self, "name")
+
+
+@pulumi.output_type
+class ClusterSpecExternalClustersBarmanObjectStoreS3CredentialsSseCustomerKeyPatch(dict):
     def __init__(__self__, *,
                  key: Optional[_builtins.str] = None,
                  name: Optional[_builtins.str] = None):
@@ -13645,6 +14053,8 @@ class ClusterSpecPatch(dict):
             suggest = "image_pull_policy"
         elif key == "imagePullSecrets":
             suggest = "image_pull_secrets"
+        elif key == "immediateShutdownTimeout":
+            suggest = "immediate_shutdown_timeout"
         elif key == "inheritedMetadata":
             suggest = "inherited_metadata"
         elif key == "livenessProbeTimeout":
@@ -13677,6 +14087,8 @@ class ClusterSpecPatch(dict):
             suggest = "projected_volume_template"
         elif key == "replicationSlots":
             suggest = "replication_slots"
+        elif key == "resourcesUpdateStrategy":
+            suggest = "resources_update_strategy"
         elif key == "schedulerName":
             suggest = "scheduler_name"
         elif key == "seccompProfile":
@@ -13731,6 +14143,7 @@ class ClusterSpecPatch(dict):
                  image_name: Optional[_builtins.str] = None,
                  image_pull_policy: Optional[_builtins.str] = None,
                  image_pull_secrets: Optional[Sequence['outputs.ClusterSpecImagePullSecretsPatch']] = None,
+                 immediate_shutdown_timeout: Optional[_builtins.int] = None,
                  inherited_metadata: Optional['outputs.ClusterSpecInheritedMetadataPatch'] = None,
                  instances: Optional[_builtins.int] = None,
                  liveness_probe_timeout: Optional[_builtins.int] = None,
@@ -13755,6 +14168,7 @@ class ClusterSpecPatch(dict):
                  replica: Optional['outputs.ClusterSpecReplicaPatch'] = None,
                  replication_slots: Optional['outputs.ClusterSpecReplicationSlotsPatch'] = None,
                  resources: Optional['outputs.ClusterSpecResourcesPatch'] = None,
+                 resources_update_strategy: Optional[_builtins.str] = None,
                  scheduler_name: Optional[_builtins.str] = None,
                  seccomp_profile: Optional['outputs.ClusterSpecSeccompProfilePatch'] = None,
                  security_context: Optional['outputs.ClusterSpecSecurityContextPatch'] = None,
@@ -13803,6 +14217,8 @@ class ClusterSpecPatch(dict):
             pulumi.set(__self__, "image_pull_policy", image_pull_policy)
         if image_pull_secrets is not None:
             pulumi.set(__self__, "image_pull_secrets", image_pull_secrets)
+        if immediate_shutdown_timeout is not None:
+            pulumi.set(__self__, "immediate_shutdown_timeout", immediate_shutdown_timeout)
         if inherited_metadata is not None:
             pulumi.set(__self__, "inherited_metadata", inherited_metadata)
         if instances is not None:
@@ -13851,6 +14267,8 @@ class ClusterSpecPatch(dict):
             pulumi.set(__self__, "replication_slots", replication_slots)
         if resources is not None:
             pulumi.set(__self__, "resources", resources)
+        if resources_update_strategy is not None:
+            pulumi.set(__self__, "resources_update_strategy", resources_update_strategy)
         if scheduler_name is not None:
             pulumi.set(__self__, "scheduler_name", scheduler_name)
         if seccomp_profile is not None:
@@ -13964,6 +14382,11 @@ class ClusterSpecPatch(dict):
     @pulumi.getter(name="imagePullSecrets")
     def image_pull_secrets(self) -> Optional[Sequence['outputs.ClusterSpecImagePullSecretsPatch']]:
         return pulumi.get(self, "image_pull_secrets")
+
+    @_builtins.property
+    @pulumi.getter(name="immediateShutdownTimeout")
+    def immediate_shutdown_timeout(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "immediate_shutdown_timeout")
 
     @_builtins.property
     @pulumi.getter(name="inheritedMetadata")
@@ -14084,6 +14507,11 @@ class ClusterSpecPatch(dict):
     @pulumi.getter
     def resources(self) -> Optional['outputs.ClusterSpecResourcesPatch']:
         return pulumi.get(self, "resources")
+
+    @_builtins.property
+    @pulumi.getter(name="resourcesUpdateStrategy")
+    def resources_update_strategy(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "resources_update_strategy")
 
     @_builtins.property
     @pulumi.getter(name="schedulerName")
@@ -16037,6 +16465,10 @@ class ClusterSpecPostgresqlSynchronous(dict):
             suggest = "failover_quorum"
         elif key == "maxStandbyNamesFromCluster":
             suggest = "max_standby_names_from_cluster"
+        elif key == "nodeFailureDomainKeys":
+            suggest = "node_failure_domain_keys"
+        elif key == "podFailureDomainKeys":
+            suggest = "pod_failure_domain_keys"
         elif key == "standbyNamesPost":
             suggest = "standby_names_post"
         elif key == "standbyNamesPre":
@@ -16059,6 +16491,8 @@ class ClusterSpecPostgresqlSynchronous(dict):
                  data_durability: Optional[_builtins.str] = None,
                  failover_quorum: Optional[_builtins.bool] = None,
                  max_standby_names_from_cluster: Optional[_builtins.int] = None,
+                 node_failure_domain_keys: Optional[Sequence[_builtins.str]] = None,
+                 pod_failure_domain_keys: Optional[Sequence[_builtins.str]] = None,
                  standby_names_post: Optional[Sequence[_builtins.str]] = None,
                  standby_names_pre: Optional[Sequence[_builtins.str]] = None):
         pulumi.set(__self__, "method", method)
@@ -16069,6 +16503,10 @@ class ClusterSpecPostgresqlSynchronous(dict):
             pulumi.set(__self__, "failover_quorum", failover_quorum)
         if max_standby_names_from_cluster is not None:
             pulumi.set(__self__, "max_standby_names_from_cluster", max_standby_names_from_cluster)
+        if node_failure_domain_keys is not None:
+            pulumi.set(__self__, "node_failure_domain_keys", node_failure_domain_keys)
+        if pod_failure_domain_keys is not None:
+            pulumi.set(__self__, "pod_failure_domain_keys", pod_failure_domain_keys)
         if standby_names_post is not None:
             pulumi.set(__self__, "standby_names_post", standby_names_post)
         if standby_names_pre is not None:
@@ -16100,6 +16538,16 @@ class ClusterSpecPostgresqlSynchronous(dict):
         return pulumi.get(self, "max_standby_names_from_cluster")
 
     @_builtins.property
+    @pulumi.getter(name="nodeFailureDomainKeys")
+    def node_failure_domain_keys(self) -> Optional[Sequence[_builtins.str]]:
+        return pulumi.get(self, "node_failure_domain_keys")
+
+    @_builtins.property
+    @pulumi.getter(name="podFailureDomainKeys")
+    def pod_failure_domain_keys(self) -> Optional[Sequence[_builtins.str]]:
+        return pulumi.get(self, "pod_failure_domain_keys")
+
+    @_builtins.property
     @pulumi.getter(name="standbyNamesPost")
     def standby_names_post(self) -> Optional[Sequence[_builtins.str]]:
         return pulumi.get(self, "standby_names_post")
@@ -16121,6 +16569,10 @@ class ClusterSpecPostgresqlSynchronousPatch(dict):
             suggest = "failover_quorum"
         elif key == "maxStandbyNamesFromCluster":
             suggest = "max_standby_names_from_cluster"
+        elif key == "nodeFailureDomainKeys":
+            suggest = "node_failure_domain_keys"
+        elif key == "podFailureDomainKeys":
+            suggest = "pod_failure_domain_keys"
         elif key == "standbyNamesPost":
             suggest = "standby_names_post"
         elif key == "standbyNamesPre":
@@ -16142,7 +16594,9 @@ class ClusterSpecPostgresqlSynchronousPatch(dict):
                  failover_quorum: Optional[_builtins.bool] = None,
                  max_standby_names_from_cluster: Optional[_builtins.int] = None,
                  method: Optional[_builtins.str] = None,
+                 node_failure_domain_keys: Optional[Sequence[_builtins.str]] = None,
                  number: Optional[_builtins.int] = None,
+                 pod_failure_domain_keys: Optional[Sequence[_builtins.str]] = None,
                  standby_names_post: Optional[Sequence[_builtins.str]] = None,
                  standby_names_pre: Optional[Sequence[_builtins.str]] = None):
         if data_durability is not None:
@@ -16153,8 +16607,12 @@ class ClusterSpecPostgresqlSynchronousPatch(dict):
             pulumi.set(__self__, "max_standby_names_from_cluster", max_standby_names_from_cluster)
         if method is not None:
             pulumi.set(__self__, "method", method)
+        if node_failure_domain_keys is not None:
+            pulumi.set(__self__, "node_failure_domain_keys", node_failure_domain_keys)
         if number is not None:
             pulumi.set(__self__, "number", number)
+        if pod_failure_domain_keys is not None:
+            pulumi.set(__self__, "pod_failure_domain_keys", pod_failure_domain_keys)
         if standby_names_post is not None:
             pulumi.set(__self__, "standby_names_post", standby_names_post)
         if standby_names_pre is not None:
@@ -16181,9 +16639,19 @@ class ClusterSpecPostgresqlSynchronousPatch(dict):
         return pulumi.get(self, "method")
 
     @_builtins.property
+    @pulumi.getter(name="nodeFailureDomainKeys")
+    def node_failure_domain_keys(self) -> Optional[Sequence[_builtins.str]]:
+        return pulumi.get(self, "node_failure_domain_keys")
+
+    @_builtins.property
     @pulumi.getter
     def number(self) -> Optional[_builtins.int]:
         return pulumi.get(self, "number")
+
+    @_builtins.property
+    @pulumi.getter(name="podFailureDomainKeys")
+    def pod_failure_domain_keys(self) -> Optional[Sequence[_builtins.str]]:
+        return pulumi.get(self, "pod_failure_domain_keys")
 
     @_builtins.property
     @pulumi.getter(name="standbyNamesPost")
@@ -17049,6 +17517,8 @@ class ClusterSpecProjectedVolumeTemplate(dict):
         suggest = None
         if key == "defaultMode":
             suggest = "default_mode"
+        elif key == "defaultUser":
+            suggest = "default_user"
 
         if suggest:
             pulumi.log.warn(f"Key '{key}' not found in ClusterSpecProjectedVolumeTemplate. Access the value via the '{suggest}' property getter instead.")
@@ -17063,9 +17533,12 @@ class ClusterSpecProjectedVolumeTemplate(dict):
 
     def __init__(__self__, *,
                  default_mode: Optional[_builtins.int] = None,
+                 default_user: Optional[_builtins.int] = None,
                  sources: Optional[Sequence['outputs.ClusterSpecProjectedVolumeTemplateSources']] = None):
         if default_mode is not None:
             pulumi.set(__self__, "default_mode", default_mode)
+        if default_user is not None:
+            pulumi.set(__self__, "default_user", default_user)
         if sources is not None:
             pulumi.set(__self__, "sources", sources)
 
@@ -17073,6 +17546,11 @@ class ClusterSpecProjectedVolumeTemplate(dict):
     @pulumi.getter(name="defaultMode")
     def default_mode(self) -> Optional[_builtins.int]:
         return pulumi.get(self, "default_mode")
+
+    @_builtins.property
+    @pulumi.getter(name="defaultUser")
+    def default_user(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "default_user")
 
     @_builtins.property
     @pulumi.getter
@@ -17087,6 +17565,8 @@ class ClusterSpecProjectedVolumeTemplatePatch(dict):
         suggest = None
         if key == "defaultMode":
             suggest = "default_mode"
+        elif key == "defaultUser":
+            suggest = "default_user"
 
         if suggest:
             pulumi.log.warn(f"Key '{key}' not found in ClusterSpecProjectedVolumeTemplatePatch. Access the value via the '{suggest}' property getter instead.")
@@ -17101,9 +17581,12 @@ class ClusterSpecProjectedVolumeTemplatePatch(dict):
 
     def __init__(__self__, *,
                  default_mode: Optional[_builtins.int] = None,
+                 default_user: Optional[_builtins.int] = None,
                  sources: Optional[Sequence['outputs.ClusterSpecProjectedVolumeTemplateSourcesPatch']] = None):
         if default_mode is not None:
             pulumi.set(__self__, "default_mode", default_mode)
+        if default_user is not None:
+            pulumi.set(__self__, "default_user", default_user)
         if sources is not None:
             pulumi.set(__self__, "sources", sources)
 
@@ -17111,6 +17594,11 @@ class ClusterSpecProjectedVolumeTemplatePatch(dict):
     @pulumi.getter(name="defaultMode")
     def default_mode(self) -> Optional[_builtins.int]:
         return pulumi.get(self, "default_mode")
+
+    @_builtins.property
+    @pulumi.getter(name="defaultUser")
+    def default_user(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "default_user")
 
     @_builtins.property
     @pulumi.getter
@@ -17222,7 +17710,8 @@ class ClusterSpecProjectedVolumeTemplateSourcesClusterTrustBundle(dict):
                  label_selector: Optional['outputs.ClusterSpecProjectedVolumeTemplateSourcesClusterTrustBundleLabelSelector'] = None,
                  name: Optional[_builtins.str] = None,
                  optional: Optional[_builtins.bool] = None,
-                 signer_name: Optional[_builtins.str] = None):
+                 signer_name: Optional[_builtins.str] = None,
+                 user: Optional[_builtins.int] = None):
         pulumi.set(__self__, "path", path)
         if label_selector is not None:
             pulumi.set(__self__, "label_selector", label_selector)
@@ -17232,6 +17721,8 @@ class ClusterSpecProjectedVolumeTemplateSourcesClusterTrustBundle(dict):
             pulumi.set(__self__, "optional", optional)
         if signer_name is not None:
             pulumi.set(__self__, "signer_name", signer_name)
+        if user is not None:
+            pulumi.set(__self__, "user", user)
 
     @_builtins.property
     @pulumi.getter
@@ -17257,6 +17748,11 @@ class ClusterSpecProjectedVolumeTemplateSourcesClusterTrustBundle(dict):
     @pulumi.getter(name="signerName")
     def signer_name(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "signer_name")
+
+    @_builtins.property
+    @pulumi.getter
+    def user(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "user")
 
 
 @pulumi.output_type
@@ -17421,7 +17917,8 @@ class ClusterSpecProjectedVolumeTemplateSourcesClusterTrustBundlePatch(dict):
                  name: Optional[_builtins.str] = None,
                  optional: Optional[_builtins.bool] = None,
                  path: Optional[_builtins.str] = None,
-                 signer_name: Optional[_builtins.str] = None):
+                 signer_name: Optional[_builtins.str] = None,
+                 user: Optional[_builtins.int] = None):
         if label_selector is not None:
             pulumi.set(__self__, "label_selector", label_selector)
         if name is not None:
@@ -17432,6 +17929,8 @@ class ClusterSpecProjectedVolumeTemplateSourcesClusterTrustBundlePatch(dict):
             pulumi.set(__self__, "path", path)
         if signer_name is not None:
             pulumi.set(__self__, "signer_name", signer_name)
+        if user is not None:
+            pulumi.set(__self__, "user", user)
 
     @_builtins.property
     @pulumi.getter(name="labelSelector")
@@ -17457,6 +17956,11 @@ class ClusterSpecProjectedVolumeTemplateSourcesClusterTrustBundlePatch(dict):
     @pulumi.getter(name="signerName")
     def signer_name(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "signer_name")
+
+    @_builtins.property
+    @pulumi.getter
+    def user(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "user")
 
 
 @pulumi.output_type
@@ -17493,11 +17997,14 @@ class ClusterSpecProjectedVolumeTemplateSourcesConfigMapItems(dict):
     def __init__(__self__, *,
                  key: _builtins.str,
                  path: _builtins.str,
-                 mode: Optional[_builtins.int] = None):
+                 mode: Optional[_builtins.int] = None,
+                 user: Optional[_builtins.int] = None):
         pulumi.set(__self__, "key", key)
         pulumi.set(__self__, "path", path)
         if mode is not None:
             pulumi.set(__self__, "mode", mode)
+        if user is not None:
+            pulumi.set(__self__, "user", user)
 
     @_builtins.property
     @pulumi.getter
@@ -17514,19 +18021,27 @@ class ClusterSpecProjectedVolumeTemplateSourcesConfigMapItems(dict):
     def mode(self) -> Optional[_builtins.int]:
         return pulumi.get(self, "mode")
 
+    @_builtins.property
+    @pulumi.getter
+    def user(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "user")
+
 
 @pulumi.output_type
 class ClusterSpecProjectedVolumeTemplateSourcesConfigMapItemsPatch(dict):
     def __init__(__self__, *,
                  key: Optional[_builtins.str] = None,
                  mode: Optional[_builtins.int] = None,
-                 path: Optional[_builtins.str] = None):
+                 path: Optional[_builtins.str] = None,
+                 user: Optional[_builtins.int] = None):
         if key is not None:
             pulumi.set(__self__, "key", key)
         if mode is not None:
             pulumi.set(__self__, "mode", mode)
         if path is not None:
             pulumi.set(__self__, "path", path)
+        if user is not None:
+            pulumi.set(__self__, "user", user)
 
     @_builtins.property
     @pulumi.getter
@@ -17542,6 +18057,11 @@ class ClusterSpecProjectedVolumeTemplateSourcesConfigMapItemsPatch(dict):
     @pulumi.getter
     def path(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "path")
+
+    @_builtins.property
+    @pulumi.getter
+    def user(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "user")
 
 
 @pulumi.output_type
@@ -17611,7 +18131,8 @@ class ClusterSpecProjectedVolumeTemplateSourcesDownwardAPIItems(dict):
                  path: _builtins.str,
                  field_ref: Optional['outputs.ClusterSpecProjectedVolumeTemplateSourcesDownwardAPIItemsFieldRef'] = None,
                  mode: Optional[_builtins.int] = None,
-                 resource_field_ref: Optional['outputs.ClusterSpecProjectedVolumeTemplateSourcesDownwardAPIItemsResourceFieldRef'] = None):
+                 resource_field_ref: Optional['outputs.ClusterSpecProjectedVolumeTemplateSourcesDownwardAPIItemsResourceFieldRef'] = None,
+                 user: Optional[_builtins.int] = None):
         pulumi.set(__self__, "path", path)
         if field_ref is not None:
             pulumi.set(__self__, "field_ref", field_ref)
@@ -17619,6 +18140,8 @@ class ClusterSpecProjectedVolumeTemplateSourcesDownwardAPIItems(dict):
             pulumi.set(__self__, "mode", mode)
         if resource_field_ref is not None:
             pulumi.set(__self__, "resource_field_ref", resource_field_ref)
+        if user is not None:
+            pulumi.set(__self__, "user", user)
 
     @_builtins.property
     @pulumi.getter
@@ -17639,6 +18162,11 @@ class ClusterSpecProjectedVolumeTemplateSourcesDownwardAPIItems(dict):
     @pulumi.getter(name="resourceFieldRef")
     def resource_field_ref(self) -> Optional['outputs.ClusterSpecProjectedVolumeTemplateSourcesDownwardAPIItemsResourceFieldRef']:
         return pulumi.get(self, "resource_field_ref")
+
+    @_builtins.property
+    @pulumi.getter
+    def user(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "user")
 
 
 @pulumi.output_type
@@ -17745,7 +18273,8 @@ class ClusterSpecProjectedVolumeTemplateSourcesDownwardAPIItemsPatch(dict):
                  field_ref: Optional['outputs.ClusterSpecProjectedVolumeTemplateSourcesDownwardAPIItemsFieldRefPatch'] = None,
                  mode: Optional[_builtins.int] = None,
                  path: Optional[_builtins.str] = None,
-                 resource_field_ref: Optional['outputs.ClusterSpecProjectedVolumeTemplateSourcesDownwardAPIItemsResourceFieldRefPatch'] = None):
+                 resource_field_ref: Optional['outputs.ClusterSpecProjectedVolumeTemplateSourcesDownwardAPIItemsResourceFieldRefPatch'] = None,
+                 user: Optional[_builtins.int] = None):
         if field_ref is not None:
             pulumi.set(__self__, "field_ref", field_ref)
         if mode is not None:
@@ -17754,6 +18283,8 @@ class ClusterSpecProjectedVolumeTemplateSourcesDownwardAPIItemsPatch(dict):
             pulumi.set(__self__, "path", path)
         if resource_field_ref is not None:
             pulumi.set(__self__, "resource_field_ref", resource_field_ref)
+        if user is not None:
+            pulumi.set(__self__, "user", user)
 
     @_builtins.property
     @pulumi.getter(name="fieldRef")
@@ -17774,6 +18305,11 @@ class ClusterSpecProjectedVolumeTemplateSourcesDownwardAPIItemsPatch(dict):
     @pulumi.getter(name="resourceFieldRef")
     def resource_field_ref(self) -> Optional['outputs.ClusterSpecProjectedVolumeTemplateSourcesDownwardAPIItemsResourceFieldRefPatch']:
         return pulumi.get(self, "resource_field_ref")
+
+    @_builtins.property
+    @pulumi.getter
+    def user(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "user")
 
 
 @pulumi.output_type
@@ -17996,6 +18532,7 @@ class ClusterSpecProjectedVolumeTemplateSourcesPodCertificate(dict):
                  credential_bundle_path: Optional[_builtins.str] = None,
                  key_path: Optional[_builtins.str] = None,
                  max_expiration_seconds: Optional[_builtins.int] = None,
+                 user: Optional[_builtins.int] = None,
                  user_annotations: Optional[Mapping[str, _builtins.str]] = None):
         pulumi.set(__self__, "key_type", key_type)
         pulumi.set(__self__, "signer_name", signer_name)
@@ -18007,6 +18544,8 @@ class ClusterSpecProjectedVolumeTemplateSourcesPodCertificate(dict):
             pulumi.set(__self__, "key_path", key_path)
         if max_expiration_seconds is not None:
             pulumi.set(__self__, "max_expiration_seconds", max_expiration_seconds)
+        if user is not None:
+            pulumi.set(__self__, "user", user)
         if user_annotations is not None:
             pulumi.set(__self__, "user_annotations", user_annotations)
 
@@ -18039,6 +18578,11 @@ class ClusterSpecProjectedVolumeTemplateSourcesPodCertificate(dict):
     @pulumi.getter(name="maxExpirationSeconds")
     def max_expiration_seconds(self) -> Optional[_builtins.int]:
         return pulumi.get(self, "max_expiration_seconds")
+
+    @_builtins.property
+    @pulumi.getter
+    def user(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "user")
 
     @_builtins.property
     @pulumi.getter(name="userAnnotations")
@@ -18084,6 +18628,7 @@ class ClusterSpecProjectedVolumeTemplateSourcesPodCertificatePatch(dict):
                  key_type: Optional[_builtins.str] = None,
                  max_expiration_seconds: Optional[_builtins.int] = None,
                  signer_name: Optional[_builtins.str] = None,
+                 user: Optional[_builtins.int] = None,
                  user_annotations: Optional[Mapping[str, _builtins.str]] = None):
         if certificate_chain_path is not None:
             pulumi.set(__self__, "certificate_chain_path", certificate_chain_path)
@@ -18097,6 +18642,8 @@ class ClusterSpecProjectedVolumeTemplateSourcesPodCertificatePatch(dict):
             pulumi.set(__self__, "max_expiration_seconds", max_expiration_seconds)
         if signer_name is not None:
             pulumi.set(__self__, "signer_name", signer_name)
+        if user is not None:
+            pulumi.set(__self__, "user", user)
         if user_annotations is not None:
             pulumi.set(__self__, "user_annotations", user_annotations)
 
@@ -18129,6 +18676,11 @@ class ClusterSpecProjectedVolumeTemplateSourcesPodCertificatePatch(dict):
     @pulumi.getter(name="signerName")
     def signer_name(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "signer_name")
+
+    @_builtins.property
+    @pulumi.getter
+    def user(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "user")
 
     @_builtins.property
     @pulumi.getter(name="userAnnotations")
@@ -18170,11 +18722,14 @@ class ClusterSpecProjectedVolumeTemplateSourcesSecretItems(dict):
     def __init__(__self__, *,
                  key: _builtins.str,
                  path: _builtins.str,
-                 mode: Optional[_builtins.int] = None):
+                 mode: Optional[_builtins.int] = None,
+                 user: Optional[_builtins.int] = None):
         pulumi.set(__self__, "key", key)
         pulumi.set(__self__, "path", path)
         if mode is not None:
             pulumi.set(__self__, "mode", mode)
+        if user is not None:
+            pulumi.set(__self__, "user", user)
 
     @_builtins.property
     @pulumi.getter
@@ -18191,19 +18746,27 @@ class ClusterSpecProjectedVolumeTemplateSourcesSecretItems(dict):
     def mode(self) -> Optional[_builtins.int]:
         return pulumi.get(self, "mode")
 
+    @_builtins.property
+    @pulumi.getter
+    def user(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "user")
+
 
 @pulumi.output_type
 class ClusterSpecProjectedVolumeTemplateSourcesSecretItemsPatch(dict):
     def __init__(__self__, *,
                  key: Optional[_builtins.str] = None,
                  mode: Optional[_builtins.int] = None,
-                 path: Optional[_builtins.str] = None):
+                 path: Optional[_builtins.str] = None,
+                 user: Optional[_builtins.int] = None):
         if key is not None:
             pulumi.set(__self__, "key", key)
         if mode is not None:
             pulumi.set(__self__, "mode", mode)
         if path is not None:
             pulumi.set(__self__, "path", path)
+        if user is not None:
+            pulumi.set(__self__, "user", user)
 
     @_builtins.property
     @pulumi.getter
@@ -18219,6 +18782,11 @@ class ClusterSpecProjectedVolumeTemplateSourcesSecretItemsPatch(dict):
     @pulumi.getter
     def path(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "path")
+
+    @_builtins.property
+    @pulumi.getter
+    def user(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "user")
 
 
 @pulumi.output_type
@@ -18272,12 +18840,15 @@ class ClusterSpecProjectedVolumeTemplateSourcesServiceAccountToken(dict):
     def __init__(__self__, *,
                  path: _builtins.str,
                  audience: Optional[_builtins.str] = None,
-                 expiration_seconds: Optional[_builtins.int] = None):
+                 expiration_seconds: Optional[_builtins.int] = None,
+                 user: Optional[_builtins.int] = None):
         pulumi.set(__self__, "path", path)
         if audience is not None:
             pulumi.set(__self__, "audience", audience)
         if expiration_seconds is not None:
             pulumi.set(__self__, "expiration_seconds", expiration_seconds)
+        if user is not None:
+            pulumi.set(__self__, "user", user)
 
     @_builtins.property
     @pulumi.getter
@@ -18293,6 +18864,11 @@ class ClusterSpecProjectedVolumeTemplateSourcesServiceAccountToken(dict):
     @pulumi.getter(name="expirationSeconds")
     def expiration_seconds(self) -> Optional[_builtins.int]:
         return pulumi.get(self, "expiration_seconds")
+
+    @_builtins.property
+    @pulumi.getter
+    def user(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "user")
 
 
 @pulumi.output_type
@@ -18317,13 +18893,16 @@ class ClusterSpecProjectedVolumeTemplateSourcesServiceAccountTokenPatch(dict):
     def __init__(__self__, *,
                  audience: Optional[_builtins.str] = None,
                  expiration_seconds: Optional[_builtins.int] = None,
-                 path: Optional[_builtins.str] = None):
+                 path: Optional[_builtins.str] = None,
+                 user: Optional[_builtins.int] = None):
         if audience is not None:
             pulumi.set(__self__, "audience", audience)
         if expiration_seconds is not None:
             pulumi.set(__self__, "expiration_seconds", expiration_seconds)
         if path is not None:
             pulumi.set(__self__, "path", path)
+        if user is not None:
+            pulumi.set(__self__, "user", user)
 
     @_builtins.property
     @pulumi.getter
@@ -18339,6 +18918,11 @@ class ClusterSpecProjectedVolumeTemplateSourcesServiceAccountTokenPatch(dict):
     @pulumi.getter
     def path(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "path")
+
+    @_builtins.property
+    @pulumi.getter
+    def user(self) -> Optional[_builtins.int]:
+        return pulumi.get(self, "user")
 
 
 @pulumi.output_type
@@ -22255,6 +22839,8 @@ class ClusterStatus(dict):
             suggest = "dangling_pvc"
         elif key == "demotionToken":
             suggest = "demotion_token"
+        elif key == "divergedInstances":
+            suggest = "diverged_instances"
         elif key == "firstRecoverabilityPoint":
             suggest = "first_recoverability_point"
         elif key == "firstRecoverabilityPointByMethod":
@@ -22349,6 +22935,7 @@ class ClusterStatus(dict):
                  current_primary_timestamp: Optional[_builtins.str] = None,
                  dangling_pvc: Optional[Sequence[_builtins.str]] = None,
                  demotion_token: Optional[_builtins.str] = None,
+                 diverged_instances: Optional[Mapping[str, Mapping[str, _builtins.str]]] = None,
                  first_recoverability_point: Optional[_builtins.str] = None,
                  first_recoverability_point_by_method: Optional[Mapping[str, _builtins.str]] = None,
                  healthy_pvc: Optional[Sequence[_builtins.str]] = None,
@@ -22411,6 +22998,8 @@ class ClusterStatus(dict):
             pulumi.set(__self__, "dangling_pvc", dangling_pvc)
         if demotion_token is not None:
             pulumi.set(__self__, "demotion_token", demotion_token)
+        if diverged_instances is not None:
+            pulumi.set(__self__, "diverged_instances", diverged_instances)
         if first_recoverability_point is not None:
             pulumi.set(__self__, "first_recoverability_point", first_recoverability_point)
         if first_recoverability_point_by_method is not None:
@@ -22546,6 +23135,11 @@ class ClusterStatus(dict):
     @pulumi.getter(name="demotionToken")
     def demotion_token(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "demotion_token")
+
+    @_builtins.property
+    @pulumi.getter(name="divergedInstances")
+    def diverged_instances(self) -> Optional[Mapping[str, Mapping[str, _builtins.str]]]:
+        return pulumi.get(self, "diverged_instances")
 
     @_builtins.property
     @pulumi.getter(name="firstRecoverabilityPoint")
@@ -23266,6 +23860,8 @@ class ClusterStatusPatch(dict):
             suggest = "dangling_pvc"
         elif key == "demotionToken":
             suggest = "demotion_token"
+        elif key == "divergedInstances":
+            suggest = "diverged_instances"
         elif key == "firstRecoverabilityPoint":
             suggest = "first_recoverability_point"
         elif key == "firstRecoverabilityPointByMethod":
@@ -23360,6 +23956,7 @@ class ClusterStatusPatch(dict):
                  current_primary_timestamp: Optional[_builtins.str] = None,
                  dangling_pvc: Optional[Sequence[_builtins.str]] = None,
                  demotion_token: Optional[_builtins.str] = None,
+                 diverged_instances: Optional[Mapping[str, Mapping[str, _builtins.str]]] = None,
                  first_recoverability_point: Optional[_builtins.str] = None,
                  first_recoverability_point_by_method: Optional[Mapping[str, _builtins.str]] = None,
                  healthy_pvc: Optional[Sequence[_builtins.str]] = None,
@@ -23422,6 +24019,8 @@ class ClusterStatusPatch(dict):
             pulumi.set(__self__, "dangling_pvc", dangling_pvc)
         if demotion_token is not None:
             pulumi.set(__self__, "demotion_token", demotion_token)
+        if diverged_instances is not None:
+            pulumi.set(__self__, "diverged_instances", diverged_instances)
         if first_recoverability_point is not None:
             pulumi.set(__self__, "first_recoverability_point", first_recoverability_point)
         if first_recoverability_point_by_method is not None:
@@ -23557,6 +24156,11 @@ class ClusterStatusPatch(dict):
     @pulumi.getter(name="demotionToken")
     def demotion_token(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "demotion_token")
+
+    @_builtins.property
+    @pulumi.getter(name="divergedInstances")
+    def diverged_instances(self) -> Optional[Mapping[str, Mapping[str, _builtins.str]]]:
+        return pulumi.get(self, "diverged_instances")
 
     @_builtins.property
     @pulumi.getter(name="firstRecoverabilityPoint")
@@ -24095,6 +24699,8 @@ class ClusterStatusPluginStatus(dict):
             suggest = "backup_capabilities"
         elif key == "operatorCapabilities":
             suggest = "operator_capabilities"
+        elif key == "postgresCapabilities":
+            suggest = "postgres_capabilities"
         elif key == "restoreJobHookCapabilities":
             suggest = "restore_job_hook_capabilities"
         elif key == "walCapabilities":
@@ -24117,6 +24723,7 @@ class ClusterStatusPluginStatus(dict):
                  backup_capabilities: Optional[Sequence[_builtins.str]] = None,
                  capabilities: Optional[Sequence[_builtins.str]] = None,
                  operator_capabilities: Optional[Sequence[_builtins.str]] = None,
+                 postgres_capabilities: Optional[Sequence[_builtins.str]] = None,
                  restore_job_hook_capabilities: Optional[Sequence[_builtins.str]] = None,
                  status: Optional[_builtins.str] = None,
                  wal_capabilities: Optional[Sequence[_builtins.str]] = None):
@@ -24128,6 +24735,8 @@ class ClusterStatusPluginStatus(dict):
             pulumi.set(__self__, "capabilities", capabilities)
         if operator_capabilities is not None:
             pulumi.set(__self__, "operator_capabilities", operator_capabilities)
+        if postgres_capabilities is not None:
+            pulumi.set(__self__, "postgres_capabilities", postgres_capabilities)
         if restore_job_hook_capabilities is not None:
             pulumi.set(__self__, "restore_job_hook_capabilities", restore_job_hook_capabilities)
         if status is not None:
@@ -24161,6 +24770,11 @@ class ClusterStatusPluginStatus(dict):
         return pulumi.get(self, "operator_capabilities")
 
     @_builtins.property
+    @pulumi.getter(name="postgresCapabilities")
+    def postgres_capabilities(self) -> Optional[Sequence[_builtins.str]]:
+        return pulumi.get(self, "postgres_capabilities")
+
+    @_builtins.property
     @pulumi.getter(name="restoreJobHookCapabilities")
     def restore_job_hook_capabilities(self) -> Optional[Sequence[_builtins.str]]:
         return pulumi.get(self, "restore_job_hook_capabilities")
@@ -24185,6 +24799,8 @@ class ClusterStatusPluginStatusPatch(dict):
             suggest = "backup_capabilities"
         elif key == "operatorCapabilities":
             suggest = "operator_capabilities"
+        elif key == "postgresCapabilities":
+            suggest = "postgres_capabilities"
         elif key == "restoreJobHookCapabilities":
             suggest = "restore_job_hook_capabilities"
         elif key == "walCapabilities":
@@ -24206,6 +24822,7 @@ class ClusterStatusPluginStatusPatch(dict):
                  capabilities: Optional[Sequence[_builtins.str]] = None,
                  name: Optional[_builtins.str] = None,
                  operator_capabilities: Optional[Sequence[_builtins.str]] = None,
+                 postgres_capabilities: Optional[Sequence[_builtins.str]] = None,
                  restore_job_hook_capabilities: Optional[Sequence[_builtins.str]] = None,
                  status: Optional[_builtins.str] = None,
                  version: Optional[_builtins.str] = None,
@@ -24218,6 +24835,8 @@ class ClusterStatusPluginStatusPatch(dict):
             pulumi.set(__self__, "name", name)
         if operator_capabilities is not None:
             pulumi.set(__self__, "operator_capabilities", operator_capabilities)
+        if postgres_capabilities is not None:
+            pulumi.set(__self__, "postgres_capabilities", postgres_capabilities)
         if restore_job_hook_capabilities is not None:
             pulumi.set(__self__, "restore_job_hook_capabilities", restore_job_hook_capabilities)
         if status is not None:
@@ -24246,6 +24865,11 @@ class ClusterStatusPluginStatusPatch(dict):
     @pulumi.getter(name="operatorCapabilities")
     def operator_capabilities(self) -> Optional[Sequence[_builtins.str]]:
         return pulumi.get(self, "operator_capabilities")
+
+    @_builtins.property
+    @pulumi.getter(name="postgresCapabilities")
+    def postgres_capabilities(self) -> Optional[Sequence[_builtins.str]]:
+        return pulumi.get(self, "postgres_capabilities")
 
     @_builtins.property
     @pulumi.getter(name="restoreJobHookCapabilities")
@@ -25339,6 +25963,7 @@ class DatabaseSpec(dict):
                  locale_c_type: Optional[_builtins.str] = None,
                  locale_collate: Optional[_builtins.str] = None,
                  locale_provider: Optional[_builtins.str] = None,
+                 permissions: Optional['outputs.DatabaseSpecPermissions'] = None,
                  schemas: Optional[Sequence['outputs.DatabaseSpecSchemas']] = None,
                  servers: Optional[Sequence['outputs.DatabaseSpecServers']] = None,
                  tablespace: Optional[_builtins.str] = None,
@@ -25378,6 +26003,8 @@ class DatabaseSpec(dict):
             pulumi.set(__self__, "locale_collate", locale_collate)
         if locale_provider is not None:
             pulumi.set(__self__, "locale_provider", locale_provider)
+        if permissions is not None:
+            pulumi.set(__self__, "permissions", permissions)
         if schemas is not None:
             pulumi.set(__self__, "schemas", schemas)
         if servers is not None:
@@ -25481,6 +26108,11 @@ class DatabaseSpec(dict):
     @pulumi.getter(name="localeProvider")
     def locale_provider(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "locale_provider")
+
+    @_builtins.property
+    @pulumi.getter
+    def permissions(self) -> Optional['outputs.DatabaseSpecPermissions']:
+        return pulumi.get(self, "permissions")
 
     @_builtins.property
     @pulumi.getter
@@ -25879,6 +26511,7 @@ class DatabaseSpecPatch(dict):
                  locale_provider: Optional[_builtins.str] = None,
                  name: Optional[_builtins.str] = None,
                  owner: Optional[_builtins.str] = None,
+                 permissions: Optional['outputs.DatabaseSpecPermissionsPatch'] = None,
                  schemas: Optional[Sequence['outputs.DatabaseSpecSchemasPatch']] = None,
                  servers: Optional[Sequence['outputs.DatabaseSpecServersPatch']] = None,
                  tablespace: Optional[_builtins.str] = None,
@@ -25921,6 +26554,8 @@ class DatabaseSpecPatch(dict):
             pulumi.set(__self__, "name", name)
         if owner is not None:
             pulumi.set(__self__, "owner", owner)
+        if permissions is not None:
+            pulumi.set(__self__, "permissions", permissions)
         if schemas is not None:
             pulumi.set(__self__, "schemas", schemas)
         if servers is not None:
@@ -26027,6 +26662,11 @@ class DatabaseSpecPatch(dict):
 
     @_builtins.property
     @pulumi.getter
+    def permissions(self) -> Optional['outputs.DatabaseSpecPermissionsPatch']:
+        return pulumi.get(self, "permissions")
+
+    @_builtins.property
+    @pulumi.getter
     def schemas(self) -> Optional[Sequence['outputs.DatabaseSpecSchemasPatch']]:
         return pulumi.get(self, "schemas")
 
@@ -26047,16 +26687,257 @@ class DatabaseSpecPatch(dict):
 
 
 @pulumi.output_type
+class DatabaseSpecPermissions(dict):
+    def __init__(__self__, *,
+                 all: Optional[Sequence['outputs.DatabaseSpecPermissionsAll']] = None,
+                 connect: Optional[Sequence['outputs.DatabaseSpecPermissionsConnect']] = None,
+                 create: Optional[Sequence['outputs.DatabaseSpecPermissionsCreate']] = None,
+                 temporary: Optional[Sequence['outputs.DatabaseSpecPermissionsTemporary']] = None):
+        if all is not None:
+            pulumi.set(__self__, "all", all)
+        if connect is not None:
+            pulumi.set(__self__, "connect", connect)
+        if create is not None:
+            pulumi.set(__self__, "create", create)
+        if temporary is not None:
+            pulumi.set(__self__, "temporary", temporary)
+
+    @_builtins.property
+    @pulumi.getter
+    def all(self) -> Optional[Sequence['outputs.DatabaseSpecPermissionsAll']]:
+        return pulumi.get(self, "all")
+
+    @_builtins.property
+    @pulumi.getter
+    def connect(self) -> Optional[Sequence['outputs.DatabaseSpecPermissionsConnect']]:
+        return pulumi.get(self, "connect")
+
+    @_builtins.property
+    @pulumi.getter
+    def create(self) -> Optional[Sequence['outputs.DatabaseSpecPermissionsCreate']]:
+        return pulumi.get(self, "create")
+
+    @_builtins.property
+    @pulumi.getter
+    def temporary(self) -> Optional[Sequence['outputs.DatabaseSpecPermissionsTemporary']]:
+        return pulumi.get(self, "temporary")
+
+
+@pulumi.output_type
+class DatabaseSpecPermissionsAll(dict):
+    def __init__(__self__, *,
+                 name: _builtins.str,
+                 type: Optional[_builtins.str] = None):
+        pulumi.set(__self__, "name", name)
+        if type is not None:
+            pulumi.set(__self__, "type", type)
+
+    @_builtins.property
+    @pulumi.getter
+    def name(self) -> _builtins.str:
+        return pulumi.get(self, "name")
+
+    @_builtins.property
+    @pulumi.getter
+    def type(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "type")
+
+
+@pulumi.output_type
+class DatabaseSpecPermissionsAllPatch(dict):
+    def __init__(__self__, *,
+                 name: Optional[_builtins.str] = None,
+                 type: Optional[_builtins.str] = None):
+        if name is not None:
+            pulumi.set(__self__, "name", name)
+        if type is not None:
+            pulumi.set(__self__, "type", type)
+
+    @_builtins.property
+    @pulumi.getter
+    def name(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "name")
+
+    @_builtins.property
+    @pulumi.getter
+    def type(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "type")
+
+
+@pulumi.output_type
+class DatabaseSpecPermissionsConnect(dict):
+    def __init__(__self__, *,
+                 name: _builtins.str,
+                 type: Optional[_builtins.str] = None):
+        pulumi.set(__self__, "name", name)
+        if type is not None:
+            pulumi.set(__self__, "type", type)
+
+    @_builtins.property
+    @pulumi.getter
+    def name(self) -> _builtins.str:
+        return pulumi.get(self, "name")
+
+    @_builtins.property
+    @pulumi.getter
+    def type(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "type")
+
+
+@pulumi.output_type
+class DatabaseSpecPermissionsConnectPatch(dict):
+    def __init__(__self__, *,
+                 name: Optional[_builtins.str] = None,
+                 type: Optional[_builtins.str] = None):
+        if name is not None:
+            pulumi.set(__self__, "name", name)
+        if type is not None:
+            pulumi.set(__self__, "type", type)
+
+    @_builtins.property
+    @pulumi.getter
+    def name(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "name")
+
+    @_builtins.property
+    @pulumi.getter
+    def type(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "type")
+
+
+@pulumi.output_type
+class DatabaseSpecPermissionsCreate(dict):
+    def __init__(__self__, *,
+                 name: _builtins.str,
+                 type: Optional[_builtins.str] = None):
+        pulumi.set(__self__, "name", name)
+        if type is not None:
+            pulumi.set(__self__, "type", type)
+
+    @_builtins.property
+    @pulumi.getter
+    def name(self) -> _builtins.str:
+        return pulumi.get(self, "name")
+
+    @_builtins.property
+    @pulumi.getter
+    def type(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "type")
+
+
+@pulumi.output_type
+class DatabaseSpecPermissionsCreatePatch(dict):
+    def __init__(__self__, *,
+                 name: Optional[_builtins.str] = None,
+                 type: Optional[_builtins.str] = None):
+        if name is not None:
+            pulumi.set(__self__, "name", name)
+        if type is not None:
+            pulumi.set(__self__, "type", type)
+
+    @_builtins.property
+    @pulumi.getter
+    def name(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "name")
+
+    @_builtins.property
+    @pulumi.getter
+    def type(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "type")
+
+
+@pulumi.output_type
+class DatabaseSpecPermissionsPatch(dict):
+    def __init__(__self__, *,
+                 all: Optional[Sequence['outputs.DatabaseSpecPermissionsAllPatch']] = None,
+                 connect: Optional[Sequence['outputs.DatabaseSpecPermissionsConnectPatch']] = None,
+                 create: Optional[Sequence['outputs.DatabaseSpecPermissionsCreatePatch']] = None,
+                 temporary: Optional[Sequence['outputs.DatabaseSpecPermissionsTemporaryPatch']] = None):
+        if all is not None:
+            pulumi.set(__self__, "all", all)
+        if connect is not None:
+            pulumi.set(__self__, "connect", connect)
+        if create is not None:
+            pulumi.set(__self__, "create", create)
+        if temporary is not None:
+            pulumi.set(__self__, "temporary", temporary)
+
+    @_builtins.property
+    @pulumi.getter
+    def all(self) -> Optional[Sequence['outputs.DatabaseSpecPermissionsAllPatch']]:
+        return pulumi.get(self, "all")
+
+    @_builtins.property
+    @pulumi.getter
+    def connect(self) -> Optional[Sequence['outputs.DatabaseSpecPermissionsConnectPatch']]:
+        return pulumi.get(self, "connect")
+
+    @_builtins.property
+    @pulumi.getter
+    def create(self) -> Optional[Sequence['outputs.DatabaseSpecPermissionsCreatePatch']]:
+        return pulumi.get(self, "create")
+
+    @_builtins.property
+    @pulumi.getter
+    def temporary(self) -> Optional[Sequence['outputs.DatabaseSpecPermissionsTemporaryPatch']]:
+        return pulumi.get(self, "temporary")
+
+
+@pulumi.output_type
+class DatabaseSpecPermissionsTemporary(dict):
+    def __init__(__self__, *,
+                 name: _builtins.str,
+                 type: Optional[_builtins.str] = None):
+        pulumi.set(__self__, "name", name)
+        if type is not None:
+            pulumi.set(__self__, "type", type)
+
+    @_builtins.property
+    @pulumi.getter
+    def name(self) -> _builtins.str:
+        return pulumi.get(self, "name")
+
+    @_builtins.property
+    @pulumi.getter
+    def type(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "type")
+
+
+@pulumi.output_type
+class DatabaseSpecPermissionsTemporaryPatch(dict):
+    def __init__(__self__, *,
+                 name: Optional[_builtins.str] = None,
+                 type: Optional[_builtins.str] = None):
+        if name is not None:
+            pulumi.set(__self__, "name", name)
+        if type is not None:
+            pulumi.set(__self__, "type", type)
+
+    @_builtins.property
+    @pulumi.getter
+    def name(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "name")
+
+    @_builtins.property
+    @pulumi.getter
+    def type(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "type")
+
+
+@pulumi.output_type
 class DatabaseSpecSchemas(dict):
     def __init__(__self__, *,
                  name: _builtins.str,
                  ensure: Optional[_builtins.str] = None,
-                 owner: Optional[_builtins.str] = None):
+                 owner: Optional[_builtins.str] = None,
+                 permissions: Optional['outputs.DatabaseSpecSchemasPermissions'] = None):
         pulumi.set(__self__, "name", name)
         if ensure is not None:
             pulumi.set(__self__, "ensure", ensure)
         if owner is not None:
             pulumi.set(__self__, "owner", owner)
+        if permissions is not None:
+            pulumi.set(__self__, "permissions", permissions)
 
     @_builtins.property
     @pulumi.getter
@@ -26073,19 +26954,27 @@ class DatabaseSpecSchemas(dict):
     def owner(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "owner")
 
+    @_builtins.property
+    @pulumi.getter
+    def permissions(self) -> Optional['outputs.DatabaseSpecSchemasPermissions']:
+        return pulumi.get(self, "permissions")
+
 
 @pulumi.output_type
 class DatabaseSpecSchemasPatch(dict):
     def __init__(__self__, *,
                  ensure: Optional[_builtins.str] = None,
                  name: Optional[_builtins.str] = None,
-                 owner: Optional[_builtins.str] = None):
+                 owner: Optional[_builtins.str] = None,
+                 permissions: Optional['outputs.DatabaseSpecSchemasPermissionsPatch'] = None):
         if ensure is not None:
             pulumi.set(__self__, "ensure", ensure)
         if name is not None:
             pulumi.set(__self__, "name", name)
         if owner is not None:
             pulumi.set(__self__, "owner", owner)
+        if permissions is not None:
+            pulumi.set(__self__, "permissions", permissions)
 
     @_builtins.property
     @pulumi.getter
@@ -26101,6 +26990,135 @@ class DatabaseSpecSchemasPatch(dict):
     @pulumi.getter
     def owner(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "owner")
+
+    @_builtins.property
+    @pulumi.getter
+    def permissions(self) -> Optional['outputs.DatabaseSpecSchemasPermissionsPatch']:
+        return pulumi.get(self, "permissions")
+
+
+@pulumi.output_type
+class DatabaseSpecSchemasPermissions(dict):
+    def __init__(__self__, *,
+                 create: Optional[Sequence['outputs.DatabaseSpecSchemasPermissionsCreate']] = None,
+                 usage: Optional[Sequence['outputs.DatabaseSpecSchemasPermissionsUsage']] = None):
+        if create is not None:
+            pulumi.set(__self__, "create", create)
+        if usage is not None:
+            pulumi.set(__self__, "usage", usage)
+
+    @_builtins.property
+    @pulumi.getter
+    def create(self) -> Optional[Sequence['outputs.DatabaseSpecSchemasPermissionsCreate']]:
+        return pulumi.get(self, "create")
+
+    @_builtins.property
+    @pulumi.getter
+    def usage(self) -> Optional[Sequence['outputs.DatabaseSpecSchemasPermissionsUsage']]:
+        return pulumi.get(self, "usage")
+
+
+@pulumi.output_type
+class DatabaseSpecSchemasPermissionsCreate(dict):
+    def __init__(__self__, *,
+                 name: _builtins.str,
+                 type: Optional[_builtins.str] = None):
+        pulumi.set(__self__, "name", name)
+        if type is not None:
+            pulumi.set(__self__, "type", type)
+
+    @_builtins.property
+    @pulumi.getter
+    def name(self) -> _builtins.str:
+        return pulumi.get(self, "name")
+
+    @_builtins.property
+    @pulumi.getter
+    def type(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "type")
+
+
+@pulumi.output_type
+class DatabaseSpecSchemasPermissionsCreatePatch(dict):
+    def __init__(__self__, *,
+                 name: Optional[_builtins.str] = None,
+                 type: Optional[_builtins.str] = None):
+        if name is not None:
+            pulumi.set(__self__, "name", name)
+        if type is not None:
+            pulumi.set(__self__, "type", type)
+
+    @_builtins.property
+    @pulumi.getter
+    def name(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "name")
+
+    @_builtins.property
+    @pulumi.getter
+    def type(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "type")
+
+
+@pulumi.output_type
+class DatabaseSpecSchemasPermissionsPatch(dict):
+    def __init__(__self__, *,
+                 create: Optional[Sequence['outputs.DatabaseSpecSchemasPermissionsCreatePatch']] = None,
+                 usage: Optional[Sequence['outputs.DatabaseSpecSchemasPermissionsUsagePatch']] = None):
+        if create is not None:
+            pulumi.set(__self__, "create", create)
+        if usage is not None:
+            pulumi.set(__self__, "usage", usage)
+
+    @_builtins.property
+    @pulumi.getter
+    def create(self) -> Optional[Sequence['outputs.DatabaseSpecSchemasPermissionsCreatePatch']]:
+        return pulumi.get(self, "create")
+
+    @_builtins.property
+    @pulumi.getter
+    def usage(self) -> Optional[Sequence['outputs.DatabaseSpecSchemasPermissionsUsagePatch']]:
+        return pulumi.get(self, "usage")
+
+
+@pulumi.output_type
+class DatabaseSpecSchemasPermissionsUsage(dict):
+    def __init__(__self__, *,
+                 name: _builtins.str,
+                 type: Optional[_builtins.str] = None):
+        pulumi.set(__self__, "name", name)
+        if type is not None:
+            pulumi.set(__self__, "type", type)
+
+    @_builtins.property
+    @pulumi.getter
+    def name(self) -> _builtins.str:
+        return pulumi.get(self, "name")
+
+    @_builtins.property
+    @pulumi.getter
+    def type(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "type")
+
+
+@pulumi.output_type
+class DatabaseSpecSchemasPermissionsUsagePatch(dict):
+    def __init__(__self__, *,
+                 name: Optional[_builtins.str] = None,
+                 type: Optional[_builtins.str] = None):
+        if name is not None:
+            pulumi.set(__self__, "name", name)
+        if type is not None:
+            pulumi.set(__self__, "type", type)
+
+    @_builtins.property
+    @pulumi.getter
+    def name(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "name")
+
+    @_builtins.property
+    @pulumi.getter
+    def type(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "type")
 
 
 @pulumi.output_type
@@ -26313,6 +27331,7 @@ class DatabaseStatus(dict):
                  fdws: Optional[Sequence['outputs.DatabaseStatusFdws']] = None,
                  message: Optional[_builtins.str] = None,
                  observed_generation: Optional[_builtins.int] = None,
+                 permissions: Optional[Sequence['outputs.DatabaseStatusPermissions']] = None,
                  schemas: Optional[Sequence['outputs.DatabaseStatusSchemas']] = None,
                  servers: Optional[Sequence['outputs.DatabaseStatusServers']] = None):
         if applied is not None:
@@ -26325,6 +27344,8 @@ class DatabaseStatus(dict):
             pulumi.set(__self__, "message", message)
         if observed_generation is not None:
             pulumi.set(__self__, "observed_generation", observed_generation)
+        if permissions is not None:
+            pulumi.set(__self__, "permissions", permissions)
         if schemas is not None:
             pulumi.set(__self__, "schemas", schemas)
         if servers is not None:
@@ -26354,6 +27375,11 @@ class DatabaseStatus(dict):
     @pulumi.getter(name="observedGeneration")
     def observed_generation(self) -> Optional[_builtins.int]:
         return pulumi.get(self, "observed_generation")
+
+    @_builtins.property
+    @pulumi.getter
+    def permissions(self) -> Optional[Sequence['outputs.DatabaseStatusPermissions']]:
+        return pulumi.get(self, "permissions")
 
     @_builtins.property
     @pulumi.getter
@@ -26503,6 +27529,7 @@ class DatabaseStatusPatch(dict):
                  fdws: Optional[Sequence['outputs.DatabaseStatusFdwsPatch']] = None,
                  message: Optional[_builtins.str] = None,
                  observed_generation: Optional[_builtins.int] = None,
+                 permissions: Optional[Sequence['outputs.DatabaseStatusPermissionsPatch']] = None,
                  schemas: Optional[Sequence['outputs.DatabaseStatusSchemasPatch']] = None,
                  servers: Optional[Sequence['outputs.DatabaseStatusServersPatch']] = None):
         if applied is not None:
@@ -26515,6 +27542,8 @@ class DatabaseStatusPatch(dict):
             pulumi.set(__self__, "message", message)
         if observed_generation is not None:
             pulumi.set(__self__, "observed_generation", observed_generation)
+        if permissions is not None:
+            pulumi.set(__self__, "permissions", permissions)
         if schemas is not None:
             pulumi.set(__self__, "schemas", schemas)
         if servers is not None:
@@ -26547,6 +27576,11 @@ class DatabaseStatusPatch(dict):
 
     @_builtins.property
     @pulumi.getter
+    def permissions(self) -> Optional[Sequence['outputs.DatabaseStatusPermissionsPatch']]:
+        return pulumi.get(self, "permissions")
+
+    @_builtins.property
+    @pulumi.getter
     def schemas(self) -> Optional[Sequence['outputs.DatabaseStatusSchemasPatch']]:
         return pulumi.get(self, "schemas")
 
@@ -26554,6 +27588,92 @@ class DatabaseStatusPatch(dict):
     @pulumi.getter
     def servers(self) -> Optional[Sequence['outputs.DatabaseStatusServersPatch']]:
         return pulumi.get(self, "servers")
+
+
+@pulumi.output_type
+class DatabaseStatusPermissions(dict):
+    def __init__(__self__, *,
+                 applied: _builtins.bool,
+                 name: _builtins.str,
+                 privilege: _builtins.str,
+                 type: _builtins.str,
+                 message: Optional[_builtins.str] = None):
+        pulumi.set(__self__, "applied", applied)
+        pulumi.set(__self__, "name", name)
+        pulumi.set(__self__, "privilege", privilege)
+        pulumi.set(__self__, "type", type)
+        if message is not None:
+            pulumi.set(__self__, "message", message)
+
+    @_builtins.property
+    @pulumi.getter
+    def applied(self) -> _builtins.bool:
+        return pulumi.get(self, "applied")
+
+    @_builtins.property
+    @pulumi.getter
+    def name(self) -> _builtins.str:
+        return pulumi.get(self, "name")
+
+    @_builtins.property
+    @pulumi.getter
+    def privilege(self) -> _builtins.str:
+        return pulumi.get(self, "privilege")
+
+    @_builtins.property
+    @pulumi.getter
+    def type(self) -> _builtins.str:
+        return pulumi.get(self, "type")
+
+    @_builtins.property
+    @pulumi.getter
+    def message(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "message")
+
+
+@pulumi.output_type
+class DatabaseStatusPermissionsPatch(dict):
+    def __init__(__self__, *,
+                 applied: Optional[_builtins.bool] = None,
+                 message: Optional[_builtins.str] = None,
+                 name: Optional[_builtins.str] = None,
+                 privilege: Optional[_builtins.str] = None,
+                 type: Optional[_builtins.str] = None):
+        if applied is not None:
+            pulumi.set(__self__, "applied", applied)
+        if message is not None:
+            pulumi.set(__self__, "message", message)
+        if name is not None:
+            pulumi.set(__self__, "name", name)
+        if privilege is not None:
+            pulumi.set(__self__, "privilege", privilege)
+        if type is not None:
+            pulumi.set(__self__, "type", type)
+
+    @_builtins.property
+    @pulumi.getter
+    def applied(self) -> Optional[_builtins.bool]:
+        return pulumi.get(self, "applied")
+
+    @_builtins.property
+    @pulumi.getter
+    def message(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "message")
+
+    @_builtins.property
+    @pulumi.getter
+    def name(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "name")
+
+    @_builtins.property
+    @pulumi.getter
+    def privilege(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "privilege")
+
+    @_builtins.property
+    @pulumi.getter
+    def type(self) -> Optional[_builtins.str]:
+        return pulumi.get(self, "type")
 
 
 @pulumi.output_type

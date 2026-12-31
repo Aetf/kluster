@@ -10785,9 +10785,15 @@ reached the archive's end: one the store cut short still holds rows
    `mise x -- kubectl -n <namespace> get cluster,pods -l cnpg.io/cluster=<name>-drill -w`;
    the operator's log,
    `mise x -- kubectl -n cnpg-system logs -l app.kubernetes.io/name=cloudnative-pg`,
-   and the recovery pod's, `<name>-drill-1-full-recovery-…`, say where
-   it stops.
-   -   **A recovery pod that cannot read the archive**: the store's
+   and those of the recovery, which runs in the pod `<name>-drill-1`
+   ahead of its instance,
+   `mise x -- kubectl -n <namespace> logs <name>-drill-1 -c bootstrap-instance`
+   and the same with `-c plugin-barman-cloud`, say where it stops. A
+   recovery that failed is tried again by itself, and the cluster reads
+   `Cluster is unrecoverable and needs manual intervention` meanwhile. The
+   pod is replaced once after the recovery, without the plugin's
+   container, and the cluster is ready after that.
+   -   **A recovery that cannot read the archive**: the store's
        credential is the Secret `<name>-backup`, the namespace's writer
        key sealed with the account's region beside it, which a
        SealedSecret the controller cannot open never creates.
@@ -10800,7 +10806,7 @@ reached the archive's end: one the store cut short still holds rows
        Barman ends a base backup with `pg_backup_stop` and leaves its
        `wait_for_archive` at the default, which waits until PostgreSQL
        has archived the WAL the backup needs
-       ([barman 3.19.1, `stop_concurrent_backup`](https://github.com/EnterpriseDB/barman/blob/release/3.19.1/barman/postgres.py#L1341-L1346),
+       ([barman 3.20.1, `stop_concurrent_backup`](https://github.com/EnterpriseDB/barman/blob/release/3.20.1/src/barman/postgres.py#L1372-L1377),
        the release the pinned plugin's sidecar carries). What is repaired
        is the archiving, which the database's `ContinuousArchiving`
        condition reports and the log of its `plugin-barman-cloud` container

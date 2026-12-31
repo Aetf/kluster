@@ -10345,7 +10345,6 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
     helm.sh/resource-policy: keep
   name: clusters.postgresql.cnpg.io
 spec:
@@ -10376,6 +10375,11 @@ spec:
     - description: Primary pod
       jsonPath: .status.currentPrimary
       name: Primary
+      type: string
+    - description: Failure domain topology satisfaction status
+      jsonPath: .status.conditions[?(@.type=='SyncReplicationTopologySatisfied')].reason
+      name: SyncTopology
+      priority: 1
       type: string
     name: v1
     schema:
@@ -10917,6 +10921,7 @@ spec:
                             - gzip
                             - lz4
                             - snappy
+                            - zstd
                             type: string
                           encryption:
                             enum:
@@ -10929,6 +10934,10 @@ spec:
                             format: int32
                             minimum: 1
                             type: integer
+                          restoreAdditionalCommandArgs:
+                            items:
+                              type: string
+                            type: array
                         type: object
                       destinationPath:
                         minLength: 1
@@ -10964,6 +10973,12 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      s3AddressingStyle:
+                        enum:
+                        - auto
+                        - virtual
+                        - path
+                        type: string
                       s3Credentials:
                         properties:
                           accessKeyId:
@@ -10999,6 +11014,16 @@ spec:
                             - name
                             type: object
                           sessionToken:
+                            properties:
+                              key:
+                                type: string
+                              name:
+                                type: string
+                            required:
+                            - key
+                            - name
+                            type: object
+                          sseCustomerKey:
                             properties:
                               key:
                                 type: string
@@ -11046,6 +11071,11 @@ spec:
                     required:
                     - destinationPath
                     type: object
+                    x-kubernetes-validations:
+                    - fieldPath: .s3AddressingStyle
+                      message: s3AddressingStyle requires s3Credentials
+                      reason: FieldValueForbidden
+                      rule: '!has(self.s3AddressingStyle) || has(self.s3Credentials)'
                   retentionPolicy:
                     pattern: ^[1-9][0-9]*[dwm]$
                     type: string
@@ -11100,6 +11130,8 @@ spec:
                 properties:
                   initdb:
                     properties:
+                      allowPublicConnectToPostgres:
+                        type: boolean
                       builtinLocale:
                         type: string
                       dataChecksums:
@@ -11293,6 +11325,10 @@ spec:
                       rule: '!has(self.icuRules) || self.localeProvider == ''icu'''
                   pg_basebackup:
                     properties:
+                      additionalArgs:
+                        items:
+                          type: string
+                        type: array
                       database:
                         type: string
                       owner:
@@ -11307,6 +11343,23 @@ spec:
                       source:
                         minLength: 1
                         type: string
+                      tablespaceMapping:
+                        items:
+                          properties:
+                            name:
+                              minLength: 1
+                              type: string
+                            sourceLocation:
+                              minLength: 1
+                              type: string
+                          required:
+                          - name
+                          - sourceLocation
+                          type: object
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - name
+                        x-kubernetes-list-type: map
                     required:
                     - source
                     type: object
@@ -11717,6 +11770,7 @@ spec:
                               - gzip
                               - lz4
                               - snappy
+                              - zstd
                               type: string
                             encryption:
                               enum:
@@ -11729,6 +11783,10 @@ spec:
                               format: int32
                               minimum: 1
                               type: integer
+                            restoreAdditionalCommandArgs:
+                              items:
+                                type: string
+                              type: array
                           type: object
                         destinationPath:
                           minLength: 1
@@ -11764,6 +11822,12 @@ spec:
                           additionalProperties:
                             type: string
                           type: object
+                        s3AddressingStyle:
+                          enum:
+                          - auto
+                          - virtual
+                          - path
+                          type: string
                         s3Credentials:
                           properties:
                             accessKeyId:
@@ -11799,6 +11863,16 @@ spec:
                               - name
                               type: object
                             sessionToken:
+                              properties:
+                                key:
+                                  type: string
+                                name:
+                                  type: string
+                              required:
+                              - key
+                              - name
+                              type: object
+                            sseCustomerKey:
                               properties:
                                 key:
                                   type: string
@@ -11846,6 +11920,11 @@ spec:
                       required:
                       - destinationPath
                       type: object
+                      x-kubernetes-validations:
+                      - fieldPath: .s3AddressingStyle
+                        message: s3AddressingStyle requires s3Credentials
+                        reason: FieldValueForbidden
+                        rule: '!has(self.s3AddressingStyle) || has(self.s3Credentials)'
                     connectionParameters:
                       additionalProperties:
                         type: string
@@ -11963,6 +12042,10 @@ spec:
                   - name
                   type: object
                 type: array
+              immediateShutdownTimeout:
+                default: 30
+                format: int32
+                type: integer
               inheritedMetadata:
                 properties:
                   annotations:
@@ -12258,6 +12341,7 @@ spec:
                           type: string
                         modulus:
                           format: int64
+                          minimum: 0
                           type: integer
                         regex:
                           type: string
@@ -12304,6 +12388,7 @@ spec:
                           type: string
                         modulus:
                           format: int64
+                          minimum: 0
                           type: integer
                         regex:
                           type: string
@@ -12633,11 +12718,19 @@ spec:
                         - any
                         - first
                         type: string
+                      nodeFailureDomainKeys:
+                        items:
+                          type: string
+                        type: array
                       number:
                         type: integer
                         x-kubernetes-validations:
                         - message: The number of synchronous replicas should be greater than zero
                           rule: self > 0
+                      podFailureDomainKeys:
+                        items:
+                          type: string
+                        type: array
                       standbyNamesPost:
                         items:
                           type: string
@@ -12653,7 +12746,12 @@ spec:
                     x-kubernetes-validations:
                     - message: dataDurability set to 'preferred' requires empty 'standbyNamesPre' and empty 'standbyNamesPost'
                       rule: self.dataDurability!='preferred' || ((!has(self.standbyNamesPre) || self.standbyNamesPre.size()==0) && (!has(self.standbyNamesPost) || self.standbyNamesPost.size()==0))
+                    - message: podFailureDomainKeys and nodeFailureDomainKeys are mutually exclusive
+                      rule: '!(has(self.podFailureDomainKeys) && self.podFailureDomainKeys.size() > 0 && has(self.nodeFailureDomainKeys) && self.nodeFailureDomainKeys.size() > 0)'
                 type: object
+                x-kubernetes-validations:
+                - message: syncReplicaElectionConstraint and synchronous failure domain keys are mutually exclusive
+                  rule: '!(has(self.syncReplicaElectionConstraint) && self.syncReplicaElectionConstraint.enabled && has(self.synchronous) && ((has(self.synchronous.podFailureDomainKeys) && self.synchronous.podFailureDomainKeys.size() > 0) || (has(self.synchronous.nodeFailureDomainKeys) && self.synchronous.nodeFailureDomainKeys.size() > 0)))'
               primaryLease:
                 properties:
                   leaseDurationSeconds:
@@ -12798,6 +12896,9 @@ spec:
                   defaultMode:
                     format: int32
                     type: integer
+                  defaultUser:
+                    format: int64
+                    type: integer
                   sources:
                     items:
                       properties:
@@ -12837,6 +12938,9 @@ spec:
                               type: string
                             signerName:
                               type: string
+                            user:
+                              format: int64
+                              type: integer
                           required:
                           - path
                           type: object
@@ -12852,6 +12956,9 @@ spec:
                                     type: integer
                                   path:
                                     type: string
+                                  user:
+                                    format: int64
+                                    type: integer
                                 required:
                                 - key
                                 - path
@@ -12901,6 +13008,9 @@ spec:
                                     - resource
                                     type: object
                                     x-kubernetes-map-type: atomic
+                                  user:
+                                    format: int64
+                                    type: integer
                                 required:
                                 - path
                                 type: object
@@ -12922,6 +13032,9 @@ spec:
                               type: integer
                             signerName:
                               type: string
+                            user:
+                              format: int64
+                              type: integer
                             userAnnotations:
                               additionalProperties:
                                 type: string
@@ -12942,6 +13055,9 @@ spec:
                                     type: integer
                                   path:
                                     type: string
+                                  user:
+                                    format: int64
+                                    type: integer
                                 required:
                                 - key
                                 - path
@@ -12964,6 +13080,9 @@ spec:
                               type: integer
                             path:
                               type: string
+                            user:
+                              format: int64
+                              type: integer
                           required:
                           - path
                           type: object
@@ -13058,6 +13177,11 @@ spec:
                       x-kubernetes-int-or-string: true
                     type: object
                 type: object
+              resourcesUpdateStrategy:
+                enum:
+                - recreate
+                - inPlace
+                type: string
               schedulerName:
                 type: string
               seccompProfile:
@@ -13167,7 +13291,6 @@ spec:
                 - metadata
                 type: object
               smartShutdownTimeout:
-                default: 180
                 format: int32
                 type: integer
               startDelay:
@@ -13653,6 +13776,32 @@ spec:
                 type: array
               demotionToken:
                 type: string
+              divergedInstances:
+                additionalProperties:
+                  properties:
+                    detectedAt:
+                      type: string
+                    forkLSN:
+                      type: string
+                    parked:
+                      type: boolean
+                    primaryTimeLineID:
+                      minimum: 1
+                      type: integer
+                    pvcUID:
+                      type: string
+                    replayLSN:
+                      type: string
+                    timeLineID:
+                      minimum: 1
+                      type: integer
+                  required:
+                  - detectedAt
+                  - primaryTimeLineID
+                  - replayLSN
+                  - timeLineID
+                  type: object
+                type: object
               firstRecoverabilityPoint:
                 type: string
               firstRecoverabilityPointByMethod:
@@ -13821,6 +13970,10 @@ spec:
                     name:
                       type: string
                     operatorCapabilities:
+                      items:
+                        type: string
+                      type: array
+                    postgresCapabilities:
                       items:
                         type: string
                       type: array
@@ -14041,7 +14194,6 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
     helm.sh/resource-policy: keep
   name: databases.postgresql.cnpg.io
 spec:
@@ -14244,6 +14396,81 @@ spec:
                   rule: self != 'template1'
               owner:
                 type: string
+              permissions:
+                properties:
+                  all:
+                    items:
+                      properties:
+                        name:
+                          type: string
+                          x-kubernetes-validations:
+                          - message: name is required
+                            rule: self != ''
+                        type:
+                          default: grant
+                          enum:
+                          - grant
+                          - revoke
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    type: array
+                  connect:
+                    items:
+                      properties:
+                        name:
+                          type: string
+                          x-kubernetes-validations:
+                          - message: name is required
+                            rule: self != ''
+                        type:
+                          default: grant
+                          enum:
+                          - grant
+                          - revoke
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    type: array
+                  create:
+                    items:
+                      properties:
+                        name:
+                          type: string
+                          x-kubernetes-validations:
+                          - message: name is required
+                            rule: self != ''
+                        type:
+                          default: grant
+                          enum:
+                          - grant
+                          - revoke
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    type: array
+                  temporary:
+                    items:
+                      properties:
+                        name:
+                          type: string
+                          x-kubernetes-validations:
+                          - message: name is required
+                            rule: self != ''
+                        type:
+                          default: grant
+                          enum:
+                          - grant
+                          - revoke
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    type: array
+                type: object
               schemas:
                 items:
                   properties:
@@ -14257,6 +14484,45 @@ spec:
                       type: string
                     owner:
                       type: string
+                    permissions:
+                      properties:
+                        create:
+                          items:
+                            properties:
+                              name:
+                                type: string
+                                x-kubernetes-validations:
+                                - message: name is required
+                                  rule: self != ''
+                              type:
+                                default: grant
+                                enum:
+                                - grant
+                                - revoke
+                                type: string
+                            required:
+                            - name
+                            type: object
+                          type: array
+                        usage:
+                          items:
+                            properties:
+                              name:
+                                type: string
+                                x-kubernetes-validations:
+                                - message: name is required
+                                  rule: self != ''
+                              type:
+                                default: grant
+                                enum:
+                                - grant
+                                - revoke
+                                type: string
+                            required:
+                            - name
+                            type: object
+                          type: array
+                      type: object
                   required:
                   - name
                   type: object
@@ -14374,6 +14640,26 @@ spec:
               observedGeneration:
                 format: int64
                 type: integer
+              permissions:
+                items:
+                  properties:
+                    applied:
+                      type: boolean
+                    message:
+                      type: string
+                    name:
+                      type: string
+                    privilege:
+                      type: string
+                    type:
+                      type: string
+                  required:
+                  - applied
+                  - name
+                  - privilege
+                  - type
+                  type: object
+                type: array
               schemas:
                 items:
                   properties:
@@ -18906,7 +19192,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
     helm.sh/resource-policy: keep
   name: objectstores.barmancloud.cnpg.io
 spec:
@@ -18991,6 +19277,7 @@ spec:
                         - gzip
                         - lz4
                         - snappy
+                        - zstd
                         type: string
                       encryption:
                         enum:
@@ -19042,6 +19329,12 @@ spec:
                     additionalProperties:
                       type: string
                     type: object
+                  s3AddressingStyle:
+                    enum:
+                    - auto
+                    - virtual
+                    - path
+                    type: string
                   s3Credentials:
                     properties:
                       accessKeyId:
@@ -19077,6 +19370,16 @@ spec:
                         - name
                         type: object
                       sessionToken:
+                        properties:
+                          key:
+                            type: string
+                          name:
+                            type: string
+                        required:
+                        - key
+                        - name
+                        type: object
+                      sseCustomerKey:
                         properties:
                           key:
                             type: string
@@ -19129,6 +19432,18 @@ spec:
                   message: use the 'serverName' plugin parameter in the Cluster resource
                   reason: FieldValueForbidden
                   rule: '!has(self.serverName)'
+                - fieldPath: .data.encryption
+                  message: cannot be used together with s3Credentials.sseCustomerKey
+                  reason: FieldValueForbidden
+                  rule: '!has(self.s3Credentials) || !has(self.s3Credentials.sseCustomerKey) || !has(self.data) || !has(self.data.encryption)'
+                - fieldPath: .wal.encryption
+                  message: cannot be used together with s3Credentials.sseCustomerKey
+                  reason: FieldValueForbidden
+                  rule: '!has(self.s3Credentials) || !has(self.s3Credentials.sseCustomerKey) || !has(self.wal) || !has(self.wal.encryption)'
+                - fieldPath: .s3AddressingStyle
+                  message: s3AddressingStyle requires s3Credentials
+                  reason: FieldValueForbidden
+                  rule: '!has(self.s3AddressingStyle) || has(self.s3Credentials)'
               instanceSidecarConfiguration:
                 properties:
                   additionalContainerArgs:
@@ -24765,7 +25080,6 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
     helm.sh/resource-policy: keep
   name: scheduledbackups.postgresql.cnpg.io
 spec:

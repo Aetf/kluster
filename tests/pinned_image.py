@@ -127,8 +127,8 @@ VICTORIA_METRICS_OPERATOR = ImagePin(
 #: a recovery: the plugin chart's default, at the release the cluster runs.
 BARMAN_CLOUD_SIDECAR = ImagePin(
     'ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar',
-    'v0.14.0',
-    'sha256:9880817c285c7afa4d195da2145064d21907405489ed6ec39abe59b1feb558a4',
+    'v0.16.0',
+    'sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0',
 )
 
 #: The image the state-backend box uploads its dumps with, as its settings

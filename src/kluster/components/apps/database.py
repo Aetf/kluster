@@ -186,7 +186,7 @@ DRILL_ADMISSION_LABEL = f'{conventions.LABEL_DOMAIN}/restore-drill'
 #: The instance manager's port, where the operator reads each instance's
 #: status: "The operator needs to communicate to each instance on TCP port
 #: 8000" (CloudNativePG's `docs/src/security.md`, "Network Policies", at
-#: v1.30.0).
+#: v1.31.0).
 STATUS_PORT = 8000
 
 #: The port the operator's Services of a database serve it on.
@@ -261,7 +261,7 @@ _SERVICE_ACCOUNT_USER = 'system:serviceaccount:'
 #: and it applies the `Cluster`'s `cnpg.io/podPatch` annotation to each
 #: instance pod as a JSON patch, which writes the pod's labels as freely as
 #: `inheritedMetadata` does (`buildInstance` in CloudNativePG's
-#: `pkg/specs/pods.go`, at v1.30.0).
+#: `pkg/specs/pods.go`, at v1.31.0).
 _HELD: Mapping[str, tuple[str, ...]] = {
     'labels': ('metadata', 'labels'),
     'annotations': ('metadata', 'annotations'),
@@ -275,7 +275,7 @@ _LAST_APPLIED = 'kubectl.kubernetes.io/last-applied-configuration'
 #: `_HELD`: the annotation the drill's own `kubectl apply` writes, with any
 #: value. CloudNativePG's defaulting webhook, which runs before the policy,
 #: writes no annotation and no label (`api/v1/cluster_defaults.go`, at
-#: v1.30.0).
+#: v1.31.0).
 _TOLERATED: Mapping[str, tuple[str, ...]] = {'annotations': (_LAST_APPLIED,)}
 
 #: The name a cluster that recovers from the database's own archive gives it.
@@ -295,7 +295,7 @@ _SERVER_NAME = re.compile(r'[a-z0-9](?:[-a-z0-9]*[a-z0-9])?')
 _SERVER_NAME_MAX = 63
 
 #: An `ImageVolume` extension name as CloudNativePG's `ExtensionConfiguration`
-#: validates it (at v1.30.0): lowercase alphanumeric, `-` or `_`, starting and
+#: validates it (at v1.31.0): lowercase alphanumeric, `-` or `_`, starting and
 #: ending with alphanumeric, at most 59 characters so the operator's prefix
 #: stays within Kubernetes' 63-character Volume name cap.
 _EXTENSION_IMAGE_NAME = re.compile(r'[a-z0-9](?:[-a-z0-9_]*[a-z0-9])?')
@@ -385,16 +385,15 @@ SIDECAR_RESOURCES = Resources(
 #: -   **What else it reaches**: barman's every call to the store, the
 #:     uploads of WAL and of base backups among them. While the store is
 #:     away, a failed upload is reported that much later, and a stop of the
-#:     instance spends on its last segments the minute `pg_ctl` waits. The
-#:     data directory is shut down by then, and what was not archived waits
-#:     in it for the next start.
+#:     instance ends by `_STOP_SECONDS`, also where the store refuses the
+#:     connection and the archiver's tries would else end within a minute.
 #:
 #: The layer is this constant, the `env` of `_sidecar` with the clause in its
 #: docstring, the two constants below, the clause on the sidecar in this
 #: module's docstring, the two cases of `tests/test_cnpg_layers.py` on the
 #: releases read, the two sentences on the asking again and the one on this
 #: layer in cluster/storage.md §5, and the time of a store that does not answer
-#: in operations.md §3.8 ("A recovery that gave up"). Removed once
+#: in operations.md §3.8 ("A recovery that keeps failing"). Removed once
 #: CloudNativePG stops a recovery on a fetch that failed, or tries it again
 #: itself.
 _STORE_RETRIES: Mapping[str, str] = {'AWS_RETRY_MODE': 'standard', 'AWS_MAX_ATTEMPTS': '30'}
@@ -441,12 +440,33 @@ _STORE_RETRIES: Mapping[str, str] = {'AWS_RETRY_MODE': 'standard', 'AWS_MAX_ATTE
 #: is red.
 _STORE_CHECKSUMS: Mapping[str, str] = {'AWS_RESPONSE_CHECKSUM_VALIDATION': 'when_required'}
 
+#: How long a stop of the instance is given, in seconds, before it is killed.
+#: Its last step waits until the archiver has handed over the segments that are
+#: left: seconds while the store answers, and for as long as the operator
+#: allows where the store swallows what it is sent, with the database closed to
+#: every connection. The operator allows half an hour, so that the archive or a
+#: standby holds the end before the instance is gone
+#: (cloudnative-pg/cloudnative-pg#11263). Here that wait buys nothing:
+#:
+#: -   the database is one instance, so no standby takes the end over, and
+#:     nobody serves meanwhile;
+#: -   its next start is on the same claim, and archives what was left;
+#: -   a claim that is given up on purpose has its archive read first, up to
+#:     the last segment (operations.md §3.8). A move to a new PostgreSQL major
+#:     takes the same reading, since its next start is on a new data directory.
+#:
+#: The data directory is shut down ahead of that step, so a kill there loses no
+#: row and leaves no crash recovery. On PostgreSQL 19 it loses the cumulative
+#: statistics (`pg_stat_user_tables`, `pg_stat_archiver`), which begin anew.
+#: Of the two minutes, one is for the checkpoint and one for the archiver.
+_STOP_SECONDS = 120
+
 #: The releases `_STORE_RETRIES` was read at, each by the version of the chart
 #: that installs it, which `tests/test_cnpg_layers.py` holds the charts' pins
 #: to: CloudNativePG's, whose defect it answers, and the plugin's, whose
 #: sidecar carries the client and so decides how long the tries last.
-CNPG_READ: Mapping[str, str] = {'0.29.0': 'CloudNativePG v1.30.0'}
-BARMAN_PLUGIN_READ: Mapping[str, str] = {'0.7.1': 'plugin-barman-cloud v0.14.0'}
+CNPG_READ: Mapping[str, str] = {'0.30.0': 'CloudNativePG v1.31.0'}
+BARMAN_PLUGIN_READ: Mapping[str, str] = {'0.9.0': 'plugin-barman-cloud v0.16.0'}
 
 
 def drill_job(namespace: str, name: str) -> ScheduledJob:
@@ -722,18 +742,7 @@ def database(
             # eviction, so a drain of the node hangs, and it protects
             # nothing the archive does not.
             enable_pdb=False,
-            # The fast shutdown at once. Ahead of it the operator spends this
-            # long, 180 seconds where it is unset, on the smart one, which
-            # refuses every new connection and waits for the sessions to end
-            # by themselves, so that the work under way finishes. An
-            # application's pool keeps its connections open between
-            # requests, so that wait runs out, and what needs a new
-            # connection fails for all of it. The fast shutdown ends each
-            # session and rolls its open transaction back: a request under
-            # way fails at once, and the pool connects again when the
-            # instance is back. The checkpoint and the archiving of the last
-            # segment follow the sessions' end in both.
-            smart_shutdown_timeout=0,
+            stop_delay=_STOP_SECONDS,
             image_name=instance.image,
             storage=crds.postgresql.v1.ClusterSpecStorageArgs(storage_class=conventions.SC_LOCAL, size=f'{size}Gi'),
             resources=crds.postgresql.v1.ClusterSpecResourcesArgs(
@@ -923,7 +932,7 @@ def _start(name: str, origin: Origin, *, dbname: str, server_name: str) -> _Star
                 external_clusters=[_as_given(_own_archive(name, server_name=server_name))],
                 # "the operator disables the check that ensures that the WAL
                 # archive is empty before writing data" (CloudNativePG's
-                # `docs/src/labels_annotations.md`, at v1.30.0). The archive
+                # `docs/src/labels_annotations.md`, at v1.31.0). The archive
                 # it recovers from is the one it goes on writing, which is
                 # never empty, so the check would refuse every recovery. A
                 # land keeps it: an archive already at its path is another

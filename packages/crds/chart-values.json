@@ -2267,15 +2267,20 @@
       "monitoring.grafanaDashboard.annotations",
       "monitoring.grafanaDashboard.labels",
       "monitoring.podMonitorAdditionalLabels",
+      "monitoring.podMonitorTLSConfig",
       "nodeSelector",
       "podAnnotations",
+      "podDisruptionBudget.maxUnavailable",
       "podLabels",
       "resources",
+      "scratchData.emptyDir",
       "updateStrategy"
     ],
     "paths": [
       "additionalArgs",
       "additionalEnv",
+      "additionalVolumeMounts",
+      "additionalVolumes",
       "affinity",
       "commonAnnotations",
       "config",
@@ -2320,6 +2325,8 @@
       "monitoring.podMonitorEnabled",
       "monitoring.podMonitorMetricRelabelings",
       "monitoring.podMonitorRelabelings",
+      "monitoring.podMonitorScheme",
+      "monitoring.podMonitorTLSConfig",
       "monitoringQueriesConfigMap",
       "monitoringQueriesConfigMap.name",
       "monitoringQueriesConfigMap.queries",
@@ -2327,6 +2334,11 @@
       "namespaceOverride",
       "nodeSelector",
       "podAnnotations",
+      "podDisruptionBudget",
+      "podDisruptionBudget.enabled",
+      "podDisruptionBudget.maxUnavailable",
+      "podDisruptionBudget.minAvailable",
+      "podDisruptionBudget.unhealthyPodEvictionPolicy",
       "podLabels",
       "podSecurityContext",
       "podSecurityContext.runAsNonRoot",
@@ -2338,6 +2350,8 @@
       "rbac.create",
       "replicaCount",
       "resources",
+      "scratchData",
+      "scratchData.emptyDir",
       "service",
       "service.ipFamilies",
       "service.ipFamilyPolicy",
@@ -2366,7 +2380,7 @@
       "webhook.validating.create",
       "webhook.validating.failurePolicy"
     ],
-    "version": "0.29.0"
+    "version": "0.30.0"
   },
   "versions:chart-gha-runner-scale-set": {
     "free-form": [
@@ -3325,6 +3339,7 @@
       "image.repository",
       "image.tag",
       "imagePullSecrets",
+      "logLevel",
       "nameOverride",
       "namespaceOverride",
       "nodeSelector",
@@ -3356,7 +3371,7 @@
       "topologySpreadConstraints",
       "updateStrategy"
     ],
-    "version": "0.7.1"
+    "version": "0.9.0"
   },
   "versions:chart-reloader": {
     "free-form": [

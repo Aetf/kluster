@@ -80,6 +80,10 @@ __all__ = [
     'ObjectStoreSpecConfigurationS3CredentialsSessionTokenArgsDict',
     'ObjectStoreSpecConfigurationS3CredentialsSessionTokenPatchArgs',
     'ObjectStoreSpecConfigurationS3CredentialsSessionTokenPatchArgsDict',
+    'ObjectStoreSpecConfigurationS3CredentialsSseCustomerKeyArgs',
+    'ObjectStoreSpecConfigurationS3CredentialsSseCustomerKeyArgsDict',
+    'ObjectStoreSpecConfigurationS3CredentialsSseCustomerKeyPatchArgs',
+    'ObjectStoreSpecConfigurationS3CredentialsSseCustomerKeyPatchArgsDict',
     'ObjectStoreSpecConfigurationWalArgs',
     'ObjectStoreSpecConfigurationWalArgsDict',
     'ObjectStoreSpecConfigurationWalPatchArgs',
@@ -276,6 +280,7 @@ class ObjectStoreSpecConfigurationArgsDict(TypedDict):
     endpoint_url: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     google_credentials: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationGoogleCredentialsArgsDict']]]
     history_tags: NotRequired[pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]]]
+    s3_addressing_style: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     s3_credentials: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsArgsDict']]]
     server_name: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     tags: NotRequired[pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]]]
@@ -291,6 +296,7 @@ class ObjectStoreSpecConfigurationArgs:
                  endpoint_url: pulumi.Input[Optional[_builtins.str]] = None,
                  google_credentials: pulumi.Input[Optional['ObjectStoreSpecConfigurationGoogleCredentialsArgs']] = None,
                  history_tags: pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]] = None,
+                 s3_addressing_style: pulumi.Input[Optional[_builtins.str]] = None,
                  s3_credentials: pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsArgs']] = None,
                  server_name: pulumi.Input[Optional[_builtins.str]] = None,
                  tags: pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]] = None,
@@ -308,6 +314,8 @@ class ObjectStoreSpecConfigurationArgs:
             pulumi.set(__self__, "google_credentials", google_credentials)
         if history_tags is not None:
             pulumi.set(__self__, "history_tags", history_tags)
+        if s3_addressing_style is not None:
+            pulumi.set(__self__, "s3_addressing_style", s3_addressing_style)
         if s3_credentials is not None:
             pulumi.set(__self__, "s3_credentials", s3_credentials)
         if server_name is not None:
@@ -379,6 +387,15 @@ class ObjectStoreSpecConfigurationArgs:
     @history_tags.setter
     def history_tags(self, value: pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]]):
         pulumi.set(self, "history_tags", value)
+
+    @_builtins.property
+    @pulumi.getter(name="s3AddressingStyle")
+    def s3_addressing_style(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "s3_addressing_style")
+
+    @s3_addressing_style.setter
+    def s3_addressing_style(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "s3_addressing_style", value)
 
     @_builtins.property
     @pulumi.getter(name="s3Credentials")
@@ -1215,6 +1232,7 @@ class ObjectStoreSpecConfigurationPatchArgsDict(TypedDict):
     endpoint_url: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     google_credentials: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationGoogleCredentialsPatchArgsDict']]]
     history_tags: NotRequired[pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]]]
+    s3_addressing_style: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     s3_credentials: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsPatchArgsDict']]]
     server_name: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     tags: NotRequired[pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]]]
@@ -1230,6 +1248,7 @@ class ObjectStoreSpecConfigurationPatchArgs:
                  endpoint_url: pulumi.Input[Optional[_builtins.str]] = None,
                  google_credentials: pulumi.Input[Optional['ObjectStoreSpecConfigurationGoogleCredentialsPatchArgs']] = None,
                  history_tags: pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]] = None,
+                 s3_addressing_style: pulumi.Input[Optional[_builtins.str]] = None,
                  s3_credentials: pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsPatchArgs']] = None,
                  server_name: pulumi.Input[Optional[_builtins.str]] = None,
                  tags: pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]] = None,
@@ -1248,6 +1267,8 @@ class ObjectStoreSpecConfigurationPatchArgs:
             pulumi.set(__self__, "google_credentials", google_credentials)
         if history_tags is not None:
             pulumi.set(__self__, "history_tags", history_tags)
+        if s3_addressing_style is not None:
+            pulumi.set(__self__, "s3_addressing_style", s3_addressing_style)
         if s3_credentials is not None:
             pulumi.set(__self__, "s3_credentials", s3_credentials)
         if server_name is not None:
@@ -1321,6 +1342,15 @@ class ObjectStoreSpecConfigurationPatchArgs:
         pulumi.set(self, "history_tags", value)
 
     @_builtins.property
+    @pulumi.getter(name="s3AddressingStyle")
+    def s3_addressing_style(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "s3_addressing_style")
+
+    @s3_addressing_style.setter
+    def s3_addressing_style(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "s3_addressing_style", value)
+
+    @_builtins.property
     @pulumi.getter(name="s3Credentials")
     def s3_credentials(self) -> pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsPatchArgs']]:
         return pulumi.get(self, "s3_credentials")
@@ -1363,6 +1393,7 @@ class ObjectStoreSpecConfigurationS3CredentialsArgsDict(TypedDict):
     region: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsRegionArgsDict']]]
     secret_access_key: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsSecretAccessKeyArgsDict']]]
     session_token: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsSessionTokenArgsDict']]]
+    sse_customer_key: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsSseCustomerKeyArgsDict']]]
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationS3CredentialsArgs:
@@ -1371,7 +1402,8 @@ class ObjectStoreSpecConfigurationS3CredentialsArgs:
                  inherit_from_iam_role: pulumi.Input[Optional[_builtins.bool]] = None,
                  region: pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsRegionArgs']] = None,
                  secret_access_key: pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsSecretAccessKeyArgs']] = None,
-                 session_token: pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsSessionTokenArgs']] = None):
+                 session_token: pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsSessionTokenArgs']] = None,
+                 sse_customer_key: pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsSseCustomerKeyArgs']] = None):
         if access_key_id is not None:
             pulumi.set(__self__, "access_key_id", access_key_id)
         if inherit_from_iam_role is not None:
@@ -1382,6 +1414,8 @@ class ObjectStoreSpecConfigurationS3CredentialsArgs:
             pulumi.set(__self__, "secret_access_key", secret_access_key)
         if session_token is not None:
             pulumi.set(__self__, "session_token", session_token)
+        if sse_customer_key is not None:
+            pulumi.set(__self__, "sse_customer_key", sse_customer_key)
 
     @_builtins.property
     @pulumi.getter(name="accessKeyId")
@@ -1427,6 +1461,15 @@ class ObjectStoreSpecConfigurationS3CredentialsArgs:
     @session_token.setter
     def session_token(self, value: pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsSessionTokenArgs']]):
         pulumi.set(self, "session_token", value)
+
+    @_builtins.property
+    @pulumi.getter(name="sseCustomerKey")
+    def sse_customer_key(self) -> pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsSseCustomerKeyArgs']]:
+        return pulumi.get(self, "sse_customer_key")
+
+    @sse_customer_key.setter
+    def sse_customer_key(self, value: pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsSseCustomerKeyArgs']]):
+        pulumi.set(self, "sse_customer_key", value)
 
 
 class ObjectStoreSpecConfigurationS3CredentialsAccessKeyIdArgsDict(TypedDict):
@@ -1499,6 +1542,7 @@ class ObjectStoreSpecConfigurationS3CredentialsPatchArgsDict(TypedDict):
     region: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsRegionPatchArgsDict']]]
     secret_access_key: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsSecretAccessKeyPatchArgsDict']]]
     session_token: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsSessionTokenPatchArgsDict']]]
+    sse_customer_key: NotRequired[pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsSseCustomerKeyPatchArgsDict']]]
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationS3CredentialsPatchArgs:
@@ -1507,7 +1551,8 @@ class ObjectStoreSpecConfigurationS3CredentialsPatchArgs:
                  inherit_from_iam_role: pulumi.Input[Optional[_builtins.bool]] = None,
                  region: pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsRegionPatchArgs']] = None,
                  secret_access_key: pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsSecretAccessKeyPatchArgs']] = None,
-                 session_token: pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsSessionTokenPatchArgs']] = None):
+                 session_token: pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsSessionTokenPatchArgs']] = None,
+                 sse_customer_key: pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsSseCustomerKeyPatchArgs']] = None):
         if access_key_id is not None:
             pulumi.set(__self__, "access_key_id", access_key_id)
         if inherit_from_iam_role is not None:
@@ -1518,6 +1563,8 @@ class ObjectStoreSpecConfigurationS3CredentialsPatchArgs:
             pulumi.set(__self__, "secret_access_key", secret_access_key)
         if session_token is not None:
             pulumi.set(__self__, "session_token", session_token)
+        if sse_customer_key is not None:
+            pulumi.set(__self__, "sse_customer_key", sse_customer_key)
 
     @_builtins.property
     @pulumi.getter(name="accessKeyId")
@@ -1563,6 +1610,15 @@ class ObjectStoreSpecConfigurationS3CredentialsPatchArgs:
     @session_token.setter
     def session_token(self, value: pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsSessionTokenPatchArgs']]):
         pulumi.set(self, "session_token", value)
+
+    @_builtins.property
+    @pulumi.getter(name="sseCustomerKey")
+    def sse_customer_key(self) -> pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsSseCustomerKeyPatchArgs']]:
+        return pulumi.get(self, "sse_customer_key")
+
+    @sse_customer_key.setter
+    def sse_customer_key(self, value: pulumi.Input[Optional['ObjectStoreSpecConfigurationS3CredentialsSseCustomerKeyPatchArgs']]):
+        pulumi.set(self, "sse_customer_key", value)
 
 
 class ObjectStoreSpecConfigurationS3CredentialsRegionArgsDict(TypedDict):
@@ -1730,6 +1786,70 @@ class ObjectStoreSpecConfigurationS3CredentialsSessionTokenPatchArgsDict(TypedDi
 
 @pulumi.input_type
 class ObjectStoreSpecConfigurationS3CredentialsSessionTokenPatchArgs:
+    def __init__(__self__, *,
+                 key: pulumi.Input[Optional[_builtins.str]] = None,
+                 name: pulumi.Input[Optional[_builtins.str]] = None):
+        if key is not None:
+            pulumi.set(__self__, "key", key)
+        if name is not None:
+            pulumi.set(__self__, "name", name)
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "key")
+
+    @key.setter
+    def key(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "key", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def name(self) -> pulumi.Input[Optional[_builtins.str]]:
+        return pulumi.get(self, "name")
+
+    @name.setter
+    def name(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "name", value)
+
+
+class ObjectStoreSpecConfigurationS3CredentialsSseCustomerKeyArgsDict(TypedDict):
+    key: pulumi.Input[_builtins.str]
+    name: pulumi.Input[_builtins.str]
+
+@pulumi.input_type
+class ObjectStoreSpecConfigurationS3CredentialsSseCustomerKeyArgs:
+    def __init__(__self__, *,
+                 key: pulumi.Input[_builtins.str],
+                 name: pulumi.Input[_builtins.str]):
+        pulumi.set(__self__, "key", key)
+        pulumi.set(__self__, "name", name)
+
+    @_builtins.property
+    @pulumi.getter
+    def key(self) -> pulumi.Input[_builtins.str]:
+        return pulumi.get(self, "key")
+
+    @key.setter
+    def key(self, value: pulumi.Input[_builtins.str]):
+        pulumi.set(self, "key", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def name(self) -> pulumi.Input[_builtins.str]:
+        return pulumi.get(self, "name")
+
+    @name.setter
+    def name(self, value: pulumi.Input[_builtins.str]):
+        pulumi.set(self, "name", value)
+
+
+class ObjectStoreSpecConfigurationS3CredentialsSseCustomerKeyPatchArgsDict(TypedDict):
+    key: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    name: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+
+@pulumi.input_type
+class ObjectStoreSpecConfigurationS3CredentialsSseCustomerKeyPatchArgs:
     def __init__(__self__, *,
                  key: pulumi.Input[Optional[_builtins.str]] = None,
                  name: pulumi.Input[Optional[_builtins.str]] = None):

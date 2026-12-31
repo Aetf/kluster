@@ -40,10 +40,17 @@ Read each passage in the release's source, then add the chart to `CNPG_READ`, or
 -   Whether a call to the sidecar still has no bound in time: `internal/cnpi/plugin/connection`, where `unix.go` sets
     none and `remote.go` gives a plugin in another pod 30 seconds. Under a bound shorter than the retries last, a fetch
     ends at the bound: the retries stay, and reach no further than it.
--   How long a stop of the instance waits for its last segments to be archived: `pkg/management/postgres/instance.go`,
-    `TryShuttingDownSmartFast`, where the fast shutdown names no timeout, so `pg_ctl` gives up after its own 60
-    seconds and the instance manager ends all the same. Under a longer wait, a stop while the store is away lasts as
+-   Whether the `Cluster`'s `stopDelay` still bounds how long a stop of the instance waits for its last segments to be
+    archived: `pkg/management/postgres/instance.go`, `TryShuttingDownSmartFast`, which gives it to the fast shutdown as
+    its timeout, and the pod's grace period in `pkg/specs/pods.go`. Without it, a stop while the store is away lasts as
     many failed uploads as PostgreSQL tries, each as long as the retries last: weigh `AWS_MAX_ATTEMPTS` against it.
+-   Whether a restore that CloudNativePG fails on purpose still spares a recovery, which would end there:
+    `internal/cmd/manager/walrestore/streaming.go`, `checkStreamingRetry`, which fails one only where `standby.signal`
+    stands, and a recovery is given `recovery.signal`.
+-   Where a recovery runs, and what the operator says of one that fails, which `kluster.scripts.make_again.live` reads:
+    `internal/controller/cluster_controller.go`, `reconcileFailedBootstrapPods`, which sets the phase
+    `PhaseUnrecoverable` (`api/v1/cluster_types.go`) while the init container `bootstrap-instance` of the instance's pod
+    has failed and not yet succeeded. The runbooks name the container too (docs/operations.md §3.8 and §9.1).
 """
 
 #: What a reader of another release of the plugin looks for, in its source and
@@ -53,7 +60,7 @@ Move `BARMAN_CLOUD_SIDECAR` in `tests/pinned_image.py` to the release, by its ta
 it. Read each passage in the release's source, then add the chart to `BARMAN_PLUGIN_READ`.
 
 -   How long the tries last, which the sidecar's `botocore` decides (`containers/sidecar-requirements.txt`; in that
-    release of it, `retries/standard.py`, `ExponentialBackoff`). At 1.43.56 the bound of the waits doubles from one
+    release of it, `retries/standard.py`, `ExponentialBackoff`). At 1.43.126 the bound of the waits doubles from one
     second, and thirty tries last 255 seconds on average. At 1.45.5 it doubles from 50 milliseconds, and they last 213.
     There each retry also takes 14 from a quota of 500 (`RetryQuotaChecker`), which the listing and the download of one
     fetch share, so `AWS_MAX_ATTEMPTS` can be no more than 36. Where thirty last much under three minutes, raise it
@@ -64,7 +71,7 @@ it. Read each passage in the release's source, then add the chart to `BARMAN_PLU
 -   Whether barman still sets no retries of its own, which would win over the variables: the same module, the
     `Config` of `_reinit_session`.
 -   Whether the variables still reach barman: the plugin puts an `ObjectStore`'s
-    `spec.instanceSidecarConfiguration.env` into the sidecar of each instance and of each recovery's Job
+    `spec.instanceSidecarConfiguration.env` into the sidecar of each instance's pod, where its recovery runs too
     (`internal/cnpgi/operator/lifecycle_envs.go`, `collectAdditionalEnvs`), and runs barman with its own environment
     (`internal/cnpgi/common/wal.go`, `os.Environ`).
 """

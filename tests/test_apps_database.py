@@ -359,7 +359,7 @@ def test_a_database_that_lands_is_initialized_with_its_sql(declared: Recorder) -
 
 #: The annotation under which barman archives into a path that lists an
 #: archive, and the value that sets it (CloudNativePG's
-#: `docs/src/labels_annotations.md`, at v1.30.0).
+#: `docs/src/labels_annotations.md`, at v1.31.0).
 SKIP_EMPTY_ARCHIVE_CHECK = ('cnpg.io/skipEmptyWalArchiveCheck', 'enabled')
 
 
@@ -1340,7 +1340,7 @@ INHERITED_ANNOTATIONS = ('spec', 'inheritedMetadata', 'annotations')
 OWN_LABELS = ('metadata', 'labels')
 OWN_ANNOTATIONS = ('metadata', 'annotations')
 #: The annotation CloudNativePG applies to each instance pod as a JSON patch
-#: (`buildInstance` in its `pkg/specs/pods.go`, at v1.30.0), and the
+#: (`buildInstance` in its `pkg/specs/pods.go`, at v1.31.0), and the
 #: annotation client-side `kubectl apply` writes what it applied under.
 POD_PATCH = 'cnpg.io/podPatch'
 LAST_APPLIED = 'kubectl.kubernetes.io/last-applied-configuration'
