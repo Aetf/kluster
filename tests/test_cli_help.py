@@ -34,6 +34,7 @@ test from depending on the one it is run in.
 from __future__ import annotations
 
 import argparse
+import functools
 
 import pytest
 from credentials_command_tree import tree
@@ -52,6 +53,7 @@ MENTIONS = ('§', '.md')
 SEE_ALSO = 'See also:'
 
 
+@functools.cache
 def _parsers() -> dict[str, argparse.ArgumentParser]:
     """The whole tree, inner parsers included, keyed by the command line that reaches each.
 
@@ -59,7 +61,8 @@ def _parsers() -> dict[str, argparse.ArgumentParser]:
     one of them arrives here without anyone editing this file, which is the
     only way an enforcement test stays true. The walk is `credentials_command_tree`'s
     `tree`, which yields the inner parsers as well as the leaves: an operator
-    reads their help too.
+    reads their help too. Built once, since rendering a help text changes
+    nothing in the parser.
     """
     return {' '.join(('credentials', *path)): parser for path, parser in tree(cli.build_parser())}
 

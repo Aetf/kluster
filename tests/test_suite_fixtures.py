@@ -63,13 +63,16 @@ def unstated_loop_scopes(source: str) -> list[tuple[int, str]]:
 
 
 def test_every_wide_async_fixture_under_tests_states_its_loop_scope() -> None:
-    modules = sorted(TESTS.rglob('*.py'))
+    # A module that never says the plugin's name reaches no fixture of it, and need not be parsed.
+    modules = {
+        module: source for module in sorted(TESTS.rglob('*.py')) if 'pytest_asyncio' in (source := module.read_text())
+    }
     # Not vacuous: the census must reach modules that declare async fixtures at all.
-    assert any(fixture_callees(ast.parse(module.read_text())) for module in modules)
+    assert any('@pytest_asyncio.fixture(' in source for source in modules.values())
     found = [
         f'{module.relative_to(TESTS)}:{line} {name}'
-        for module in modules
-        for line, name in unstated_loop_scopes(module.read_text())
+        for module, source in modules.items()
+        for line, name in unstated_loop_scopes(source)
     ]
     assert found == [], 'an async fixture scoped wider than a case states no loop_scope:\n' + '\n'.join(found)
 

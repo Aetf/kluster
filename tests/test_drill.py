@@ -20,6 +20,7 @@ import base64
 import contextlib
 import dataclasses
 import datetime as dt
+import functools
 import itertools
 import json
 import logging
@@ -992,17 +993,24 @@ class Drill:
     def passed(self, *keys: str, parts: dict[str, Sequence[str]] | None = None) -> None:
         """Record `keys` as passed with every part of theirs, the word with step 0, and `parts` of a step as passed within it."""
         kept = self.record()
-        for key in keys:
-            kept.started(key, NOW)
-            for step in steps.STEPS:
-                for part in step.parts_of(kept.mode or RunMode.DELIBERATE) if step.key == key else ():
-                    kept.part_passed(key, part.name)
-            if key == '0':
-                kept.keep_fact(steps.WORD, NOW.isoformat())
-            kept.ended(key, Verdict.PASS, NOW)
-        for key, names in (parts or {}).items():
-            for name in names:
-                kept.part_passed(key, name)
+
+        def unsaved(_record: record.Record) -> None: ...
+
+        # Written once and not after each part, as a run writes it.
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(record.Record, 'save', unsaved)
+            for key in keys:
+                kept.started(key, NOW)
+                for step in steps.STEPS:
+                    for part in step.parts_of(kept.mode or RunMode.DELIBERATE) if step.key == key else ():
+                        kept.part_passed(key, part.name)
+                if key == '0':
+                    kept.keep_fact(steps.WORD, NOW.isoformat())
+                kept.ended(key, Verdict.PASS, NOW)
+            for key, names in (parts or {}).items():
+                for name in names:
+                    kept.part_passed(key, name)
+        kept.save()
 
     def kept(self, kind: readings.Kind[Any], reading: object) -> None:
         self.record().keep_baseline(kind.name, kind.keep(reading))
@@ -1035,7 +1043,7 @@ def drill(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Drill:
     def decrypt(path: Path, identities: Sequence[str]) -> str:
         assert path.is_file()
         assert list(identities) == [RECOVERY]
-        return GENERATION_1.value
+        return generation_1().value
 
     monkeypatch.setattr(age, 'decrypt', decrypt)
     return drill
@@ -1045,12 +1053,24 @@ def drill(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Drill:
 LEGACY = 'legacy'
 #: When the rebuilt cluster's generation 1 starts, a legacy key that starts ahead of it, and one that starts after.
 FIRST_START = dt.datetime(2026, 9, 15, tzinfo=dt.UTC)
-with pytest.MonkeyPatch.context() as _patch:
-    # A key of the shape the controller draws, at a size that costs no time.
-    _patch.setattr(sealing, 'KEY_SIZE', 2048)
-    GENERATION_1, CARRIED_KEY, LEFT_KEY = (
-        sealing.SealingKey.parse(sealing.draw_key(now=FIRST_START + dt.timedelta(days=days))) for days in (0, -30, 30)
-    )
+
+
+@functools.cache
+def _drawn(days: int) -> sealing.SealingKey:
+    """The key that starts `days` after `FIRST_START`, of the shape the controller draws."""
+    return sealing.SealingKey.parse(sealing.draw_key(now=FIRST_START + dt.timedelta(days=days)))
+
+
+def generation_1() -> sealing.SealingKey:
+    return _drawn(0)
+
+
+def carried_key() -> sealing.SealingKey:
+    return _drawn(-30)
+
+
+def left_key() -> sealing.SealingKey:
+    return _drawn(30)
 
 
 def _escrows(drill: Drill, generation: int) -> None:
@@ -1072,7 +1092,7 @@ def _legacy_keys(drill: Drill, keys: Mapping[str, sealing.SealingKey]) -> None:
     """The rebuilt cluster with its generation 1, and the legacy cluster with `keys`."""
     stand = drill.stand
     stand.answer(
-        'kubectl', 'get', 'secrets', '--selector', reply=done(_key_rows({sealing.key_secret_name(1): GENERATION_1}))
+        'kubectl', 'get', 'secrets', '--selector', reply=done(_key_rows({sealing.key_secret_name(1): generation_1()}))
     )
     stand.answer('kubectl', 'apply', '--server-side', reply=done())
     stand.answer('kubectl', 'get', 'deployment', conventions.SEALING_CONTROLLER, '--ignore-not-found', reply=done())
@@ -1472,9 +1492,9 @@ def test_the_kits_password_reaches_the_restore_and_nothing_the_run_starts_or_wri
 
     assert drill.run('8') == cli.DONE
 
-    assert [dict(keys.keys) for keys in drill.restored] == [{1: GENERATION_1}]
+    assert [dict(keys.keys) for keys in drill.restored] == [{1: generation_1()}]
     reached = [drill.transcripts(), *drill.said, *(repr(call) for call in drill.stand.calls)]
-    assert not any(secret in text for text in reached for secret in (PASSWORD, RECOVERY, GENERATION_1.key))
+    assert not any(secret in text for text in reached for secret in (PASSWORD, RECOVERY, generation_1().key))
 
 
 def test_a_run_gone_on_from_later_has_the_sealing_key_an_earlier_process_opened_and_asks_for_no_password(
@@ -1489,7 +1509,7 @@ def test_a_run_gone_on_from_later_has_the_sealing_key_an_earlier_process_opened_
     assert drill.run('8') == cli.DONE
 
     assert len(drill.prompts) == 1
-    assert [dict(keys.keys) for keys in drill.restored] == [{1: GENERATION_1}]
+    assert [dict(keys.keys) for keys in drill.restored] == [{1: generation_1()}]
     assert not drill.holders.holding, 'what was held outlives the step that needs it'
 
 
@@ -1600,7 +1620,7 @@ def test_a_holder_that_is_frozen_is_given_up_on(
 
 def test_a_restore_is_refused_a_generation_the_run_did_not_open() -> None:
     with pytest.raises(kept.NotKept):
-        _ = kept.Generations({2: GENERATION_1}).numbered([1, 2])
+        _ = kept.Generations({2: generation_1()}).numbered([1, 2])
 
 
 #: How long a holder's process may take to end once nothing keeps it: a stop-loss.
@@ -4232,7 +4252,7 @@ def test_only_a_legacy_key_that_starts_ahead_of_generation_1_is_carried_and_no_p
     drill: Drill,
 ) -> None:
     _step_8_estate(drill)
-    _legacy_keys(drill, {'sealed-secrets-old': CARRIED_KEY, 'sealed-secrets-new': LEFT_KEY})
+    _legacy_keys(drill, {'sealed-secrets-old': carried_key(), 'sealed-secrets-new': left_key()})
 
     assert drill.run('8', legacy=LEGACY) == cli.DONE
 
@@ -4240,9 +4260,9 @@ def test_only_a_legacy_key_that_starts_ahead_of_generation_1_is_carried_and_no_p
     assert LEGACY not in applied.argv
     manifest = json.loads(applied.stdin or '')
     assert manifest['metadata']['name'] == 'sealed-secrets-old'
-    assert base64.b64decode(manifest['data']['tls.key']).decode() == CARRIED_KEY.key
+    assert base64.b64decode(manifest['data']['tls.key']).decode() == carried_key().key
     written = '\n'.join([drill.transcripts(), *drill.said])
-    assert not any(_encoded(key.key) in written or key.key in written for key in (CARRIED_KEY, LEFT_KEY))
+    assert not any(_encoded(key.key) in written or key.key in written for key in (carried_key(), left_key()))
     assert re.search(r'carried \S+ sealed-secrets-old', written)
     assert re.search(r'left \S+ sealed-secrets-new', written)
 
@@ -4251,11 +4271,11 @@ def test_a_failed_write_of_a_sealing_key_that_quotes_it_reaches_neither_the_tran
     drill: Drill, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
 ) -> None:
     def quoting(_: tuple[str, ...]) -> Completed:
-        given = f'{CARRIED_KEY.key}{drill.stand.calls[-1].stdin}'
+        given = f'{carried_key().key}{drill.stand.calls[-1].stdin}'
         return done(given, exit=7, err=f'error: cannot take {given}')
 
     _step_8_estate(drill)
-    _legacy_keys(drill, {'sealed-secrets-old': CARRIED_KEY})
+    _legacy_keys(drill, {'sealed-secrets-old': carried_key()})
     drill.stand.answer('kubectl', 'apply', '--server-side', reply=quoting)
 
     with caplog.at_level(logging.DEBUG):
@@ -4265,13 +4285,13 @@ def test_a_failed_write_of_a_sealing_key_that_quotes_it_reaches_neither_the_tran
     said = '\n'.join(drill.said)
     written = '\n'.join([drill.transcripts(), said, caplog.text, *capsys.readouterr()])
     # A line of the PEM as it stands, since a transcript stamps each line.
-    assert not any(quoted in written for quoted in (_encoded(CARRIED_KEY.key), CARRIED_KEY.key.splitlines()[1]))
+    assert not any(quoted in written for quoted in (_encoded(carried_key().key), carried_key().key.splitlines()[1]))
     assert 'exit 7' in said
 
 
 def test_a_carry_with_no_key_to_carry_dispatches_nothing(drill: Drill) -> None:
     _step_8_estate(drill)
-    _legacy_keys(drill, {'sealed-secrets-new': LEFT_KEY})
+    _legacy_keys(drill, {'sealed-secrets-new': left_key()})
 
     assert drill.run('8', legacy=LEGACY) == cli.STOPPED
 
@@ -4388,7 +4408,7 @@ def test_a_legacy_cluster_named_after_the_carry_is_answered_with_step_8_only_whe
     drill: Drill, carried_from: str | None, told: bool
 ) -> None:
     _step_8_estate(drill)
-    _legacy_keys(drill, {'sealed-secrets-old': CARRIED_KEY})
+    _legacy_keys(drill, {'sealed-secrets-old': carried_key()})
     assert drill.run('8', legacy=carried_from) == cli.DONE
     drill.said.clear()
 

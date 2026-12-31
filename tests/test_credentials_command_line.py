@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 import pytest
-from credentials_command_tree import commands, parse, tree
+from credentials_command_tree import leaves, parse, tree
 
 from kluster.lib import command_line
 from kluster.scripts.credentials import cli
@@ -32,11 +32,12 @@ class FileOption(NamedTuple):
 
 def file_options() -> list[FileOption]:
     """Every `-file` option of the tree; none found fails the collection, since a walk over none passes."""
-    parsers = dict(tree(cli.build_parser()))
+    parser = cli.build_parser()
+    parsers = dict(tree(parser))
     found = [
         FileOption(argv, flag)
-        for argv in commands()
-        for action in parsers[parse(argv).leaf]._actions
+        for argv in leaves(parser)
+        for action in parsers[parse(argv, parser).leaf]._actions
         for flag in action.option_strings
         if flag.endswith(SUFFIX)
     ]

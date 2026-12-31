@@ -122,7 +122,10 @@ def programs_run_under_dash() -> set[str]:
     for module in sorted(TESTS.glob('*.py')):
         if module == Path(__file__):
             continue
-        tree = ast.parse(module.read_text(), filename=str(module))
+        text = module.read_text()
+        if RUNNER not in text:
+            continue
+        tree = ast.parse(text, filename=str(module))
         programs = _run_programs(tree)
         bound = _bindings(tree) if programs else {}
         found.update(str(_resolved(program, bound, module)) for program in programs)

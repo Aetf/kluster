@@ -22,8 +22,9 @@ The other thing shared here is the cost of a key derivation. Several suites do
 want a real KeePass file rather than the in-memory stand-in -- the row shape is
 half of what they check -- and a KDBX4 file is guarded by Argon2 at settings
 chosen to be slow. `cheap_kdbx_kdf` moves that cost to the algorithm's floor
-for the whole session. The same holds for RSA: the credential suites mint OCI
-keys hundreds of times over, and `keys_from_the_pool` hands each case keys
+for the whole session. The same holds for RSA: the keys the suite draws are
+small ones (`small_rsa_keys`), and as the credential suites mint OCI
+keys hundreds of times over, `keys_from_the_pool` hands each case keys
 generated once per process rather than once per call.
 
 Next is a watch on a process-global the suites share without meaning to:
@@ -76,6 +77,7 @@ has finished.
 from __future__ import annotations
 
 import asyncio
+import gc
 import os
 import pickle
 import threading
@@ -100,7 +102,7 @@ from pulumi.runtime.settings import SETTINGS
 from pykeepass import PyKeePass
 
 from kluster.lib import versions, workstation
-from kluster.scripts.credentials import oci_iam
+from kluster.scripts.credentials import oci_iam, sealing
 from kluster.scripts.credentials.kdbx import KdbxStore
 
 if TYPE_CHECKING:
@@ -123,6 +125,19 @@ if TYPE_CHECKING:
 # conftest above this one; a test module added outside this tree would be
 # outside this too.
 root_credentials.strip(os.environ)
+
+# No translation is looked for. `argparse` asks `gettext` for one of each of
+# its own words at every parser it makes, and under a locale that names a
+# language each answer is a search of the file system, half of what the
+# `credentials` parser costs to build.
+os.environ['LANGUAGE'] = 'C'
+
+# The collection leaves over a million objects that live as long as the
+# process, and a full pass of the garbage collector walks them all, a third of
+# a second each time. At Python's own threshold a worker makes some thirty in a
+# run, since one mocked program makes a hundred thousand objects and keeps most
+# until its case ends. At this one, it makes one or two.
+gc.set_threshold(50_000)
 
 pytest_plugins = ('committed_stack_files',)
 
@@ -332,6 +347,21 @@ def sealing_date() -> Iterator[None]:
         yield
 
 
+@pytest.fixture(autouse=True, scope='session')
+def small_rsa_keys() -> Iterator[None]:
+    """A sealing key and an OCI key the suite draws are of 1024 bits, the fewest the tools take, for the whole session.
+
+    A sealing key of the controller's own size takes half a second to draw,
+    and either takes a thirtieth of one to read and a thousandth to sign a
+    request with, which a case does up to thousands of times. No case is about
+    how hard a key is to factor.
+    """
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(sealing, 'KEY_SIZE', 1024)
+        patch.setattr(oci_iam, 'KEY_SIZE', 1024)
+        yield
+
+
 def _parameters(database: PyKeePass) -> Any:
     """The KDF parameters in a loaded database's header, as pykeepass parsed them."""
     kdbx = database.kdbx
@@ -400,22 +430,27 @@ def drawing(pool: list[oci_iam.KeyPair], generate: Callable[[], oci_iam.KeyPair]
     return draw
 
 
+#: The size of the OCI keys the program mints, read ahead of every fixture.
+OCI_KEY_SIZE = oci_iam.KEY_SIZE
+
+
 @pytest.fixture
-def generated_keys() -> None:
-    """Asked for by a case about `oci_iam.generate_key` itself, which then mints for real."""
+def generated_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Asked for by a case about `oci_iam.generate_key` itself, which then mints for real, at the program's own size."""
+    monkeypatch.setattr(oci_iam, 'KEY_SIZE', OCI_KEY_SIZE)
 
 
 @pytest.fixture(autouse=True)
 def keys_from_the_pool(key_pool: list[oci_iam.KeyPair], request: pytest.FixtureRequest) -> Iterator[None]:
     """`oci_iam.generate_key` draws from the process's pool of keys for the length of the case.
 
-    A 2048-bit key takes tens of milliseconds to generate, and what the cases
+    A key takes milliseconds to generate, and what the cases
     that mint one are about is the order of the calls around a key rather than
     the arithmetic inside one. A case draws the pool's keys in order, each
     once, so every call within it is a key of its own -- the cases tell keys
     apart by fingerprint -- and a case that draws past the end generates the
     next key into the pool, so it stays correct and is only as slow as it was
-    without one. The keys are `generate_key`'s own, at the production size,
+    without one. The keys are `generate_key`'s own,
     so nothing downstream sees a different key shape; they are shared across
     cases and never across processes, and the tenancies, kits and stores they
     land in are each case's own. A case asking for `generated_keys` is left

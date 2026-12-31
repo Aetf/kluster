@@ -54,6 +54,7 @@ reported beside the references.
 
 from __future__ import annotations
 
+import bisect
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -159,8 +160,11 @@ class Corpus:
         # A citation wraps inside a block quote as it does outside one, so the markers read as spaces.
         text = QUOTED.sub(r'\1 ', self.prose[document])
         spans = [(match.start(), match.end()) for match in CODE_SPAN.finditer(text)]
+        starts = [start for start, _ in spans]
         for match in REFERENCE.finditer(text):
-            if any(start < match.start() < end for start, end in spans):
+            # The one span that could hold it: the last to start ahead of it.
+            ahead = bisect.bisect_left(starts, match.start())
+            if ahead and match.start() < spans[ahead - 1][1]:
                 continue
             before = text[max(0, match.start() - WINDOW) : match.start()]
             name = self._name_after(text[match.end() :]) or self._name_before(text, match.start(), before)

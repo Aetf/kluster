@@ -1189,7 +1189,11 @@ def _python_bounds() -> list[Json5Object]:
 
 
 def _line_images() -> list[str]:
-    """The package census, and every image whose Containerfile a bound on the `python` base names."""
+    """The package census, and every image whose Containerfile a bound on the `python` base names.
+
+    Read by a case and never for a parametrization: every worker of the suite
+    would read renovate's configuration, half a second of it, to collect.
+    """
     bounded = {
         path.removeprefix('docker/').removesuffix('.Containerfile')
         for rule in _python_bounds()
@@ -1235,13 +1239,14 @@ def test_the_line_census_holds_an_image_of_the_standard_library_alone() -> None:
     assert set(_line_images()) - set(_python_images())
 
 
-@pytest.mark.parametrize('image', _line_images())
-def test_an_image_running_this_repositorys_python_is_on_its_line(image: str) -> None:
+def test_an_image_running_this_repositorys_python_is_on_its_line() -> None:
     """The base carries the line the gate type-checks and tests at, on every architecture built."""
-    recipe = (DOCKER / f'{image}.Containerfile').read_text()
-    for arch in _architectures():
-        conf = _run_conf(ROOT, image, arch=arch)
-        assert _off_the_line(_bases(recipe, {**conf.args, 'TARGETARCH': arch}), _python_line()) == []
+    for image in _line_images():
+        recipe = (DOCKER / f'{image}.Containerfile').read_text()
+        for arch in _architectures():
+            conf = _run_conf(ROOT, image, arch=arch)
+            off = _off_the_line(_bases(recipe, {**conf.args, 'TARGETARCH': arch}), _python_line())
+            assert off == [], f'{image} on {arch}'
 
 
 @pytest.mark.parametrize('image', _python_images())
@@ -1316,18 +1321,18 @@ def _bound(path: str) -> re.Pattern[str]:
     return named[0]
 
 
-@pytest.mark.parametrize('image', _line_images())
-def test_renovate_bounds_the_base_to_its_line(image: str) -> None:
+def test_renovate_bounds_the_base_to_its_line() -> None:
     """The bound admits the base's tag and not the next line's, so renovate offers the base no move off its line.
 
     The tag is held to `.python-version` by the line test above, so the bound
     is held to the line through it.
     """
-    conf = _run_conf(ROOT, image)
-    tag = _python_tag(_bases((DOCKER / f'{image}.Containerfile').read_text(), conf.args))
-    line = _bound(f'docker/{image}.Containerfile')
-    assert line.search(tag), f'{image}: the bound {line.pattern} refuses the base {tag}'
-    assert not line.search(_next_line(tag)), f'{image}: the bound {line.pattern} admits {_next_line(tag)}'
+    for image in _line_images():
+        conf = _run_conf(ROOT, image)
+        tag = _python_tag(_bases((DOCKER / f'{image}.Containerfile').read_text(), conf.args))
+        line = _bound(f'docker/{image}.Containerfile')
+        assert line.search(tag), f'{image}: the bound {line.pattern} refuses the base {tag}'
+        assert not line.search(_next_line(tag)), f'{image}: the bound {line.pattern} admits {_next_line(tag)}'
 
 
 # --------------------------------------------------------------------------

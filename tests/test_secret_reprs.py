@@ -199,21 +199,25 @@ def _package() -> tuple[ModuleType, ...]:
     )
 
 
-#: Every record in the package that carries the marker on at least one field,
-#: with the marked fields as its secrets.
-MARKED: list[Record] = sorted(
-    (
-        Record(cls, _field_names(cls), secrets)
-        for module in _package()
-        for cls in _declared(module)
-        if (secrets := _marked(cls))
-    ),
-    key=lambda record: record.id,
-)
+@pytest.fixture(scope='module')
+def marked_records() -> list[Record]:
+    """Every record in the package that carries the marker on at least one field, with the marked fields as its secrets.
 
-#: Drives a case over every marked record, so that a failure names the record
-#: rather than a row number.
-_every_marked_record = pytest.mark.parametrize('record', MARKED, ids=[record.id for record in MARKED])
+    A fixture and no parametrization, which would have every worker of the
+    suite import the whole package and read each of its records to collect.
+    A walk that reached no module would leave every case over them to pass.
+    """
+    records = sorted(
+        (
+            Record(cls, _field_names(cls), secrets)
+            for module in _package()
+            for cls in _declared(module)
+            if (secrets := _marked(cls))
+        ),
+        key=lambda record: record.id,
+    )
+    assert records, 'no record in the package carries the marker'
+    return records
 
 
 #: The secret fields filled with the kind of value they hold in production, the
@@ -330,19 +334,13 @@ class _MarkedDownstream(escrow.Vault):
 def test_the_marker_is_read_wherever_a_field_declares_it(cls: type, marked: tuple[str, ...]) -> None:
     """The reader every case below is driven by, on records declaring the marker in every form it takes.
 
-    A form the reader missed would drop its fields out of `MARKED` without a
-    word, and every case over `MARKED` would then pass by never seeing them.
+    A form the reader missed would drop its fields out of `marked_records`
+    without a word, and every case over those would then pass by never seeing them.
     """
     assert _marked(cls) == marked
 
 
-def test_the_package_has_marked_records() -> None:
-    """The walk reached the package's modules: an empty `MARKED` would pass every case over it."""
-    assert MARKED, 'no record in the package carries the marker'
-
-
-@_every_marked_record
-def test_every_marked_field_is_out_of_the_repr_and_out_of_comparison(record: Record) -> None:
+def test_every_marked_field_is_out_of_the_repr_and_out_of_comparison(marked_records: list[Record]) -> None:
     """The relation the marker exists for, held against every marked field in the package.
 
     The fields come off the marker, so there is no list to keep: a field is
@@ -350,55 +348,56 @@ def test_every_marked_field_is_out_of_the_repr_and_out_of_comparison(record: Rec
     has no per-field repr control, so one that marks a field is refused the
     field rather than held to annotations it cannot carry.
     """
-    kind = _kind(record.cls)
-    assert kind == 'dataclass', (
-        f'{record.id} is a {kind} and cannot keep a field out of its repr: '
-        f'carry {", ".join(record.secrets)} in a dataclass instead'
-    )
-    printed = sorted(set(record.secrets) - _hidden(record.cls))
-    compared = sorted(set(record.secrets) - _uncompared(record.cls))
+    for record in marked_records:
+        kind = _kind(record.cls)
+        assert kind == 'dataclass', (
+            f'{record.id} is a {kind} and cannot keep a field out of its repr: '
+            f'carry {", ".join(record.secrets)} in a dataclass instead'
+        )
+        printed = sorted(set(record.secrets) - _hidden(record.cls))
+        compared = sorted(set(record.secrets) - _uncompared(record.cls))
 
-    assert not printed, f'{record.id} prints {", ".join(printed)}: declare it field(repr=False)'
-    assert not compared, f'{record.id} compares {", ".join(compared)}: declare it field(compare=False)'
+        assert not printed, f'{record.id} prints {", ".join(printed)}: declare it field(repr=False)'
+        assert not compared, f'{record.id} compares {", ".join(compared)}: declare it field(compare=False)'
 
 
-@_every_marked_record
-def test_a_filled_record_prints_none_of_its_secrets(record: Record) -> None:
+def test_a_filled_record_prints_none_of_its_secrets(marked_records: list[Record]) -> None:
     """The property itself, measured on a repr rather than inferred from an annotation."""
-    if _kind(record.cls) != 'dataclass':
-        # Nothing to measure: the case above forbids the secret outright, and
-        # neither of the other two constructs can be built past its constructor
-        # the way `_filled` builds a dataclass.
-        return
-    instance = _filled(record)
-    printed = repr(instance)
+    for record in marked_records:
+        if _kind(record.cls) != 'dataclass':
+            # Nothing to measure: the case above forbids the secret outright, and
+            # neither of the other two constructs can be built past its constructor
+            # the way `_filled` builds a dataclass.
+            continue
+        instance = _filled(record)
+        printed = repr(instance)
 
-    # The record was actually filled, with a value that prints its secret: an
-    # assertion that a sentinel is absent from a repr proves nothing if the
-    # sentinel never reached the object, or reached it in a form that prints
-    # nothing.
-    for field_name in record.secrets:
-        assert SECRET in repr(getattr(instance, field_name)), f'{record.id}.{field_name} was not filled'
-    assert SECRET not in printed, f'{record.id} prints a secret: {printed}'
-    assert PUBLIC in printed or not set(record.names) - set(record.secrets), (
-        f'{record.id} prints nothing at all, so the assertion above is vacuous'
-    )
+        # The record was actually filled, with a value that prints its secret: an
+        # assertion that a sentinel is absent from a repr proves nothing if the
+        # sentinel never reached the object, or reached it in a form that prints
+        # nothing.
+        for field_name in record.secrets:
+            assert SECRET in repr(getattr(instance, field_name)), f'{record.id}.{field_name} was not filled'
+        assert SECRET not in printed, f'{record.id} prints a secret: {printed}'
+        assert PUBLIC in printed or not set(record.names) - set(record.secrets), (
+            f'{record.id} prints nothing at all, so the assertion above is vacuous'
+        )
 
 
-@_every_marked_record
 def test_a_failed_comparison_of_two_filled_records_prints_none_of_their_secrets(
-    pytestconfig: pytest.Config, record: Record
+    pytestconfig: pytest.Config, marked_records: list[Record]
 ) -> None:
     """The property itself, measured on pytest's explanation rather than inferred from an annotation."""
-    if _kind(record.cls) != 'dataclass':
-        return
-    explained = _explained(pytestconfig, _filled(record, '-left'), _filled(record, '-right'))
+    for record in marked_records:
+        if _kind(record.cls) != 'dataclass':
+            continue
+        explained = _explained(pytestconfig, _filled(record, '-left'), _filled(record, '-right'))
 
-    assert SECRET not in explained, f'{record.id} prints a secret in a failed comparison:\n{explained}'
-    if set(record.names) - set(record.secrets) - _uncompared(record.cls):
-        assert f'{PUBLIC}-left' in explained, (
-            f'{record.id} explains no differing field at all, so the assertion above is vacuous:\n{explained}'
-        )
+        assert SECRET not in explained, f'{record.id} prints a secret in a failed comparison:\n{explained}'
+        if set(record.names) - set(record.secrets) - _uncompared(record.cls):
+            assert f'{PUBLIC}-left' in explained, (
+                f'{record.id} explains no differing field at all, so the assertion above is vacuous:\n{explained}'
+            )
 
 
 def test_an_unlocked_kit_prints_no_password(pytestconfig: pytest.Config, tmp_path: Path) -> None:

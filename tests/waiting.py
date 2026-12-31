@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable
 
 #: The pause between two readings, in seconds: how soon a case goes on, and nothing it finds.
-PAUSE = 0.1
+PAUSE = 0.02
 
 
 def until[T](
