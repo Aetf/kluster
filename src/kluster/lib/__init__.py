@@ -15,7 +15,8 @@ and the scrape jobs, which the monitoring component runs and which are kept out
 of it so that a script can read them. `putils` is the other home for shared
 code — the Pulumi framework, which knows nothing about this installation.
 The layer also holds `Refused`, the base of every refusal a script's `main`
-receives.
+receives, and the parser and the reader of a script that takes a secret by a
+file, which refuse without repeating what was typed (`command_line`).
 
 Nothing here is a component, and nothing here imports a component, a provider,
 a stack program or a script. A helper here that declares resources is one of

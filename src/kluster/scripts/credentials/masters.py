@@ -61,10 +61,10 @@ from dataclasses import dataclass
 from typing import Annotated, Literal
 
 from kluster.lib import Refused, acquisition
+from kluster.lib.command_line import read_named_file
 from kluster.lib.secret import Secret
 
 from . import kdbx, workstation
-from .command_line import read_named_file
 from .kdbx import KdbxError
 
 log = logging.getLogger(__name__)

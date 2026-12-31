@@ -36,6 +36,7 @@ from typing import Protocol
 
 from kluster.lib import Refused, acquisition
 from kluster.lib import workstation as lib_workstation
+from kluster.lib.command_line import CommandParser, read_named_file
 
 from ... import conventions
 from ..state_backend import config as appliance_config
@@ -56,7 +57,6 @@ from . import (
     slots,
     workstation,
 )
-from .command_line import CommandParser, read_named_file
 from .escrow import EscrowError
 from .kdbx import PATH_ENV, KdbxError, KdbxStore, ask_password, kit_stands_at, locate
 

@@ -1763,14 +1763,17 @@ the reason §2's live beside theirs: a runbook would be a second place
 for them to be wrong.
 
 **A command line that `credentials` cannot read is refused without being
-repeated** (`command_line.py`). An option is taken only as spelled
-whole, so `--token <value>` is refused rather than read as
-`--token-file` with the value for a path. The refusal names the option,
-or, where the option's value was read as a row or a verb, says that an
-option ahead of it may be misspelled, and it withholds the rest of the
-command line. A file that a `-file` option or a prompt names, and that
-cannot be read, is refused in one line that says why and leaves its path
-out, since what stands there may be the secret itself. A secret given as
+repeated**, as is one of `state-backend` or `etcd-snapshot`, which take
+an age identity by a file (`kluster.lib.command_line`). An option is
+taken only as spelled whole, so `--token <value>` is refused rather than
+read as `--token-file` with the value for a path. The refusal names the
+option, or, where the option's value was read as a row or a verb, says
+that an option ahead of it may be misspelled, and it withholds the rest
+of the command line. A file that a `-file` option or a prompt names, and
+that cannot be read, is refused in one line that says why and leaves its
+path out, since what stands there may be the secret itself. So is a dump
+that `state-backend restore` cannot read, and a name given to
+`etcd-snapshot fetch` that does not begin with `etcd/`. A secret given as
 an argument has been in the shell's history and the process list all the
 same, so it is replaced.
 

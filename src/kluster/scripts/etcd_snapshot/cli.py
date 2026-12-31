@@ -32,6 +32,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from kluster.lib import Refused
+from kluster.lib.command_line import CommandParser
 from kluster.lib.state_backend import state, table
 from kluster.scripts.backup_bucket import rclone
 from kluster.scripts.credentials import escrow, oci_recovery, workstation
@@ -43,8 +44,8 @@ from . import fetch
 log = logging.getLogger(__name__)
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+def build_parser() -> CommandParser:
+    parser = CommandParser(
         prog='etcd-snapshot', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     actions = parser.add_subparsers(dest='action', required=True)
@@ -94,9 +95,8 @@ def build_parser() -> argparse.ArgumentParser:
 def identities(args: argparse.Namespace) -> Sequence[str]:
     """The identities to open the snapshot with: the file's, or the backup window's generations."""
     if args.identity_file is not None:
-        path: Path = args.identity_file
-        log.info('reading the age identities in %s', path)
-        return state.identity_file(path)
+        log.info('reading the age identities in the file --identity-file names')
+        return state.identity_file(args.identity_file, named_by='--identity-file')
     log.info("opening the escrow with the kit, for the identities of the backup window's generations")
     vault = escrow.Vault.open(KdbxStore.from_env(args.kdbx), escrow.Registry.open(args.escrow))
     return appliance.backup_identities(vault)

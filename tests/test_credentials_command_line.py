@@ -6,6 +6,7 @@ row added later is covered without an edit here.
 
 from __future__ import annotations
 
+import logging
 import types
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -13,7 +14,8 @@ from typing import Any, NamedTuple
 import pytest
 from credentials_command_tree import commands, parse, tree
 
-from kluster.scripts.credentials import cli, command_line
+from kluster.lib import command_line
+from kluster.scripts.credentials import cli
 
 #: What must not come back, in the form of a personal access token.
 SECRET = 'ghp_0123456789abcdefghijABCDEFGHIJ012345'
@@ -74,6 +76,7 @@ def nothing_opened(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _refused(argv: list[str], capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture) -> str:
     """What `credentials` prints as it refuses `argv`, the log included."""
+    caplog.set_level(logging.DEBUG)
     try:
         status = cli.main(argv)
     except SystemExit as exited:

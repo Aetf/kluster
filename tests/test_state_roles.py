@@ -3167,12 +3167,10 @@ def test_the_certificate_check_reads_the_pooler_certificate_with_no_credential(b
 
 
 @pytest.mark.parametrize('argv', [['census', '--yes'], ['census', '--ceiling', '--yes']])
-def test_census_yes_is_refused_without_prune_superseded(capsys: pytest.CaptureFixture[str], argv: list[str]) -> None:
-    with pytest.raises(SystemExit) as refused:
-        _ = cli.main(argv)
+def test_census_yes_is_refused_without_prune_superseded(caplog: pytest.LogCaptureFixture, argv: list[str]) -> None:
+    assert cli.main(argv) == 1
 
-    assert refused.value.code == 2
-    assert '--prune-superseded' in capsys.readouterr().err
+    assert '--prune-superseded' in caplog.text
 
 
 #: A stack's keys under `<database>/.pulumi/`, and which of them are

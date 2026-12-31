@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import os
 import pty
 import shutil
@@ -234,6 +235,17 @@ def test_the_stack_goes_ahead_of_a_double_dash_and_words_after_it_are_the_caller
     assert _run(stand_in, 'dns', 'config', 'set', 'key', '--', '-s', checkout=tmp_path) == 0
 
     assert stand_in.read()['argv'] == ['config', 'set', 'key', '--stack', 'dns', '--', '-s']
+
+
+def test_a_value_given_for_a_secret_is_not_in_the_log(
+    stand_in: StandIn, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+
+    assert _run(stand_in, 'dns', 'config', 'set', '--secret', 'key', 'a-made-up-value', checkout=tmp_path) == 0
+
+    assert 'a-made-up-value' in stand_in.read()['argv']
+    assert 'a-made-up-value' not in caplog.text
 
 
 @pytest.mark.parametrize(

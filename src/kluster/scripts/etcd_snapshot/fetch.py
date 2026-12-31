@@ -82,6 +82,7 @@ from typing import cast
 
 from kluster import conventions
 from kluster.lib import Refused, bucket
+from kluster.lib.command_line import WITHHELD
 from kluster.lib.state_backend import state
 from kluster.scripts.backup_bucket import rclone
 
@@ -236,7 +237,10 @@ def choose(environment: Mapping[str, str], start: str = PREFIX) -> Stored:
     version where they hold none.
     """
     if not start.startswith(PREFIX):
-        raise Refused(f'{start} is not under {PREFIX}, the one prefix the snapshots are written under')
+        raise Refused(
+            f'the name of the snapshot to take does not begin with {PREFIX}, the one prefix the snapshots are '
+            f'written under; {WITHHELD}'
+        )
     what = f'the newest snapshot named {start}…'
 
     log.info('listing the current files under %s, for %s', PREFIX, what)

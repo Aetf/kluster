@@ -23,6 +23,7 @@ import tempfile
 from pathlib import Path
 
 from kluster.lib import Refused
+from kluster.lib.command_line import CommandParser
 from kluster.lib.state_backend import render, settings, state, table
 from kluster.scripts.credentials import escrow, pki, workstation
 from kluster.scripts.credentials.kdbx import KdbxStore
@@ -37,8 +38,8 @@ def _hours(span: dt.timedelta) -> str:
     return f'{span.total_seconds() / 3600:.1f} h'
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog='state-backend', description=__doc__)
+def build_parser() -> CommandParser:
+    parser = CommandParser(prog='state-backend', description=__doc__)
     _ = parser.add_argument('--kdbx', type=Path, default=None, help='the cluster KeePassXC database')
     _ = parser.add_argument(
         '--escrow',
@@ -204,8 +205,8 @@ def _restore(
         if state.encrypted(source):
             archive = Path(tmp) / 'state.dump'
             if identity is not None:
-                log.info('[2/5] decrypting with the identity in %s', identity)
-                identities = state.identity_file(identity)
+                log.info('[2/5] decrypting with the identity in the file --identity-file names')
+                identities = state.identity_file(identity, named_by='--identity-file')
             else:
                 if store is None:  # pragma: no cover - main opens a kit whenever there is no identity file
                     raise table.StateError('no kit and no --identity-file: nothing can open this dump')
@@ -230,10 +231,7 @@ def _restore(
 
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
-    parser = build_parser()
-    args = parser.parse_args(argv)
-    if args.action == 'census' and args.yes and not (args.prune_superseded or args.prune_expired):
-        parser.error('--yes deletes what --prune-superseded or --prune-expired lists, and is nothing without one')
+    args = build_parser().parse_args(argv)
 
     # One dispatch, and the kit is opened by the arms that need it rather than
     # before them: `pins`, `ssh`, `census` and a drill's `restore
@@ -251,6 +249,10 @@ def main(argv: list[str] | None = None) -> int:
                 return 0 if provision.verify_pins() else 1
             case 'ssh':
                 provision.ssh(args.command)
+            case 'census' if args.yes and not (args.prune_superseded or args.prune_expired):
+                raise Refused(
+                    '--yes deletes what --prune-superseded or --prune-expired lists, and is nothing without one'
+                )
             case 'census':
                 return census.run(
                     state.connection(args.bundle),

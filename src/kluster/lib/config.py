@@ -20,7 +20,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import cast
 
-__all__ = ('lines', 'strings', 'text')
+__all__ = ('lines', 'strings', 'text', 'values')
 
 
 def text(value: object, what: str) -> str:
@@ -80,22 +80,23 @@ def strings(value: object, what: str) -> tuple[str, ...]:
 COMMENT = '#'
 
 
-def lines(path: Path, what: str) -> tuple[str, ...]:
-    """`path` as its non-empty, non-comment lines, or a `FileNotFoundError`/`ValueError` saying which file.
+def values(text: str) -> tuple[str, ...]:
+    """The values in the text of a line-per-value file: blank lines and `#` comments are the author's."""
+    return tuple(
+        stripped for line in text.splitlines() if (stripped := line.strip()) and not stripped.startswith(COMMENT)
+    )
 
-    The shape a line-per-value file has: blank lines and `#` comments are the
-    author's, everything else is a value. An absent file and an empty one are
-    both refused by name, because a caller asking for this asks for values —
-    a silent empty answer is how a missing operator key becomes an appliance
-    nobody can log in to.
+
+def lines(path: Path, what: str) -> tuple[str, ...]:
+    """`path` as its `values`, or a `FileNotFoundError`/`ValueError` saying which file.
+
+    An absent file and an empty one are both refused by name, because a caller
+    asking for this asks for values — a silent empty answer is how a missing
+    operator key becomes an appliance nobody can log in to.
     """
     if not path.is_file():
         raise FileNotFoundError(f'{what}: no such file {path}')
-    found = tuple(
-        stripped
-        for line in path.read_text().splitlines()
-        if (stripped := line.strip()) and not stripped.startswith(COMMENT)
-    )
+    found = values(path.read_text())
     if not found:
         raise ValueError(f'{what}: {path} holds no values, only blank and commented lines')
     return found

@@ -540,7 +540,7 @@ def test_an_age_identity_file_holding_only_comments_is_refused(tmp_path: Path) -
     _ = path.write_text('# created: 2026-08-29\n\n')
 
     with pytest.raises(table.StateError):
-        _ = state.identity_file(path)
+        _ = state.identity_file(path, named_by='--identity-file')
 
 
 def test_a_restore_refuses_a_backend_that_already_serves_stacks(
@@ -783,6 +783,31 @@ def test_the_wrong_identity_is_a_refusal_rather_than_a_restore(
         _ = _restore(None, registry, bundle, dump, identity=key)
 
     assert tools.restored is None
+
+
+@pytest.mark.parametrize(
+    'held',
+    [
+        'AGE-SECRET-KEY-1MADEUPMADEUPMADEUPMADEUPMADEUPMADEUPMADEUPMADEUPMADEUPMADEUP00',
+        'AGE-SECRET-KEY-PQ-1MADEUPMADEUPMADEUPMADEUPMADEUPMADEUPMADEUPMADEUPMADEUP00',
+        'a-made-up-value-of-no-form',
+    ],
+    ids=['damaged', 'damaged-post-quantum', 'no-identity'],
+)
+def test_what_age_cannot_take_for_an_identity_is_not_in_the_refusal(
+    double: Callable[..., Double], kit: KdbxStore, registry: escrow.Registry, bundle: Path, tmp_path: Path, held: str
+) -> None:
+    """The refusal quotes `age`, so this is a property of the pinned `age` too."""
+    _ = double()
+    dump = tmp_path / 'taken.dump.age'
+    assert _dump(kit, registry, bundle, dump) == 0
+    key = tmp_path / 'damaged.key'
+    _ = key.write_text(f'{held}\n')
+
+    with pytest.raises(table.StateError) as refused:
+        _ = _restore(None, registry, bundle, dump, identity=key)
+
+    assert held not in str(refused.value)
 
 
 def _step(argv: Sequence[str]) -> str | None:

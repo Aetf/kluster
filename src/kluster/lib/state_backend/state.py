@@ -49,6 +49,7 @@ from typing import cast
 
 from kluster.lib import age, bundle, pulumi_cli
 from kluster.lib import config as lib_config
+from kluster.lib.command_line import WITHHELD, read_named_file
 
 from . import settings, table
 
@@ -418,12 +419,13 @@ def encrypted(path: Path) -> bool:
     keeps whatever the workflow called it, and a wrong guess here is either
     a decryption of plaintext or a restore of ciphertext.
     """
-    if not path.is_file():
-        raise table.StateError(f'no dump at {path}')
     # The first bytes, not the file: this runs before a restore, and the input
     # is a dump of the whole Pulumi state.
-    with path.open('rb') as handle:
-        head = handle.read(len(ARMOR_MAGIC))
+    try:
+        with path.open('rb') as handle:
+            head = handle.read(len(ARMOR_MAGIC))
+    except OSError as exc:
+        raise table.StateError(f'the dump to restore cannot be read: {exc.strerror}; {WITHHELD}') from None
     if head.startswith(AGE_MAGIC) or head.startswith(ARMOR_MAGIC):
         return True
     if head.startswith(ARCHIVE_MAGIC):
@@ -469,22 +471,22 @@ def decrypt(source: Path, destination: Path, identities: Sequence[str]) -> None:
     )
 
 
-def identity_file(path: Path) -> tuple[str, ...]:
+def identity_file(path: Path, *, named_by: str) -> tuple[str, ...]:
     """The age identities in a file — the drill key's delivery form.
+
+    `named_by` is the option that gave the path, for the refusal of a file
+    that cannot be read, which leaves the path out: an identity typed in the
+    path's place would stand there (`command_line.read_named_file`).
 
     The unattended drill (§7.3) holds one key in a repository secret and no
     kit at all, so it writes that key to a file and names it. The file is a
     line per value with `#` comments, which is what `age-keygen` prints, and
-    is read by the reader every such file in this repository is read by.
+    is read as every such file in this repository is (`config.values`).
     """
-    try:
-        return lib_config.lines(path, 'the age identity file')
-    except FileNotFoundError as exc:
-        raise table.StateError(f'no age identity file at {path}') from exc
-    except OSError as exc:
-        raise table.StateError(f'{path} cannot be read: {exc}') from exc
-    except ValueError as exc:
-        raise table.StateError(f'{path} holds no age identity') from exc
+    found = lib_config.values(read_named_file(path, named_by=named_by))
+    if not found:
+        raise table.StateError(f'{path} holds no age identity')
+    return found
 
 
 def refuse_to_overwrite(destination: Path) -> None:

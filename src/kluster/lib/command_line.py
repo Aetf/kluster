@@ -1,11 +1,10 @@
-"""What the `credentials` command line is given, refused without being repeated.
+"""A command line that may hold a secret, refused without being repeated.
 
-A secret reaches a command as the path of a file, never as a value
-(`devices.Field.flag`). A person who gives the value all the same, behind a
-shortened option (`--token <value>`) or where the path belongs
-(`--token-file <value>`), is refused here, and the refusal says which option
-and what was wrong, and never what was given: a terminal's scrollback is one
-more place a secret would have to be cleared from.
+A secret reaches a command as the path of a file, never as a value. A person
+who gives the value all the same, behind a shortened option (`--token <value>`)
+or where the path belongs (`--token-file <value>`), is refused here, and the
+refusal says which option and what was wrong, and never what was given: a
+terminal's scrollback is one more place a secret would have to be cleared from.
 """
 
 from __future__ import annotations
@@ -15,7 +14,7 @@ import re
 from pathlib import Path
 from typing import Any, NoReturn, override
 
-from kluster.lib import Refused
+from . import Refused
 
 #: Why a refusal is vaguer than it could be, as every one of them ends.
 WITHHELD = 'what was given is not repeated here, since it could be a secret'
@@ -70,7 +69,11 @@ class CommandParser(argparse.ArgumentParser):
 
     @override
     def error(self, message: str) -> NoReturn:
-        """Refuse the command line; every refusal of `argparse` comes through here, as the sentence it would print."""
+        """Refuse the command line; every refusal of `argparse` comes through here, as the sentence it would print.
+
+        A refusal of the program's own, of arguments that do not go together,
+        is a `Refused`: here its sentence would be withheld as well.
+        """
         super().error(_without_what_was_typed(message))
 
 

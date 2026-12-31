@@ -80,3 +80,11 @@ def test_a_tool_that_fails_is_refused_without_its_standard_output() -> None:
 
     assert 'exit status 3' in str(refused.value)
     assert 'not-a-real-salt' not in str(refused.value)
+
+
+def test_a_tool_that_fails_is_refused_with_its_reason_and_not_with_what_it_writes_after_it() -> None:
+    written = f'{sys.executable}: error: the reason\n{sys.executable}: report unexpected errors elsewhere\n'
+    argv = [sys.executable, '-I', '-c', f'import sys; sys.exit({written!r})']
+
+    with pytest.raises(table.StateError, match='the reason'):
+        _ = table.execute(argv, what='the decryption', timeout=60)

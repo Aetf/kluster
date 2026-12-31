@@ -224,7 +224,8 @@ def execute(
     says where the tool comes from, for a refusal that it is not on `PATH`.
 
     **A tool that fails is refused quoting a line of its standard error**,
-    or, where that is empty, naming its exit status. Its standard output is
+    the one it calls its error where there is one, or, where that is empty,
+    naming its exit status. Its standard output is
     never quoted: it is the tool's answer, and the answer can be the state
     table's own rows (`pg_restore --data-only`), every stack's checkpoint
     with whatever its resources hold.
@@ -246,10 +247,11 @@ def execute(
         detail = proc.stderr.strip().splitlines()
         if not detail:
             raise StateError(f'{what} failed with exit status {proc.returncode} and nothing on its standard error')
-        # psql echoes the failing statement after the diagnosis, so the last
-        # line is as likely to be a fragment of SQL as the error itself.
-        found = next((line for line in reversed(detail) if 'error' in line.lower()), None)
-        raise StateError(f'{what} failed: {found or detail[-1]}')
+        # The last line is not the reason: psql echoes the failing statement
+        # after it, and `age` ends with where to report an error.
+        errors = [line for line in detail if 'error' in line.lower()]
+        own = [line for line in errors if line.startswith(f'{argv[0]}: error: ')]
+        raise StateError(f'{what} failed: {(own or errors or detail)[-1]}')
     return proc.stdout
 
 

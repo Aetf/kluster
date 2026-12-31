@@ -107,9 +107,10 @@ from typing import ClassVar, cast
 from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 
+from kluster.lib.command_line import read_named_file
+
 from ... import conventions
 from . import derived, pulumi_config, sealing
-from .command_line import read_named_file
 from .kdbx import KdbxError
 
 log = logging.getLogger(__name__)

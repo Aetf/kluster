@@ -140,7 +140,9 @@ def run(
         argv = ['pulumi', *manual_run.with_stack(args, stack)]
         try:
             manual_run.require_held(stack, args, checkout=checkout, env=env)
-            log.info('running %s', ' '.join(argv))
+            # Without what was passed through, which can hold a secret, as the
+            # value of a `config set --secret` does.
+            log.info('running pulumi with what was given and --stack %s', stack)
             return start(argv, env=env, cwd=checkout)
         except FileNotFoundError as exc:
             log.error('%s: run as `%s`, which puts the pinned pulumi on PATH', exc, INVOCATION)
