@@ -90,7 +90,7 @@ the instance moves from the homelab host to an **OCI VM.Standard.E2.1.Micro**
 | State backend | all layers | public TLS (§1) |
 
 Only the `physical` and `dns` jobs touch ZeroTier; `apps` — the stack
-that changes daily — reaches the cluster and Cloudflare and nothing on
+that changes daily — reaches the cluster, Cloudflare and AWS and nothing on
 the LAN, because the split-horizon rewrites its routes imply are applied by `dns` from the
 same plain-data declaration (dns.md §3). A typical app image bump
 stays entirely public-endpoint, and ZeroTier's availability is not a

@@ -502,7 +502,10 @@ def retire_others(session: Session, name: str, *, keep: str) -> None:
     """Delete every key of the user but `keep`, which is delivered, as a key that survives it.
 
     A refusal here comes after the mint has done its work, and says so, with
-    the key that is left: another mint is not what clears it.
+    what clears it. The kit names the seed's live key, so the same command
+    run again deletes any other. A derived key's slot is not read, and a mint
+    run again could delete the one in it (`_make_room`), so there the key that
+    is left is deleted by hand.
     """
     left = '<its id>'
     try:
@@ -512,10 +515,13 @@ def retire_others(session: Session, name: str, *, keep: str) -> None:
                 log.info('deleting the superseded access key %s of %s', key_id, name)
                 session.delete_key(name, key_id)
     except Refused as exc:
+        delivered = f'the access key {keep} of {name} is delivered, and the one it replaces is still live: {exc}.'
+        if name == SEED_NAME:
+            raise Refused(f'{delivered} Run the same command again, which leaves the seed one key') from exc
         raise Refused(
-            f'the access key {keep} of {name} is delivered, and the one it replaces is still live: {exc}. Do not mint '
-            f'again to clear that: signed in to the account, `aws iam list-access-keys --user-name {name}` shows the '
-            f'keys, and `aws iam delete-access-key --user-name {name} --access-key-id {left}` deletes the old one'
+            f'{delivered} Do not mint again to clear that: signed in to the account, '
+            f'`aws iam list-access-keys --user-name {name}` shows the keys, and '
+            f'`aws iam delete-access-key --user-name {name} --access-key-id {left}` deletes the old one'
         ) from exc
 
 

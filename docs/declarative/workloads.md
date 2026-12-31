@@ -285,11 +285,14 @@ in `kluster.components.apps.pod`:
     restores that old copy at every later making, a lost node's included.
 -   **`may_be_empty='<reason>'`**, the other option of `backed`, declares a
     claim whose empty copy is no finding (§3). An empty reason is refused.
--   **`nas_claim(resource_name, name, path, *, namespace, read_only)`**
-    is a static PersistentVolume
+-   **`nas_claim(resource_name, name, path, *, namespace, read_only,
+    retention=None, cache=1)`** is a static PersistentVolume
     over `path` under the host's one export (`conventions.NAS_EXPORT`)
-    and its claim, for data the cluster does not own. It takes no
-    retention: the source's own regime is its safety net. The volume's
+    and its claim, for data the cluster does not own, whose safety net is the
+    source's own regime. Where that is not enough for a directory, a
+    read-only claim over it takes `backed(<class>, <key>)`, with the archive
+    bucket's sealed writer key, and is backed up there (§3), with `cache`
+    the size of its mover's cache in GiB. The volume's
     node affinity is the home site's, which alone reaches the export
     (physical/homelab-host.md §5), so every pod that mounts it lands
     there, and states the home site itself (`NasClaim.constraints`), so
@@ -352,7 +355,9 @@ is not, so the head of the wave that lands such an application reads the
 owner and re-owns the path on the host.
 
 Worked examples: immich = CNPG (db) + `nas_claim('Immich')`, the one
-media root whole (originals, thumbnails and encoded video) + unbacked
+media root whole (originals, thumbnails and encoded video), with a
+read-only `nas_claim` under a class over each of `library` and `upload` in
+it + unbacked
 claims (`off`) for the server's `/cache` and the ML model cache;
 qbittorrent = `nas_claim('')`, the whole
 export, since hard links into `Media` need one mount + a claim,
@@ -406,6 +411,14 @@ per-app number:
     the backup inventory** — a report of "everything backed, everything
     exempted (and why)" is derivable from the stacks, no external
     registry to drift.
+-   **A read-only `nas_claim` under a class** emits the same beside its
+    pair, but for what restores it: the source, over the claim itself and
+    not a clone; the password; the repository Secret, with the archive
+    bucket's writer key and restic's pack size; and the movers' allow, for
+    that bucket's host. In place of VolSync's prune it emits a CronJob that
+    cleans the repository once a year, with its rules. The bucket is declared
+    once, by `ArchiveBucket`, which is told the repositories it holds
+    (cluster/storage.md §4; §5, item 5).
 -   **The other backup families plug into the same frame**: CNPG barman
     retention expressed from the same class constants; the monitoring
     stack's `vmbackup` copies of its VictoriaMetrics stores, at

@@ -85,7 +85,9 @@ key are one value, so a claim under a class with no key, and one under
 `off` with a key, do not type-check. A namespace with no claim under a
 class has no `volsync` family in `conventions.backup.BACKED_NAMESPACES`, so
 `physical` mints it no such key. `nas_claim` is the one claim on the NAS,
-with no retention to set, since the source's own regime is its safety net.
+and the source's own regime is its safety net. A read-only one takes a
+retention class as well, and is then backed up to the archive bucket (§5
+item 5).
 `node_volume_claim` is the claim on a directory of a node volume (§6), with
 none either: what it holds is preserved and not backed up (§3.3).
 declarative/workloads.md §2 says how each is chosen.
@@ -736,6 +738,7 @@ storage.
 | Cloudflare R2 | $15 (Std) / $10 (IA) | $0 always | A $4.50/M, B $0.36/M (1M/10M free) | IA tier is a trap for churny data (min duration + retrieval fee + 2× ops) |
 | Wasabi | $7.99+ (1 TB minimum billed) | $0 (fair use: egress ≤ stored) | free (fair use) | 90-day min storage duration — structurally hostile to churny backups at our size |
 | AWS S3 | $23 | 100 GB/mo free then $0.09/GB | PUT $5/M, GET $0.4/M | anchor only; a single 300 GB restore ≈ $27 of egress |
+| AWS S3 Glacier Deep Archive | $0.99 (us-west-2, 2026-12-31) | as S3, and $0.0025/GB to $0.02/GB to take an object out of the archive | $50/M to move one in; a request to take one out $25/M to $100/M | an object is read 12 to 48 hours after it is asked for; 180-day min storage duration |
 
 **Decision (2026-08-21, re-affirmed with verified numbers 2026-08-22)**:
 **Backblaze B2 as the backup bucket**, now with a stronger case than when
@@ -750,16 +753,63 @@ regardless of where the cloud pool lands. The bucket, its keys and its
 lifecycle rules are Pulumi-managed, declared by the `physical` stack
 (`BackupBucket`).
 
+**The archive bucket is on AWS**, `aetf-kluster-archive`
+(`conventions.backup.BUCKET_ARCHIVE`), beside B2 and not in its place. It
+holds the restic repositories of files that are written once and read back
+only after a loss, today those of immich's library (§5 item 5), and keeps
+what is heavy in them in S3 Glacier Deep Archive.
+
+-   **Why not B2**: at 0.75 TB it costs about $0.75 a month, and B2
+    $5.21. It pays for that at a restore, which such a copy expects never
+    to need: about $70 for the whole of it, most of it the transfer out, and
+    up to 48 hours before the first byte.
+-   **Why nothing else is in it**: a database's recovery and a claim's restore
+    read what they stored at once, each of them on a drill's clock, and Deep
+    Archive hands out nothing for hours.
+-   **The bucket archives by size.** restic's `data/` holds packs of files,
+    which only a restore reads, and packs of trees, which every backup does,
+    and VolSync has no way to have restic store the two in two classes
+    ([upstream's issue](https://github.com/backube/volsync/issues/2247)).
+    So the repositories are written in packs of `64 MiB`
+    (`conventions.backup.ARCHIVE_PACK_MIB`), and a lifecycle rule moves what
+    is over that size under a repository's `data/` to Deep Archive: every
+    full pack is, and no pack of trees while one backup writes less than that
+    of them. What is smaller, and over 128 KiB, goes to S3 Glacier Instant
+    Retrieval, which is read at once. The index, the snapshots, the keys and
+    the locks stay in S3 Standard. Both rules are of 0 days, which S3 rounds
+    up to the next midnight UTC
+    ([lifecycle rules](https://docs.aws.amazon.com/AmazonS3/latest/userguide/intro-lifecycle-rules.html)),
+    so the library's packs, about 11,000, cost $0.55 once to move, and up to a
+    day in S3 Standard, another $0.60.
+-   **The limit is the size of the trees**, which for the whole library is
+    22 MB: one backup writes all of them where it is the first, or where the
+    device number of the mount has changed (§5 item 5). They grow with the
+    files and reach `64 MiB` at some 2.2 TB. Before that the pack size is
+    raised, which archives nothing anew and leaves what is archived. The size
+    is read in the yearly drill (operations.md §12.6).
+-   **VolSync's own prune never comes due.** By its defaults it writes partly
+    used packs anew, for which it reads them, and on an archived one it hangs.
+    A job prunes once a year in its place, and drops whole packs alone (§5
+    item 5).
+-   **The bucket is versioned**, and a version goes 30 days after it stopped
+    being the current one, as in the buckets on B2. The writer's key deletes
+    no version (credentials.md §3), so what it deleted can be taken back for
+    as long. How far back the files go is the snapshots' to say.
+-   `apps` declares it beside immich (`kluster.components.backup.archive`),
+    through a provider that accepts the recorded account alone.
+
 **The databases have a bucket apart**, `aetf-kluster-backup-databases`
 (`conventions.backup.BUCKET_DATABASES`), declared beside the shared
 bucket, `aetf-kluster-backup`, with the same lifecycle floor and the
 writer keys of the barman family. Every database archives to it (§5). The
-backup bucket, where another document names it, is the shared one.
+backup bucket, where another document names it, is the shared one, and
+what follows is of the buckets on B2.
 
 These are not the installation's only buckets. Every other bucket is
 declared by the stack it serves, beside what it serves, and one on OCI
 holds only what is staged there on the way to an image import, which
-is nothing the placement rule insures. Today those are:
+is nothing the placement rule insures. Today those are the archive bucket
+above, and:
 
 -   the state backend's dump bucket on the same B2 account
     (`kluster-state-backend`, physical/state-backend.md §5);
@@ -1087,7 +1137,53 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
 5.  **NAS data**: stays under the NAS's own backup regime — out of
     cluster scope, but media moving onto NAS PVs must not silently drop
     out of that regime. (hath's cache is deliberately outside *every*
-    backup regime — §3.3.)
+    backup regime — §3.3.) A directory whose loss with the NAS is not to
+    be borne is backed up to the archive bucket as well (§4), through a
+    read-only `nas_claim` over it under a retention class.
+    -   **Today those are immich's originals and its uploads**,
+        `Immich/library` and `Immich/upload`, each a repository of its own
+        under `PRECIOUS`, so the files go back as far as the database does.
+        immich makes its thumbnails and transcodes again from the originals,
+        and its database has an archive of its own (item 3).
+    -   **It is a backed claim's backup** (item 2, §3.1), by the same mover
+        and with the same alerts, and differs in four things: its bucket; the
+        size of its packs; a prune that never comes due; and `copyMethod:
+        Direct`, which reads the files where they are, since a static volume
+        has no clone. immich may write beside it, and a file that was half
+        written is whole in the next copy.
+    -   **Where the directory is missing**, as with its dataset not mounted,
+        the mover waits, and `BackupStale` says so. One that is there and
+        empty is skipped, and `BackupEmpty` says so. Either leaves the
+        snapshots as they were.
+    -   **What is sent is what is new.** A file that was renamed or moved, or
+        is there twice, is stored once, so a changed storage template sends
+        names alone.
+    -   **The trees may be written anew on any day**, 22 MB of them for the
+        whole library, since restic keeps the device number of the mount
+        with every file. The number stays only while a pod on the worker
+        holds a read-only mount of the same dataset. Where none does, each
+        copy mounts it anew and is given the lowest number that is free.
+        Every day's trees are under the limit of §4, and a year's come to
+        8 GB, three cents a month. **They also fill the mover's cache**, which
+        keeps each until the cleaning drops it from the repository, and a
+        copy whose cache is full fails. So the cache of the originals is
+        `10 GiB` (`immich.COPIED`), which holds a year of them and the 42
+        snapshots kept from before. Nothing tells ahead of a full one:
+        `ClaimFilling` needs a quarter of an hour of readings, and a mover
+        mounts its cache for about a minute a day. What tells ahead is the
+        cleaning's own alert, which fires when the year's run fails.
+    -   **The first copy sends 750 GB**, over about 15 hours at the 14 MB/s
+        of the uplink, which every name served from home shares. VolSync
+        gives restic no rate to hold to, so it is started in the evening,
+        by the time of the land that declares it (operations.md §12.6).
+    -   **What is no longer used is dropped once a year**, by a CronJob for
+        each repository, `<name>-archive-cleaning`, which drops the packs in
+        which nothing is used. A pack that one wanted file shares stays
+        whole, so what it frees is near nothing for photos deleted here and
+        there, and about half for a run of them. What is kept costs a cent a
+        month for 10 GB.
+    -   **It is restored by a person**, in the steps of operations.md §12.6,
+        which also has its drill and the way to erase a file for good.
 6.  **A volume's copies are read on no clock.** A backed claim's backup
     is judged by its age and by not being empty (item 2); its restore is
     proven by the change that alters the restore's path, and by the
@@ -1136,7 +1232,9 @@ for a volume the period of its retention class's schedule
 and `PRECIOUS`, ≤7 days under the weekly `BULKY`. A copy its application
 refuses costs one period more, since the restore then takes the copy
 before it (operations.md §3.8). RTO: rebuild either site from Pulumi +
-backups in ~1–2 h hands-on.
+backups in ~1–2 h hands-on. immich's originals, after the loss of the NAS,
+take up to 48 h to leave the archive and then their download, about 15 h at
+14 MB/s; until then immich does not start, since its library is not there.
 
 **`BackupStale`**, `routine`: a backup whose last success is older
 than its retention class allows (`conventions.backup.RETENTION_CLASSES`,
@@ -1177,6 +1275,34 @@ stores are not under it: the scheduled-job family watches them
         none, is a source VolSync is not scheduling. Its conditions say
         why, and VolSync's own log is
         `mise x -- kubectl -n volsync-system logs -l app.kubernetes.io/name=volsync`.
+    -   **A lock that a killed copy left.** The log ends in `unable to create
+        lock in backend`, and `repository is already locked` by another pod.
+        restic removes its lock when it is stopped and not when it is killed,
+        by its memory limit or with its node, and no later copy sets an old
+        lock aside: its files are saved, its `forget` fails, and so does the
+        sync. Once no pod named `volsync-src-<name>-…` runs, and half an hour
+        after the time the log names, VolSync is told to unlock ahead of the
+        next copy, by a word it has not been given before: `mise x -- kubectl
+        -n <namespace> patch replicationsource <name> --type merge -p
+        '{"spec":{"restic":{"unlock":"<today>"}}}'`.
+    -   **A claim on the NAS** whose mover's pod stays in
+        `ContainerCreating` waits for its directory: the dataset is mounted,
+        or the export repaired (physical/homelab-host.md §5). AWS refusing
+        the key, `AccessDenied` or `InvalidAccessKeyId`, is answered by
+        `credentials derived aws-archive-writer mint` and a land of the stack
+        file (credentials.md §4).
+    -   **`no space left on device`** in the log of a claim on the NAS is its
+        cache, full of trees. The cleaning is run by hand (operations.md
+        §12.6), and the next copy drops from the cache what it dropped. Where
+        that frees too little, the cache is made larger (`nas_claim`'s
+        `cache`), within what the pool has left
+        (`conventions.HOMELAB_POOL_DISK_GIB`).
+    -   **`The operation is not valid for the object's storage class`** in the
+        log of a claim on the NAS is a backup that needs an archived pack, as
+        none does while the trees are under their limit (§4). The pack size
+        is raised (`conventions.backup.ARCHIVE_PACK_MIB`), and the packs of
+        trees that were archived are restored as operations.md §12.6 restores
+        others, for the copies to read until the next drill.
 2.  **A database.** `mise x -- kubectl -n <namespace> get objectstore
     <name> -o yaml`: `.status.serverRecoveryWindow` holds each server
     name's last successful base backup. `mise x -- kubectl -n

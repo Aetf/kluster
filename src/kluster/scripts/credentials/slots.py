@@ -1339,17 +1339,21 @@ ROWS: dict[str, Row] = {
     ),
     'restic-passwords': Row(
         register='restic repo passwords',
-        source=Minted('the `claim` helper of the application base, one per claim under a retention class'),
-        # `claim` is the producer of both channels -- it generates the password
+        source=Minted(
+            'the `claim` and `nas_claim` helpers of the application base, one per claim under a retention class'
+        ),
+        # The helper is the producer of both channels -- it generates the password
         # into the `apps` stack's state and carries it in the template of the
         # claim's repository SealedSecret, beside the namespace's sealed writer
         # key -- so no `credentials` command addresses either
         # (declarative/workloads.md §3).
         targets=(
-            Recorded('Pulumi state', f"{APPS_STACK}: each backed claim's `RandomPassword`, drawn by `claim`"),
+            Recorded(
+                'Pulumi state', f"{APPS_STACK}: each backed claim's `RandomPassword`, drawn by `claim` or `nas_claim`"
+            ),
             Recorded(
                 'SealedSecret',
-                "each backed claim's repository Secret, named for the claim in its namespace, written by `claim`",
+                "each backed claim's repository Secret, named for the claim in its namespace, written by the same",
             ),
         ),
     ),

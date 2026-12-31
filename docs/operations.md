@@ -4450,6 +4450,19 @@ With the setup above:
     decommission seals it again: it opens under a legacy key alone,
     which step 8 carries only where the run names that cluster.
 
+    **Nothing is restored from the archive bucket.** What is backed up
+    there, immich's originals and uploads, is on the NAS, which outlives
+    the cluster as the bucket does, so no step copies it or judges it. The
+    chain makes its sources again, which copy at once and send only what is
+    new, under the password the repository was written with, which is a
+    resource in the state of `apps`. Neither the refresh nor the chain
+    changes that: no cluster holds it, and it is protected. **That state is
+    the password's one home once the cluster is gone**, as it is every
+    repository's, so where it is lost too, it is brought back from its dump
+    (physical/state-backend.md §7.3) ahead of the chain. Where the NAS is
+    lost with the cluster, §12.6 restores the originals once this run has
+    ended.
+
     **A rebuild assumes no other cluster.** Steps 0 to 3 read the
     running cluster, because the drill makes the loss itself. Steps 4 to
     9, and what a run gone on from later does ahead of its first part,
@@ -7771,6 +7784,7 @@ state-backend.md §7.3.1, and the whole-cluster rebuild's is §3.5.
 | State-backend rebuild — scratch micro from Butane → restore latest dump (drill key) → verify → destroy (state-backend.md §7.3) | Quarterly | Ops-repo workflow, alert on failure |
 | etcd snapshot restore-verify — newest B2 snapshot, decrypted with an identity of its own, restored into a scratch etcd, health + key sanity (§7.2) | Daily | In-cluster CronJob in `etcd-backup`, alert on failure |
 | Metrics-history restore — both metrics stores restore themselves on the rebuilt cluster, each from its last backup, and the history's earliest sample and rows match the baseline, or reach as far back as its retention keeps, or, after an actual loss, its earliest sample is older than the run (§3.5, pass conditions 5 and 7) | Each whole-cluster rebuild (§3.5) | The rebuild drill's readings |
+| immich's originals from the archive bucket: one directory, drawn at random, compared byte for byte; the trees' size; the yearly cleaning, run by hand (§12.6) | After the first copy, then yearly, with the offline day | By hand: what it is compared with is on the NAS host, and Deep Archive takes 12 hours to hand it out |
 | Orphan-volume audit, target zero (storage.md §3.3) | Quarterly | In-cluster CronJob, alert only on findings |
 | Credential expiry tripwires (credentials.md §4; each trust anchor's watch, credentials.md §5.4) | Continuous (scheduled checks) | Each placed by the rule below like any scheduled job (the census), and read by the tripwire rule below; a `routine` alert when an expiry approaches, or when a renewal nobody makes has not happened |
 | **Offline day**: age key rotation (proves offline custody, state-backend.md §7.4) + full cold-standby reverse bootstrap on homelab libvirt (nodes.md §5) + offline-kit verification against the register (credentials.md §2.1) + the date each Talos root expires, read (credentials.md §5.5) + anything the probes can't reach | Yearly | One issue, human-run |
@@ -7906,6 +7920,7 @@ reads it from outside.
 | The kubeconfig copies' expiry, `KubeconfigCopyExpiring` | The cluster: a rule vmalert evaluates against the expiry `k8s-base` reads off its own copy, `conventions.cluster.KUBECONFIG_ALERT_MARGIN` ahead of it. It holds no credential, and it watches a date in `k8s-base`'s configuration rather than the cluster it runs on (§2.5) | None: the date is the certificate's public half | The cluster's check-in |
 | The other credential expiry tripwires | Each placed by the same rule. In the cluster, the state backend's server certificate is checked by the CronJob above, the kubeconfig copies' client certificate by the rule above, and every certificate cert-manager issues by the cert-manager row above. The `ci` and `operator` client bundles report their expiry at their first `pulumi` command, and the `upkeep` bundle at the state table's upkeep's first run after it (state-backend.md §6); the destroy dates, and the reading of the Talos roots' expiry, stay with the offline day | — | — |
 | etcd restore-verify, daily | The cluster: the CronJob `etcd-restore-verify` in `etcd-backup`, a free pod (storage.md §5) | The snapshots' read-only key, `reader-etcd`, which lists and downloads and writes nothing, and an age identity of its own, `etcd-drill`, both sealed | The family's rules (§7.2), then the cluster's check-in |
+| The archive bucket's cleaning, yearly, one per repository | The cluster: the CronJob `<name>-archive-cleaning`, which `nas_claim` declares with the family's rules over it, in the claim's namespace; it drops the packs in which nothing is used (§12.6) | The archive bucket's writer key, which deletes no version, and the repository's password, sealed | The family's rules (§12.6), then the cluster's check-in |
 | CNPG restore, monthly, one per database | The cluster: the CronJob `<database>-restore-drill`, which each database's component declares with the family's rules over it, in the database's namespace; it recovers a throwaway cluster from the database's archive, checks it and removes it (§9.1) | The namespace's writer key, which reads the archive it was written with, sealed; a role in the namespace that drives the throwaway cluster | The family's rules (§9.1), then the cluster's check-in |
 | Orphan-volume audit | The cluster (the drills above) | None | The family's rules, then the cluster's check-in |
 | The state-backend appliance's dump, nightly (`state-dump.timer`) | The appliance itself: the job dumps the box's own database (state-backend.md §5) | The dump key, `writeFiles` alone, in the box's Ignition | The dump-age check above; the box's own failed-run notice reaches only a shell on it (state-backend.md §6) |
@@ -8525,6 +8540,7 @@ stands outside this document, `BackupStale`'s, in cluster/storage.md §5.
 | §12.3 here, an entry each | `PoolMissing`; `PoolFilling` |
 | §12.4 here | `ClaimFilling` |
 | §12.5 here | `NodeDiskCheckStale`, `NodeDiskCheckFailed` |
+| §12.6 here | `ArchiveCleaningStale`, `ArchiveCleaningFailed` |
 | §13.1 here | `ContainerRestartLoop` |
 | §13.2 here | `ContainerOomKilled` |
 | §13.3 here | `WorkloadShort` |
@@ -12047,7 +12063,9 @@ transcode nobody watches anymore.
 What to do when a backed claim's last copy is empty, or when what it read
 goes unread (§12.1); when a claim gets no volume (§12.2); when a node's
 thin pool is missing or fills (§12.3); when a claim of `local` fills
-(§12.4); and when a node's kernel reports a failed read or write (§12.5).
+(§12.4); when a node's kernel reports a failed read or write (§12.5); and how
+what is backed up off site from the NAS is restored, drilled and cleaned
+(§12.6).
 The commands below run from the root of the checkout, with
 `<namespace>` the claim's namespace.
 
@@ -12066,7 +12084,7 @@ base name
 (`kluster.components.monitoring.backup_sizes`). In §12.1, `<name>` is the
 claim's base name.
 
-The entries from §12.2 on share one setup. `NODE` is a node's name
+The entries from §12.2 to §12.5 share one setup. `NODE` is a node's name
 (`cp2`, `worker`), the one the alert names or the one a step reads. The
 lines are entered again, all of them, whenever the node or the driver's pod
 on it is another, since a `NODE` entered alone leaves `ADDR` and `POD` those
@@ -12138,6 +12156,16 @@ raises `BackupStale`.
         mise x -- kubectl get --raw "/api/v1/namespaces/monitoring/services/vmsingle-monitoring-victoria-metrics-k8s-stack:8428/proxy/api/v1/query?query=$(mise x -- jq -rn --arg q 'max by (namespace, repository) (max_over_time(backup_claim_files{namespace="<namespace>", repository="<name>"}[31d]))' '$q | @uri')"
 
 3.  **Which case:**
+    -   **The claim is on the NAS**, as those of immich's `library` and
+        `upload` are: the directory itself is empty. `findmnt -T
+        /mnt/nas/Immich/<name>`, on the homelab host, names the dataset it is
+        on. Where that is not the one the files are on, a missing mount left
+        it bare: the dataset is mounted (physical/homelab-host.md §5), and
+        nothing is restored. Where the files are gone, the source is held, and
+        they are restored from a snapshot of the pool, where there is one, or
+        from the archive bucket (§12.6). Nothing was lost there: the mover
+        skips an empty directory, and every snapshot stays. No claim is
+        deleted for it, and the cases below are of claims on a node.
     -   **The application writes somewhere other than its claim**: its
         data path is under no path step 2 printed, or it runs and step 2
         printed none of its containers. What it wrote is in no backup. On
@@ -13087,6 +13115,317 @@ nothing.
     passed with no new line: step 3's query prints nothing for the node. The
     alerts are no proof of either: they resolve about three hours after the
     last line, whatever the data holds.
+
+### 12.6 The archive bucket: a restore, the drill, the cleaning
+
+immich's originals, `Immich/library` on the NAS, and its uploads,
+`Immich/upload`, are backed up to two restic repositories in the archive bucket
+([cluster/storage.md](cluster/storage.md) §4; §5, item 5). This is how they come
+back, how that is drilled, what the yearly cleaning's alerts ask for, and how a
+file is erased for good. A backup that stopped is `BackupStale`'s
+([cluster/storage.md](cluster/storage.md) §5), and an empty one §12.1's.
+
+**A deletion in immich is undone in immich first**: its trash keeps a photo for
+30 days. The repositories keep daily snapshots for 30 days and monthly ones for
+12 months.
+
+**What Deep Archive asks.** The packs that hold the files are archived, and one
+is read only once it has been restored in the bucket, which is a request, a
+wait, and a readable copy of it for as many days as the request names. The
+snapshots, and the names in them, answer at once. The prices are those of
+`us-west-2` on 2026-12-31:
+
+| Priority | Ready within | For each GB | For each 1,000 packs |
+| --- | --- | --- | --- |
+| `Standard` | 12 hours | $0.02 | $0.10 |
+| `Bulk` | 48 hours | $0.0025 | $0.025 |
+
+The readable copies then cost $0.021 a GB for a month, and the transfer out
+$0.09 a GB past the first 100 GB of the month.
+
+**The setup of every sitting below.** It runs in one `bash` on the homelab
+host, which has the NAS at `/mnt/nas`, from the root of the checkout, as
+`aetf`. That is the user the export writes as, so nothing here needs `sudo`.
+`R` is the repository, `library` or `upload`:
+
+```sh
+R=library
+kub() { mise x -- kubectl --kubeconfig "${XDG_CONFIG_HOME:-$HOME/.config}/kube/kluster" "$@"; }
+jq_() { mise x -- jq "$@"; }
+C=${XDG_RUNTIME_DIR:?}/archive; D=.claude/archive-$R; install -d -m 700 "$C" && mkdir -p "$D"
+(umask 077; kub -n immich get secret "$R" -o json | jq_ -r '.data | to_entries[] | "export \(.key)=\(.value | @base64d | @sh)"' > "$C/$R")
+rsw() { ( . "$C/$R" && export RESTIC_CACHE_DIR="$C/cache" && mise x -- restic "$@" ); }
+rs() { rsw --no-lock "$@"; }
+rc() { ( . "$C/$R" && export RCLONE_CONFIG=/dev/null RCLONE_CONFIG_BUCKET_TYPE=s3 RCLONE_CONFIG_BUCKET_PROVIDER=AWS RCLONE_CONFIG_BUCKET_REGION=us-west-2 RCLONE_CONFIG_BUCKET_ENV_AUTH=true RCLONE_CONFIG_BUCKET_NO_CHECK_BUCKET=true && mise x -- rclone "$@" ); }
+B=bucket:aetf-kluster-archive/volsync/immich/$R/data
+index() { for i in $(rs list index); do rs cat index "$i"; done > "$D/index"; }
+packs_of() { index && rs ls --json --recursive "$1" "$2" | jq_ -r 'select(.type == "dir") | .path' | while read -r d; do rs cat tree "$1:$d" < /dev/null; done | jq_ -r '.nodes[].content[]?' | sort -u > "$D/blobs" && jq_ -r '.packs[] | .id as $p | .blobs[] | "\(.id) \($p)"' "$D/index" | sort | join - "$D/blobs" | cut -d' ' -f2 | sort -u | sed -E 's#^(..)#\1/\1#' > "$D/packs"; wc -l < "$D/packs"; }
+ask() { rc backend restore "$B" "$@" > "$D/asked.json"; jq_ -c 'map(.Status | capture("api error (?<e>\\w+)").e // .) | group_by(.) | map({(.[0]): length}) | add' "$D/asked.json"; }
+status() { rc backend restore-status "$B" > "$D/status.json" && jq_ -c 'group_by(.RestoreStatus.IsRestoreInProgress) | map({(if .[0].RestoreStatus.IsRestoreInProgress then "waiting" else "ready" end): length}) | add' "$D/status.json"; }
+S=$(cat "$D/S" 2>/dev/null); P=$(cat "$D/P" 2>/dev/null); L=/mnt/nas/Immich/$R
+rs snapshots; echo "S=$S P=$P"
+```
+
+The list of snapshots ends with today's or yesterday's, and its times are
+local. `S` and `P` are the snapshot and the path that an earlier sitting kept in
+`$D`, and are empty where a part only begins: a `$D` that another part left is
+removed, `rm -r "$D"`, and the setup entered again.
+
+**The key and the repository's password are in one file under `$C`**, in
+memory: no command names them, and none prints them. `$C` stays there after the
+session, since this user's services keep its directory until the host
+restarts. So **each sitting ends with** `rm -r "$C"`, a wait of hours among
+them, and the next begins with the setup. `$D` holds names and no secret, and
+goes with the last sitting, `rm -r "$D"`.
+
+`rs` reads, and takes no lock: a copy that runs meanwhile would fail on one,
+since its `forget` takes the repository alone. `rsw` is for the two steps below
+that write, with the source held.
+
+**What a request answers.** `ask` counts the packs by the answer: `OK` for one
+that is now asked for, `RestoreAlreadyInProgress` for one that was already, and
+`Not GLACIER or DEEP_ARCHIVE …` for one that is not archived and is read at once.
+All three are as they should be, so a request can be made again. Any other name
+is a refusal. `status` counts what has been asked for, and ends with nothing
+under `waiting`.
+
+The Secret is the cluster's. Where the cluster is lost as well, it is rebuilt
+first (§3.5), which makes the Secret again from the state of `apps`.
+
+**The land of a new repository is in the evening.** VolSync takes a source's
+first copy as soon as the source is made. That of the library takes the whole
+uplink for about 15 hours, so the merge that declares it is landed at about
+21:00 at home, and ends around noon. A copy that is cut off is begun again by
+VolSync, and goes on from the packs that its index held, which restic stores
+about every ten minutes. What it sent after the last index is sent again, and
+the yearly cleaning drops the first of the two. **Where it was killed, and not
+stopped, it leaves a lock**, and no copy after it ends well before that is
+cleared, though each saves its files: `BackupStale`'s first step has how
+([cluster/storage.md](cluster/storage.md) §5).
+
+**The drill**, once after the first copy and then every year (§4). It costs up
+to half a dollar, and takes two sittings, 12 hours apart.
+
+1.  **Look the repository over.** Each line for `R=library` and, in a shell
+    of its own, for `R=upload`:
+
+        rs check
+        index; jq_ '[.packs[] | select(.blobs[0].type == "tree") | [.blobs[].length] | add] | max / 1048576' "$D/index"
+        J=$R-archive-cleaning-drill; kub -n immich create job "$J" --from="cronjob/$R-archive-cleaning" && kub -n immich wait "job/$J" --for=jsonpath='{.status.conditions[0].type}' --timeout=65m; kub -n immich logs "job/$J" | tail -5
+        kub -n immich delete job "$J"
+
+    `rs check` ends in `no errors were found`. It reads no pack of files. The
+    second line is the largest pack of trees, in units of `1 MiB`. **Over 48, the pack size
+    is raised** by a change of `conventions.backup.ARCHIVE_PACK_MIB`, before one
+    reaches 64 and is archived ([cluster/storage.md](cluster/storage.md) §4).
+    The job is the yearly cleaning, run by hand so that it is known to work,
+    and its log ends in `done`. The wait ends where the job has ended either
+    way.
+
+2.  **Draw a directory** of between 100 MB and 2 GB, and ask for its packs:
+
+        S=$(rs snapshots --json latest | jq_ -r '.[0].id'); echo "$S" > "$D/S"
+        rs ls --json --recursive "$S" / | jq_ -rs '[.[] | select(.type == "file")] | group_by(.path | sub("/[^/]*$"; "")) | map([(map(.size) | add), (.[0].path | sub("/[^/]*$"; ""))]) | .[] | select(.[0] > 1e8 and .[0] < 2e9) | .[1]' | shuf -n 1 > "$D/P"; P=$(cat "$D/P"); echo "$P"
+        packs_of "$S" "$P"
+        ask --files-from-raw "$D/packs" -o priority=Standard -o lifetime=3
+
+    `packs_of` prints how many packs hold the directory's files, and `ask`
+    counts as many.
+
+3.  **Wait**, up to 12 hours. The first sitting ends here, and the second
+    begins with the setup, whose last line prints the drill's snapshot and path.
+
+4.  **Restore it, and compare, byte for byte**, once `status` counts nothing
+    under `waiting`:
+
+        rs restore "$S:$P" --target "$D/back"
+        diff -r "$D/back" "$L$P" && echo same
+
+    The drill passes with `same`. A file that changed or was deleted since the
+    snapshot is named, and is looked at by itself. What fails goes on the issue
+    that records the run, with what the command printed.
+
+**A restore**: of a file, a directory, or everything; as it is, or as of a date.
+The whole of 750 GB costs about $70, $58 of it the transfer. It is ready within
+48 hours, and is then downloaded, over about 15 hours at 14 MB/s.
+
+1.  **Hold the source**, where files were lost:
+
+        kub -n immich patch replicationsource "$R" --type merge -p '{"spec":{"paused":true}}'
+        kub -n immich get replicationsource "$R" -o jsonpath='held: {.spec.paused}, last copy ended: {.status.lastSyncTime}{"\n"}'
+
+    Nothing is lost by a copy that ran meanwhile, since the snapshots before it
+    stay. `BackupStale` fires 36 hours after the last copy, while the source is
+    held, and is left to the last step.
+
+2.  **Choose the snapshot**, by the list the setup printed, and the path in it,
+    `/` for everything:
+
+        S=<id>; P=<path>; echo "$S" > "$D/S"; echo "$P" > "$D/P"
+        rs ls "$S" "$P"
+
+    `rs find '<name>'` finds a file in every snapshot, by its name or a pattern
+    of it, and `rs diff <older> <newer>` lists what went between two.
+
+    **In step with the database.** The database goes back to any moment
+    (§3.8, "An older point of a database"), and a repository to one of its
+    snapshots. For a database taken back to `<time>`, `S` is the first snapshot
+    of `library` taken after `<time>`, and no other holds more of the files the
+    database names. It does not hold all of them:
+
+    -   **One that was deleted in between** is in the snapshot before it, where
+        it was there by then, and restic restores a second snapshot into the
+        same place: step 5 is run again with that one as `S`, and with
+        `--overwrite never`.
+    -   **One that was renamed in between**, as by a corrected date, or moved
+        out of `upload`, is there under its new path, and the database names the
+        old one. It is found by `find "$L" -name '<file>'`.
+    -   **One that was still in `upload` at `<time>`** is in the repository
+        `upload`, whose snapshot is chosen the same way.
+    -   **One that came and went between two snapshots** is in neither. It is
+        looked for in the NAS's ZFS snapshots, where there are any, or on the
+        phone it came from.
+
+3.  **Ask for the packs**: those of a path, or all of them:
+
+        packs_of "$S" "$P" && ask --files-from-raw "$D/packs" -o priority=Bulk -o lifetime=14
+        ask -o priority=Bulk -o lifetime=14
+
+    One of the two lines. The first thaws what the path needs and nothing else;
+    for a single file, `P` is its directory. It reads each directory's tree on
+    its own, a few seconds each, so everything is asked for by the second.
+
+4.  **Wait**, up to 48 hours, until `status` counts nothing under `waiting`. The
+    readable copies end 14 days after they are made.
+
+5.  **Restore beside its place**, not into it:
+
+        install -d -m 755 "$L.restored"
+        rs restore "$S:$P" --target "$L.restored$P" --verify
+        chgrp -R nas "$L.restored"
+
+    It reads each file back once it is written, and ends in the count of those
+    it verified. A restore that was cut off is run again, and fetches what is
+    missing. A pack that is still archived is refused and tried again for
+    minutes, `The operation is not valid for the object's storage class`: then
+    step 4 is not done.
+
+6.  **Put it in place.** What is lost alone is added to what stands: `cp -an
+    "$L.restored/." "$L/"`. Where the whole directory is replaced, immich's
+    server is stopped for it:
+
+        kub -n immich scale deployment/immich-server --replicas=0
+        kub -n immich wait --for=delete pod -l app.kubernetes.io/name=immich-server --timeout=5m
+        [ ! -e "$L" ] || mv -T "$L" "$L.before"
+        mv -T "$L.restored" "$L"
+        kub -n immich scale deployment/immich-server --replicas=1
+
+    `mv -T` refuses to move the restored tree into a directory that is still
+    there, and the line that failed is answered ahead of the last one.
+
+    **Where `Immich` itself is lost**, it is made ahead of this, with the
+    directories immich keeps beside the two:
+
+        for d in thumbs encoded-video profile backups; do install -d -g nas /mnt/nas/Immich "/mnt/nas/Immich/$d" && echo 0 | install -g nas -m 644 /dev/stdin "/mnt/nas/Immich/$d/.immich"; done
+
+    immich refuses to start where one of them lacks its `.immich`, the mark
+    that its storage is mounted (`server/src/services/storage.service.ts`,
+    v4.0.1). Those of `library` and `upload` are in their repositories.
+    Thumbnails and transcodes that were lost are made again from immich's `Job
+    Queues` page, `Missing` of each of the two jobs. The accounts' pictures are
+    set again by their owners.
+
+7.  **Resume the source**, once immich shows the photos:
+
+        kub -n immich patch replicationsource "$R" --type merge -p '{"spec":{"paused":false}}'
+
+    The next copy sends what is new and nothing that was restored, whatever
+    path it is at now. `$L.before` and what is left of `$L.restored` are
+    deleted by whoever judged the restore.
+
+**Trigger: `ArchiveCleaningStale` and `ArchiveCleaningFailed`**, `routine`, by
+the CronJob, `<repository>-archive-cleaning`: the yearly cleaning of a
+repository has not succeeded for a year and a half, or its last run failed. The
+backups go on, and space that nothing uses is paid for. `Failed` stands until a
+run succeeds, and the next by the schedule is a year away.
+
+1.  **Read the run**: `mise x -- kubectl -n immich logs -l
+    kluster.ucw.phd/volsync-mover=<repository> --tail=-1`, or the log store
+    where its pod is gone (§8.7).
+2.  **Answer what it says.** `unable to create lock` is a copy that ran at the
+    time, or a lock that one left, which is `BackupStale`'s
+    ([cluster/storage.md](cluster/storage.md) §5). `AccessDenied` is the key's.
+    `The operation is not valid for the object's storage class` is a run that
+    read an archived pack, which its options keep it from
+    (`kluster.components.apps.storage.CLEANING`).
+3.  **Run it again**, by the job of the drill's step 1. Done when it ends in
+    `done`, and the alert resolves.
+
+**A file is erased for good** by hand, for the day somebody asks for it. The
+cleaning does not do it: a pack that other files share stays, and the file with
+it. This writes every partly used pack anew, so it costs by how many there are,
+and each goes down and up the uplink. A pack that is not 180 days old is billed
+to its 180th day.
+
+1.  **Delete it in immich**, and from its trash, and let a day pass, so that
+    the newest snapshot is without it. Then hold the source, by step 1 of a
+    restore.
+2.  **Take it out of every snapshot**, `F` its path in them, as `rs find`
+    prints it:
+
+        rs find '<name>'
+        F=<path>; for i in $(rs snapshots --json | jq_ -r '.[].id'); do rs ls --json "$i" "$F"; done | jq_ -r --arg f "$F" 'select(.path == $f) | "\(.size) \(.mtime)"' | sort -u
+        rsw rewrite --forget --exclude "$F"
+        rs find '<name>'
+
+    The second line prints the file's size and time, which step 3 takes. The
+    last no longer prints `$F`, and prints a file of the same name elsewhere
+    if there is one. The snapshots keep their times and all else.
+3.  **Look in the other repository.** Every photo passes through `upload`,
+    under a name immich makes up, and one that lay there at the hour of a
+    copy is in that repository for up to 12 months. immich moves the file with
+    its size and time as they are, so those find it. In a shell with the setup
+    for `R=upload`, `K` being what step 2 printed:
+
+        K='<size> <time>'; for i in $(rs snapshots --json | jq_ -r '.[].id'); do rs ls --json --recursive "$i" /; done | jq_ -r --arg k "$K" 'select(.type == "file" and "\(.size) \(.mtime)" == $k) | .path' | sort -u
+
+    Each path it prints is an `F` there, and step 2 from its `rewrite` on,
+    and every step below, are done in that repository as well. It prints
+    nothing for most. **A copy made in the very moment of the upload** holds a
+    part of the file, of another size and time. Where that is to be ruled out
+    too, `rsw forget --keep-last 1` in `upload` takes every
+    older snapshot of it, and with them what lay there on other days.
+4.  **Drop what is whole, and name what is not.** The job of the drill's step 1,
+    and then:
+
+        rsw prune --max-unused 0 --pack-size 16 --dry-run -v | grep -A1 'Would have repacked' | grep -oE '\b[0-9a-f]{8}\b' | sort > "$D/short"
+        rc lsf -R --files-only "$B" | grep -F -f <(sed 's#^#/#' "$D/short") > "$D/packs"; wc -l "$D/short" "$D/packs"
+        ask --files-from-raw "$D/packs" -o priority=Bulk -o lifetime=14
+
+    Both counts are the same, and each pack is some `64 MiB`.
+5.  **Wait**, up to 48 hours, until `status` counts nothing under `waiting`.
+6.  **Write them anew without it**:
+
+        rsw prune --max-unused 0 --pack-size 16
+        rs check
+
+    `unused size after prune: 0 B`, and `no errors were found`. **No prune
+    runs without `--pack-size 16`**: it gathers packs of trees too, at the
+    repository's `64 MiB` into ones the bucket would archive, and the copies
+    then fail (`kluster.components.apps.storage.CLEANING`). The files it writes
+    anew stay in Glacier Instant Retrieval, at $0.004 a GB for a month.
+7.  **Resume the source.** The old packs stay as versions that are no longer
+    current, which the writer's key can read, and the bucket deletes them 30
+    days later. Where it is also on the NAS's ZFS snapshots, it goes with
+    those.
+
+**What no run has shown**: AWS's own answers to the restore requests and the
+time either priority takes, `status` over a pack that is thawing, the bill, and
+immich's start on a tree that was made again. restic can ask for the packs by
+itself, by `-o s3.enable-restore=true` under `RESTIC_FEATURES=s3-restore`. At
+0.19.1 it takes AWS's `202 Accepted` for an error and ends after the first pack
+([restic#5659](https://github.com/restic/restic/issues/5659), fixed for the
+release after it), so nothing here rests on it.
 
 ## 13. The workloads' playbooks
 

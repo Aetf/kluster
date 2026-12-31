@@ -480,7 +480,7 @@ A compromise planted to outlast the waiting period is accepted.
 ### 2.6 The platforms the installation runs on
 
 GitHub (the repositories, Actions and their secrets), OCI, Cloudflare,
-Backblaze B2, ZeroTier Central, the Sidero discovery service, Anthropic,
+Backblaze B2, AWS, ZeroTier Central, the Sidero discovery service, Anthropic,
 whose models the agent sessions run on, each vendor whose surface holds
 a row in `conventions.sso.CONNECTORS` (§2.10), and Mend, which runs
 Renovate (§2.4). **Their compromise is accepted, and their loss is in scope.** Each
