@@ -417,6 +417,52 @@ def test_an_exposure_with_route_rows_and_no_backend_is_refused() -> None:
         expose('dav', EXPOSURES['dav'], namespace='dav', backend=None, selector=None, fronts=FRONTS)
 
 
+@pytest.mark.parametrize('named', [set[str](), {'/api', '/page'}, {'/page'}], ids=['missing', 'beside', 'another'])
+def test_services_that_are_not_those_of_the_rows_parts_are_refused(named: set[str]) -> None:
+    """A part with no Service has nothing to answer it, and a Service at a path no row gives away would be passed over in silence."""
+    exposure = Exposure(routes=(Route('shop', internet=PROXIED, parts=('/api',)),))
+
+    with pytest.raises(ValueError, match='have parts at'):
+        expose(
+            'shop',
+            exposure,
+            namespace='shop',
+            backend=Backend(service='shop', port=8080),
+            parts={path: Backend(service='shop-api', port=9090) for path in named},
+            selector=None,
+            fronts=FRONTS,
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_part_is_answered_by_the_service_given_for_it_and_the_rows_own_paths_by_the_rows() -> None:
+    """The Gateway API matches a prefix by whole segments, which is a part, and a path the row names is matched whole."""
+    exposure = Exposure(routes=(Route('shop', internet=PROXIED, paths=('/page',), parts=('/api', '/feed')),))
+    monitor = await run_with(Recorder(), stack='apps')
+    async with declaring():
+        expose(
+            'shop',
+            exposure,
+            namespace='shop',
+            backend=Backend(service='shop', port=8080),
+            parts={'/feed': Backend(service='feed', port=7070), '/api': Backend(service='api', port=9090)},
+            selector=None,
+            fronts=FRONTS,
+        )
+
+    (declared,) = in_namespace(monitor, HTTP_ROUTE, 'shop')
+    answered = {
+        (match['path']['type'], match['path']['value']): [ref['name'] for ref in rule['backendRefs']]
+        for rule in declared['spec']['rules']
+        for match in rule['matches']
+    }
+    assert answered == {
+        ('Exact', '/page'): ['shop'],
+        ('PathPrefix', '/api'): ['api'],
+        ('PathPrefix', '/feed'): ['feed'],
+    }
+
+
 @pytest.mark.parametrize('pods', [None, {}], ids=['none', 'empty'])
 def test_an_exposure_with_ports_and_no_pods_named_is_refused(pods: dict[str, str] | None) -> None:
     """An empty selector picks every pod in the namespace, and the port's allow would open them all to the world."""

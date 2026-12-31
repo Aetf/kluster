@@ -6,8 +6,9 @@ that says how it is reached, and its component makes one call for it,
 (declarative/dns.md §5, rfc-008 §4.1):
 
 -   for each `Route`, its `HTTPRoute`s (`route`): one per Gateway the row
-    is on, each behind the row's gate but a home side that is `Ungated`, and
-    the redirect of a bare name;
+    is on, each behind the row's gate but a home side that is `Ungated`, with
+    a rule for the row's own server and one for the server of each of its
+    parts, and the redirect of a bare name;
 -   for each `PortRedirect`, one `HTTPRoute` per Gateway the row is on, which
     answers every request on its name with a redirect to its raw port and
     forwards to nothing (`redirect_routes`);
@@ -477,12 +478,19 @@ def _redirect_route(
     )
 
 
+def _path_match(kind: Literal['Exact', 'PathPrefix'], path: str) -> crds.gateway.v1.HTTPRouteSpecRulesMatchesArgs:
+    return crds.gateway.v1.HTTPRouteSpecRulesMatchesArgs(
+        path=crds.gateway.v1.HTTPRouteSpecRulesMatchesPathArgs(type=kind, value=path)
+    )
+
+
 def route(
     resource_name: str,
     row: Route,
     *,
     namespace: pulumi.Input[str],
     backend: Backend,
+    parts: Mapping[str, Backend] | None = None,
     opts: pulumi.ResourceOptions | None = None,
 ) -> None:
     """The `HTTPRoute`s of one route row: one per Gateway the row is on, and the redirect of a bare name.
@@ -501,10 +509,19 @@ def route(
     answered with a redirect to the name in the row's first zone over HTTPS,
     since a bare name has no certificate.
 
-    **A row that names its paths is answered at those alone**, matched whole,
-    on each of its Gateways alike, gated or not; the Gateway answers `404` at
-    any other. The redirect of a bare name answers at every path, since it
-    forwards nothing and the name it leads to refuses what the row does.
+    **A row that names its paths is answered at those, and at its parts, and
+    nowhere else**: each path matched whole, on each of its Gateways alike,
+    gated or not, and any other answered `404`. The redirect of a bare name
+    answers at every path, since it forwards nothing and the name it leads to
+    refuses what the row does.
+
+    **Each part of the row is a rule of its own** in each of these routes,
+    with the filters of the rest and a server of its own. A request that two
+    rules match is the part's: a longer prefix outranks the one that matches
+    every path (`httproute_types.go` L186-191 at Gateway API v1.6.1, and
+    `SortableRoute` in `operator/pkg/model/translation/envoy_virtual_host.go`
+    at Cilium v1.20.4), and no path the row names is under a part. The path
+    is matched as Envoy has normalized it (dns.md §5).
 
     What the route publishes in DNS is not this helper's: the rewrite is the
     `dns` stack's, from the same row, and this declares no record.
@@ -515,16 +532,16 @@ def route(
         the same, which is how it is verified before its cut.
     :param namespace: The namespace the routes are declared in, which carries
         the route label and holds the backend.
-    :param backend: The Service the row's requests are forwarded to.
+    :param backend: The Service of the row's own server.
+    :param parts: The Service of each of the row's parts, by the part's path.
     """
     hostnames = [f'{row.host}.{zone}' for zone in row.zones]
-    # Left out where the row names none, which a Gateway reads as every path.
-    matches = [
-        crds.gateway.v1.HTTPRouteSpecRulesMatchesArgs(
-            path=crds.gateway.v1.HTTPRouteSpecRulesMatchesPathArgs(type='Exact', value=path)
-        )
-        for path in row.paths
-    ] or None
+    # The matches are left out where the row names no path, which a Gateway
+    # reads as every path.
+    servers = [
+        (backend, [_path_match('Exact', path) for path in row.paths] or None),
+        *(((parts or {})[part], [_path_match('PathPrefix', part)]) for part in row.parts),
+    ]
     for gateway in row_gateways(row):
         _ = crds.gateway.v1.HTTPRoute(
             f'{resource_name}-{gateway}',
@@ -539,9 +556,10 @@ def route(
                         matches=matches,
                         filters=_filters(row, gateway),
                         backend_refs=[
-                            crds.gateway.v1.HTTPRouteSpecRulesBackendRefsArgs(name=backend.service, port=backend.port)
+                            crds.gateway.v1.HTTPRouteSpecRulesBackendRefsArgs(name=server.service, port=server.port)
                         ],
                     )
+                    for server, matches in servers
                 ],
             ),
             opts=opts,
@@ -911,6 +929,7 @@ def expose(
     *,
     namespace: pulumi.Input[str],
     backend: Backend | None,
+    parts: Mapping[str, Backend] | None = None,
     selector: Mapping[str, str] | None,
     fronts: Fronts,
     opts: pulumi.ResourceOptions | None = None,
@@ -923,8 +942,11 @@ def expose(
     :param namespace: The application's namespace, which carries the route
         label (`kluster.lib.k8s.application_namespace`).
     :param backend: The Service every route row but a `PortRedirect`
-        forwards to: the application's, or a device's relay where the
-        exposure names one. Required where the exposure has such a row.
+        forwards to, but for its parts: the application's, or a device's
+        relay where the exposure names one. Required where the exposure has
+        such a row.
+    :param parts: The Service of each part of its rows, by the part's path:
+        one for each path a part is at, and none for any other.
     :param selector: The labels of the pods that serve the raw ports, at
         least one where the exposure has a port (`port`).
     :param fronts: The addresses of the `internet` fronts and each zone's
@@ -933,6 +955,12 @@ def expose(
         declared through and the Cloudflare provider the records are.
     """
     rows = [unwrapped(row) for row in exposure.routes]
+    servers = parts or {}
+    declared = {part for row in rows if isinstance(row, Route) for part in row.parts}
+    if servers.keys() != declared:
+        raise ValueError(
+            f'{resource_name}: its rows have parts at {sorted(declared)}, and it names a Service for {sorted(servers)}'
+        )
     # A port redirect forwards to nothing, so it is the one row that needs no
     # backend (the `PortRedirect` layer).
     for row in rows:
@@ -947,7 +975,14 @@ def expose(
         for row in forwarded:
             match row:
                 case Route():
-                    route(f'{resource_name}-{row.host}', row, namespace=namespace, backend=backend, opts=opts)
+                    route(
+                        f'{resource_name}-{row.host}',
+                        row,
+                        namespace=namespace,
+                        backend=backend,
+                        parts=servers,
+                        opts=opts,
+                    )
                 case Passthrough():
                     refuse_passthrough(row.host)
                 case Apex():

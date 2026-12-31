@@ -1229,13 +1229,58 @@ Cloudflare and at the home at once, and a `Route` at the home's front has
 no route on `internet-gw`: a request for its name that reaches a cloud
 node is answered `404`.
 
-**A `Route` that names its `paths` is answered at those alone**, each
-matched whole, on every Gateway it is on, gated or not, and any other
-path is answered `404`. It is for an application whose server answers
-something the row is not to publish: the memory service's names the
-endpoint it is called at and the document that says who issues its
-tokens, and leaves out its health answer. A row that names none is
-answered at every path.
+**A `Route` that names its `paths` is answered at those, and at its
+`parts` (below), and nowhere else**: each path matched whole, on every
+Gateway it is on, gated or not, and any other path answered `404`. It is
+for an application whose server answers something the row is not to
+publish: the memory service's names the endpoint it is called at and the
+document that says who issues its tokens, and leaves out its health
+answer. A row that names none is answered at every path.
+
+**A path of a name that another Service answers is said in the row, and
+stands where the rest of the name does.** It is one of the `parts` of the
+`Route`: a path and all under it, by whole segments, so `/api` takes
+`/api`, `/api/` and `/api/v1`, and leaves `/apis` to the row's own server.
+The application's component names the Service of each part beside its own,
+and `expose` refuses a set that is not the row's. A part is one more rule
+in each of the row's routes, with the filters of the rest: behind the
+row's gate where the row has one, and open where the rest of the name is
+open.
+
+-   **What the row says of a request, it says of a part's too.** So the
+    `cookies` of a gated row reach both of its servers or neither, and a
+    row that holds a request open has its parts held to their errors alone
+    as well, since the readings find such a route by the namespace of its
+    Service, and leave out every route of that namespace.
+-   **`paths` is what the row's own server answers**, and the parts are
+    answered beside them. A path under a part is refused there, and so is a
+    part under another, so the row gives no request two servers.
+-   **Its requests are counted under the Service that answers it**, since
+    the readings count by the Service a request is forwarded to
+    (`kluster.lib.monitoring.readings`). So each server has its errors and
+    its latency to itself, and an alert names the one it is about, as
+    `<namespace>/<service>:<port>@<gateway>`.
+
+**Of a part and the rest of the name, the part takes a request that is
+under it.** The Gateway API gives a request to the longest prefix it
+matches, and Cilium hands Envoy the rules in that order. Envoy normalizes
+the path before it does anything else with the request: as Cilium builds
+it, it decodes an encoded letter, digit or dot, resolves `.` and `..`, and
+reads `\` as `/`, and it leaves an empty segment and an encoded slash as
+they are. What it normalized is what the server gets. For a part at
+`/api/v2` of a row that names no `paths`:
+
+| Answered by | The path the client sends |
+| --- | --- |
+| the part's server | `/api/v2`, `/api/v2/`, `/api/v2/info`, `/api/./v2`, `/page/../api/v2`, `/%61pi/v2`, `/api/v2/..%2Fpage` |
+| the row's own | `/api/v2x`, `/API/v2`, `/api//v2`, `/api%2Fv2`, `/api/v2%2Finfo`, `/api/v2/../page`, `/api/v2/%2e%2e/page` |
+
+**A part says who answers a path, and guards none.** A server may read an
+empty segment or an encoded slash as a plain one, and so answer a path of
+its own that the declaration gives to the other. Where the row has a gate,
+it stands before both servers alike, and asks for such a path as for any
+other. Where the row has none, each server guards itself at every path it
+has.
 
 **What a type cannot say is refused where the row is constructed**, so
 the module holding a census that breaks it does not load: a row that sets
@@ -1252,9 +1297,10 @@ heard; a `PortRedirect` whose port is no TCP `Port` of its `Exposure` that
 serves every Gateway the redirect is on at the redirect's host — at the
 balancer for `internet`, at a `Vip` of that host for a home side —
 since its client would be sent to an address that does not serve the
-port; a path of a `Route` that no route of the Gateway API matches
-whole, or that is named twice; an empty reason, an empty zone set, and a
-host that is empty or `@`.
+port; a path or a part of a `Route` that no route of the Gateway API
+matches, one that is named twice, a part that ends in a slash, and a path
+or a part under a part of the same row; an empty reason, an empty zone
+set, and a host that is empty or `@`.
 
 **What is a relation between rows is an invariant of the census**, held
 in `tests/test_conventions.py` against the census and against a census
@@ -1398,9 +1444,9 @@ from the census, not a host string a reader would have to match against
 the census by eye — so an application publishing a name `dns` never
 rewrites cannot be written. From that it emits the coherent set: an
 `HTTPRoute` per Gateway each `Route` is on (`route`), each behind the
-row's gate but that of a home side that is `Ungated`, and a redirect for a
-bare name at the bare-label listener of `lan-gw`; an
-`HTTPRoute` per Gateway each `PortRedirect` is on (`redirect_routes`),
+row's gate but that of a home side that is `Ungated`, with a rule for each
+of the row's parts, and a redirect for a bare name at the bare-label
+listener of `lan-gw`; an `HTTPRoute` per Gateway each `PortRedirect` is on (`redirect_routes`),
 whose one rule redirects to its port, with no backend;
 an `HTTPRoute` at `internet-gw`'s apex listeners for an `Apex`;
 and for each `Port`, a Service for each Gateway it is on, at that

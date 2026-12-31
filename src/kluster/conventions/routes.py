@@ -203,13 +203,13 @@ class Answers(Enum):
     whole wait: the route is held to its errors alone."""
 
 
-#: What the Gateway API takes as the path of an exact match (v1.6.1,
-#: `gateway.networking.k8s.io_httproutes.yaml` L3549-3602 of its experimental
-#: definitions): one that starts with a slash, is written in the characters a
-#: path has, each other one percent-encoded, is no longer than this, and holds
-#: nothing that a server or a proxy on the way may normalize away, which are an
-#: empty segment, `.`, `..` and an encoded slash.
-_EXACT_PATH = re.compile(r"/(?:[-A-Za-z0-9/._~!$&'()*+,;=:@]|%[0-9a-fA-F]{2})*")
+#: What the Gateway API takes as the path of a match, exact or by prefix
+#: (v1.6.1, `gateway.networking.k8s.io_httproutes.yaml` L3549-3602 of its
+#: experimental definitions): one that starts with a slash, is written in the
+#: characters a path has, each other one percent-encoded, is no longer than
+#: this, and holds nothing that a server or a proxy on the way may normalize
+#: away, which are an empty segment, `.`, `..` and an encoded slash.
+_PATH = re.compile(r"/(?:[-A-Za-z0-9/._~!$&'()*+,;=:@]|%[0-9a-fA-F]{2})*")
 _NORMALIZED = re.compile(r'//|/\.{1,2}(?:/|\Z)|%2[fF]')
 _LONGEST_PATH = 1024
 
@@ -248,10 +248,18 @@ class Route:
     (`kluster.lib.monitoring.readings.HELD_OPEN`)."""
     paths: tuple[str, ...] = ()
     """The paths the name is answered at, each matched whole, on every Gateway
-    the row is on, gated or not; any other path is answered `404` there. Empty,
-    as for most applications, admits every path. An application whose server
-    answers something the row is not to publish, a health answer among it,
-    names what it does publish."""
+    the row is on, gated or not; any other path is answered `404` there, but for
+    what a part takes. Empty, as for most applications, admits every path. An
+    application whose server answers something the row is not to publish, a
+    health answer among it, names what it does publish."""
+    parts: tuple[str, ...] = ()
+    """The paths that a server other than the row's own answers, each with
+    every path under it, by whole segments: `/api` takes `/api`, `/api/` and
+    `/api/v1`, and leaves `/apis` to the row's own server. All else that the
+    row says holds of a part as of the rest of the name: its Gateways, its
+    gate or that it has none, its cookies and how it answers. No part is
+    under another, and none of `paths` is under a part, so each request is
+    one server's (declarative/dns.md §5)."""
 
     def __post_init__(self) -> None:
         what = f'the route {self.host!r}'
@@ -267,11 +275,22 @@ class Route:
             )
         if not self.zones:
             raise ValueError(f'{what} is published in no zone')
-        for path in self.paths:
-            if _EXACT_PATH.fullmatch(path) is None or _NORMALIZED.search(path) or len(path) > _LONGEST_PATH:
-                raise ValueError(f'{what} admits the path {path!r}, which no route of the Gateway API matches whole')
+        named = (*self.paths, *self.parts)
+        for path in named:
+            if _PATH.fullmatch(path) is None or _NORMALIZED.search(path) or len(path) > _LONGEST_PATH:
+                raise ValueError(f'{what} names the path {path!r}, which no route of the Gateway API matches')
         if len(set(self.paths)) != len(self.paths):
             raise ValueError(f'{what} admits a path twice')
+        for part in self.parts:
+            if part.endswith('/'):
+                raise ValueError(
+                    f'{what} has a part at {part!r}, and a part is whole segments: with no slash at its end it takes '
+                    'the same paths, and the whole of a name is no part of it'
+                )
+            # The part itself is one of them.
+            taken = [path for path in named if path == part or path.startswith(f'{part}/')]
+            if len(taken) > 1:
+                raise ValueError(f'{what} names {taken}, each of which its part {part!r} takes')
 
     @property
     def ungated_on_internet(self) -> bool:

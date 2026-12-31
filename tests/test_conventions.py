@@ -853,6 +853,26 @@ REFUSED: dict[str, tuple[Callable[[], object], Callable[[], object]]] = {
         lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/api', '/api')),
         lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/api', '/api/')),
     ),
+    'a part at a path with no slash': (
+        lambda: routes.Route('photos', internet=routes.PROXIED, parts=('api',)),
+        lambda: routes.Route('photos', internet=routes.PROXIED, parts=('/api',)),
+    ),
+    'a part at a path that ends in a slash': (
+        lambda: routes.Route('photos', internet=routes.PROXIED, parts=('/api/',)),
+        lambda: routes.Route('photos', internet=routes.PROXIED, parts=('/api',)),
+    ),
+    'a part twice': (
+        lambda: routes.Route('photos', internet=routes.PROXIED, parts=('/api', '/api')),
+        lambda: routes.Route('photos', internet=routes.PROXIED, parts=('/api', '/apis')),
+    ),
+    'a part under another': (
+        lambda: routes.Route('photos', internet=routes.PROXIED, parts=('/api/v1', '/api')),
+        lambda: routes.Route('photos', internet=routes.PROXIED, parts=('/api/v1', '/api/v2')),
+    ),
+    'a path of a route under its part': (
+        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/api/v1',), parts=('/api',)),
+        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/apis',), parts=('/api',)),
+    ),
     'the apex as a host': (
         lambda: routes.Route('@', internet=routes.PROXIED),
         lambda: routes.Route('www', internet=routes.PROXIED),
