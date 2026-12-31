@@ -16,7 +16,7 @@ from mock_monitor import Recorder, declaring, run_with
 
 from kluster import conventions
 from kluster.components.apps.exposure import PORTAL, Backend, check_allow, route
-from kluster.conventions.routes import BARE, PROXIED, REWRITE, Direct, Gate, Rewrite, Route, SiteForward, Ungated
+from kluster.conventions.routes import BARE, PROXIED, REWRITE, Direct, Gate, Route, SiteForward, Ungated
 
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 
@@ -95,34 +95,20 @@ async def test_a_rows_gate_stands_on_each_of_its_sides_but_one_that_says_it_is_u
 
 @pytest.mark.parametrize(('row', 'gated', 'open_'), _SIDES.values(), ids=_SIDES)
 @pytest.mark.asyncio
-async def test_what_a_client_signs_in_at_the_portal_with_stops_at_a_gated_rows_routes(
+async def test_a_password_stops_at_a_gated_rows_routes_and_the_cookies_do_not(
     row: Route, gated: set[str], open_: set[str]
 ) -> None:
-    """Behind the gate the application gets neither the password of a client that signed in by Basic nor a browser's session.
+    """Behind the gate the application is not handed the password of a client that signed in by Basic.
 
     On a side that is open the `Authorization` header is the application's
-    own to read. The cookie goes there too: the portal's session is the whole
-    zone's, so a browser signed in there sends it to every name.
+    own to read. The cookies are its own to read on every side: an interface
+    that keeps its token or its session in one answers nobody without it.
     """
     rules = await _rules(row)
 
-    for name in gated:
-        assert {'authorization', 'cookie'} <= _removed(rules[name]), name
-    for name in open_:
-        assert _removed(rules[name]) & {'authorization', 'cookie'} == {'cookie'}, name
-
-
-@pytest.mark.parametrize('home', [REWRITE, Ungated('an application')], ids=['gated-home', 'ungated-home'])
-@pytest.mark.asyncio
-async def test_a_row_whose_application_keeps_a_cookie_of_its_own_leaves_the_cookies_on_every_side(
-    home: Rewrite | Ungated,
-) -> None:
-    """One header holds them all, so taking it off would take the application's own."""
-    rules = await _rules(Route('it', internet=PROXIED, lan=home, gate=Gate.SESSION, cookies='its own session'))
-
-    assert len(rules) == 2
-    assert all('cookie' not in _removed(rule) for rule in rules.values())
-    assert 'authorization' in _removed(rules[conventions.GATEWAY_INTERNET])
+    for name in gated | open_:
+        taken = _removed(rules[name]) & {'authorization', 'cookie'}
+        assert taken == ({'authorization'} if name in gated else set()), name
 
 
 @pytest.mark.asyncio

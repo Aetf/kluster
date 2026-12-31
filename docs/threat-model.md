@@ -1107,16 +1107,16 @@ access, and can delete the repository (credentials.md §3). The acceptance is
 of that reach and of no other: it covers neither a classic token nor one
 that can administer this repository (§3.2).
 
-**That an application which reads a cookie of its own is handed the
-portal's session is as intended, and accepted** by the operator's ruling:
-one cookie for the whole zone is what makes one sign-in serve every name.
-It answers to the code the installation runs (§2.5), and for a name that a
-device at home answers to §2.9, and it fails the third clause. The session
-reaches syncthing and the torrent server behind the gate
-(declarative/dns.md §5), and each application whose route has no gate, and
-until it ends it opens all that the person's account opens at the portal.
-Taking that one cookie out would put a proxy between the Gateways and the
-portal, on which every gated name would rest, so nothing does.
+**That the portal's session is handed to every application of its zone is as
+intended, and accepted** by the operator's ruling: one cookie for the whole
+zone is what makes one sign-in serve every name. It answers to the code the
+installation runs (§2.5), and for a name that a device at home answers to
+§2.9, and it fails the third clause. The browser of whoever is signed in
+sends the session to each name, gated or not (declarative/dns.md §5), and
+until it ends it opens all that the person's account opens at the portal. A
+route takes the cookies of a request off all together, an application's own
+among them, and taking the session alone out would put a proxy between the
+Gateways and the portal, on which every gated name would rest.
 
 The kube-apiserver's public port fails the second clause. Every
 application namespace's egress block denies its pods the API's port at a

@@ -1247,10 +1247,9 @@ in each of the row's routes, with the filters of the rest: behind the
 row's gate where the row has one, and open where the rest of the name is
 open.
 
--   **What the row says of a request, it says of a part's too.** So the
-    `cookies` of a gated row reach both of its servers or neither, and a
-    row that holds a request open has its parts held to their errors alone
-    as well, since the readings find such a route by the namespace of its
+-   **What the row says of a request, it says of a part's too.** So a row
+    that holds a request open has its parts held to their errors alone as
+    well, since the readings find such a route by the namespace of its
     Service, and leave out every route of that namespace.
 -   **`paths` is what the row's own server answers**, and the parts are
     answered beside them. A path under a part is refused there, and so is a
@@ -1285,8 +1284,7 @@ has.
 **What a type cannot say is refused where the row is constructed**, so
 the module holding a census that breaks it does not load: a row that sets
 no audience, and an `Exposure` with nothing in it; an `Ungated` side on a
-`Route` with no gate, or whose gate would then stand nowhere; `cookies` on a
-`Route` with no gate, whose requests keep theirs; `lan` and `media` on
+`Route` with no gate, or whose gate would then stand nowhere; `lan` and `media` on
 one row, since a name has one rewrite and the media VIP already answers
 every home network the LAN VIP does; two `Route`s in one `Exposure`, one
 on `internet` alone and one on a home Gateway alone, held or not, which
@@ -1360,17 +1358,13 @@ an account at the portal: `spool`'s is open to the printer, which has none,
 and `bt`'s to the applications that sign in at the server itself.
 `internet` takes no such value, so a gated row is gated there always.
 
-**The application behind a gate is not handed what its clients sign in at
-the portal with**, but where its row says so. Its routes take the
-`Authorization` header off behind the gate, with no exception, and every
-cookie of its requests on each side, the open one among them, since a
-browser signed in at the portal sends its session to every name of the
-zone. A route takes one cookie off only with all the others
-(cluster-infra.md §2), so an application that reads a cookie of its own
-says what it keeps there, as the row's `cookies`: `sync`'s holds the token
-its interface answers each call by, and `bt`'s the session of the server's
-own sign-in. Both are then handed the portal's session too
-([threat-model.md](../threat-model.md) §4).
+**A password stops at the gate, and a browser's session does not.** Behind
+the gate a row's routes take the `Authorization` header off, with no
+exception, so the application is not handed the password of a client that
+signed in by Basic (cluster-infra.md §2). A browser's session at the portal
+is one cookie for the whole zone, which the browser sends to every name of
+it. Each application there is sent it beside the cookies of its own, gated
+or not, and that is as intended ([threat-model.md](../threat-model.md) §4).
 
 **Whether a name is gated and how its record is published are
 independent**: the gate is a filter on each of the row's routes, which

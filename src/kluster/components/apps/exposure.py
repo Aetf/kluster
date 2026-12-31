@@ -36,7 +36,7 @@ and a client that names it with no port at a `PortRedirect` to that port, as
 the discovery server is (Aetf/kluster-ops#723,
 `kluster.components.cilium.gateways.refuse_passthrough`). A gated row's
 routes ask the portal first (`gate_filter`, `PORTAL`, `_gate_at`) and then take
-off what the client signed in there with (`_filters`), and every
+off the `Authorization` header that it read (`_filters`), and every
 route that forwards a request without a gate removes the portal's identity
 headers from it, since nothing but the client writes them there
 (`identity_stripped`, `Portal`).
@@ -193,13 +193,10 @@ class Portal:
         reads the first element, so a client outside names any address it
         likes. The portal's access rules and its regulation key on no
         client network while the header is forwarded this way.
-    -   **The client's credential stays on the request** that the filter
-        passes: the `Authorization` header, with the password of a client
-        that signed in by Basic, and the cookie of a browser's session at the
-        portal. Whoever holds either opens whatever else that account opens,
-        so `route` takes them off after the gate (`_filters`): the header
-        from every request, and the cookies unless the row says that its
-        application keeps one of its own (`Route.cookies`).
+    -   **The client's password stays on the request** that the filter
+        passes, in the `Authorization` header of a client that signed in by
+        Basic. Whoever holds it opens whatever else that account opens, so
+        `route` takes the header off after the gate (`_filters`).
     """
 
     namespace: str
@@ -317,16 +314,13 @@ def _filters(row: Route, gateway: str) -> list[crds.gateway.v1.HTTPRouteSpecRule
     read by then: Envoy's router, which removes it, is the last filter of the
     chain that the gate's is in. On a side with no gate the header is the
     application's own to read, and what is removed is the portal's identity
-    headers. The cookies go on every side of a gated row alike, but of one
-    that says what its application keeps there (`Route.cookies`): the
-    portal's session is the whole zone's, so a browser signed in there sends
-    it to a side that is `Ungated` as well.
+    headers. The cookies are left on at every side, the portal's session
+    among them (dns.md §5).
     """
     gate = _gate_at(row, gateway)
-    cookies = () if row.gate is None or row.cookies else ('cookie',)
     if gate is None:
-        return [_removing((*PORTAL.identity_headers, *cookies))]
-    return [gate_filter(gate), _removing(('authorization', *cookies))]
+        return [identity_stripped()]
+    return [gate_filter(gate), _removing(('authorization',))]
 
 
 def check_allow(
@@ -491,10 +485,10 @@ def route(
     (rfc-007 §5.2). **The gate is the row's**: a gated row puts the
     authentication filter ahead of the backend on each of these routes, the
     home's as the internet's, but the one of a side that is `Ungated`
-    (`_gate_at`, dns.md §5), and each of a gated row's routes takes off the
-    credentials that a client signs in at the portal with (`_filters`). Every
-    route that forwards a request without a gate removes the portal's
-    identity headers from it (`identity_stripped`).
+    (`_gate_at`, dns.md §5), and behind the filter the route takes off the
+    `Authorization` header (`_filters`). Every route that forwards a request
+    without a gate removes the portal's identity headers from it
+    (`identity_stripped`).
     A `Bare` home side adds one more route on `lan-gw`: the row's bare label
     alone, at that Gateway's plain HTTP listener for it (`bare_listener`),
     answered with a redirect to the name in the row's first zone over HTTPS,

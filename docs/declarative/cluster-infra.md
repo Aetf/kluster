@@ -1795,19 +1795,13 @@ All decided behavior from architecture.md §3, expressed as config:
     counts a wrong password under the account's own name, as the
     portal's sign-in does, whichever name the client sent, the account's
     mail address among them.
-    **What a client signs in at the portal with stops at the gate**,
+    **The password of a client that signs in by Basic stops at the gate**,
     since whoever holds it opens all that the account opens. Each gated
     route takes the `Authorization` header off once the gate has read it,
     so no application behind a gate has a sign-in of its own by that
     header. A browser's session at the portal is one cookie for the whole
-    zone, and it travels in one header with whatever cookie the
-    application keeps. A route takes a header off by its name, whole, and
-    the Envoy that Cilium ships has no substitution that picks one cookie
-    out of it. A gated row's requests therefore lose every cookie, but
-    where the row says what its application keeps in one
-    (`Route.cookies`, dns.md §5), and that application is handed the
-    session with it. What would take the session alone, and what that
-    costs, is [threat-model.md](../threat-model.md) §4.
+    zone, and every application of the zone is sent it, as intended
+    ([threat-model.md](../threat-model.md) §4).
     Bootstrap verification: confirm the filter **fails closed** when
     Authelia is unreachable
     (fail-open was reported against early builds, cilium#47178), and
