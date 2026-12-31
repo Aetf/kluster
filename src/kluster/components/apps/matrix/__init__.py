@@ -32,13 +32,26 @@ configuration, which is a ConfigMap.
 **The server starts after the portal** (`kluster.components.apps.startup`).
 It fetches the portal's discovery document from `issuer` at every start, and
 then the key set the document names, and exits when either fails
-(`src/service/oidc/mod.rs` and `src/service/manager.rs` upstream, at v26.9.1).
+(`src/service/oidc/mod.rs` and `src/service/manager.rs` upstream, at v26.11.1).
 So a pod that starts during a portal outage waits, and keeps the homeserver
 and its federation down until the portal answers.
 
+**A release can move the database to a newer schema, which it does as it
+first starts, and a release before it then refuses the database**
+(`src/service/migrations.rs` upstream). So a revert of the pin alone leaves
+the server down, and the way back is the claim made again from a copy taken
+ahead of the deploy (operations.md §3.8). A start that is killed on the way
+goes on at the next one.
+
+**It takes the address of a client from the proxy's header**
+(`accepted_ip_sources`), which its limit on requests without a session counts
+by. It believes the header from whoever sends it, so a client that reaches the
+Gateway around the proxy names any address it likes, and escapes the limit.
+Nothing else is granted by an address.
+
 **Its first start on a restored claim does nothing about its peers.** The
 server keeps one count in its database (`src/service/globals/data.rs`
-upstream, at v26.9.1): a client's sync token is a value of it, and so is the
+upstream, at v26.11.1): a client's sync token is a value of it, and so is the
 ID of each message to a device of another server. A restored server counts on
 from its copy's value. So a client that is ahead of it is never sent what the
 server wrote before the client came back, and the to-device messages among
@@ -286,13 +299,23 @@ def _server(
         # on the worker and 256 on a control plane, and its other caches scale
         # by CPUs too. A cache fills only with what the server reads, and the
         # database is tens of MB, so its working set is the shape of its need:
-        # the request is its peak over the soak, and the memory limit leaves
-        # the caches room to grow with the database.
+        # the request is its peak over the soak. The memory limit is for the
+        # first start of a release that reads every event, as its reason says,
+        # and leaves the caches room to grow with the database.
         # Its CPU is a few millicores, and the limit is for a start that
         # migrates or compacts the database within the startup probe's ten
         # minutes.
         resources=Resources(
-            Memory(request=80, limit=512),
+            Memory(
+                request=80,
+                limit=1024,
+                reason=(
+                    'its reading holds no first start of a release that reads every event of the database, which '
+                    'holds them in memory: that of 26.11.1 took 600 MiB of its own over 230,000 events in 119 MiB '
+                    'of tables, and under 512 MiB it was killed after it had answered, and the server came through '
+                    'only at the start after that'
+                ),
+            ),
             # Raising this changes no cache: they follow the node's CPUs.
             Cpu(request=10, limit=1000),
             Measured(

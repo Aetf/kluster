@@ -23,6 +23,7 @@ import re
 import tomllib
 import urllib.parse
 import uuid
+from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import Any
 
@@ -59,7 +60,7 @@ SERVER = 'matrix'
 
 #: The path continuwuity sends a browser back to after the portal's sign-in,
 #: under its base URL: its route prefix and the OIDC completion route
-#: (`src/service/oidc/mod.rs` at v26.9.1).
+#: (`src/service/oidc/mod.rs` at v26.11.1).
 UPSTREAM_REDIRECT_PATH = '/_continuwuity/oidc/complete'
 
 
@@ -391,26 +392,26 @@ def issuer_files() -> dict[str, str]:
     }
 
 
-def test_the_pinned_server_starts_and_signs_in_through_the_issuer_as_the_census_registers_it(
-    homeserver: Recorder,
-) -> None:
-    """The pinned image, run as the pod runs it beside a stub issuer, answers, and sends a browser to the portal as the row says.
+type Ask = Callable[..., str]
 
-    The authorization URL its login page links to carries the identifier as
-    the ported Secret holds it, unquoted, and the row's redirect address and
-    scopes, which holds the quoting, `client_secret_file`, the read-only root
-    and the redirect against continuwuity itself.
-    """
+
+@pytest.fixture(scope='module')
+def ask(homeserver: Recorder) -> Generator[Ask]:
+    """The pinned server, run as the pod runs it beside a stub issuer: the call asks it by `curl`, with the arguments it is given."""
     require_podman(WHY)
     server_image = pulled(pinned('matrix'))
     stub_image = pulled(pinned(STATIC_SERVER))
     pod = pod_of(homeserver, SERVER)
     run = uuid.uuid4().hex[:12]
     stub, server = (f'kluster-test-matrix-{role}-{run}' for role in ('issuer', 'server'))
-    # The stub's `curl` asks, from the network the server shares: retried
-    # while what it asks is not yet listening, a stop-loss on its start. An
-    # empty reply is not retried.
-    ask = ('exec', stub, 'curl', '--retry', '20', '--retry-connrefused', '--retry-delay', '1', '--silent', '--fail')
+
+    def curl(*arguments: str) -> str:
+        """What the stub's `curl` prints, from the network the server shares."""
+        return podman('exec', stub, 'curl', '--silent', *arguments)
+
+    # Asked again while what it asks is not yet listening, a stop-loss on its
+    # start. An empty reply is not asked again.
+    started = ('--fail', '--retry', '20', '--retry-connrefused', '--retry-delay', '1')
 
     with process_sessions.removing(server, stub, timeout=COMMAND_TIMEOUT):
         _ = podman(
@@ -424,7 +425,7 @@ def test_the_pinned_server_starts_and_signs_in_through_the_issuer_as_the_census_
         # version request and then close the login page's connection with no
         # reply. With the issuer up, it holds the login page until it has the
         # document, so its listener is all that is left to wait for.
-        _ = podman(*ask, f'{ISSUER}/.well-known/openid-configuration')
+        _ = curl(*started, f'{ISSUER}/.well-known/openid-configuration')
         create(
             server_image,
             pod,
@@ -436,8 +437,20 @@ def test_the_pinned_server_starts_and_signs_in_through_the_issuer_as_the_census_
             secrets={SecretKey(OIDC.name, key): plain for key, plain in PLAINTEXT.items()},
         )
         _ = podman('start', server)
-        version = podman(*ask, 'http://127.0.0.1:8008/_matrix/federation/v1/version')
-        page = podman(*ask, 'http://127.0.0.1:8008/_continuwuity/account/login')
+        _ = curl(*started, 'http://127.0.0.1:8008/_matrix/federation/v1/version')
+        yield curl
+
+
+def test_the_pinned_server_starts_and_signs_in_through_the_issuer_as_the_census_registers_it(ask: Ask) -> None:
+    """The pinned image answers, and sends a browser to the portal as the row says.
+
+    The authorization URL its login page links to carries the identifier as
+    the ported Secret holds it, unquoted, and the row's redirect address and
+    scopes, which holds the quoting, `client_secret_file`, the read-only root
+    and the redirect against continuwuity itself.
+    """
+    version = ask('--fail', 'http://127.0.0.1:8008/_matrix/federation/v1/version')
+    page = ask('--fail', 'http://127.0.0.1:8008/_continuwuity/account/login')
 
     links = [html.unescape(it) for it in re.findall(r'href="([^"]*)"', page) if html.unescape(it).startswith(ISSUER)]
     (authorization,) = links
@@ -447,3 +460,23 @@ def test_the_pinned_server_starts_and_signs_in_through_the_issuer_as_the_census_
     assert query['client_id'] == [PLAINTEXT['oidc_client_id']]
     assert query['redirect_uri'][0] in conventions.sso.redirect_uris(CLIENT)
     assert set(query['scope'][0].split()) == {scope.value for scope in CLIENT.scopes}
+
+
+def test_a_client_that_spends_its_requests_leaves_another_clients(ask: Ask) -> None:
+    """The pinned server counts requests with no session by the client's address, which Cloudflare names in `CF-Connecting-IP`.
+
+    Counted by the connection's, which is the proxy's for every client, one
+    client's requests would be refused for another's. The server gives an
+    address back one every two seconds, so the first client asks for many
+    more than its 30.
+    """
+
+    def statuses(address: str, count: int) -> set[str]:
+        printed = ask(
+            '--output', '/dev/null', '--write-out', '%{http_code}\n', '--header', f'CF-Connecting-IP: {address}',
+            f'http://127.0.0.1:8008/_matrix/client/v3/login?n=[1-{count}]',
+        )  # fmt: skip
+        return set(printed.split())
+
+    assert '429' in statuses('192.0.2.1', 200)
+    assert '429' not in statuses('192.0.2.2', 1)

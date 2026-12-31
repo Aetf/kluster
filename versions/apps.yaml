@@ -49,7 +49,7 @@ versions:image-static-site-git-sync: registry.k8s.io/git-sync/git-sync:v4.8.0@sh
 versions:image-splitpro: ghcr.io/oss-apps/splitpro:v2.1.5@sha256:efaa52b30d009573c4bf70e5711d6447536914469420db58680e1e6779acde6e
 # splitpro's database, on the `pg_cron` operand built in `docker/`.
 versions:image-splitpro-database: ghcr.io/aetf/pgcron-cnpg:17.10-standard-trixie@sha256:e8ed81d29bf838af718028acfc0b694eda412f18e23367c47a7658d9d1eb2b39
-versions:image-matrix: ghcr.io/continuwuity/continuwuity:v26.9.1@sha256:c9c62bc5c0a641f3f713945c701b069c7bc30d2612b54d4a5de80a5be19d5420
+versions:image-matrix: ghcr.io/continuwuity/continuwuity:v26.11.1@sha256:85e6ebbd27532cc71c7be3cd41357fb13c03ddf8cffce348eda396caf45e2fc2
 # syncthing, built by this repository (`docker/syncthing.conf`) from the
 # upstream release, and the step that merges the configuration the
 # component renders into the one the instance keeps. syncthing's digest is

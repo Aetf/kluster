@@ -10,6 +10,13 @@ server_name = {{ server_name | tojson }}
 address = "0.0.0.0"
 port = {{ port }}
 
+# Whose request it is: the address the proxy in front of the route names, or
+# the connection's own where a request came by no proxy. The connection's own
+# is the Gateway's for every client alike, and the server holds the requests
+# it takes with no session to a rate by address, so without this one client
+# could spend everybody's.
+accepted_ip_sources = ["cf_connecting_ip", "direct"]
+
 # The database and the media store, on the one claim.
 database_path = {{ database | tojson }}
 
