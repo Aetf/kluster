@@ -46,9 +46,8 @@ visible in a rendered resource. So the suite asserts them directly:
     a drop never asks for one, and neither does an allow that is a return leg
     itself;
 -   no two rows open the same port and transport at the device's WAN
-    address, so neither a forward nor the mapping this repository asks the
-    gateway for takes the gateway's own overlay member off its port, or the
-    other's;
+    address, so no forward takes the gateway's own overlay member off its
+    port, or another forward's;
 -   the site's gateway settings, adopted, never hand the provider an input
     it refuses on this controller, and every other input is owned or
     ignored;
@@ -1020,9 +1019,8 @@ def _wan_openings(
     """Each port a row opens at the device's own WAN address: the key that opens it, the transport and the port.
 
     Those are the forwards, which take a port of that address and send it
-    elsewhere; the mappings this repository asks the gateway's port-mapping
-    service for, which do the same; and the allows from `External` to
-    `Gateway`, which admit it to the device itself. A port of `None` is every
+    elsewhere, and the allows from `External` to `Gateway`, which admit it to
+    the device itself. A port of `None` is every
     port. Every row is read, a conditional one included, since a condition
     met later is the same collision arriving then.
     """
@@ -1030,12 +1028,6 @@ def _wan_openings(
     for row in census:
         if isinstance(row, unifi.Forward):
             openings += [(row.key, transport, row.port) for transport in TRANSPORTS[row.protocol]]
-        elif isinstance(row, unifi.PortMapping):
-            openings += [
-                (mapping.key, transport, mapping.port)
-                for mapping in row.requested
-                for transport in TRANSPORTS[mapping.protocol]
-            ]
         elif isinstance(row, unifi.Pair) and (row.source, row.destination) == (unifi.Zone.EXTERNAL, unifi.Zone.GATEWAY):
             openings += [
                 (policy.key, transport, policy.port)
@@ -1055,26 +1047,14 @@ def test_no_two_rows_open_the_same_port_at_the_wan_address() -> None:
     toward another host before the device's own socket saw it, and nothing
     would report it: the allow would read as in force while the member was
     relayed. Two forwards on one port is the same collision between hosts.
-
-    The homelab host's mapping is held to it as well
-    (`conventions.overlay.HOMELAB_PORT`), because the gateway's port-mapping
-    daemon does not catch the collision: its in-use check reads the device's
-    own sockets and the rules at the top of `PREROUTING`, and the
-    controller's forwards sit in chains of their own. So a mapping on a
-    forward's port would stand beside the forward with nothing refusing it.
-    On the gateway's own port it would be refused, and the host's daemon
-    would take the next port up, a working mapping on a port no reader
-    names.
     """
     rows = unifi.census()
     openings = _wan_openings(rows)
     # A loop is only a claim about what it visits: the collisions this case
     # exists for are between an allow and what sends a port elsewhere, on one
-    # transport, so both must be here, sharing one, the mapping among them.
-    elsewhere = {row.key for row in rows if isinstance(row, unifi.Forward)} | {
-        mapping.key for row in rows if isinstance(row, unifi.PortMapping) for mapping in row.requested
-    }
-    assert {key for key, _, _ in openings} >= elsewhere, 'a forward or a mapping opens nothing'
+    # transport, so both must be here, sharing one.
+    elsewhere = {row.key for row in rows if isinstance(row, unifi.Forward)}
+    assert {key for key, _, _ in openings} >= elsewhere, 'a forward opens nothing'
     assert {transport for key, transport, _ in openings if key in elsewhere} & {
         transport for key, transport, _ in openings if key not in elsewhere
     }, 'nothing sent elsewhere shares a transport with an allow to the gateway'

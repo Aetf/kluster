@@ -1257,11 +1257,11 @@ The entire stack is deployed via Pulumi using multiple providers:
     both families (§3.3), the ssh of a host the internet reaches (§5.3),
     the qbittorrent v6 zone allow (§3.5), **qbittorrent's v4 peer-port
     forward** (workloads.md §4 — an app-traffic inheritance), the allow
-    of ZeroTier's UDP to the gateway's own overlay member, and UPnP and
-    NAT-PMP for the server LAN alone, through which the homelab host's
-    member maps its port, with the fixed-IP reservations that hold the
-    host's address, the UPS card's, the workstation's wired and
-    Wi-Fi addresses, and the PS4's two (physical/gateway.md §4.2 rules 7
+    of ZeroTier's UDP to the gateway's own overlay member, the forward of
+    it to the homelab host's, and UPnP and NAT-PMP for the server LAN
+    alone, with the fixed-IP reservations that hold the homelab host's
+    address, the UPS card's, the workstation's wired and Wi-Fi
+    addresses, and the PS4's two (physical/gateway.md §4.2 rules 7, 13
     and 8). The peer-port forward is declared because qbittorrent runs on
     the worker, which `qbittorrentOnWorker` says (physical/gateway.md
     §4.2 rule 6). Provider selection: the UDM runs the

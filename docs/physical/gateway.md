@@ -3401,14 +3401,19 @@ Facts that shape it (decided 2026-08-24):
     gateway's peer listed as `RELAY`). The same day, run 44639021122's
     dial to the homelab host timed out after its join. Each passed when
     rerun. The homelab host is a NATed member, the one a run dials for
-    the libvirt session. Its daemon asks the gateway, through §4.2 rule
-    8's UPnP and NAT-PMP service, for a mapping of WAN UDP
-    `conventions.overlay.HOMELAB_PORT` to the same port on the host, and
-    pushes the mapped address to its peers, so a runner's first packet
-    reaches it on that port. While the mapping is lapsed (§4.2 rule 8)
-    the member is relayed until hole punching succeeds, and §3's "The
-    homelab member reads `RELAY`" tells which. The readings that tell
-    whether each path answers its member are
+    the libvirt session. UDP `conventions.overlay.HOMELAB_PORT` at the
+    home's IPv4 address is forwarded to it (§4.2 rule 13), so a packet
+    to that port reaches it at any moment. A runner learns the port
+    from the host or from a root, and its first packets go by a root,
+    to an endpoint which that root has heard the host from. That is not
+    always the forwarded port: the daemon binds two ports on each of the
+    host's addresses, in both families (homelab-host.md §4), and any
+    other endpoint is let in only while the gateway holds a flow from it
+    to that root. A first packet to one that has lapsed is lost, and the
+    join can then wait until the host contacts its roots again, which
+    ZeroTier does every 225 s. §3's "The homelab member reads `RELAY`"
+    tells the cases apart. The readings that tell whether each path
+    answers its member are
     [Aetf/kluster-ops#881](https://github.com/Aetf/kluster-ops/issues/881).
 
 ### 2.7 Managed DNS: the tunnel's resolver
@@ -4821,41 +4826,31 @@ unless the entry says otherwise.
     file, and is answered as "The console's offer unreadable".
 -   **The homelab member reads `RELAY`** — trigger: `ci-physical`'s
     join or at-failure reading lists `Aetf-Arch-Homelab=RELAY`. The
-    member's direct path is §4.2 rule 8's mapping, and the readings
+    member's direct path is §4.2 rule 13's forward, and the readings
     tell where it broke, in order:
-    -   **No mapping.** Neither the console's UPnP leases nor
-        `iptables -t nat -S MINIUPNPD` on the device hold a DNAT of UDP
-        `conventions.overlay.HOMELAB_PORT` to `HOMELAB_HOST`'s address
-        and port, and `conntrack` holds no entry from the runner's
-        address to the WAN address at that port. The mapping had
-        lapsed, and the host's daemon still pushed its address, so the
-        runner's packet met the WAN drop. A lapse heals within a
-        renewal period, 300 s; one that outlasts it is a refusal or a
-        service that stopped. A `miniupnpd` that does not run is the
-        controller's provisioning log's to explain, an opted-in network
-        or the WAN missing. One that runs logs the request it refused,
-        on secure mode or on port 0, the one port its access list
-        denies (§4.1). A diff on the
-        UPnP block in the weekly drift run's refreshed preview is a
-        console change to the site's switches, which `pulumi up
-        --refresh` puts back (framework/ci.md §3.2), and a server LAN that
-        no longer opts in is `gateway-health`'s finding, "UPnP answers
-        other networks than rule 8 names". A
-        daemon that answers points at the host: `ss -lunp` there shows
-        `zerotier-one` on both its ports, `HOMELAB_PORT` among them.
-    -   **A mapping on another port.** Another device on the server LAN
-        held `HOMELAB_PORT` at the WAN address, and the lease list names
-        it. The mapping works on a port no reader names, so the finding
-        is against `HOMELAB_PORT`'s value.
-    -   **The mapping held, and `conntrack` holds the runner's entry**, to
-        the WAN address at `HOMELAB_PORT` and translated to the host. The
-        mapping admitted the packet and the direct path was still not
+    -   **No forward.** `iptables-save -t nat` on the device holds no
+        DNAT of UDP `conventions.overlay.HOMELAB_PORT` to
+        `HOMELAB_HOST`'s address and port outside the `MINIUPNPD`
+        chain, whose own rule for that port is the mapping the host asks
+        for as well (§4.2 rule 8). The forward was changed or paused in
+        the console, which the weekly drift run's refreshed preview shows
+        as a diff and `pulumi up --refresh` puts back (framework/ci.md
+        §3.2), or a firmware release renders it in another form.
+    -   **The daemon does not listen.** `ss -lunp` on the host shows no
+        `zerotier-one` on `HOMELAB_PORT`. The host's `local.conf` is not
+        as homelab-host.md §4 has it, or the service is down.
+    -   **The forward stands, and `conntrack` holds the runner's entry**,
+        to the WAN address at `HOMELAB_PORT` and translated to the host.
+        The NAT translated the packet, but the direct path was not
         chosen: the cause is past the NAT, in the filter's admission of
-        the mapped packet, the uplink or the daemon.
-    -   **The mapping held, and no entry from the runner.** The runner
-        never learned the mapped address. The host's daemon pushes it on
-        its 30 s bind refresh, so a join in the first seconds after the
-        daemon started can miss it.
+        the packet, the uplink or the daemon.
+    -   **The forward stands, and there is no entry from the runner.** The
+        runner never learned the address: its first packets went by a
+        root to an endpoint of the host that the gateway no longer lets
+        in (§2.6). As a rule it learns it when the host contacts its
+        roots again, within 225 s. `conntrack -L -p udp -s <address>` on
+        the device, with `HOMELAB_HOST`'s address, shows which of the
+        host's flows to them stand.
 
 ## 4. Firewall target state
 
@@ -4956,8 +4951,10 @@ out.
         delegated prefix. The chain accepts `RELATED,ESTABLISHED`, drops
         `INVALID` and then drops everything. Those are the controller's
         predefined policies on `External → Internal`. Ahead of them stand
-        the ways in to a host's ssh, §4.2 rule 10: in IPv6 the census's
-        allow, and in IPv4 the one the controller adds for each forward.
+        the ways in to a host's ssh, §4.2 rule 10, and to the homelab
+        host's overlay member, rule 13: in IPv6 the census's allow, for
+        the ssh alone, and in IPv4 the one the controller adds for each
+        forward.
     -   **The cluster VLAN** has `UBIOS_WAN_CUSTOM1_USER`, by
         `UBIOS_CUSTOM1_subnets` and `UBIOS_ALL_NETv6_br7`. It holds the
         same rules, and ahead of them in IPv6 the allows of §4.2 rules 5
@@ -4988,7 +4985,7 @@ out.
     which ends in an unconditional `ACCEPT` in both families. The
     device's IPv4 `nat` table holds no DNAT but the DNS redirects, the
     port-mapping daemon's, an item below, and those of the census's
-    forwards (§4.2 rules 6, 9 and 10).
+    forwards (§4.2 rules 6, 9, 10 and 13).
     The gateway's ZeroTier member runs in the device's own network
     namespace and holds the WAN address itself, and §4.2 rule 7 is the
     `External → Gateway` allow of UDP to the one port its daemon binds,
@@ -5606,7 +5603,7 @@ return leg itself, and the controller stores the shape with the flag off
 6.  **qbittorrent v4 peer-port forward** — target the worker at
     `192.168.70.10`, on the same row's port and transports as the
     pinhole. The census's other forwards are those of
-    rules 9 and 10. The cluster's management needs none: it rides
+    rules 9, 10 and 13. The cluster's management needs none: it rides
     the NLB, and the runs reach the home over the overlay. The target is the
     worker's node address because that is the address the application's
     outbound peer traffic wears, masqueraded to its node
@@ -5619,11 +5616,13 @@ return leg itself, and the controller stores the shape with the flag off
     `Pulumi.physical.yaml`. With the key unset, no forward is declared.
     A mapping a server-LAN device asks for on the port stands beside
     the forward, since the gateway's port-mapping daemon does not
-    refuse a mapping on a forward's port (rule 7), so which of the two
-    answers the port is the order of their chains, and nothing reports
-    it. The legacy qbittorrent asks for one from the homelab host while
-    it runs, so what holds the port is read, and cleared, before the
-    key is set (cluster/migration.md §2, Wave D).
+    refuse a mapping on a forward's port: its in-use check reads the
+    device's own sockets and the rules at the top of `PREROUTING`, and
+    the controller's forwards sit in chains of their own. So which of
+    the two answers the port is the order of their chains, and nothing
+    reports it. The legacy qbittorrent asks for one from the homelab
+    host while it runs, so what holds the port is read, and cleared,
+    before the key is set (cluster/migration.md §2, Wave D).
 7.  **External → Gateway: ZeroTier's UDP to the gateway's overlay
     member**, both families, on `conventions.overlay.UDM_PORT` alone,
     the one port its daemon binds (§1), with no address on
@@ -5638,19 +5637,11 @@ return leg itself, and the controller stores the shape with the flag off
     and why that passes is threat-model.md §2.8.
 
     **No two rows open the same port and transport at the WAN
-    address**, the forwards, the allows to Gateway and the mapping rule
-    8 asks for being the rows that do. A forward on this port would
-    rewrite the packets meant for the gateway's own daemon toward
-    another host, the allow reading as in force while the member is
-    relayed, and `tests/test_unifi.py` holds the relation over the
-    census. The mapping is held to it because the gateway's
-    port-mapping daemon does not catch the collision: its in-use check
-    reads the device's own sockets and the rules at the top of
-    `PREROUTING`, and the controller's forwards sit in chains of their
-    own. So a mapping on a forward's port would stand beside the forward
-    with nothing refusing it, and one on this port would be refused, the
-    host's daemon taking the next port up, a working mapping on a port
-    no reader names.
+    address**, the forwards and the allows to Gateway being the rows
+    that do. A forward on this port would rewrite the packets meant for
+    the gateway's own daemon toward another host, the allow reading as
+    in force while the member is relayed, and `tests/test_unifi.py`
+    holds the relation over the census.
 8.  **UPnP and NAT-PMP for the server LAN alone, and the reservations
     that hold the homelab host's address, the UPS card's, the XPS
     workstation's and the PS4's.** The service is on when the
@@ -5733,37 +5724,16 @@ return leg itself, and the controller stores the shape with the flag off
     controller sets no limit on how many mappings there are or how long
     they last.
 
-    **The one mapping this repository asks for** is the homelab
-    member's: UDP `conventions.overlay.HOMELAB_PORT` at the WAN address
-    to the same port on `conventions.homelab.HOMELAB_HOST`. The host's
-    daemon binds that port as its third and asks for the same number
-    outside (homelab-host.md §4). On a refusal it walks up from it, and
-    it takes whatever external port a NAT-PMP answer names, so the
-    mapped port is `HOMELAB_PORT` unless another device on the server
-    LAN already holds that port at the WAN address. It pushes the mapped
-    address to its peers on each bind refresh, every 30 s, so a
-    runner's first packet reaches the member (§2.6). The DNAT, its
-    filter admission and the masquerade that keeps the host's
-    third-port flows on that port are what the gateway's daemon renders
-    for the mapping. The mapping is no controller object, and the row
-    names it (`PortMapping` in `components/gateway/unifi.py`) because
-    it holds a port at the WAN address, which rule 7's relation reads.
-    Every other device on the server LAN may map ports for itself as
-    well, and over IPv6 ask for a pinhole, which the daemon's IPv6
-    chain holds (§4.1). What it opens is its own, and why that exposure
-    is accepted is threat-model.md §2.8–§2.9.
-
-    **A lapsed mapping** goes unreported by the host: its daemon keeps
-    pushing the last mapped address after the gateway stops holding it,
-    and a runner's packet to that address meets the WAN drop. A lapse
-    inside one renewal period heals at the next. One that outlasts it
-    means the gateway refuses the renewal, or no longer serves port
-    mapping on the server LAN: a console change to the site's UPnP
-    block, which the drift run's preview shows since it is owned, or to
-    the server LAN's opt-in, which `gateway-health` reports; a
-    provisioning that did not start the daemon; or a firmware upgrade
-    that changed how the service is rendered. §3's "The homelab member
-    reads `RELAY`" is the reading.
+    **No row names a mapping**, since what a device asks for is its own
+    and lives as long as the device renews it. Every device on the server
+    LAN may map ports for itself, and over IPv6 ask for a pinhole, which
+    the daemon's IPv6 chain holds (§4.1). What it opens is its own, and
+    why that exposure is accepted is threat-model.md §2.8–§2.9. The
+    homelab host's overlay daemon is one of them: it asks for the port
+    that rule 13 forwards to it (homelab-host.md §4). The two stand side
+    by side and lead to the same port of the same host, so neither
+    changes what the other admits, and a mapping that lapses closes
+    nothing.
 
     **Removal** is the block declared absent, the row's `networks`
     emptied, and applied, never the row dropped: the settings resource
@@ -5773,14 +5743,13 @@ return leg itself, and the controller stores the shape with the flag off
     no longer names the server LAN.
 
     **The reservation** keys the host's MAC, on the server LAN's network
-    object, to `HOMELAB_HOST`'s address, so the DHCP server hands the host that
-    address and no other: a `unifi.User` with a fixed IP. A secure-mode
-    mapping goes to whatever address the host holds. Were a lease to
-    move it, the old mapping would hold the port until it lapsed and the
-    host's daemon would take the next port up, an endpoint no reader
-    names. The address is the
-    one the host's lease holds, so the reservation moves nothing. It takes over the client the controller
-    already knows by the MAC. A destroy calls nothing on the controller
+    object, to `HOMELAB_HOST`'s address, so the DHCP server hands the
+    host that address and no other: a `unifi.User` with a fixed IP. The
+    forwards of rules 10 and 13 name that address, and were a lease to
+    move the host, they would lead to nothing or to another device. The
+    address is the one the host's lease holds, so the reservation moves
+    nothing. It takes over the client the controller already knows by
+    the MAC. A destroy calls nothing on the controller
     (`skip_forget_on_destroy`): the client keeps its name, note and
     fixed IP. So removing the row, or a MAC change that replaces it,
     leaves the reservation in force until it is cleared in the console,
@@ -5788,13 +5757,13 @@ return leg itself, and the controller stores the shape with the flag off
     shows the client by the first label of
     `conventions.homelab.HOMELAB_HOST_NAME`, the host's DHCP hostname
     (whose retiring `home.arpa` spelling stays as a transitional rewrite
-    until clients move to `homelab.h.ucw.phd`, declarative/dns.md §4). A reservation is keyed on the network object
-    whose id the census records (`CONTROLLER_NETWORKS` in
-    `components/gateway/unifi.py`, from
-    `conventions.gateway.UNIFI_NETWORK_SERVER_LAN_ID`), looked up by that
-    id, so a site that holds no such object fails the preview by name,
-    and a reservation on another site network is refused when the row is
-    built.
+    until clients move to `homelab.h.ucw.phd`, declarative/dns.md §4). A
+    reservation is keyed on the network object whose id the census
+    records (`CONTROLLER_NETWORKS` in `components/gateway/unifi.py`,
+    from `conventions.gateway.UNIFI_NETWORK_SERVER_LAN_ID`), looked up
+    by that id, so a site that holds no such object fails the preview by
+    name, and a reservation on another site network is refused when the
+    row is built.
 
     **The UPS card's reservation** keys the card's MAC to
     `conventions.UPS_CARD`'s address on the server LAN, where the card
@@ -6056,6 +6025,21 @@ return leg itself, and the controller stores the shape with the flag off
     before the rows are made, it is the command that fails, and nothing is
     applied until it is mended. Where one has none that had one before,
     the way back is taken, for all three.
+
+13. **The homelab host's overlay member: ZeroTier's UDP from the
+    internet**, a forward of `conventions.overlay.HOMELAB_PORT` at the
+    home's IPv4 address to the same port on
+    `conventions.homelab.HOMELAB_HOST`, from any address, since a peer
+    may be anywhere. **UDP only**, as in rule 7: a daemon's control API
+    is TCP. The host sits behind the gateway's NAT, so without the
+    forward a packet from a new peer reaches it only on a flow the host
+    has opened, for as long as the gateway holds that flow. The forward
+    depends on no such time, and stands whether the host's daemon runs
+    or not. The port is not `UDM_PORT`, which the gateway's own daemon
+    holds at the WAN address (rule 7). A forward is of IPv4: this rule
+    says nothing of the host's IPv6 addresses, toward which §4.1's drop
+    stands. What it exposes is ZeroTier's own surface, as rule 7's
+    (threat-model.md §2.8).
 
 Nothing else is declared. The WAN address also answers on whatever a
 device on the server LAN maps for itself through rule 8, and such a

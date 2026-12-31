@@ -1770,17 +1770,18 @@ because `qbittorrentOnWorker` says qbittorrent runs on the worker, the
 forward to the worker in IPv4, neither of which waits for anything
 (physical/gateway.md §4.2 rule 9), **the ssh of each host the internet
 reaches by it** (`conventions.hosts`), by a forward in IPv4 and an allow
-toward the host's network in IPv6 (rule 10 there), the
+toward the host's network in IPv6 (rule 10 there), **the overlay port of
+the homelab host**, `conventions.overlay.HOMELAB_PORT`, by a forward in
+IPv4 (rule 13 there), no two of the forwards and the allow to the
+Gateway zone opening one port and transport at the WAN address, the
 **site's UPnP settings**, an adopted controller object of which the
 census owns that block alone, with the cluster network's opt-in
 declared off and the server LAN's held in the console, which
 `gateway-health` reads (physical/gateway.md §4.2 rule 8), and the
 **fixed-IP reservations** that hold the homelab host's address,
-`conventions.homelab.HOMELAB_HOST`, which its overlay member maps
-`conventions.overlay.HOMELAB_PORT` to, no two of the forwards, that
-mapping and the allow to the Gateway zone opening one port and
-transport at the WAN address, the UPS card's address,
-`conventions.UPS_CARD`, which the relay of its route dials, the XPS
+`conventions.homelab.HOMELAB_HOST`, which two of the forwards name, the
+UPS card's address, `conventions.UPS_CARD`, which the relay of its route
+dials, the XPS
 workstation's wired dock and built-in Wi-Fi addresses,
 `conventions.XPS_WIRED` and `conventions.XPS_WIFI` (`SiteDevice` entries
 with no derived ULA, holding the LAN answers of `xps.h.ucw.phd`), and

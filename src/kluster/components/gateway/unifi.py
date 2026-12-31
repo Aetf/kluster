@@ -451,16 +451,6 @@ CONSOLE_HELD: frozenset[conventions.SiteNetwork] = frozenset({conventions.SERVER
 
 
 @dataclass(frozen=True)
-class RequestedMapping:
-    """A port a host of this repository asks the gateway to map for itself, the same number outside as on the host."""
-
-    key: str
-    protocol: Literal['tcp', 'udp', 'tcp_udp']
-    port: int
-    host: conventions.SiteHost
-
-
-@dataclass(frozen=True)
 class PortMapping:
     """The gateway's UPnP and NAT-PMP service, for the devices of `networks` alone.
 
@@ -475,16 +465,13 @@ class PortMapping:
     VLAN, whose opt-in the census declares, and the networks of
     `CONSOLE_HELD`. A row naming any other network is refused.
 
-    `requested` is the mappings this repository's own hosts ask for, which
-    are run-time state of the device's port-mapping daemon rather than
-    controller objects; a mapping on a network the row does not opt in is
-    refused. `key` is the settings resource's name after the component's,
-    part of its URN.
+    What the devices map for themselves is run-time state of the device's
+    port-mapping daemon, and no row names it. `key` is the settings
+    resource's name after the component's, part of its URN.
     """
 
     key: str
     networks: tuple[conventions.SiteNetwork, ...]
-    requested: tuple[RequestedMapping, ...] = ()
 
     def __post_init__(self) -> None:
         held = {conventions.CLUSTER_VLAN, *CONSOLE_HELD}
@@ -493,12 +480,6 @@ class PortMapping:
                 raise ValueError(
                     f'the port mapping {self.key!r} opts in the {network.name} network, '
                     'whose opt-in the census neither declares nor holds in the console'
-                )
-        for mapping in self.requested:
-            if mapping.host.network not in self.networks:
-                raise ValueError(
-                    f'the mapping {mapping.key!r} is asked for on the {mapping.host.network.name} network, '
-                    f'which {self.key!r} does not opt in'
                 )
 
 
@@ -847,21 +828,18 @@ _BASE_CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
         port=conventions.GATEWAY_PORTS.https,
         to=conventions.HOMELAB_NODE_IPV4,
     ),
-    # Rule 8: UPnP and NAT-PMP for the server LAN alone, where the homelab
-    # host's overlay member asks for its mapping.
-    PortMapping(
-        key='port-mapping',
-        networks=(conventions.SERVER_LAN,),
-        requested=(
-            RequestedMapping(
-                key='homelab-overlay-member',
-                protocol='udp',
-                port=conventions.overlay.HOMELAB_PORT,
-                host=conventions.HOMELAB_HOST,
-            ),
-        ),
+    # Rule 13: ZeroTier's UDP to the homelab host's overlay member. UDP alone,
+    # as rule 7's.
+    Forward(
+        key='homelab-overlay-member',
+        title='inbound homelab overlay member',
+        protocol='udp',
+        port=conventions.overlay.HOMELAB_PORT,
+        to=conventions.HOMELAB_HOST.v4,
     ),
-    # Rule 8: the homelab member's mapping's address, held, under the name the
+    # Rule 8: UPnP and NAT-PMP for the server LAN alone.
+    PortMapping(key='port-mapping', networks=(conventions.SERVER_LAN,)),
+    # Rule 8: the address rule 13's forward names, held, under the name the
     # device plane answers for the host.
     Reservation(
         key='homelab-host',

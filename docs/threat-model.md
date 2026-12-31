@@ -541,10 +541,10 @@ attacks.** The controls:
     ([physical/gateway.md](physical/gateway.md) §4.1, which names the
     reading behind each direction and says which drop was tried from
     outside). Census rows admit ZeroTier's UDP to the gateway's overlay
-    member and the worker's peer port (physical/gateway.md §4.2 rules 7
-    and 5), and at the gateway's own IPv6 addresses the predefined chain
-    also admits neighbor discovery and packets to its DHCPv6 client's
-    port;
+    member and to the homelab host's, and the worker's peer port
+    (physical/gateway.md §4.2 rules 7, 13 and 5), and at the gateway's
+    own IPv6 addresses the predefined chain also admits neighbor
+    discovery and packets to its DHCPv6 client's port;
 -   at the home site TCP 443 is open on two addresses, the home's IPv4
     address and the worker's global IPv6 one (physical/gateway.md §4.2
     rule 9), and both lead to one Gateway, `wan-gw`. It answers the names
@@ -569,7 +569,7 @@ attacks.** The controls:
     (framework/dispatch.md §1).
 
 **Both ZeroTier ports pass these controls**: the gateway's, and the one
-the homelab host's member maps. ZeroTier authenticates every packet against its sender's identity before
+forwarded to the homelab host's member. ZeroTier authenticates every packet against its sender's identity before
 it acts on it, and a sender reaches a network's traffic only as a member
 Central has authorized. Each member runs a maintained release: the
 gateway's, the one its digest-pinned image carries; the homelab host's,
@@ -589,10 +589,10 @@ reachable without the port:
 
 Both ports are open to UDP alone, so neither daemon's control API, TCP
 on its primary port, is reached from the internet: the gateway's stays
-behind the drop, and nothing maps the host's. The gateway's port is
-ZeroTier's default, and deliberately so; the homelab host's is its third
-port, the one its daemon asks to be mapped (physical/gateway.md §4.2
-rule 8).
+behind the drop, and nothing forwards the host's. The gateway's port is
+ZeroTier's default, and deliberately so; the homelab host's is another,
+since one address of the home serves both (physical/gateway.md §4.2
+rule 13).
 
 A port moved to an unusual number quiets a log. It is not a control.
 
@@ -1176,10 +1176,11 @@ A connection the internet opens toward a home network meets a drop
 there, in IPv6 as in IPv4: the end of the controller's predefined
 policies, which admit replies alone. That is read off the rules the
 gateway holds ([physical/gateway.md](physical/gateway.md) §4.1). What
-goes round the drop is the worker's peer port, the home site's front and
-the ssh of a host the internet reaches, which census rows declare
-(physical/gateway.md §4.2 rules 5, 9 and 10, and rule 6 for the peer port
-in IPv4 once it is declared), and what a device
+goes round the drop is the worker's peer port, the home site's front, the
+ssh of a host the internet reaches and the overlay port of the homelab
+host, which census rows declare (physical/gateway.md §4.2 rules 5, 9, 10
+and 13, and rule 6 for the peer port in IPv4 once it is declared), and
+what a device
 on the server LAN opens for itself: the accepts of the gateway's
 port-mapping daemon stand ahead of the drop, each for one address and port of the device that asked, as many as it
 asks for, its global IPv6 address included (§2.8). What is open at the
