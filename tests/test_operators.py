@@ -14,7 +14,8 @@ cluster runs applies here to DaemonSets the way the operator writes its own.
 A VolSync mover runs at the held class, which a policy of the same kind sets
 on the Job VolSync makes for it, applied here by the same API server.
 The operator's serving certificate is held to a subject the chart gives it none
-of, until the chart gives it one.
+of, until the chart gives it one, and the plugin's object is replaced with its
+image, until the operator rewrites a DaemonSet that stands.
 
 Literals written here are upstream contracts: the charts' value names, the
 label the GPU plugin chart's `NodeFeatureRule` sets. What the program derives
@@ -41,7 +42,9 @@ from control_plane import CASE_TIMEOUT, READY_TIMEOUT, SERVER_PINS, ApiServer, r
 from k8s_base_installation import Run, applied
 
 from kluster import conventions
+from kluster.components import gpu
 from kluster.components.apps import storage
+from kluster.lib.versions import Versions, read_versions
 
 pytestmark = pytest.mark.images(*SERVER_PINS)
 
@@ -180,30 +183,38 @@ def serving_certificate(**spec: Any) -> dict[str, Any]:
     }
 
 
-def installed(applied: Run, rendered: dict[str, Any]) -> dict[str, Any]:
-    """`rendered`, an object of the operator's chart, as the transforms the program installs that chart with leave it."""
-    props: dict[str, Any] = rendered
-    for transform in applied.monitor.transforms_of(INTEL_OPERATOR, CHART):
+@dataclass(frozen=True)
+class Transformed:
+    """An object of a chart, as the transforms the program installs the chart with leave it."""
+
+    props: Mapping[str, Any]
+    opts: pulumi.ResourceOptions
+
+
+def transformed(applied: Run, chart: str, rendered: Mapping[str, Any]) -> Transformed:
+    """`rendered`, an object `chart` renders, through the transforms the program installs that chart with."""
+    left = Transformed(rendered, pulumi.ResourceOptions())
+    for transform in applied.monitor.transforms_of(chart, CHART):
         result = transform(
             pulumi.ResourceTransformArgs(
                 custom=True,
-                type_=f'kubernetes:{props["apiVersion"]}:{props["kind"]}',
-                name=f'{INTEL_OPERATOR}:{props["metadata"]["name"]}',
-                props=props,
-                opts=pulumi.ResourceOptions(),
+                type_=f'kubernetes:{rendered["apiVersion"]}:{rendered["kind"]}',
+                name=f'{chart}:{rendered["metadata"].get("name")}',
+                props=left.props,
+                opts=left.opts,
             )
         )
         assert not isinstance(result, Awaitable)
         if result is not None:
-            props = dict(result.props)
-    return props
+            left = Transformed(dict(result.props), result.opts)
+    return left
 
 
 def test_the_operators_serving_certificate_names_a_subject_and_is_otherwise_the_charts(applied: Run) -> None:
     """Its issuer is self-signed, so its issuer DN is its subject, which a common name fills (64 characters at most)."""
     rendered = serving_certificate()
 
-    spec = installed(applied, rendered)['spec']
+    spec = transformed(applied, INTEL_OPERATOR, rendered).props['spec']
 
     assert 0 < len(spec.pop('commonName')) <= 64
     assert spec == rendered['spec']
@@ -219,7 +230,45 @@ def test_a_chart_that_names_its_certificates_subject_is_refused_while_the_layer_
 ) -> None:
     """The layer's tripwire: the preview of the chart that no longer needs it fails, and the layer goes."""
     with pytest.raises(ValueError):
-        _ = installed(applied, serving_certificate(**named))
+        _ = transformed(applied, INTEL_OPERATOR, serving_certificate(**named))
+
+
+# -- The plugin made anew -------------------------------------------------------
+
+#: What a reader of another release of the operator looks for in its source, and what each finding decides.
+OPERATOR_TO_READ = """\
+Read each passage in the release's source, then add the release to `OPERATOR_READ`, or remove `made_anew` with its layer.
+
+-   Whether the operator still writes the plugin's resources and its `automountServiceAccountToken` only into a
+    DaemonSet it makes: `pkg/controllers/gpu/controller.go`, `UpdateDaemonSet`, beside what the embedded manifest
+    sets (`deployments/gpu_plugin/base/intel-gpu-plugin.yaml`). Once it writes them into one that stands, the layer
+    goes.
+-   Whether the DaemonSet still goes with the object: the owner reference of `createDaemonSet`,
+    `pkg/controllers/reconciler.go`.
+"""
+
+
+def test_the_operators_chart_is_a_release_the_plugins_replacement_was_read_at() -> None:
+    """A release that rewrites a DaemonSet that stands would leave the layer standing for nothing, unseen."""
+    version = Versions(read_versions(pinned_image.ROOT / 'versions')).chart['intel-device-plugins-operator'].version
+
+    assert version in gpu.OPERATOR_READ, (
+        f'the Intel operator {version} is none of the releases read, {", ".join(gpu.OPERATOR_READ)}.\n{OPERATOR_TO_READ}'
+    )
+
+
+def test_the_plugins_object_is_replaced_when_its_image_changes_and_nothing_else_of_its_chart_is(applied: Run) -> None:
+    """A new image comes with a whole DaemonSet, whose memory limit and mounts the operator writes only as it makes one."""
+    versions = {'GpuDevicePlugin': 'deviceplugin.intel.com/v1', 'NodeFeatureRule': 'nfd.k8s-sigs.io/v1alpha1'}
+
+    options = {
+        kind: transformed(applied, INTEL_GPU, {'apiVersion': version, 'kind': kind, 'metadata': {}, 'spec': {}}).opts
+        for kind, version in versions.items()
+    }
+
+    plugin, rule = options['GpuDevicePlugin'], options['NodeFeatureRule']
+    assert (plugin.replace_on_changes, plugin.delete_before_replace) == (['spec.image'], True)
+    assert (rule.replace_on_changes, rule.delete_before_replace) == (None, None)
 
 
 # -- Namespaces ---------------------------------------------------------------

@@ -35,6 +35,7 @@ Intel pins to it.
 
 Its chart's serving certificate names no subject, and takes none as a value,
 so a transform names one as the chart is installed (`named_certificate`).
+The `GpuDevicePlugin` is replaced when its image changes (`made_anew`).
 
 Both namespaces are `privileged` (cluster-infra.md §0), each with its reason
 at its declaration: NFD's worker reads the host through host paths, and the
@@ -52,6 +53,7 @@ sets it on that DaemonSet as the operator writes it (`plugin_priority`).
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, TypedDict, cast
@@ -82,6 +84,7 @@ __all__ = (
     'GPU_NODE_LABEL',
     'GPU_PLUGIN',
     'GPU_RESOURCE',
+    'OPERATOR_READ',
     'PLUGIN_PRIORITY_POLICY',
     'GpuPodFields',
     'GpuRequest',
@@ -90,6 +93,7 @@ __all__ = (
     'PluginPriority',
     'gpu_request',
     'gpu_values',
+    'made_anew',
     'named_certificate',
     'nfd_values',
     'operator_values',
@@ -279,7 +283,7 @@ _SHARE_CAP = 8
 #
 # The layer `plugin_priority` describes. Removing it deletes:
 #
-# -   this section, from here to `NodeFeatureDiscovery`;
+# -   this section, from here to `named_certificate`'s;
 # -   its four names in `__all__` (`PLUGIN_PRIORITY_POLICY`, `PluginPriority`,
 #     `plugin_daemonset`, `plugin_priority`), and the imports only it uses:
 #     `json`, `dataclass` and `pulumi_kubernetes`;
@@ -411,14 +415,17 @@ def plugin_priority(resource_name: str, *, plugin: str, opts: pulumi.ResourceOpt
 #
 # The layer `named_certificate` describes. Removing it deletes:
 #
-# -   this section, from here to `NodeFeatureDiscovery`;
+# -   this section, from here to `made_anew`'s;
 # -   its name in `__all__`, and the imports only it uses: `Mapping`, `Any`
 #     and `cast`;
 # -   in `IntelGpuPlugin`, the `transforms` the operator's chart is installed
 #     with;
 # -   the module docstring's paragraph on the serving certificate;
-# -   the section on it in `tests/test_operators.py`, with the imports only it
-#     uses, `Awaitable` and `pulumi`, and its sentence in the module docstring.
+# -   the section on it in `tests/test_operators.py`, but for `transformed`,
+#     and its clause in the module docstring.
+#
+# Of this layer and the next, the one removed last takes with it what both
+# use in the tests: `transformed`, with the imports `Awaitable` and `pulumi`.
 
 #: The fields of a `Certificate`'s spec that name its subject.
 _SUBJECT_FIELDS = frozenset({'commonName', 'subject', 'literalSubject'})
@@ -457,6 +464,52 @@ def named_certificate(args: pulumi.ResourceTransformArgs) -> pulumi.ResourceTran
             'remove `named_certificate` and the rest of its layer in `components.gpu`'
         )
     return pulumi.ResourceTransformResult(props={**props, 'spec': {**spec, 'commonName': name}}, opts=args.opts)
+
+
+# -- The plugin made anew: a layer over an upstream gap ------------------------
+#
+# The layer `made_anew` describes. Removing it deletes:
+#
+# -   this section, from here to `NodeFeatureDiscovery`;
+# -   its two names in `__all__`, and the import only it uses, `re`;
+# -   in `IntelGpuPlugin`, the `transforms` the plugin's chart is installed
+#     with;
+# -   the module docstring's clause on the replacement;
+# -   the sentences on it in declarative/cluster-infra.md §1, item 7;
+# -   the section on it in `tests/test_operators.py`, with the imports only it
+#     uses, `gpu`, `Versions` and `read_versions`, and its clause in the module
+#     docstring.
+
+#: The releases of the operator whose source `made_anew` was read at, which
+#: `tests/test_operators.py` holds the chart's pin to.
+OPERATOR_READ = ('0.36.0', '0.37.3')
+
+
+def made_anew(args: pulumi.ResourceTransformArgs) -> pulumi.ResourceTransformResult | None:
+    """The transform the plugin's chart is installed with: the `GpuDevicePlugin` is replaced, deleted first, when its image changes.
+
+    **A layer over an upstream gap, removed whole.** The operator makes the
+    plugin's DaemonSet whole from a manifest it embeds, and changes in one that
+    stands a few of its fields alone (`UpdateDaemonSet` in its
+    `pkg/controllers/gpu/controller.go`). What a release changes beside them,
+    v0.37.0 the memory limit and v0.37.1 the mount of an API token, reaches no
+    DaemonSet that stands, and no setting of the operator has it rewrite one.
+    The operators before v0.37.3 leave the volumes and their mounts as they
+    stand too, which the way back to one of them turns on. The DaemonSet goes
+    with the object that owns it, so a new object brings a whole one.
+
+    Until the new plugin has registered, the node offers no GPU. A pod that
+    has it keeps it, and one that starts meanwhile waits.
+
+    It is removed once the operator writes the resources and the token's mount
+    of a DaemonSet that stands. A release that nobody has read for that is red
+    (`OPERATOR_READ`).
+    """
+    # Whatever version the chart renders it at.
+    if not re.fullmatch(r'kubernetes:deviceplugin\.intel\.com/\w+:GpuDevicePlugin', args.type_):
+        return None
+    replaced = pulumi.ResourceOptions(replace_on_changes=['spec.image'], delete_before_replace=True)
+    return pulumi.ResourceTransformResult(props=args.props, opts=pulumi.ResourceOptions.merge(args.opts, replaced))
 
 
 class NodeFeatureDiscovery(Component, pulumi_type='kluster:gpu:NodeFeatureDiscovery'):
@@ -550,7 +603,7 @@ class IntelGpuPlugin(Component, pulumi_type='kluster:gpu:IntelGpuPlugin'):
             pin=gpu_chart,
             namespace=self.namespace.metadata.name,
             values=gpu_values(),
-            opts=self.child_opts(depends_on=[*after, self.operator, *self.priority.resources]),
+            opts=self.child_opts(depends_on=[*after, self.operator, *self.priority.resources], transforms=[made_anew]),
         )
 
         self.register_outputs({})

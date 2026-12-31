@@ -888,6 +888,12 @@ classes its objects fall into (§1.2):
     `GpuDevicePlugin` gains a priority class field, which a test reading
     the bundled definition reports. What the removal deletes is listed
     where the layer is written, in `components.gpu`.
+    **A new image brings a new DaemonSet**: the `GpuDevicePlugin` is
+    replaced when its image changes (`components.gpu.made_anew`), and the
+    DaemonSet goes with it, since the operator writes the memory limit and
+    the mount of an API token only into one that it makes. The node
+    offers no GPU for the moment between. That too is a removable layer,
+    removed once the operator writes them into a DaemonSet that stands.
     **The plugin shares the GPU**: its `sharedDevNum` caps how many
     containers it hands one GPU to at once, where the chart's default
     of one leaves every container after the first Pending while the
