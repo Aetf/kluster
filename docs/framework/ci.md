@@ -697,11 +697,14 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     no one compares the byte code itself with the source
     ([threat-model.md](../threat-model.md) §2.5). The Kubernetes SDK's
     is made whole beside theirs, because a program loads the modules of
-    that SDK as it declares, and not when it is imported. In `physical`
-    the import runs beside the plugin install as well, and its byte code
-    serves the commands of that one job. A program that does not import
-    costs its own byte code and not the install, which serves other
-    stacks: the log names it, and the run of its stack is what fails.
+    that SDK as it declares, and not when it is imported. The Cloudflare
+    SDK's is made there too: it is the largest that these programs load,
+    each of them loads it, and imports that run side by side would each
+    compile it. In `physical` the import runs beside the plugin install
+    as well, and its byte code serves the commands of that one job. A
+    program that does not import costs its own byte code and not the
+    install, which serves other stacks: the log names it, and the run of
+    its stack is what fails.
 -   **What `stack-tools` exports keeps the environment as it made it.**
     Pulumi's language host runs `uv sync --inexact` of its own ahead of
     every program, under uv's defaults, and prints nothing of it: that

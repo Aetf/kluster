@@ -52,7 +52,11 @@ runs:
     # An install writes more than the share of memory the kernel lets wait for
     # the disk by default, past which every writer runs at the disk's pace, and
     # the runner's disk is slower than its network. The runner is a VM the job
-    # alone uses, with memory to spare for them.
+    # alone uses, with memory to spare for them. It saves about a tenth of an
+    # install that a job makes. That is read by making the install on one
+    # runner in turn with the setting and without, since runners differ among
+    # themselves by more, and by `Dirty` in `/proc/meminfo` after it: with the
+    # setting it holds the whole install, and without it a part.
     - name: Let the install's writes wait in memory
       if: steps.install.outputs.cache-hit != 'true'
       shell: bash
@@ -146,8 +150,10 @@ runs:
     # the byte code of every module that loads. An import takes one core, and
     # the plugins mostly the network. A cached install gets more first: every
     # module of the checkout, whose byte code is checked against the hash of
-    # its source and not its time, which each checkout sets anew, and every
-    # module of the Kubernetes SDK, which a program loads as it declares. The
+    # its source and not its time, which each checkout sets anew; every module
+    # of the Kubernetes SDK, which a program loads as it declares; and those of
+    # the Cloudflare SDK, the largest that these programs load and one that all
+    # of them do, so that one process compiles it and not each of them. The
     # byte code only saves time, and the install serves other stacks as well,
     # so a program that does not import costs its own byte code and no job:
     # the run of its stack is what reports it.
@@ -164,7 +170,7 @@ runs:
           unset GITHUB_TOKEN
           if [ "$CACHE" = true ]; then
             .venv/bin/python -m compileall -q -j 0 --invalidation-mode checked-hash \
-              src sdks .venv/lib/python*/site-packages/pulumi_kubernetes ||
+              src sdks .venv/lib/python*/site-packages/pulumi_{kubernetes,cloudflare} ||
               echo 'the modules named above do not compile, so they have no byte code here'
           fi
           for program in $PROGRAMS; do
