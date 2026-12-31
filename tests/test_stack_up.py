@@ -29,7 +29,7 @@ from collections.abc import Generator, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import IO
+from typing import IO, Any, cast
 
 import process_sessions
 import pytest
@@ -549,6 +549,68 @@ def test_the_event_log_is_private_and_has_no_name_to_be_left_under(setup: Setup)
     assert path.endswith(' (deleted)')
 
 
+#: The end of the log of an update that succeeded, and of one that did not.
+SUCCEEDED: object = {'summaryEvent': {'isPreview': False, 'result': 'succeeded'}}
+UNSUCCESSFUL: object = {'summaryEvent': {'isPreview': False, 'result': 'failed'}}
+PREVIEWED: object = {'summaryEvent': {'isPreview': True, 'result': 'succeeded'}}
+
+
+def _numbered(*events: object) -> list[object]:
+    """`events` as the engine numbers them."""
+    return [cast('dict[str, object]', event) | {'sequence': number} for number, event in enumerate(events)]
+
+
+def test_a_record_holds_every_step_but_same_and_nothing_a_resource_holds(setup: Setup) -> None:
+    file = setup.runner_temp / 'steps.json'
+    held = {
+        'metadata': {
+            'op': 'update',
+            'urn': f'urn:pulumi:{STACK}::kluster::a:b:C$a:b:D::held',
+            'new': {'custom': True, 'inputs': {'plain': 'a-value'}, 'outputs': {'plain': 'an-output'}},
+        }
+    }
+    events = [
+        _started(0, 'as-it-was', op='same'),
+        _started(0, 'component', custom=False),
+        {'timestamp': BEGAN, 'resourcePreEvent': held},
+        SUCCEEDED,
+    ]
+
+    status, _ = setup.run('--stack', STACK, '--record-steps', str(file), events=_numbered(*events))
+
+    assert status == 0
+    assert stack_up.recorded(file) == [
+        ('create', f'urn:pulumi:{STACK}::kluster::a:b:C::component'),
+        ('update', f'urn:pulumi:{STACK}::kluster::a:b:C$a:b:D::held'),
+    ]
+    assert 'a-value' not in file.read_text()
+    assert 'an-output' not in file.read_text()
+
+
+@pytest.mark.parametrize(
+    ('events', 'ends'),
+    [
+        pytest.param(_numbered(_started(0, 'any'), SUCCEEDED), {'up_exit': 1}, id='pulumi failed'),
+        pytest.param(_numbered(_started(0, 'any'), SUCCEEDED), {'signal': 'KILL'}, id='pulumi killed'),
+        pytest.param(_numbered(_started(0, 'any'), UNSUCCESSFUL), {}, id='the update failed'),
+        pytest.param(_numbered(_started(0, 'any'), PREVIEWED), {}, id='a preview'),
+        pytest.param(_numbered(_started(0, 'any')), {}, id='cut short'),
+        pytest.param(_numbered(PRELUDE, _started(0, 'any'), SUCCEEDED)[::2], {}, id='an event lost'),
+        pytest.param(None, {}, id='no event'),
+    ],
+)
+def test_a_run_that_did_not_end_well_or_whole_leaves_no_record(
+    setup: Setup, events: list[object] | None, ends: dict[str, Any]
+) -> None:
+    """Nor the record of a run before it, which says nothing of this one."""
+    file = setup.runner_temp / 'steps.json'
+    _ = file.write_text('{"steps": [], "complete": true}')
+
+    _ = setup.run('--stack', STACK, '--record-steps', str(file), events=events, **ends)
+
+    assert not file.exists()
+
+
 #: What Talos v1.13.9 quotes of a control plane's configuration, whose token
 #: changed, in the refusal of an apply. Every value is made up. The last line
 #: of context reads as the start of a message of `pulumi`'s but for its sign.
@@ -857,7 +919,8 @@ def test_the_pinned_pulumi_writes_the_events_the_timing_reads(tmp_path: Path) ->
     assert json.loads(run('pulumi', '--non-interactive', 'stack', 'ls', '--all', '--json')) == []
     _ = run('pulumi', '--non-interactive', 'stack', 'init', STACK)
 
-    output = run(sys.executable, '-c', RELEASED, '--stack', STACK, '--yes', '--diff')
+    steps = tmp_path / 'steps.json'
+    output = run(sys.executable, '-c', RELEASED, '--stack', STACK, '--yes', '--diff', '--record-steps', str(steps))
 
     _, _, timed = output.partition('::group::')
     (row,) = [line.split() for line in timed.splitlines() if line.endswith(' stand')]
@@ -866,6 +929,7 @@ def test_the_pinned_pulumi_writes_the_events_the_timing_reads(tmp_path: Path) ->
     assert took.isdigit(), 'the event that ends the step was not read'
     assert not [line for line in timed.splitlines() if line.endswith(' part')]
     assert 'stand' in {name for table in _tables(summary.read_text()) for _, _, name in table}
+    assert {'stand', 'part'} <= {urn.split('::')[-1] for op, urn in stack_up.recorded(steps) if op == 'create'}
 
     _ = (scratch.directory / '__main__.py').write_text(
         PROGRAM + ''.join(f'pulumi.log.error({message!r}, part)\n' for message in (LOGGED, RETURNED, LISTED))
