@@ -10,7 +10,7 @@ ARG GOLINKS_COMMIT
 ADD https://github.com/kellegous/go/archive/${GOLINKS_COMMIT}.tar.gz /tmp/src.tar.gz
 RUN mkdir /src && tar -xzf /tmp/src.tar.gz -C /src --strip-components=1
 
-FROM docker.io/library/node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5 AS ui
+FROM docker.io/library/node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS ui
 COPY --from=src /src /src
 WORKDIR /src
 RUN npm ci && npm run build
