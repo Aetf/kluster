@@ -459,10 +459,10 @@ manifest where what is installed is a file the upstream attaches to its
 release, as the Gateway API definitions are. The pin holds the asset to
 the bytes that were proposed: `fetch_manifest` in
 `lib/release_assets.py` refuses one whose sha256 is not the pin's.
-Renovate tracks every kind but the Kubernetes release, which moves by
-hand: within a minor in the Talos pull request it belongs to, or by
-itself while a minor is deferred, and onto another minor in a pull
-request of its own (operations.md §1).
+Renovate tracks every kind; of the Kubernetes release it offers the
+patches of the pin's minor alone, also while the next minor is deferred,
+and another minor is moved by hand in a pull request of its own
+(operations.md §1).
 
 **An image tag with a suffix declares its versioning, in a package rule in
 `renovate.json5` that names its dependency or — for an image pin in

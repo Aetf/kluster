@@ -33,13 +33,24 @@ Most tags the docker cases read are from its `index.spec.ts` and `readme.md`
 there, with the answers those give. The rest, a leading `v`, a longer suffix,
 another number of parts and a prerelease's suffix, follow `_parse` and
 `isCompatible` of its `index.ts`.
+
+The last cases hold what `renovate.json5` offers by two rules of
+docs/operations.md §1: the patches of the images behind the internet's routes
+and raw ports, and of what else answers there, are offered whatever newer
+minor is out; and a bound admits the pin it is on.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
+from pathlib import Path
 
+import apps_program
+import k8s_base_installation
 import pytest
+from mock_monitor import Recorder
+from rendered_pods import the_one
 from renovate_config import (
     Json5Object,
     Pin,
@@ -48,16 +59,26 @@ from renovate_config import (
     as_version,
     effective,
     enabled,
+    looked_up,
     matches,
     merged,
     next_line,
+    pins_off,
     pins_read,
+    presented,
     provably_matches,
     reaches,
     reads,
     renovate_config,
     versioning,
 )
+
+from kluster import conventions
+from kluster.lib.k8s import lb_pool_labels
+from kluster.lib.state_backend import settings
+from kluster.lib.versions import Versions, read_versions
+
+ROOT = Path(__file__).parent.parent
 
 
 def test_renovate_json5_is_json5() -> None:
@@ -460,3 +481,118 @@ def test_a_versioning_the_reading_does_not_hold_fails(named: str) -> None:
     """Renovate refuses a pattern that captures no part of a release, and with it the configuration."""
     with pytest.raises(AssertionError):
         _ = as_version(named, '1')
+
+
+SERVICE = 'kubernetes:core/v1:Service'
+WORKLOADS = tuple(f'kubernetes:apps/v1:{kind}' for kind in ('Deployment', 'StatefulSet', 'DaemonSet'))
+HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
+
+#: The Gateways that clients on the internet reach, and the labels that put a raw port's Service at one's address.
+INTERNET = {name: entry for name, entry in conventions.GATEWAYS.items() if entry.audience == 'internet'}
+INTERNET_POOLS = [lb_pool_labels(entry.pool) for entry in INTERNET.values()]
+
+#: The Services behind a route that a chart installs, by namespace and name, each with the pin that brings it.
+OF_A_CHART = {('monitoring', 'monitoring-grafana'): 'versions:chart-victoria-metrics-k8s-stack'}
+
+#: What answers the internet beside a Service: Cilium's Envoy, and the APIs of the nodes at the balancer.
+BESIDE_A_SERVICE = ('versions:chart-cilium', 'versions:talos', 'versions:kubernetes')
+
+
+def _dialed_from_the_internet(monitor: Recorder) -> Iterator[tuple[str, str, int]]:
+    """Each Service port behind a route of an `internet` Gateway, or at a raw port's address of one: its namespace, name and port."""
+    for route in monitor.of_type(HTTP_ROUTE):
+        namespace, spec = route.inputs['metadata']['namespace'], route.inputs['spec']
+        if any(parent['name'] in INTERNET for parent in spec['parentRefs']):
+            for backend in (backend for rule in spec['rules'] for backend in rule.get('backendRefs', [])):
+                yield backend.get('namespace', namespace), backend['name'], int(backend['port'])
+    for service in monitor.of_type(SERVICE):
+        metadata = service.inputs['metadata']
+        if any(labels.items() <= metadata.get('labels', {}).items() for labels in INTERNET_POOLS):
+            for port in service.inputs['spec']['ports']:
+                yield metadata['namespace'], metadata['name'], int(port['port'])
+
+
+def _answering(monitor: Recorder, namespace: str, name: str, port: int) -> list[str]:
+    """The image of each container that answers the port of the Service; a Service the program does not declare is refused."""
+    spec = the_one(monitor, SERVICE, name, namespace=namespace)['spec']
+    (target,) = {it.get('targetPort', it['port']) for it in spec['ports'] if it['port'] == port}
+    answering = [
+        container['image']
+        for typ in WORKLOADS
+        for workload in monitor.of_type(typ)
+        if workload.inputs['metadata'].get('namespace') == namespace
+        and spec['selector'].items() <= workload.inputs['spec']['template']['metadata']['labels'].items()
+        for container in workload.inputs['spec']['template']['spec']['containers']
+        if any(target in (it.get('name'), it['containerPort']) for it in container.get('ports', []))
+    ]
+    assert answering, f'no container says that it answers port {port} of {namespace}/{name}'
+    return answering
+
+
+@pytest.mark.asyncio
+async def test_the_patches_of_what_answers_the_internet_are_offered_whatever_minor_is_out() -> None:
+    """A security fix there is mostly a patch, and one that is not offered is reported nowhere (docs/operations.md §1).
+
+    The images are those of the containers that answer a route or a raw port
+    on its internet side, as the two programs declare them, and the state
+    backend's pooler, which its box declares. The programs run
+    on stand-in pins, each of which is found by its key. Renovate proposes the
+    newest of a dependency's minors and patches alone, unless it is told to
+    look for the two apart.
+    """
+    keys = {pin: key for key, pin in k8s_base_installation.VERSIONS_CONFIG.items() if isinstance(pin, str)}
+    reached = {
+        key
+        for monitor in (await apps_program.declared(), (await k8s_base_installation.applied()).monitor)
+        for namespace, name, port in _dialed_from_the_internet(monitor)
+        for key in (
+            [OF_A_CHART[namespace, name]]
+            if (namespace, name) in OF_A_CHART
+            else [keys[image] for image in _answering(monitor, namespace, name, port)]
+        )
+    }
+    assert reached
+    config = renovate_config()
+    pins = {
+        key[0]: (path, pin)
+        for path in ('versions/apps.yaml', 'versions/k8s-base.yaml', 'versions/physical.yaml', 'versions/shared.yaml')
+        for pin in pins_off(config, path)
+        if (key := re.match(r'versions:[\w-]+', pin.text))
+    }
+    answering = [(pin.name, looked_up(pin, path)) for path, pin in (pins[key] for key in (*reached, *BESIDE_A_SERVICE))]
+    pooler = settings.PGBOUNCER_REPOSITORY
+    answering.append((pooler, presented(config, 'src/kluster/lib/state_backend/settings.py', pooler)))
+    held_back = set[str]()
+    for name, found in answering:
+        # A custom manager gives these pins no type.
+        presents = {**found, 'matchDepTypes': ()}
+        patch = {**presents, 'matchUpdateTypes': ('patch',)}
+        if (
+            not enabled(config, patch)
+            or merged(config, presents, 'separateMinorPatch') is not True
+            or merged(config, patch, 'dependencyDashboardApproval')
+        ):
+            held_back.add(name)
+    assert not held_back, 'renovate does not offer the patches of these, which answer the internet'
+
+
+def _bounds(matcher: str, name: str) -> list[re.Pattern[str]]:
+    """The `allowedVersions` of each rule that `name` alone is listed for under `matcher`."""
+    return [
+        bound
+        for rule in renovate_config()['packageRules']
+        if rule.get(matcher) == [name] and (bound := allowed_versions(rule)) is not None
+    ]
+
+
+def test_the_interpreters_bound_admits_the_pin() -> None:
+    """A bound that its pin has left behind offers the pin nothing, and renovate reports it nowhere."""
+    pinned = (ROOT / '.python-version').read_text().strip()
+    assert all(bound.search(pinned) for bound in _bounds('matchManagers', 'pyenv'))
+
+
+def test_the_gateway_apis_bound_admits_the_pins_line_and_not_the_next() -> None:
+    pin = Versions(read_versions(ROOT / 'versions')).manifest['gateway-api']
+    (bound,) = _bounds('matchDepNames', pin.repository)
+    assert bound.search(pin.release), f'the bound {bound.pattern} refuses the pinned {pin.release}'
+    assert not bound.search(f'v{next_line(pin.release)}'), f'the bound {bound.pattern} admits the next line'

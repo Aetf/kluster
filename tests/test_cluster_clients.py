@@ -13,6 +13,11 @@ against the cert-manager line of the cluster's chart (its comment in
 `mise.toml`); no offline source names that line, so only its bound is held
 here.
 
+The image whose `kubectl` the restore drills and the release of a claim's
+image run is held to what `kubectl` supports, which is wider than a line:
+its pins, and what its bound admits, are within one minor of
+`versions:kubernetes`.
+
 The bound is read by `allowed_versions` of `renovate_config.py`, as
 `test_conda_pins.py` reads gawk's.
 """
@@ -27,7 +32,7 @@ from typing import Any
 import pytest
 from renovate_config import allowed_versions, next_line, renovate_config
 
-from kluster.lib.versions import Versions, read_versions
+from kluster.lib.versions import IMAGE, Versions, read_versions
 
 ROOT = Path(__file__).parent.parent
 
@@ -37,6 +42,9 @@ KUBECTL = 'kubectl'
 
 #: Every pin held to a line, by its `[tools]` key.
 CLIENTS = (KUBECTL, 'cmctl')
+
+#: The image that brings `kubectl` to a Job, tagged with its release.
+KUBECTL_IMAGE = 'docker.io/alpine/k8s'
 
 
 def pins() -> dict[str, Any]:
@@ -71,3 +79,19 @@ def test_a_clients_bound_admits_its_release_and_not_the_next_line(key: str) -> N
     line = bound(key)
     assert line.search(version), f'{key}: the bound {line.pattern} refuses the pinned {version}'
     assert not line.search(next_line(version)), f'{key}: the bound {line.pattern} admits {next_line(version)}'
+
+
+def test_the_kubectl_image_and_its_bound_stay_within_one_minor_of_the_pinned_kubernetes_release() -> None:
+    """The API server supports a `kubectl` one minor either side of its own (https://kubernetes.io/releases/version-skew-policy/)."""
+    files = read_versions(ROOT / 'versions')
+    pins = Versions(files)
+    major, server = map(int, minor(pins.kubernetes).split('.'))
+    supported = {f'{major}.{it}' for it in range(server - 1, server + 2)}
+
+    held = {pin.tag for name in files.names(IMAGE) if (pin := pins.image[name]).repository == KUBECTL_IMAGE}
+    assert held
+    assert {minor(tag) for tag in held} <= supported, f'versions:kubernetes is {pins.kubernetes}'
+
+    line = bound(KUBECTL_IMAGE)
+    admitted = {it for it in (f'{major}.{number}' for number in range(server + 10)) if line.search(f'{it}.0')}
+    assert admitted == supported, f'the bound is {line.pattern}, and versions:kubernetes is {pins.kubernetes}'
