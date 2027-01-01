@@ -3,14 +3,10 @@
 **`dns` is every field `GET /control/dns_info` reports** but the two the
 instance computes, `default_local_ptr_upstreams` and
 `protection_disabled_until`. Its normal form takes the instance's own readings
-as equal to the declaration:
-
--   `upstream_mode` reads back as `""` for load balancing from an instance on
-    0.107, which is `load_balance`. From 1.0 on it reads back as
-    `load_balance`, so this reading goes with the last pin of a 0.107 image;
--   the blocking addresses count only under the `custom_ip` blocking mode, and
-    the EDNS custom address only while `edns_cs_use_custom` is on, since the
-    instance takes them only then; otherwise each is `""`.
+as equal to the declaration: the blocking addresses count only under the
+`custom_ip` blocking mode, and the EDNS custom address only while
+`edns_cs_use_custom` is on, since the instance takes them only then; otherwise
+each is `""`.
 
 **Every field but protection goes in one `POST /control/dns_config`.** The
 endpoint sets only the fields present, validates the request whole before it
@@ -116,8 +112,6 @@ def dns(value: Any) -> dict[str, Any]:
     normal = {key: held.get(key) for key in _DNS_KEYS}
     for key in _LISTS:
         normal[key] = list(normal[key] or [])
-    if normal['upstream_mode'] == '':
-        normal['upstream_mode'] = 'load_balance'
     if normal['blocking_mode'] != 'custom_ip':
         normal['blocking_ipv4'] = normal['blocking_ipv6'] = ''
     if not normal['edns_cs_use_custom']:

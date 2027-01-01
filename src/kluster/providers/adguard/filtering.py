@@ -5,12 +5,9 @@ Each section is its endpoint's object, compared whole and written whole:
 -   `filtering`, `{enabled, interval}`, read from `GET /control/filtering/status`
     and written together by `POST /control/filtering/config`, which writes an
     absent interval as 0. The interval is in hours.
--   `safebrowsing` and `parental`, `{enabled}`, through each one's `status`,
-    `enable` and `disable`. AdGuard Home deprecates the two writes from 1.0.1
-    on, for a `PUT` of `{enabled}` to the section itself, and means to remove
-    them in 1.2 (v1.0.3: `filtering/http.go`). An instance on 0.107 has no
-    such `PUT` and answers it `404`, so the section is written by the two
-    until the last pin of a 0.107 image is gone.
+-   `safebrowsing` and `parental`, `{enabled}`, through each one's `status`
+    and a `PUT` to the section itself, which an instance takes from 1.0.1 on
+    (v1.0.3: `filtering/http.go`).
 -   `safe_search`, through `GET /control/safesearch/status` and `PUT
     /control/safesearch/settings`.
 -   `blocked_services`, `{ids, schedule}`, through `GET
@@ -121,8 +118,7 @@ def write_switch(api: Api, declared: Mapping[str, Any], _held: Mapping[str, Any]
 
 
 def write_toggle(api: Api, declared: Mapping[str, Any], _held: Mapping[str, Any], *, section: str) -> None:
-    enabled = cast('Mapping[str, Any]', declared[section])['enabled']
-    api.post(f'{section}/{"enable" if enabled else "disable"}', {})
+    api.put(section, declared[section])
 
 
 def write_safe_search(api: Api, declared: Mapping[str, Any], _held: Mapping[str, Any]) -> None:

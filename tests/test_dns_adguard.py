@@ -30,9 +30,8 @@ and a port nothing listens on refuses the connection:
     identifier, and `clients/delete` refuses an absent name. The instance
     reports identifiers grouped by kind, each kind sorted, and tags sorted.
 6.  `dns_config` sets only the fields present, refuses an empty `upstream_mode`
-    (400), and counts a restart for every request carrying a field it restarts
-    on. `dns_info` answers `load_balance` for load balancing, and an instance
-    on 0.107 answers `""` (`Instance.load_balancing`).
+    (400), and counts a restart for every request carrying a field that it
+    restarts on.
 7.  A UI pause: `/control/protection` clears it, while `dns_config`'s
     `protection_enabled` leaves it, and `dns_info` reports `false` until it
     expires.
@@ -368,8 +367,6 @@ class Instance:
     dns: dict[str, Any] = field(default_factory=lambda: copy.deepcopy(FRESH_DNS))
     #: A pause the UI set: protection reads as off until it expires.
     paused: bool = False
-    #: What `dns_info` answers for load balancing: `""` on 0.107 (item 6).
-    load_balancing: str = 'load_balance'
     #: How many times a `dns_config` request restarted the DNS server.
     restarts: int = 0
     access: dict[str, Any] = field(
@@ -577,10 +574,10 @@ class Instance:
             kind[:] = [each for each in kind if each['url'] != body.get('url')]
         elif path == 'filtering/set_url':
             self._set_url(body)
-        elif path in ('safebrowsing/enable', 'safebrowsing/disable'):
-            self.safebrowsing = path.endswith('enable')
-        elif path in ('parental/enable', 'parental/disable'):
-            self.parental = path.endswith('enable')
+        elif (method, path) == ('PUT', 'safebrowsing'):
+            self.safebrowsing = bool(body.get('enabled'))
+        elif (method, path) == ('PUT', 'parental'):
+            self.parental = bool(body.get('enabled'))
         elif path == 'safesearch/settings':
             self.safe_search = {key: bool(body.get(key)) for key in SAFE_SEARCH_KEYS}
         elif path == 'blocked_services/update':
@@ -630,8 +627,6 @@ class Instance:
                 return self.blocked_services
             case 'dns_info':
                 reported = dict(self.dns)
-                if reported['upstream_mode'] == 'load_balance':
-                    reported['upstream_mode'] = self.load_balancing
                 reported['protection_enabled'] = self.dns['protection_enabled'] and not self.paused
                 reported['protection_disabled_until'] = '2026-10-08T08:08:41Z' if self.paused else None
                 reported['default_local_ptr_upstreams'] = ['8.8.8.8:53']
@@ -1552,14 +1547,6 @@ def test_one_dns_config_request_per_write_carrying_every_field_but_protection(in
     assert instance.dns['cache_optimistic'] is False
 
 
-def test_the_empty_mode_an_instance_on_0_107_reads_is_load_balancing(instance: Instance) -> None:
-    """While one instance is on 0.107, the declaration both are handed is no drift on it."""
-    instance.load_balancing = ''
-    stored = created()
-
-    assert drifted(stored) is False
-
-
 def test_a_protection_change_alone_restarts_nothing(instance: Instance) -> None:
     stored = created()
     instance.requests.clear()
@@ -1629,8 +1616,8 @@ UPDATES: list[tuple[str, Any, list[str]]] = [
     ('dns', {**DNS, 'cache_ttl_min': 60}, ['dns_config']),
     ('access', {**ACCESS, 'blocked_hosts': ['hostname.bind']}, ['access/set']),
     ('filtering', {'enabled': True, 'interval': 12}, ['filtering/config']),
-    ('safebrowsing', {'enabled': False}, ['safebrowsing/disable']),
-    ('parental', {'enabled': False}, ['parental/disable']),
+    ('safebrowsing', {'enabled': False}, ['safebrowsing']),
+    ('parental', {'enabled': False}, ['parental']),
     ('safe_search', {**DECLARED['safe_search'], 'bing': False}, ['safesearch/settings']),
     (
         'blocked_services',

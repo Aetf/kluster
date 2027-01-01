@@ -4165,6 +4165,20 @@ down, or the gateway, fail the job at the join.
     4.  Revert the pin on `main`, by a pull request that names the held
         issue, and let `physical` apply it. It lands the old tree again
         and restarts the machine once more.
+
+        **The provider goes back in the same pull request where the old
+        release lacks a call that it makes**
+        (`src/kluster/providers/adguard/`), and has to serve the other
+        resolver's release too. It asks for 1.0.1 or later. A release
+        below that has no `PUT` for `safebrowsing` and `parental`, and is
+        written by the `enable` and `disable` of each, which 1.0.3 still
+        takes. One below 1.0 also reads `load_balance` back as an empty
+        `upstream_mode`, which the provider has to take as the same. Until
+        the provider is back, the old release answers as it did, and a
+        refresh of `dns` names that field as drift. An `up` then restarts
+        the DNS server to write it, and cannot switch the two. In the
+        deploy of the revert, `dns` follows `physical`, and fails where
+        this resolver waits for step 5, which step 6 makes good.
     5.  Where step 3 was not made, the old release now ends and starts
         again every second. Put the file back under it, with the machine
         stopped, so that it never reads a half of it. This prints the old
@@ -4173,8 +4187,9 @@ down, or the gateway, fail the job at the join.
             ssh gw 'cd /data/custom/machines/<name>/state && test -f AdGuardHome.yaml.before && systemctl stop systemd-nspawn@<name>.service && cp -p AdGuardHome.yaml.before AdGuardHome.yaml && systemctl start systemd-nspawn@<name>.service && tail -n 1 AdGuardHome.yaml'
 
     6.  Once `dig @<address> cloudflare.com +short` prints an address,
-        run `mise x uv -- uv run ci-stack dns up --refresh`, which writes
-        what the declaration gained since the copy, and lift the hold
+        run `mise x uv -- uv run ci-stack dns up --refresh` from a
+        checkout that has the revert, which writes what the declaration
+        gained since the copy, and lift the hold
         with `mise x uv -- uv run dispatch hold <issue> --lift`.
 
     The query log and the statistics are in `data/`, which both releases
