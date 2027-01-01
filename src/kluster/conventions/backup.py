@@ -86,15 +86,20 @@ class RetentionClass:
         return duration(max_age(self.period))
 
 
+# The schedules are in UTC, and at the home site's night, when its uplink and
+# its disks, which most copies go over, are least in use: 11:00 is 03:00 there in
+# winter and 04:00 in summer.
+
 #: Daily, a month deep — the default every stateful app gets.
-STANDARD = RetentionClass(name='standard', schedule='0 3 * * *', period=dt.timedelta(days=1), daily=30)
+STANDARD = RetentionClass(name='standard', schedule='0 11 * * *', period=dt.timedelta(days=1), daily=30)
 #: Irreplaceable data: a month of dailies plus a year of monthlies.
-PRECIOUS = RetentionClass(name='precious', schedule='0 3 * * *', period=dt.timedelta(days=1), daily=30, monthly=12)
+PRECIOUS = RetentionClass(name='precious', schedule='0 11 * * *', period=dt.timedelta(days=1), daily=30, monthly=12)
 #: Large and slow-changing; weekly is enough and cheaper to store. The rule
 #: gives its threshold as ten and a half days (`252h`): a missed Sunday run is
 #: reported on the Wednesday after, not on the Tuesday a hand-picked nine days
-#: would have.
-BULKY = RetentionClass(name='bulky', schedule='0 4 * * 0', period=dt.timedelta(weeks=1), weekly=4)
+#: would have. An hour after the daily ones, so that the two do not start
+#: together.
+BULKY = RetentionClass(name='bulky', schedule='0 12 * * 0', period=dt.timedelta(weeks=1), weekly=4)
 
 RETENTION_CLASSES = (STANDARD, PRECIOUS, BULKY)
 

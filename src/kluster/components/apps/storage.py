@@ -1354,10 +1354,10 @@ def _back_up(
 #:     the one a person runs (operations.md §12.6) among them.
 CLEANING = ('restic', 'prune', '--max-unused', 'unlimited', '--repack-cacheable-only', '--pack-size', '16')
 
-#: On January 10th at 15:00 UTC, twelve hours from the copies of every class:
-#: a prune holds the repository alone, and a copy that meets it fails. A run
-#: that its deadline ends takes its lock with it.
-_CLEANING_SCHEDULE = '0 15 10 1 *'
+#: On January 10th at 23:00 UTC, eleven hours and more from the copies of every
+#: class: a prune holds the repository alone, and a copy that meets it fails. A
+#: run that its deadline ends takes its lock with it.
+_CLEANING_SCHEDULE = '0 23 10 1 *'
 _CLEANING_PERIOD = timedelta(days=365)
 _CLEANING_DEADLINE = timedelta(hours=1)
 

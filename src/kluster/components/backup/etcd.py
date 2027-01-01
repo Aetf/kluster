@@ -352,7 +352,7 @@ _VERIFY_USER = 65534
 
 #: When it runs: daily at 04:40. The snapshot of 04:05 has ended by then, so
 #: the newest snapshot is about half an hour old; the hour is apart from the
-#: volume backups' retention classes, which run at 03:00 and 04:00.
+#: volume backups' retention classes, which run at 11:00 and 12:00.
 _VERIFY_MINUTE = 40
 _VERIFY_HOUR = 4
 

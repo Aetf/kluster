@@ -823,7 +823,7 @@ branch on `main`, which drops every commit renovate did not write.
     **A mover of VolSync on a node whose agent is away does not find the
     bucket**, since the policy it runs under sends its DNS through the
     agent. It can fail then, and VolSync runs it again. A roll away from the
-    schedules of `conventions.backup`, 03:00 UTC daily and 04:00 UTC on
+    schedules of `conventions.backup`, 11:00 UTC daily and 12:00 UTC on
     Sundays, meets none.
 
     **Each control plane's disk takes the images beside etcd, the
@@ -9600,7 +9600,7 @@ the checkout, and `<node>` is the node the alert carries.
 A planned peak moves most of these readings: a bring-up or a rebuild
 (§3), a Talos upgrade (§2.1), a Cilium upgrade (§2.2), a wave's land
 ([cluster/migration.md](cluster/migration.md) §0 rule 6), hath's warm
-copy, VolSync's movers at 03:00. A stall that comes during such a peak
+copy, VolSync's movers at 11:00 UTC. A stall that comes during such a peak
 is recorded on the work's issue with the reading beside it; one that
 comes outside any is what the steps below are for. §8.5 is how the peak
 of a bring-up or a rebuild, which no store in the cluster sees, reaches
@@ -11424,7 +11424,7 @@ and asks nobody:
         mise x -- kubectl -n serving-system patch replicationsource storage-g1 --type merge -p '{"spec":{"trigger":{"manual":null}}}'
 
     The repository keeps the newest copy of a day in UTC, and one taken
-    before the schedule's, at 03:00Z, gives way to it. So the copy is
+    before the schedule's, at 11:00Z, gives way to it. So the copy is
     taken after that hour. The time the third line prints is noted.
 
 **After the deploy**, the server's log has `Storage schema migration from

@@ -890,7 +890,7 @@ spends its way back (rfc-008 §5.9).
         `~/.local/share/containers/storage/volumes/seedwatch-data/_data`
         of the user its unit runs as. A fill that fails its reading is
         made again from its start, since the legacy profile is untouched.
-        No fill runs across 03:00 UTC, when the nightly copies of both
+        No fill runs across 11:00 UTC, when the nightly copies of both
         claims start.
 
         **The pod on the server's claim is made from the server's own

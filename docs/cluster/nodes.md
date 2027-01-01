@@ -132,7 +132,7 @@ every image is pulled and every object created at once; a Talos or
 Kubernetes upgrade, one node at a time; a Cilium upgrade, whose agent and
 Envoy each roll one node at a time (§1.2); a wave's land, with its images
 and a claim streamed through the API server (rfc-008 §5); hath's
-50 GiB warm copy; and VolSync's movers at 03:00.
+50 GiB warm copy; and VolSync's movers at 11:00 UTC.
 
 **The node** is A1.Flex at 2 OCPU (two Ampere cores), 8 GB and a 50 GB
 boot volume.
