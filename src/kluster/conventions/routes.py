@@ -634,8 +634,9 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
             ports=(Port('qbittorrent-peer', 53363, Transports.TCP_AND_UDP, internet=SiteForward()),),
         ),
         # seedwatch, the reaper beside that server, at home on `lan` alone,
-        # since its interface deletes torrents and asks for no sign-in.
-        'seedwatch': Exposure(routes=(Route('seedwatch', lan=REWRITE),)),
+        # behind the portal's session, since its interface deletes torrents
+        # and has no sign-in of its own.
+        'seedwatch': Exposure(routes=(Route('seedwatch', lan=REWRITE, gate=Gate.SESSION),)),
         # hath leaves and arrives on one address of its own.
         'hath': Exposure(ports=(Port('hath', 60011, Transports.TCP, internet=Dedicated()),)),
         # The portal, through the proxy and at home on `lan`

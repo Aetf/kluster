@@ -1368,7 +1368,8 @@ client that cannot follow a redirect — declared on the row, so the census
 says which names are gated (cluster-infra.md §2). A browser at home signs
 in at the portal's own name, whose row has a home side, so signing in there
 needs no uplink. A row at home alone may have a gate,
-which is what a page there with no sign-in of its own takes.
+which is what a page there with no sign-in of its own takes, as
+`seedwatch` does.
 
 **A home side that stays open says why.** Its value is then `Ungated`, with
 the reason, as `Direct` holds the reason a name is published past the

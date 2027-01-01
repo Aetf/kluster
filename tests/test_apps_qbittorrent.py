@@ -1,7 +1,7 @@
 """qBittorrent and seedwatch, declared against mocks, the settings merge run over profiles, and both run as their pods run them.
 
 Every row here is the test's own: an interface route gated from outside and on
-`lan`, a peer port through the site's forward, and seedwatch's home route, each
+`lan`, a peer port through the site's forward, and seedwatch's gated home route, each
 under a name no census row carries. So are the pins, the writer key, the API
 key's ciphertext and the key it opens to, and seedwatch's policy: what is
 held is how the component composes what it is handed, never what the census
@@ -74,6 +74,7 @@ from rendered_pods import (
 
 from kluster import conventions
 from kluster.components.apps import qbittorrent as qbittorrent_app
+from kluster.components.apps.exposure import PORTAL
 from kluster.components.apps.qbittorrent import Qbittorrent, seedwatch, settings
 from kluster.components.apps.qbittorrent.seedwatch import Policy, policy_file
 from kluster.components.apps.qbittorrent.settings import FromEnvironment, OwnedSetting, Refused, merge
@@ -83,10 +84,12 @@ from kluster.conventions.routes import (
     Balancer,
     Direct,
     Exposure,
+    Gate,
     Port,
     Proxied,
     Route,
     SiteForward,
+    Ungated,
     Vip,
 )
 from kluster.lib.versions import set_pins
@@ -381,14 +384,16 @@ def test_the_server_takes_peers_on_the_exposures_port(declared: Recorder) -> Non
     assert listened == {(PEER.port, 'TCP'), (PEER.port, 'UDP')}
 
 
-def test_seedwatchs_interface_is_reached_at_home_ungated(declared: Recorder) -> None:
+def test_seedwatchs_interface_is_reached_at_home_behind_the_portals_session(declared: Recorder) -> None:
     service = the_one(declared, SERVICE, seedwatch.NAME, namespace=qbittorrent_app.NAME)
     (port,) = service['spec']['ports']
     (rule,) = interface_route(declared, conventions.GATEWAY_LAN, 'qb-watch')['spec']['rules']
     labels = deployed(declared, seedwatch.NAME)['metadata']['labels']
 
     assert rule['backendRefs'] == [{'name': service['metadata']['name'], 'port': port['port']}]
-    assert [it for it in rule.get('filters', []) if it['type'] == 'ExternalAuth'] == []
+    assert [it['externalAuth']['http']['path'] for it in rule.get('filters', []) if it['type'] == 'ExternalAuth'] == [
+        PORTAL.paths[Gate.SESSION]
+    ]
     assert service['spec']['selector'].items() <= labels.items()
     assert int(environment(container(declared, seedwatch.NAME))['PORT']) == port['port']
 
@@ -880,12 +885,27 @@ def _refused(exposure: Exposure = SERVER, watch: Exposure = WATCH) -> None:
     'internet',
     [pytest.param(PROXIED, id='proxied'), pytest.param(Direct('a test of the refusal'), id='direct')],
 )
-def test_an_ungated_internet_side_on_either_interface_is_refused(internet: Proxied | Direct) -> None:
-    """The server can run a program and seedwatch deletes torrents, so from outside each is behind the gate or not reached."""
+def test_an_ungated_internet_side_on_the_servers_interface_is_refused(internet: Proxied | Direct) -> None:
+    """The server can run a program, so from outside it is behind the gate or not reached."""
     with pytest.raises(ValueError, match='with no gate'):
         _refused(exposure=Exposure(routes=(Route('qb-ui', internet=internet, lan=REWRITE),), ports=(PEER,)))
+
+
+@pytest.mark.parametrize(
+    'row',
+    [
+        pytest.param(Route('qb-watch', lan=REWRITE), id='at-home'),
+        pytest.param(Route('qb-watch', internet=PROXIED), id='from-outside'),
+        pytest.param(
+            Route('qb-watch', internet=PROXIED, lan=Ungated('a test of the refusal'), gate=Gate.SESSION),
+            id='at-home-beside-a-gate-outside',
+        ),
+    ],
+)
+def test_a_side_that_serves_seedwatchs_interface_with_no_gate_is_refused(row: Route) -> None:
+    """It deletes torrents and asks nobody who they are, so each side it is reached at is behind the gate."""
     with pytest.raises(ValueError, match='with no gate'):
-        _refused(watch=Exposure(routes=(Route('qb-watch', internet=internet, lan=REWRITE),)))
+        _refused(watch=Exposure(routes=(row,)))
 
 
 @pytest.mark.parametrize(

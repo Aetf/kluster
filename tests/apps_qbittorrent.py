@@ -20,8 +20,8 @@ PEER = Port('qb-peer', 41234, conventions.Transports.TCP_AND_UDP, internet=SiteF
 SERVER = Exposure(
     routes=(Route('qb-ui', internet=PROXIED, lan=Ungated('an application'), gate=Gate.SESSION),), ports=(PEER,)
 )
-#: seedwatch's interface, at home.
-WATCH = Exposure(routes=(Route('qb-watch', lan=REWRITE),))
+#: seedwatch's interface, gated at home.
+WATCH = Exposure(routes=(Route('qb-watch', lan=REWRITE, gate=Gate.SESSION),))
 
 IMAGE = ImagePin('registry.example.invalid/qbittorrent', 'v9.9.9', f'sha256:{"7" * 64}')
 WATCH_IMAGE = ImagePin('registry.example.invalid/seedwatch', 'v9.9.9', f'sha256:{"8" * 64}')

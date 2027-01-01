@@ -18,11 +18,13 @@ its pods to the server's.
 runs as it starts, and one that meets no server is made again only after the
 policy's interval, with no report until then.
 
-**Nothing guards its interface but the network**, and the interface tags and
-deletes torrents and asks for no sign-in. A row whose `internet` side asks the
-portal for no gate is refused. Within the cluster nothing narrows it: every pod
-of the cluster reaches it through `lan`'s Gateway, as the home does, and the
-node its pod runs on reaches the pod directly.
+**Its interface tags and deletes torrents and has no sign-in of its own, so the
+portal's gate stands on every side it is served at.** A row with a side that no
+gate stands at is refused, at home as from outside (`route_of`). The gate stands
+at the Gateways, and what reaches the pod past them meets no sign-in: the other
+pods of its namespace, the server's among them, which the namespace's
+default-deny admits; the node it runs on, which no policy decides
+(`kluster.lib.k8s.application_namespace`); and a `kubectl port-forward`.
 
 **What it keeps, and where** (rfc-008 §4.2):
 
@@ -60,7 +62,7 @@ from kluster.components.apps import Backend, declared_constraints, expose, stora
 from kluster.components.apps.pod import pod
 from kluster.components.apps.startup import Store, starts_after
 from kluster.components.cilium import InternetPoolMembers
-from kluster.conventions.routes import Exposure, Route
+from kluster.conventions.routes import Exposure, Route, Ungated
 from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
@@ -207,7 +209,7 @@ def policy_file(policy: Policy, *, downloads: str) -> str:
 
 
 def route_of(exposure: Exposure) -> Route:
-    """The exposure's one row, a route, refused where its `internet` side would publish the interface ungated."""
+    """The exposure's one row, a route, refused where any side of it would serve the interface with no gate."""
     if exposure.ports or len(exposure.routes) != 1:
         raise ValueError(
             f'seedwatch is reached by one route row alone, and its exposure holds {len(exposure.routes)} route rows '
@@ -216,10 +218,10 @@ def route_of(exposure: Exposure) -> Route:
     (row,) = exposure.routes
     if not isinstance(row, Route):
         raise ValueError(f'seedwatch is reached by a route row, and its exposure holds a {type(row).__name__}')
-    if row.ungated_on_internet:
+    if row.gate is None or isinstance(row.lan or row.media, Ungated):
         raise ValueError(
-            f'the route {row.host!r} reaches seedwatch from outside with no gate, and its interface deletes torrents '
-            'with no sign-in of its own'
+            f'the route {row.host!r} has a side that reaches seedwatch with no gate, and its interface deletes '
+            'torrents with no sign-in of its own'
         )
     return row
 

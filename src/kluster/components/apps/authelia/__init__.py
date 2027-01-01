@@ -448,6 +448,7 @@ ADMISSIONS: Mapping[str, Admission] = MappingProxyType(
         'spool': Admission(Group('users'), Factor.ONE),
         'bt': Admission(Group('users'), Factor.TWO),
         'library': Admission(Group('library-users'), Factor.ONE),
+        'seedwatch': Admission(Group('bt-users'), Factor.TWO),
     }
 )
 

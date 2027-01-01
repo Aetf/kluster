@@ -504,7 +504,13 @@ per-app number:
     follow the gateway's credential tier; this component documents
     the flows and points there); seedwatch in
     the same namespace, talking to the qbittorrent Service and the NAS
-    hardlink paths. The Web UI **keeps its public entrance** (decided
+    hardlink paths. **seedwatch's page has no sign-in of its own, and
+    deletes torrents**, so its row, on `lan` alone, asks for the
+    portal's session, which admits the group `bt-users` with two
+    factors. Its pod asks no sign-in of what reaches it past the Gateways:
+    the node it runs on, a `kubectl port-forward`, and the other pods of
+    its namespace.
+    The Web UI **keeps its public entrance** (decided
     2026-08-23): split-horizon exposure — Cloudflare-proxied public
     hostname behind Authelia forward-auth on `internet-gw`, plus the
     LAN rewrite to `lan-gw` — continuing the legacy `bt.` entry rather
