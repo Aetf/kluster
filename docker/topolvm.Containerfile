@@ -66,7 +66,7 @@ FROM ghcr.io/topolvm/topolvm-with-sidecar:${TOPOLVM_VERSION}@${TOPOLVM_DIGEST} A
 # dependencies are checked against the release's own `go.sum`.
 # `GOTOOLCHAIN=local` makes a release that asks for a newer Go fail the build
 # rather than download a toolchain nothing pins.
-FROM docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS build
+FROM docker.io/library/golang:1.26-bookworm@sha256:d82c8c8dab5c865232fec0667bc1d1e7796800739ec1cac0c9ba88dd744adeb0 AS build
 ARG TOPOLVM_VERSION
 ENV GOTOOLCHAIN=local
 RUN set -eu; \
