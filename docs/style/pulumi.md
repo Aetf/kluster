@@ -97,7 +97,7 @@ keeps the provider's working directory and Python's environment
 variables out of what it imports. No one runs it by hand, so it is no
 console script: the console scripts are the commands an operator runs.
 Today's instance is the post-renderer of `helm_chart`,
-`kluster.lib.install_order`
+`kluster.lib.post_renderer`
 ([declarative/cluster-infra.md](../declarative/cluster-infra.md) §1.2).
 
 **Every reusable unit of resources is a component, and the tree is the

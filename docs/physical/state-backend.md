@@ -488,7 +488,10 @@ oraclecloud`, x86_64), the qcow2 imports as a custom image
     is spent. The one large part of a checkpoint that is no resource of the
     stack is the API document of the custom resources' SDK, which is
     therefore generated from the definitions that programs declare objects
-    of, and from no others ([pulumi.md](../framework/pulumi.md) §4).
+    of, and from no others ([pulumi.md](../framework/pulumi.md) §4). The
+    largest resources are the definitions that `k8s-base` installs, which
+    lose the prose of their fields on the way to the cluster
+    ([cluster-infra.md](../declarative/cluster-infra.md) §1.2).
 -   **The pooler is the box's one listener, and it caps what runs in
     Postgres.** It is published on 5432 and presents the server
     certificate. It asks each client for a certificate in the handshake

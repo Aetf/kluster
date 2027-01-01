@@ -42,7 +42,7 @@ from kluster.components.cilium.node_check import NodeCheck
 from kluster.components.cilium.worker_gua_sync import WorkerGuaSync
 from kluster.conventions.routes import Exposure
 from kluster.lib import stack_addresses
-from kluster.lib.k8s import helm_chart, lb_pool_labels
+from kluster.lib.k8s import applied_definitions, helm_chart, lb_pool_labels
 from kluster.lib.versions import ChartPin
 from putils import Component, async_output
 
@@ -348,15 +348,15 @@ class Cilium(Component, pulumi_type='kluster:cilium:Cilium'):
         name: str,
         *,
         chart: ChartPin,
-        gateway_api_definitions: pulumi.Input[str],
+        gateway_api_definitions: str,
         internet_pool: InternetPoolMembers,
         exposures: Sequence[Exposure],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         super().__init__(name, opts=opts)
 
-        self.gateway_api = k8s.yaml.v2.ConfigGroup(
-            f'{name}-gateway-api', yaml=gateway_api_definitions, opts=self.child_opts()
+        self.gateway_api = applied_definitions(
+            f'{name}-gateway-api', text=gateway_api_definitions, opts=self.child_opts()
         )
         self.chart = helm_chart(
             name,

@@ -1330,7 +1330,10 @@ for a coding agent's.
 The bundle holds every definition the script selects, since the tests
 read them there. The SDK's manifest holds those of the bundle that
 `SDK_DEFINITIONS` in `update_crds/pins.py` names, without the
-`description`s of their schemas. The reason is the state. The provider
+`description`s of their schemas, by the rule the cluster's own definitions
+go by (`kluster.lib.definitions`;
+[cluster-infra.md](../declarative/cluster-infra.md) §1.2). The reason is
+the state. The provider
 makes one API document of the manifest, the SDK carries it whole in its
 `pulumi-plugin.json`, and `pulumi` keeps it in the checkpoint of every
 stack that uses the SDK, so that a later run can serve those resources
@@ -1349,7 +1352,8 @@ for in every save of `k8s-base` and `apps`.
     object, since the state keeps the document it was written with.
 -   **The prose is in the bundle.** The classes, their fields, types and
     required arguments are the same without it. What a field means is read
-    in `crds.yaml`, or with `kubectl explain`.
+    in `crds.yaml`; the definitions in the cluster have no such text
+    either, so `kubectl explain` names the fields and their types alone.
 
 **The charts render as the cluster renders them.** The cluster's charts
 are rendered inside the Kubernetes provider, by the Helm SDK its plugin
@@ -1398,7 +1402,8 @@ pins, `update_crds/record.py`'s `READ_KINDS` — and, of the other kinds,
 the Kubernetes release, which every render is for, and the snapshot
 controller's image, at whose tag it reads the volume snapshot
 definitions (§3.2). Those it writes beside the bundle, not into it: they
-are the file `k8s-base` installs, kept as upstream wrote it. It reads the
+are the file `k8s-base` installs, kept as upstream wrote it, and lose
+their prose where they are applied. It reads the
 `appVersion` each chart it reads declares and checks the chart's floor
 against it, so no operator version is kept by hand beside a pin, and
 renders the definitions. Beside the bundle it writes

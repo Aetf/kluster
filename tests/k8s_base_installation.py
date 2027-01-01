@@ -238,10 +238,18 @@ from kluster.lib.versions import VersionFiles, Versions  # noqa: E402 -- parsed 
 #: Parsed view of `VERSIONS_CONFIG` for assertions against `applied` runs.
 VERSIONS = Versions(VersionFiles(VERSIONS_CONFIG))
 
-#: The release asset's bytes, as a fetch that matched the pin returns them.
-#: Nothing parses them under mocks; the case asks that these, and nothing
-#: else, reach the declaration.
-GATEWAY_API_DEFINITIONS = '# the Gateway API definitions the pin names\n'
+#: The release asset's bytes, as a fetch that matched the pin returns them: a
+#: definition, with the prose that the declaration leaves out.
+GATEWAY_API_DEFINITIONS = """\
+# the Gateway API definitions the pin names
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: gateways.gateway.networking.k8s.io}
+spec:
+  versions:
+    - name: v1
+      schema: {openAPIV3Schema: {description: What a Gateway is., type: object}}
+"""
 
 
 class Physical(Recorder):

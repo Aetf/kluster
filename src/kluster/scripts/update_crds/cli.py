@@ -314,13 +314,13 @@ def _run(argv: list[str] | None) -> int:
 
         # Asked before either file is written, so a list the bundle does not
         # answer leaves both as they were.
-        for_sdk = sources.sdk_definitions(crds)
+        for_sdk = sources.sdk_manifest(crds)
         target = sources.bundle_path(project_file)
         _ = target.write_text(sources.dump_definitions(crds))
         log.info(f'Wrote the bundle to {target}')
         manifest = sources.sdk_manifest_path(project_file)
-        _ = manifest.write_text(sources.dump_definitions(for_sdk))
-        log.info(f"Wrote the SDK's manifest, {len(for_sdk)} of those definitions, to {manifest}")
+        _ = manifest.write_text(for_sdk)
+        log.info(f"Wrote the SDK's manifest to {manifest}")
         if files is not None:
             written = target.parent / snapshot_definitions.FILE_NAME
             _ = written.write_text(snapshots, encoding='utf-8')

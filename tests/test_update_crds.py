@@ -1680,36 +1680,9 @@ def test_the_committed_manifest_is_what_the_script_takes_of_the_committed_bundle
     """
     manifest = sources.sdk_manifest_path(ROOT / 'Pulumi.yaml')
 
-    assert sources.dump_definitions(sources.sdk_definitions(selected)) == manifest.read_text(), (
+    assert sources.sdk_manifest(selected) == manifest.read_text(), (
         f'{manifest} is not what update_crds writes; run `mise x -- uv run update_crds`'
     )
-
-
-def test_the_sdks_definitions_lose_their_prose_and_keep_a_property_called_description(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The schema keyword goes at every depth; a field of that name, as Cilium's policies have, is the kind's own.
-
-    The bundle's definition keeps its text, and one the list does not name stays out.
-    """
-    monkeypatch.setattr(pins, 'SDK_DEFINITIONS', frozenset({'widgets.example.com'}))
-    document = _with_spec(
-        """              description: {type: string, description: What the widget is for.}
-              parts:
-                type: array
-                items: {type: string, description: One part.}
-"""
-    )
-    bundle = sources.select_crds([document, CRD.replace('widgets.example.com', 'anvils.example.com')])
-
-    (chosen,) = sources.sdk_definitions(bundle)
-
-    spec = cast('dict[str, Any]', _spec_properties(chosen))
-    assert spec['properties'] == {
-        'description': {'type': 'string'},
-        'parts': {'type': 'array', 'items': {'type': 'string'}},
-    }
-    assert 'One part.' in sources.dump_definitions(bundle)
 
 
 def test_a_definition_the_sdk_needs_and_the_bundle_lacks_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1717,7 +1690,7 @@ def test_a_definition_the_sdk_needs_and_the_bundle_lacks_is_refused(monkeypatch:
     monkeypatch.setattr(pins, 'SDK_DEFINITIONS', frozenset({'widgets.example.com', 'gone.example.com'}))
 
     with pytest.raises(Refused, match=r'gone\.example\.com'):
-        _ = sources.sdk_definitions(sources.select_crds([CRD]))
+        _ = sources.sdk_manifest(sources.select_crds([CRD]))
 
 
 def test_the_bundle_is_parsed_and_emitted_by_libyaml() -> None:

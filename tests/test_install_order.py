@@ -1,4 +1,4 @@
-"""The post-renderer every chart is installed with orders a render by class, and changes nothing else.
+"""A chart's render is ordered by class, and nothing else of it changes.
 
 `kluster.lib.install_order` reads a chart's render and writes
 `config.kubernetes.io/depends-on` onto what runs pods and routes API calls
@@ -12,12 +12,10 @@ reads it, a reference at a time in cli-utils' format.
 from __future__ import annotations
 
 import random
-import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, cast
 
-import process_sessions
 import pytest
 from ruamel.yaml import YAML
 
@@ -494,19 +492,3 @@ def test_removing_the_annotation_gives_back_the_render_byte_for_byte() -> None:
     assert is_subsequence(VERBATIM, out)
     # And what was put in is the annotation and nothing else.
     assert without_dependencies(out) == without_dependencies(VERBATIM)
-
-
-def test_the_filter_runs_as_helm_chart_names_it() -> None:
-    """`python -I -m`, the render on stdin and the namespace its argument: ordered on stdout, refused on stderr."""
-    command = [sys.executable, '-I', '-m', 'kluster.lib.install_order', NAMESPACE]
-    stream = stream_of(SETTINGS, deployment('runner'))
-
-    filtered = process_sessions.run(command, input=stream.encode(), timeout=60, check=True)
-    assert filtered.stdout.decode() == ordered(stream, NAMESPACE)
-
-    refused = process_sessions.run(
-        command, input=stream_of(UNPLACED_FOREIGN, deployment('runner')).encode(), timeout=60
-    )
-    assert refused.returncode != 0
-    assert refused.stdout == b''
-    assert b"Gadget 'unplaced'" in refused.stderr

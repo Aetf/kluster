@@ -1,4 +1,4 @@
-"""The order a chart's objects are created in: the Helm post-renderer every chart `helm_chart` installs runs.
+"""The order a chart's objects are created in, written into its render (`ordered`).
 
 `pulumi-kubernetes` registers what a chart renders with no order between the
 objects beyond two heuristics -- a custom resource after its definition, a
@@ -23,12 +23,10 @@ Every runtime object depends on every prerequisite, and every product on
 every runtime object. A render with no prerequisites gives the runtime no
 edge, and one with no runtime gives the products none.
 
-**It runs in Helm's place in the provider, not in the program.** Helm hands it
-the whole rendered stream on stdin, the definitions from the chart's `crds/`
-included, and reads the stream back from its stdout; the chart's namespace is
-its one argument. `helm_chart` names it as `sys.executable -I -m
-kluster.lib.install_order <namespace>` (style/pulumi.md, "Layering"), so it
-imports nothing of Pulumi's: it runs once per render of every chart.
+**It runs in the provider, not in the program**, in the Helm post-renderer of
+every chart `helm_chart` installs (`kluster.lib.post_renderer`), and is handed
+the whole rendered stream, the definitions from the chart's `crds/` included.
+So it imports nothing of Pulumi's.
 
 **A reference names an object the way the provider will.** The provider gives
 a namespaced object that names no namespace the chart's, and leaves a
@@ -60,15 +58,12 @@ kept and extended.
 
 from __future__ import annotations
 
-import argparse
 import json
-import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 
 from ruamel.yaml import YAML
-from ruamel.yaml.error import YAMLError
 from ruamel.yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
 __all__ = ('DEPENDS_ON', 'Unordered', 'ordered')
@@ -457,35 +452,3 @@ def _replaced(stream: str, node: Node, text: str) -> tuple[int, int, str]:
     start, end = node.start_mark.index, node.end_mark.index
     replaced = stream[start:end]
     return (start, end, text + replaced[len(replaced.rstrip()) :])
-
-
-# -- the filter --------------------------------------------------------------
-
-
-#: The module's own name, which `python -m` runs it under `__main__` instead of.
-_MODULE = __spec__.name if __spec__ is not None else __name__
-
-
-def _main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        prog=f'python -m {_MODULE}',
-        description="A Helm post-renderer: the chart's render on stdin, the same render ordered on stdout.",
-    )
-    parser.add_argument(
-        'namespace', help="the chart's namespace, which the provider gives a namespaced object naming none"
-    )
-    arguments = parser.parse_args(argv)
-    namespace: str = arguments.namespace
-    if not namespace:
-        parser.error("the chart's namespace is empty")
-    try:
-        result = ordered(sys.stdin.buffer.read().decode(), namespace)
-    except (Unordered, YAMLError) as refused:
-        print(f'{_MODULE}: {refused}', file=sys.stderr)
-        return 1
-    _ = sys.stdout.buffer.write(result.encode())
-    return 0
-
-
-if __name__ == '__main__':
-    sys.exit(_main())

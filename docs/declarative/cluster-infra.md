@@ -1282,7 +1282,7 @@ The API every component installs through, wrapped as
     cannot start holds an engine slot through its ten-minute await,
     while the first failure stops every step not yet started. So
     `helm_chart` gives every chart a Helm post-renderer,
-    `kluster.lib.install_order`, which writes the
+    `kluster.lib.post_renderer`, which writes the
     `config.kubernetes.io/depends-on` annotation the provider turns
     into dependencies between the chart's objects. Each object falls
     into one class, by what it is and what else the render holds:
@@ -1320,10 +1320,10 @@ The API every component installs through, wrapped as
     waits for prerequisites it does not read, none of which waits on
     anything the chart runs.
 
-    The post-renderer reads the render's text and writes the annotation
-    into it, changing nothing else, so a value that the provider's YAML
-    reader and another one read differently reaches the provider as Helm
-    rendered it. A reference names an object where the provider
+    The rule, `kluster.lib.install_order`, reads the render's text and
+    writes the annotation into it, changing nothing else, so a value that
+    the provider's YAML reader and another one read differently reaches
+    the provider as Helm rendered it. A reference names an object where the provider
     registers it: an object of a built-in kind that lives in a namespace
     and names none is in the chart's. An object of another
     installation's kind that names no namespace and has to be referenced
@@ -1344,6 +1344,34 @@ The API every component installs through, wrapped as
     definitions as ordinary
     templates behind a value instead (cert-manager) is unaffected by
     either switch and needs that value set.
+-   **A definition is installed without the prose of its fields**: the
+    `description` of each schema in it, and nothing else. A property that
+    a kind calls `description` stays, and so do the text of a printer
+    column and the message of a validation rule. `k8s-base` keeps each
+    definition in its state twice, as declared and as the API server
+    answered, and every save moves the state whole
+    ([state-backend.md](../physical/state-backend.md) §2), so this text
+    would be a quarter of what each save moves. The rule is
+    `kluster.lib.definitions`, which cuts the text out where it stands
+    and writes nothing anew. It reads what is left again, and a
+    definition that is not the published one but for its prose is
+    installed whole.
+    -   **Every definition goes through it.** A chart's do in the
+        post-renderer above, whether they come from the `crds/` directory
+        or a template. Those no chart carries, the Gateway API's and the
+        volume snapshots', are applied by
+        `kluster.lib.k8s.applied_definitions`, which applies the same
+        rule. The definitions of Cilium are not here: its operator
+        registers them itself, as it has them.
+    -   **What reads the text is `kubectl explain`**, which then names a
+        field and its type alone. What a field means is read in
+        `packages/crds/crds.yaml`, or in upstream's reference. The API
+        server validates, prunes and stores an object by the rest of the
+        schema.
+    -   **No operator puts it back.** Of what this stack installs, only
+        cert-manager's CA injector may write to a definition it did not
+        register. It writes the CA bundle of a conversion webhook, and
+        none of these definitions has one.
 -   **`lookup` reads the cluster.** The render is a server-side dry run,
     so a template's `lookup` sees what the cluster holds. A value a
     chart generates at render time, a certificate or a password, is

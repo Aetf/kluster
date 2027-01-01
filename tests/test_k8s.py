@@ -47,6 +47,7 @@ from mock_monitor import Recorder, declaring, run_with, the_run_failed_with
 from ruamel.yaml import YAML
 
 from kluster import conventions
+from kluster.lib.definitions import without_prose
 from kluster.lib.install_order import DEPENDS_ON
 from kluster.lib.k8s import (
     HOME_NODE_SELECTOR,
@@ -162,6 +163,9 @@ async def rendered_search(declarations: Recorder) -> tuple[str, str]:
 
 
 CHART = 'kubernetes:helm.sh/v4:Chart'
+
+#: The type the provider registers a group of objects read from text under.
+CONFIG_GROUP = 'kubernetes:yaml/v2:ConfigGroup'
 #: A class of the CRD SDK carries the extension's package in its token, not the
 #: provider's (framework/pulumi.md §4).
 SEALED_SECRET = 'crds:bitnami.com/v1alpha1:SealedSecret'
@@ -1405,6 +1409,9 @@ spec:
   group: example.com
   names: {kind: Widget, plural: widgets}
   scope: Namespaced
+  versions:
+    - name: v1
+      schema: {openAPIV3Schema: {description: What a widget is., type: object}}
 ---
 apiVersion: example.com/v1
 kind: Widget
@@ -1415,6 +1422,8 @@ metadata:
 
 def test_every_chart_the_installation_declares_orders_its_render_in_its_namespace(applied: Run) -> None:
     """Each chart registration's own post-renderer, run as the provider runs it, orders a render by class.
+
+    It leaves the prose out of the definitions as well, whichever chart they are of.
 
     The program runs whole, so a component that declares its chart some other
     way than through `helm_chart` is caught here without being named; and the
@@ -1446,6 +1455,19 @@ def test_every_chart_the_installation_declares_orders_its_render_in_its_namespac
             },
             'Widget': {f'apps/namespaces/{namespace}/Deployment/runner'},
         }, chart
+        assert b'What a widget is.' not in filtered.stdout, f'{chart} installs its definitions with their prose'
+
+
+def test_every_definition_the_installation_applies_from_text_is_without_its_prose(applied: Run) -> None:
+    """What a component hands a `ConfigGroup` itself goes through no post-renderer, so each one's text is read here."""
+    applied_texts = {
+        request.name: str(applied.monitor.inputs_of(request.name, CONFIG_GROUP)['yaml'])
+        for request in applied.monitor.requested
+        if request.type == CONFIG_GROUP
+    }
+
+    assert applied_texts, 'the installation applied no text'
+    assert [name for name, text in applied_texts.items() if without_prose(text) != text] == []
 
 
 # -- The kubeconfig's client certificate --------------------------------------------

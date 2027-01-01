@@ -40,6 +40,7 @@ from kluster.lib.k8s import (
     Estimate,
     Memory,
     Resources,
+    applied_definitions,
     namespace,
     restricted_container,
     restricted_pod,
@@ -87,7 +88,7 @@ _LABELS = {'app.kubernetes.io/name': _NAME}
 
 
 class SnapshotDefinitions(Component, pulumi_type='kluster:backup:SnapshotDefinitions'):
-    """The definitions, applied as upstream wrote them.
+    """The definitions, applied as upstream wrote them but for the prose of their fields.
 
     `definitions` is their text, one stream of YAML documents. `after` is what
     they are applied behind, stated on the child as VolSync states its own.
@@ -103,7 +104,7 @@ class SnapshotDefinitions(Component, pulumi_type='kluster:backup:SnapshotDefinit
     ) -> None:
         super().__init__(name, opts=opts)
 
-        self.definitions = k8s.yaml.v2.ConfigGroup(name, yaml=definitions, opts=self.child_opts(depends_on=list(after)))
+        self.definitions = applied_definitions(name, text=definitions, opts=self.child_opts(depends_on=list(after)))
 
         self.register_outputs({})
 

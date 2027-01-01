@@ -27,7 +27,7 @@ other spelling out costs nothing a declaration uses.
 
 **The layer** is this module and its one call in `sources.select_crds`, with
 the cases of `tests/test_update_crds.py` that name `spellings`. It works on
-the bundle, which the generator's input is cut from (`sources.sdk_definitions`),
+the bundle, which the generator's input is cut from (`sources.sdk_manifest`),
 so that a definition reads the same in both files but for its prose, and one
 added to `pins.SDK_DEFINITIONS` needs nothing more to import.
 
@@ -44,7 +44,7 @@ from collections import defaultdict
 from typing import Any, cast
 
 from kluster.lib import Refused
-from kluster.scripts.update_crds import schemas
+from kluster.lib.definitions import schemas
 
 __all__ = ('drop_extra_spellings', 'python_name')
 
@@ -100,12 +100,13 @@ def drop_extra_spellings(document: dict[str, Any], *, definition: str) -> None:
     """Leave out of every schema in `document` each property another one's Python name already takes.
 
     `definition` names the definition in a refusal. Which schemas those are is
-    `schemas.walk`'s.
+    `kluster.lib.definitions.schemas`'s.
     """
-    for path, schema in schemas.walk(document):
+    for path, schema in schemas(document):
         properties = schema.get('properties')
         if isinstance(properties, dict):
-            _drop(schema, cast('dict[str, Any]', properties), definition=definition, path=path)
+            # The mapping `document` holds, which is a dict all the way down.
+            _drop(cast('dict[str, Any]', schema), cast('dict[str, Any]', properties), definition=definition, path=path)
 
 
 def _drop(schema: dict[str, Any], properties: dict[str, Any], *, definition: str, path: str) -> None:

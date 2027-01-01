@@ -24,7 +24,6 @@ import shutil
 import subprocess as sp
 import tomllib
 from collections.abc import Iterable, Mapping, Sequence
-from copy import deepcopy
 from dataclasses import dataclass
 from io import StringIO
 from pathlib import Path
@@ -34,9 +33,10 @@ from ruamel.yaml import YAML
 from tqdm import tqdm
 
 from kluster.lib import Refused, release_assets, stack_environment, workstation
+from kluster.lib.definitions import without_prose
 from kluster.lib.versions import ChartPin
 from kluster.scripts import manual_run
-from kluster.scripts.update_crds import pins, schemas, spellings, values
+from kluster.scripts.update_crds import pins, spellings, values
 
 log = logging.getLogger(__name__)
 
@@ -465,32 +465,29 @@ def select_crds(documents: Iterable[str]) -> list[Definition]:
     return [selected[name] for name in sorted(selected)]
 
 
-def sdk_definitions(crds: Iterable[Definition]) -> list[Definition]:
-    """The definitions of `crds` that the SDK is generated from, without the prose of their schemas.
+def sdk_manifest(crds: Iterable[Definition]) -> str:
+    """The manifest the SDK is generated from: the definitions of `crds` it holds, without the prose of their schemas.
 
     They are the ones `pins.SDK_DEFINITIONS` names, in the order given, and a
-    name that `crds` lacks is refused. Left out of each is the `description`
-    of every schema, which the generator turns into comments and which the
-    state of each stack would keep (`pins.SDK_DEFINITIONS`); the bundle has
-    the text. `crds` is left as it was.
+    name that `crds` lacks is refused. The prose goes by the rule the cluster's
+    own definitions go by (`kluster.lib.definitions`): the generator turns it
+    into comments, and the state of each stack would keep it
+    (`pins.SDK_DEFINITIONS`). The bundle has the text.
     """
-    chosen = [deepcopy(crd) for crd in crds if crd.name in pins.SDK_DEFINITIONS]
+    chosen = [crd for crd in crds if crd.name in pins.SDK_DEFINITIONS]
     missing = sorted(pins.SDK_DEFINITIONS - {crd.name for crd in chosen})
     if missing:
         raise Refused(f'pins.SDK_DEFINITIONS names definitions the bundle does not hold: {", ".join(missing)}')
-    for crd in chosen:
-        for _, schema in schemas.walk(crd.document):
-            _ = schema.pop('description', None)
-    return chosen
+    return without_prose(dump_definitions(chosen))
 
 
 def dump_definitions(crds: Iterable[Definition]) -> str:
-    """The definitions as one multi-document YAML stream: the text of the bundle, and of the SDK's manifest.
+    """The definitions as one multi-document YAML stream: the text of the bundle.
 
     `select_crds` of what this returns selects the same definitions and dumps
     to the same text, so a bundle this wrote is a fixed point of the script; a
     test holds the committed bundle to that, and the committed manifest to what
-    `sdk_definitions` takes of the bundle.
+    `sdk_manifest` takes of the bundle.
     """
     yaml = _yaml()
     buffer = StringIO()

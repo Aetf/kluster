@@ -2,8 +2,10 @@
 
 What both stacks need: checking the kubeconfig their Kubernetes provider is
 opened with and reading when its client certificate expires, installing a
-pinned upstream chart with its objects created in the order they need
-(`kluster.lib.install_order`), reaching into what one rendered, creating a
+pinned upstream chart with its objects created in the order they need and its
+definitions without their prose (`kluster.lib.post_renderer`), applying
+definitions that no chart carries (`applied_definitions`), reaching into what a
+chart rendered, creating a
 namespace at its Pod Security level, declaring the ConfigMap a pod mounts by a
 generated name (`immutable_config_map`), declaring a SealedSecret in the shape
 [declarative/cluster-infra.md](../../docs/declarative/cluster-infra.md) §1.1
@@ -48,8 +50,9 @@ from ruamel.yaml.error import YAMLError
 
 from kluster import conventions
 from kluster.conventions.sealed import SealedValue, SealingScope
-from kluster.lib import install_order
+from kluster.lib import post_renderer
 from kluster.lib.config import text
+from kluster.lib.definitions import without_prose
 from kluster.lib.secret import Secret
 from kluster.lib.versions import ChartPin
 
@@ -93,6 +96,7 @@ __all__ = (
     'Start',
     'Unprobed',
     'application_namespace',
+    'applied_definitions',
     'at_home',
     'await_admission_path',
     'client_certificate_expiry',
@@ -300,11 +304,12 @@ def helm_chart(
     :param skip_crds: Leave the definitions in the chart's `crds/` directory
         out, for a component that declares them itself.
 
-    Every chart is installed with `kluster.lib.install_order` as its Helm
-    post-renderer, so the objects it renders are created in three classes --
+    Every chart is installed with `kluster.lib.post_renderer` as its Helm
+    post-renderer. So the objects it renders are created in three classes --
     prerequisites, then what runs pods and routes API calls to them, then
     objects of the kinds the chart defines and Services selecting pods it
-    does not run (cluster-infra.md §1.2). The post-renderer is run as
+    does not run -- and the definitions among them are installed without the
+    prose of their fields (cluster-infra.md §1.2). The post-renderer is run as
     `sys.executable -I -m`, the interpreter this program runs under, so the
     provider reaches it wherever the program runs (style/pulumi.md,
     "Layering"); the chart records no inputs in the state, so the
@@ -323,10 +328,20 @@ def helm_chart(
         values=dict(values) if values is not None else None,
         skip_crds=skip_crds,
         post_renderer=k8s.helm.v4.PostRendererArgs(
-            command=sys.executable, args=['-I', '-m', install_order.__name__, namespace]
+            command=sys.executable, args=['-I', '-m', post_renderer.__name__, namespace]
         ),
         opts=pulumi.ResourceOptions.merge(pulumi.ResourceOptions(transforms=[await_admission_path]), opts),
     )
+
+
+def applied_definitions(name: str, *, text: str, opts: pulumi.ResourceOptions | None = None) -> k8s.yaml.v2.ConfigGroup:
+    """Definitions that no chart carries, applied from upstream's own `text`, a stream of YAML documents.
+
+    They lose the prose of their fields, as a chart's do
+    (`kluster.lib.definitions`), and are otherwise as upstream wrote them, with
+    whatever the stream holds beside them.
+    """
+    return k8s.yaml.v2.ConfigGroup(name, yaml=without_prose(text), opts=opts)
 
 
 #: The kinds whose entries the API server calls on admission, by the group

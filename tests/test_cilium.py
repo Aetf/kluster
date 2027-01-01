@@ -50,6 +50,7 @@ import kluster.components.gateway.routing as routing
 from kluster import conventions
 from kluster.components import talos
 from kluster.components.cilium import worker_gua_sync
+from kluster.lib.definitions import without_prose
 
 CONFIG_GROUP = 'kubernetes:yaml/v2:ConfigGroup'
 NAMESPACE = 'kubernetes:core/v1:Namespace'
@@ -121,11 +122,11 @@ async def applied_fixture() -> Run:
 
 
 def test_the_gateway_api_definitions_are_the_asset_their_pin_names(applied: Run) -> None:
-    """The release asset is fetched by its pin, once, and what came back is what is applied."""
+    """The release asset is fetched by its pin, once, and what came back is what is applied, but for its prose."""
     assert [(pin.repository, pin.release, pin.asset) for pin in applied.fetched] == [
         ('example/gateway-api', 'v1.6.1', 'experimental-install.yaml')
     ]
-    assert applied.inputs(CONFIG_GROUP, 'cilium-gateway-api')['yaml'] == GATEWAY_API_DEFINITIONS
+    assert applied.inputs(CONFIG_GROUP, 'cilium-gateway-api')['yaml'] == without_prose(GATEWAY_API_DEFINITIONS)
 
 
 def test_the_chart_is_installed_from_its_pin_after_the_definitions(applied: Run) -> None:
