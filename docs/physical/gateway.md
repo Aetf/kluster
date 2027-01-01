@@ -4186,11 +4186,11 @@ down, or the gateway, fail the job at the join.
 
             ssh gw 'cd /data/custom/machines/<name>/state && test -f AdGuardHome.yaml.before && systemctl stop systemd-nspawn@<name>.service && cp -p AdGuardHome.yaml.before AdGuardHome.yaml && systemctl start systemd-nspawn@<name>.service && tail -n 1 AdGuardHome.yaml'
 
-    6.  Once `dig @<address> cloudflare.com +short` prints an address,
-        run `mise x uv -- uv run ci-stack dns up --refresh` from a
-        checkout that has the revert, which writes what the declaration
-        gained since the copy, and lift the hold
-        with `mise x uv -- uv run dispatch hold <issue> --lift`.
+    6.  Once `ssh gw 'dig @<address> cloudflare.com +short'` prints an
+        address, run `mise x uv -- uv run ci-stack dns up --refresh`
+        from a checkout that has the revert, which writes what the
+        declaration gained since the copy, and lift the hold with
+        `mise x uv -- uv run dispatch hold <issue> --lift`.
 
     The query log and the statistics are in `data/`, which both releases
     read. With no copy, the resolver is reset and set up again as step 2
