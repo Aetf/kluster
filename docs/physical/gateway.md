@@ -4156,18 +4156,21 @@ down, or the gateway, fail the job at the join.
     3.  Put the file and the tree back. The command is sent once, and
         where the connection broke off, step 2 says whether it was made.
         It asks for the copy and the tree before it stops the machine,
-        which nothing else would start again:
+        which nothing else would start again. Done, it prints the old
+        schema's number. Where it prints nothing, it has touched nothing:
+        there is no copy, or no tree beside the running one:
 
-            ssh gw 'cd /data/custom/machines/<name>/state && test -f AdGuardHome.yaml.before && test -d ../rootfs.kluster-superseded && systemctl stop systemd-nspawn@<name>.service && cp -p AdGuardHome.yaml.before AdGuardHome.yaml && /data/custom/bin/machine-rollback <name>'
+            ssh gw 'cd /data/custom/machines/<name>/state && test -f AdGuardHome.yaml.before && test -d ../rootfs.kluster-superseded && systemctl stop systemd-nspawn@<name>.service && cp -p AdGuardHome.yaml.before AdGuardHome.yaml && /data/custom/bin/machine-rollback <name> && tail -n 1 AdGuardHome.yaml'
 
     4.  Revert the pin on `main`, by a pull request that names the held
         issue, and let `physical` apply it. It lands the old tree again
         and restarts the machine once more.
     5.  Where step 3 was not made, the old release now ends and starts
         again every second. Put the file back under it, with the machine
-        stopped, so that it never reads a half of it:
+        stopped, so that it never reads a half of it. This prints the old
+        schema's number too, and nothing where there is no copy:
 
-            ssh gw 'cd /data/custom/machines/<name>/state && test -f AdGuardHome.yaml.before && systemctl stop systemd-nspawn@<name>.service && cp -p AdGuardHome.yaml.before AdGuardHome.yaml && systemctl start systemd-nspawn@<name>.service'
+            ssh gw 'cd /data/custom/machines/<name>/state && test -f AdGuardHome.yaml.before && systemctl stop systemd-nspawn@<name>.service && cp -p AdGuardHome.yaml.before AdGuardHome.yaml && systemctl start systemd-nspawn@<name>.service && tail -n 1 AdGuardHome.yaml'
 
     6.  Once `dig @<address> cloudflare.com +short` prints an address,
         run `mise x uv -- uv run ci-stack dns up --refresh`, which writes
