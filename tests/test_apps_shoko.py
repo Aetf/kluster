@@ -15,12 +15,14 @@ every container carrying `--rm`, a `--timeout` and the module's label
 (framework/testing.md §1).
 
 Literals written here are the upstream projects' contracts: Kubernetes' Pod
-Security label, the Gateway API's spellings, and the file Shoko Server keeps
-its settings in.
+Security label, the Gateway API's spellings, and Shoko Server's API and the
+file it keeps its settings in.
 """
 
 from __future__ import annotations
 
+import json
+import shlex
 import uuid
 from pathlib import Path
 from typing import Any
@@ -77,6 +79,24 @@ WHY = 'the pod is run from the pinned image with it'
 
 #: The file the server keeps its settings in, in its application directory.
 SETTINGS = 'settings-server.json'
+
+#: The setup of a new server, as its first visitor makes it: a user, the login
+#: of the anime database, which the server's settings want, and its start.
+SET_UP: tuple[tuple[str, str, object], ...] = (
+    ('POST', '/api/v3/Init/DefaultUser', {'Username': 'tester', 'Password': 'none'}),
+    (
+        'PATCH',
+        '/api/v3/Settings',
+        [
+            {'op': 'replace', 'path': '/AniDb/Username', 'value': 'tester'},
+            {'op': 'replace', 'path': '/AniDb/Password', 'value': 'none'},
+        ],
+    ),
+    ('POST', '/api/v3/Init/CompleteSetup', {}),
+)
+
+#: A page of the API's version 2 that wants no sign-in where that version is on.
+VERSION_2 = '/api/version'
 
 #: The bound on the case that starts the server: the pull, and the server's
 #: start, which takes seconds. A stop-loss, which nothing asserts on.
@@ -174,14 +194,6 @@ def test_the_container_runs_the_pin_it_is_handed(declared: Recorder) -> None:
     assert serving(declared)['image'] == str(IMAGE)
 
 
-def test_each_probe_asks_a_port_the_container_listens_on(declared: Recorder) -> None:
-    container = serving(declared)
-    named = {it['name'] for it in container['ports']}
-
-    for probe in ('readinessProbe', 'livenessProbe'):
-        assert container[probe]['httpGet']['port'] in named, probe
-
-
 def test_the_database_never_has_two_writers(declared: Recorder) -> None:
     """The SQLite database is one process's, so a rollout stops the old pod before it starts the new one."""
     (deployment,) = in_namespace(declared, DEPLOYMENT)
@@ -261,11 +273,14 @@ def test_the_library_is_the_exports_media_mounted_read_only(declared: Recorder) 
 
 
 @pytest.mark.timeout(SERVER_CASE_TIMEOUT)
-def test_the_server_answers_its_probe_and_keeps_its_settings_in_the_claim(declared: Recorder) -> None:
-    """Run as the pod runs it, the server answers its readiness probe and writes its settings under the claim's mount.
+def test_the_server_counts_as_started_only_once_it_asks_for_a_sign_in(declared: Recorder) -> None:
+    """Run as the pod runs it, the server passes its startup probe after its first setup alone, and writes under the claim's mount.
 
-    The root is read-only, so a server that looked for its configuration
-    anywhere but the claim's mount would not start.
+    Before that setup it passes its readiness probe and gives its settings to
+    whoever asks, so without the startup probe the Gateway would serve them.
+    The root is read-only, so a server
+    that looked for its configuration anywhere but the claim's mount would not
+    start.
     """
     require_podman(WHY)
     reference = pulled(pinned('shoko'))
@@ -273,6 +288,7 @@ def test_the_server_answers_its_probe_and_keeps_its_settings_in_the_claim(declar
     container = serving(declared)
     context = pod['spec']['securityContext']
     probe = container['readinessProbe']['httpGet']
+    started = shlex.join(container['startupProbe']['exec']['command'])
     (port,) = [it['containerPort'] for it in container['ports'] if it['name'] == probe['port']]
     configuration = configuration_mount(declared)
     writable = [it['mountPath'] for it in container['volumeMounts'] if not it.get('readOnly')]
@@ -310,7 +326,13 @@ def test_the_server_answers_its_probe_and_keeps_its_settings_in_the_claim(declar
             timeout=COMMAND_TIMEOUT,
             check=True,
         )
-        url = f'http://127.0.0.1:{int(port)}{probe["path"]}'
+        server = f'http://127.0.0.1:{int(port)}'
+        code = 'curl -s -o /dev/null -w "%{http_code}\\n"'
+        set_up = [
+            f'{code} -X {method} -H "Content-Type: application/{"json-patch+json" if method == "PATCH" else "json"}" '
+            f'-d {shlex.quote(json.dumps(body))} {server}{path}'
+            for method, path, body in SET_UP
+        ]
         answered = process_sessions.run(
             [
                 'podman',
@@ -318,16 +340,30 @@ def test_the_server_answers_its_probe_and_keeps_its_settings_in_the_claim(declar
                 name,
                 'sh',
                 '-c',
-                f'until code=$(curl -s -o /dev/null -w "%{{http_code}}" {url}) && [ "$code" != 000 ]; do sleep 0.2; done; '
-                f'echo "$code"; find {configuration} -name {SETTINGS}',
+                '; '.join(
+                    [
+                        f'until {code} {server}{probe["path"]} | grep -v 000; do sleep 0.2; done',
+                        f'if {started}; then echo started; else echo waiting; fi',
+                        f'curl -s {server}/api/v3/Settings | tr -d "[:space:]"; echo',
+                        *set_up,
+                        f'until {started} >/dev/null; do sleep 0.2; done',
+                        f'{code} {server}/api/v3/Settings',
+                        f'{code} {server}{VERSION_2}',
+                        f'find {configuration} -name {SETTINGS}',
+                    ]
+                ),
             ],
             timeout=COMMAND_TIMEOUT + 30,
             check=True,
         )
 
-    code, *settings = answered.stdout.decode().split()
-    assert code == '200'
-    assert settings == [f'{configuration}/Shoko.CLI/{SETTINGS}']
+    answers, before, given, *made, settings_after, version_2, settings = answered.stdout.decode().split()
+    assert (answers, before) == ('200', 'waiting')
+    # Given to anybody, and holding what the container states.
+    assert json.loads(given)['Web']['TrustedProxies'] == json.loads(plain_env(declared)['SHOKO_TRUSTED_PROXIES'])
+    assert made == ['200'] * len(SET_UP)
+    assert (settings_after, version_2) == ('401', '404')
+    assert settings == f'{configuration}/Shoko.CLI/{SETTINGS}'
 
 
 # -- refusals --------------------------------------------------------------------
