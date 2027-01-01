@@ -524,12 +524,20 @@ per-app number:
     callers in itself. The server's own page is at no name, and a
     `kubectl port-forward` opens it, for the server's password
     (operations.md §10.7).
-    **`qui` keeps nothing.** It takes its account and its server by its
-    command line and its API alone, so the first container of its pod
-    gives it both at each start, and a new pod ends every session there.
-    Its secret at the portal is drawn by the program, which hands the
-    portal the digest of it: `qbittorrent` is a client the legacy service
-    never had (`conventions.sso.Client.drawn`). **The server's log is in the log store**
+    **`qui` keeps nothing.** It takes its account, its server and its
+    rules by its command line and its API alone, so the first container
+    of its pod gives it all three at each start, and a new pod ends every
+    session there. Its secret at the portal is drawn by the program,
+    which hands the portal the digest of it: `qbittorrent` is a client
+    the legacy service never had (`conventions.sso.Client.drawn`).
+    **seedwatch's policy is `qui`'s too**: its rules are rendered from
+    the `Policy` that seedwatch reads
+    (`kluster.components.apps.qbittorrent.rules`, which says where the
+    two differ), and each only says what it would do while seedwatch
+    deletes, which the program states as `rules_dry_run`. Whoever is
+    signed in can change a rule on the page until the next start, so an
+    hourly CronJob holds what runs to what was rendered, and alerts
+    (operations.md §10.7). **The server's log is in the log store**
     ([cluster-infra.md](cluster-infra.md) §1 item 6): the server writes
     it to its container's output, and keeps no file of it. A torrent
     added by its address is logged with that address, which can have the

@@ -439,6 +439,8 @@ async def main() -> None:
             exposure=exposures[QBITTORRENT],
             seedwatch_exposure=exposures[SEEDWATCH],
             policy=SEEDWATCH_POLICY,
+            # seedwatch deletes, and qui says beside it what it would.
+            rules_dry_run=True,
             client=torrents,
             client_secret=portal.client_secrets[torrents.name],
             issuer=issuer,

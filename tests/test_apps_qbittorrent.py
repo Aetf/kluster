@@ -32,9 +32,13 @@ spellings.
 
 from __future__ import annotations
 
+import datetime as dt
+import io
 import json
 import re
 import shlex
+import subprocess
+import tarfile
 import tomllib
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
@@ -59,9 +63,11 @@ from apps_qbittorrent import (
     declare,
 )
 from k8s_base_installation import VERSIONS_CONFIG
+from made_torrents import Made, profile_files
 from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
 from pod_containers import attached, create, joining, podman
+from pulumi import runtime
 from rendered_pods import (
     DEPLOYMENT,
     Mount,
@@ -79,7 +85,7 @@ from sso_portal import ISSUER
 from kluster import conventions
 from kluster.components.apps import qbittorrent as qbittorrent_app
 from kluster.components.apps.exposure import PORTAL
-from kluster.components.apps.qbittorrent import qui, seedwatch, settings
+from kluster.components.apps.qbittorrent import compare_rules, qui, seedwatch, settings
 from kluster.components.apps.qbittorrent.seedwatch import Policy, policy_file
 from kluster.components.apps.qbittorrent.settings import FromEnvironment, OwnedSetting, Refused, merge
 from kluster.conventions.routes import (
@@ -97,13 +103,15 @@ from kluster.conventions.routes import (
 from kluster.lib.versions import set_pins
 from kluster.scripts.credentials import devices
 
-pytestmark = pytest.mark.images(pinned('qbittorrent'), pinned('auth-canary'), pinned('seedwatch'))
+pytestmark = pytest.mark.images(pinned('qbittorrent'), pinned('auth-canary'), pinned('seedwatch'), pinned('qui'))
 
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 SECRET = 'kubernetes:core/v1:Secret'
 SERVICE = 'kubernetes:core/v1:Service'
+CRONJOB = 'kubernetes:batch/v1:CronJob'
 CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'
 VOLUME = 'kubernetes:core/v1:PersistentVolume'
+PASSWORD = 'random:index/randomPassword:RandomPassword'
 SEALED_SECRET = 'crds:bitnami.com/v1alpha1:SealedSecret'
 SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
 
@@ -114,6 +122,8 @@ APPS = (qbittorrent_app.NAME, qui.NAME, seedwatch.NAME)
 #: so the environment the merge runs in: one `credentials` draws, so the server
 #: a case runs is a second source for the form the draw keeps to.
 (API_KEY,) = devices.SEALED_DRAWS[conventions.sealed.QBITTORRENT_API_KEY.sealed_by.row].draw().values()
+#: What every password the run draws comes to: the page's account's among them.
+ACCOUNT_PASSWORD = 'a-password-of-the-case'
 ENVIRONMENT = {seedwatch.API_KEY_VARIABLE: API_KEY}
 
 #: The label a container started here carries, and so the census of what a run
@@ -184,10 +194,21 @@ ANSWER_TIMEOUT = 10
 SERVER_CASE_TIMEOUT = 2 * PULL_TIMEOUT + 14 * COMMAND_TIMEOUT + 60
 #: The same, with seedwatch's pull and its first pass beside it.
 WATCH_CASE_TIMEOUT = 3 * PULL_TIMEOUT + 19 * COMMAND_TIMEOUT + 60
+#: The same, with the page's pull, its set-up, the torrents laid in, and the
+#: calls of a case to its API.
+PAGE_CASE_TIMEOUT = WATCH_CASE_TIMEOUT + PULL_TIMEOUT + 40 * COMMAND_TIMEOUT
+
+
+class Drawing(Autonaming):
+    """A monitor that answers a password's `result` as the random provider would."""
+
+    def computed(self, args: runtime.MockResourceArgs) -> dict[str, Any]:
+        outputs = super().computed(args)
+        return {**outputs, 'result': ACCOUNT_PASSWORD} if args.typ == PASSWORD else outputs
 
 
 async def _declared(exposure: Exposure = SERVER, watch: Exposure = WATCH) -> Recorder:
-    monitor = await run_with(Autonaming(), stack='apps')
+    monitor = await run_with(Drawing(), stack='apps')
     set_pins(VERSIONS_CONFIG)
     async with declaring():
         _ = declare(exposure, watch)
@@ -699,10 +720,13 @@ def start_prober(prober: str, profile: str, addresses: Sequence[str]) -> None:
     )  # fmt: skip
 
 
-def create_server(monitor: Recorder, name: str, prober: str, scratch: Path, configuration: str) -> None:
+def create_server(
+    monitor: Recorder, name: str, prober: str, scratch: Path, configuration: str, *, export: Path | None = None
+) -> None:
     """The server's pod in the prober's network, over a profile that holds `configuration`: its init container run to its end, and the server's created.
 
     The pod's empty directory is one under `scratch`, which both containers mount.
+    `export` stands where the server mounts the NAS's.
     """
     reference = pulled(pinned('qbittorrent'))
     pod, merging, serving = (
@@ -746,7 +770,7 @@ def create_server(monitor: Recorder, name: str, prober: str, scratch: Path, conf
         name=name,
         label=LABEL,
         network=joining(prober),
-        volumes={at: empty},
+        volumes={at: empty} | ({nas_volume_of(monitor, qbittorrent_app.NAME)[1]: export} if export else {}),
         volumes_from=prober,
     )
 
@@ -887,35 +911,26 @@ def test_the_servers_log_is_its_containers_output(declared: Recorder, tmp_path: 
     assert re.search(r'^\(N\) [-:T0-9]+ - qBittorrent \S+ started\.', said, re.MULTILINE), said
 
 
-@pytest.mark.timeout(WATCH_CASE_TIMEOUT)
-def test_seedwatch_run_as_its_pod_runs_it_reconciles_against_the_server(declared: Recorder, served: Served) -> None:
-    """seedwatch, run as its pod runs it beside the server, reads its policy and finishes a pass through the server's API.
-
-    It holds the key the Secret does, and its URL names the server's address in
-    place of its Service, since no name resolves in the containers' network: a
-    pass that finishes is one whose every call the server answered. Its report
-    carries the policy's `dry_run`, so it read the rendered file. It starts
-    once the server answers, since a pass that fails waits out the policy's
-    interval before the next.
-    """
-    pod, serving = deployed(declared, seedwatch.NAME), container(declared, seedwatch.NAME)
+def reported(monitor: Recorder, prober: str, address: str, tree: Path | None = None) -> tuple[dict[str, Any], str]:
+    """What seedwatch, run as its pod runs it in the prober's network, answers once a pass has ended, and its log; its URL names the server at `address`, and `tree` stands where it mounts the seeding tree."""
+    pod, serving = deployed(monitor, seedwatch.NAME), container(monitor, seedwatch.NAME)
     env = environment(serving)
-    declared_url = dialed(declared)
-    url = declared_url._replace(netloc=f'{served.pod}:{declared_url.port}').geturl()
-    prober = served.prober
+    url_declared = dialed(monitor)
+    url = url_declared._replace(netloc=f'{address}:{url_declared.port}').geturl()
     watch = f'kluster-test-qbittorrent-seedwatch-{uuid.uuid4().hex[:12]}'
 
     with process_sessions.removing(watch, timeout=COMMAND_TIMEOUT):
-        _ = asked(prober, {'answering': Caller(served.pod, url)})
+        _ = asked(prober, {'answering': Caller(address, url)})
         create(
             pulled(pinned('seedwatch')),
             pod,
             {**serving, 'env': [it | {'value': url} if it['name'] == 'QB_URL' else it for it in serving['env']]},
             name=watch,
             label=LABEL,
+            volumes={nas_volume_of(monitor, seedwatch.NAME)[1]: tree} if tree else {},
             network=joining(prober),
-            files=config_files(declared, pod, serving, namespace=qbittorrent_app.NAME),
-            secrets=dict.fromkeys(sealed_keys(declared), API_KEY),
+            files=config_files(monitor, pod, serving, namespace=qbittorrent_app.NAME),
+            secrets=dict.fromkeys(sealed_keys(monitor), API_KEY),
         )
         _ = podman('start', watch)
         report = f'http://127.0.0.1:{env["PORT"]}{serving["readinessProbe"]["httpGet"]["path"]}'
@@ -935,10 +950,304 @@ def test_seedwatch_run_as_its_pod_runs_it_reconciles_against_the_server(declared
         shown = process_sessions.run(['podman', 'logs', watch], timeout=COMMAND_TIMEOUT)
         logs = (shown.stdout + shown.stderr).decode()
 
-    body = json.loads(answered.stdout)
+    return json.loads(answered.stdout), logs
+
+
+@pytest.mark.timeout(WATCH_CASE_TIMEOUT)
+def test_seedwatch_run_as_its_pod_runs_it_reconciles_against_the_server(declared: Recorder, served: Served) -> None:
+    """seedwatch, run as its pod runs it beside the server, reads its policy and finishes a pass through the server's API.
+
+    It holds the key the Secret does, and its URL names the server's address in
+    place of its Service, since no name resolves in the containers' network: a
+    pass that finishes is one whose every call the server answered. Its report
+    carries the policy's `dry_run`, so it read the rendered file. It starts
+    once the server answers, since a pass that fails waits out the policy's
+    interval before the next.
+    """
+    body, logs = reported(declared, served.prober, served.pod)
     assert body['error'] is None, logs
     assert body['report'] is not None
     assert body['dry_run'] is POLICY.dry_run
+
+
+# -- the page, as its pod runs it, beside the server and seedwatch ------------------
+
+#: The torrents the server holds beside the page and seedwatch, which the
+#: policy of the case, `POLICY`, says something of each of.
+TORRENTS = (
+    Made(name='dropped.mkv', category='films'),
+    Made(name='linked.mkv', category='films', linked=True),
+    Made(name='fresh.mkv', category='films', finished_days=0.5),
+    Made(name='unmanaged.mkv', category='books'),
+    Made(name='kept.mkv', category='films', tags=('Keep',), ratio=9),
+    Made(name='unfinished.mkv', category='films', tags=('ToDelete',), ratio=9, complete=False),
+    Made(name='marked-and-kept.mkv', category='films', tags=('ToDelete', 'Keep'), ratio=9),
+    Made(name='marked.mkv', category='films', tags=('ToDelete',), ratio=3.9),
+    Made(name='marked-seeded.mkv', category='films', tags=('ToDelete',), ratio=4.1),
+    Made(name='marked-linked.mkv', category='films', tags=('ToDelete',), ratio=4.1, linked=True),
+    Made(name='marked-by-hand.mkv', category='books', tags=('ToDelete',), ratio=4.1),
+    # A tracker whose ratio is under the policy's default and one whose ratio is
+    # over it, each at the host that its key is and at one under that.
+    Made(name='low-itself.mkv', category='films', tags=('ToDelete',), ratio=1.1, tracker='tracker.example'),
+    Made(name='low-under.mkv', category='films', tags=('ToDelete',), ratio=1.1, tracker='announce.tracker.example'),
+    Made(name='low-early.mkv', category='films', tags=('ToDelete',), ratio=0.9, tracker='announce.tracker.example'),
+    Made(name='high-itself.mkv', category='films', tags=('ToDelete',), ratio=4.1, tracker='slow.example'),
+    Made(name='high-under.mkv', category='films', tags=('ToDelete',), ratio=4.1, tracker='announce.slow.example'),
+    Made(name='high-long.mkv', category='films', tags=('ToDelete',), finished_days=31, tracker='slow.example'),
+    Made(name='two-keys.mkv', category='films', tags=('ToDelete',), ratio=4.1, tracker='own.tracker.example'),
+    Made(
+        name='unfinished-long.mkv',
+        category='films',
+        tags=('ToDelete',),
+        finished_days=31,
+        tracker='slow.example',
+        complete=False,
+    ),
+    Made(name='shared.mkv', category='films', tags=('ToDelete',), ratio=4.1, note='one'),
+    Made(name='shared.mkv', category='films', tags=('Keep',), note='another'),
+)
+
+
+@dataclass(frozen=True)
+class Page:
+    """qui run as its pod runs it, in the network of `prober`, beside a server that holds `TORRENTS`."""
+
+    prober: str
+    #: The server's address there.
+    server: str
+    #: The options of a container in that network that finds the server and qui by the names of their Services.
+    network: Sequence[str]
+    #: The seeding tree, which the server and qui mount.
+    tree: Path
+
+    def ask(self, path: str, body: object = None, *, method: str | None = None) -> str:
+        """The body qui answers, and its status on a line of its own; waits while nothing listens."""
+        data = ['--request', method] if method else []
+        data += [] if body is None else ['--data', json.dumps(body)]
+        return podman(
+            'exec', self.prober, 'curl', '-sS', '-m', str(ANSWER_TIMEOUT), '--retry', '20', '--retry-delay', '1',
+            '--retry-connrefused', '--cookie', '/tmp/jar', '--cookie-jar', '/tmp/jar', '-H', 'Content-Type: application/json', '-H', 'X-Requested-With: a-case',
+            *data, '-w', '\\n%{http_code}', f'http://127.0.0.1:{qui.PORT}{path}',
+        )  # fmt: skip
+
+    def read(self, path: str, body: object = None, *, method: str | None = None) -> Any:
+        answer, _, status = self.ask(path, body, method=method).rpartition('\n')
+        assert status.startswith('2'), (path, status, answer)
+        return json.loads(answer)
+
+    def sign_in(self) -> None:
+        _ = self.read('/api/auth/login', {'username': qui.ACCOUNT, 'password': ACCOUNT_PASSWORD})
+
+    def connected(self) -> dict[str, Any]:
+        """The one server qui has, once qui has reached it."""
+        while True:
+            (found,) = self.read('/api/instances')
+            if found['connected']:
+                return found
+
+    def torrents(self, server: str) -> list[tuple[str, str]]:
+        """Each torrent of the server at the path `server`, by its hash, with its tags."""
+        held = self.read(f'{server}/torrents?limit={10 * len(TORRENTS)}')['torrents']
+        return sorted((it['hash'], it['tags']) for it in held)
+
+
+def secrets(monitor: Recorder) -> dict[SecretKey, str]:
+    """What each Secret key the pods read holds."""
+    drawn = {
+        SecretKey(f'{it.name}-{AUTONAME_SUFFIX}', key): value
+        for it in monitor.of_type(SECRET)
+        for key, value in it.inputs['stringData']['value'].items()
+    }
+    return dict.fromkeys(sealed_keys(monitor), API_KEY) | drawn
+
+
+@pytest.fixture(scope='module')
+def page(declared: Recorder, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Page]:
+    require_podman(WHY)
+    scratch = tmp_path_factory.mktemp('page')
+    _, export, _ = nas_volume_of(declared, qbittorrent_app.NAME)
+    _, tree, _ = nas_volume_of(declared, qui.NAME)
+    laid = scratch / 'export'
+    downloads, library = laid / PurePosixPath(tree).relative_to(export), laid / 'Media'
+    downloads.mkdir(parents=True)
+    library.mkdir()
+    profile = profile_files(TORRENTS, tree=downloads, library=library, folder=tree)
+    pod, serving = deployed(declared, qui.NAME), container(declared, qui.NAME)
+    (setting_up,) = pod['spec']['initContainers']
+    (state,) = [path for path in mounts(pod, serving) if path in mounts(pod, setting_up)]
+    address = str(conventions.POD_CIDR_V4[10])
+    run = uuid.uuid4().hex[:12]
+    server, prober, holder, name = (f'kluster-test-page-{it}-{run}' for it in ('server', 'prober', 'state', 'qui'))
+    with process_sessions.removing(server, name, f'{name}-set-up', prober, holder, timeout=COMMAND_TIMEOUT):
+        start_prober(prober, option(declared, 'profile'), [address])
+        lay_profile(declared, prober, profile)
+        create_server(declared, server, prober, scratch, KEPT, export=laid)
+        _ = podman('start', server)
+        # Its volume is the pod's empty directory.
+        start_prober(holder, state, [])
+        network = [*joining(prober), *(f'--add-host={it}:{address}' for it in (dialed(declared).hostname, qui.NAME))]
+        # Twice, as the pod's start after its node's restart finds the state
+        # of the one before it.
+        for _ in range(2):
+            create(
+                pulled(pinned('qui')), pod, setting_up, name=f'{name}-set-up', label=LABEL, network=network,
+                files=config_files(declared, pod, setting_up, namespace=qbittorrent_app.NAME),
+                volumes_from=holder, secrets=secrets(declared),
+            )  # fmt: skip
+            _ = podman('start', '--attach', f'{name}-set-up', timeout=COMMAND_TIMEOUT + 60)
+        create(
+            pulled(pinned('qui')), pod, serving, name=name, label=LABEL, network=network,
+            volumes={tree: downloads}, volumes_from=holder, secrets=secrets(declared),
+        )  # fmt: skip
+        _ = podman('start', name)
+        yield Page(prober, address, network, downloads)
+
+
+def seedwatch_report(monitor: Recorder, page: Page) -> dict[str, Any]:
+    """What seedwatch says of the page's server after one pass."""
+    body, logs = reported(monitor, page.prober, page.server, page.tree)
+    assert body['error'] is None, logs
+    report: dict[str, Any] = body['report']
+    return report
+
+
+def comparison(monitor: Recorder, page: Page) -> subprocess.CompletedProcess[bytes]:
+    """One run of the CronJob's pod against the page."""
+    pod = the_one(monitor, CRONJOB)['spec']['jobTemplate']['spec']['template']
+    comparing = container_of(pod)
+    name = f'kluster-test-page-comparison-{uuid.uuid4().hex[:12]}'
+    with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
+        create(
+            pulled(pinned('qbittorrent')), pod, comparing, name=name, label=LABEL, network=page.network,
+            files=config_files(monitor, pod, comparing, namespace=qbittorrent_app.NAME), secrets=secrets(monitor),
+        )  # fmt: skip
+        return process_sessions.run(['podman', 'start', '--attach', name], timeout=COMMAND_TIMEOUT + 60)
+
+
+def lay_profile(monitor: Recorder, prober: str, files: Mapping[str, bytes]) -> None:
+    """Lays `files` into the server's profile, which `prober` holds, as the server's own."""
+    context = deployed(monitor, qbittorrent_app.NAME)['spec']['securityContext']
+    stream = io.BytesIO()
+    with tarfile.open(fileobj=stream, mode='w') as tar:
+        for path, content in files.items():
+            member = tarfile.TarInfo(f'qBittorrent/{path}')
+            member.size = len(content)
+            tar.addfile(member, io.BytesIO(content))
+    _ = process_sessions.run(
+        [
+            'podman', 'exec', '--interactive', f'--user={int(context["runAsUser"])}:{int(context["runAsGroup"])}', prober,
+            'tar', '-x', '-C', option(monitor, 'profile'),
+        ],
+        input=stream.getvalue(),
+        timeout=COMMAND_TIMEOUT,
+        check=True,
+    )  # fmt: skip
+
+
+@pytest.mark.timeout(PAGE_CASE_TIMEOUT)
+def test_the_rules_say_of_each_torrent_what_seedwatch_does_and_change_none(declared: Recorder, page: Page) -> None:
+    """seedwatch, run beside qui with the policy its rules are rendered from, is what the rules are held to.
+
+    Both only say what they would do: seedwatch which torrents it would tag,
+    and which it would delete, with their files or without them, and qui the
+    same by a preview of each rule as it answers it. Each rule is then run, and
+    the server's torrents and their tags are what they were.
+    """
+    report = seedwatch_report(declared, page)
+    page.sign_in()
+    path = f'/api/instances/{page.connected()["id"]}'
+    before = page.torrents(path)
+    marked, deleted = set[str](), set[tuple[str, bool]]()
+    for rule in page.read(f'{path}/automations'):
+        found = page.read(f'{path}/automations/preview', {**rule, 'previewLimit': len(TORRENTS)})['examples']
+        if 'delete' in rule['conditions']:
+            deleted |= {(it['hash'], not it['filesKept']) for it in found}
+        else:
+            marked |= {it['hash'] for it in found}
+        assert page.read(f'{path}/automations/{rule["id"]}/apply', {})['status'] == 'dry-run-completed'
+
+    said = {action: [it for it in report['actions_taken'] if it['action'] == action] for action in ('autotag', 'reap')}
+    assert all(said.values())
+    assert marked == {it['hash'] for it in said['autotag']}
+    assert deleted == {(it['hash'], it['delete_files']) for it in said['reap']}
+    assert page.torrents(path) == before
+    assert {tags for _, tags in before} == {', '.join(sorted(it.tags, key=str.lower)) for it in TORRENTS}
+
+
+@pytest.mark.timeout(PAGE_CASE_TIMEOUT)
+def test_the_comparison_passes_what_the_set_up_gave_qui_and_fails_what_somebody_changed(
+    declared: Recorder, page: Page
+) -> None:
+    """Run as the CronJob's pod runs it: once as the pod came up, and once after a person signed in has made one rule act."""
+    given = comparison(declared, page)
+    page.sign_in()
+    path = f'/api/instances/{page.connected()["id"]}/automations'
+    (rule, *_) = page.read(path)
+    _ = page.read(f'{path}/{rule["id"]}', {**rule, 'dryRun': False}, method='PUT')
+    try:
+        changed = comparison(declared, page)
+    finally:
+        _ = page.read(f'{path}/{rule["id"]}', rule, method='PUT')
+
+    assert (given.returncode, changed.returncode) == (0, 1), (given.stderr, changed.stderr)
+    assert rule['name'] in changed.stderr.decode()
+
+
+@pytest.mark.timeout(PAGE_CASE_TIMEOUT)
+def test_a_set_up_that_fails_ends_the_pods_start_and_names_its_step(declared: Recorder) -> None:
+    """qui refuses a rule it cannot read, and the init container ends with a status that keeps the pod from serving."""
+    require_podman(WHY)
+    pod = deployed(declared, qui.NAME)
+    (setting_up,) = pod['spec']['initContainers']
+    files = config_files(declared, pod, setting_up, namespace=qbittorrent_app.NAME)
+    *_, last = sorted(path for path in files if path.endswith('.json'))
+    name = f'kluster-test-page-set-up-{uuid.uuid4().hex[:12]}'
+    with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
+        create(
+            pulled(pinned('qui')), pod, setting_up, name=name, label=LABEL,
+            files=files | {last: '{}'}, secrets=secrets(declared),
+        )  # fmt: skip
+        ended = process_sessions.run(['podman', 'start', '--attach', name], timeout=COMMAND_TIMEOUT + 60)
+
+    assert ended.returncode != 0
+    assert PurePosixPath(last).name in ended.stdout.decode().splitlines()[-1]
+
+
+#: A server and two rules, as the comparison is given them.
+SERVER_GIVEN = {'name': 'a-server', 'isActive': True}
+RULES_GIVEN = ({'name': 'one', 'dryRun': True}, {'name': 'two', 'dryRun': True})
+
+
+@pytest.mark.parametrize(
+    'changed',
+    [
+        pytest.param({'servers': []}, id='the-server-gone'),
+        pytest.param({'servers': [{**SERVER_GIVEN, 'isActive': False}]}, id='the-server-switched-off'),
+        pytest.param({'servers': [SERVER_GIVEN, {**SERVER_GIVEN, 'name': 'another'}]}, id='a-second-server'),
+        pytest.param({'running': RULES_GIVEN[:1]}, id='a-rule-gone'),
+        pytest.param({'running': [RULES_GIVEN[0], {**RULES_GIVEN[1], 'dryRun': False}]}, id='a-rule-changed'),
+        pytest.param({'running': [*RULES_GIVEN, {'name': 'three'}]}, id='a-rule-more'),
+        pytest.param({'everywhere': [{'name': 'three'}]}, id='a-rule-for-every-server'),
+    ],
+)
+def test_whatever_else_runs_than_what_was_given_is_a_difference(changed: Mapping[str, Any]) -> None:
+    """What qui adds to its answers by itself is none."""
+    answered: dict[str, Sequence[Mapping[str, Any]]] = {
+        'servers': [{**SERVER_GIVEN, 'connected': False}],
+        'running': [{**rule, 'id': n, 'createdAt': 'then'} for n, rule in enumerate(RULES_GIVEN)],
+        'everywhere': [],
+    }
+
+    assert compare_rules.differences(SERVER_GIVEN, RULES_GIVEN, **answered) == []
+    assert compare_rules.differences(SERVER_GIVEN, RULES_GIVEN, **{**answered, **changed}) != []
+
+
+def test_the_comparison_runs_once_in_the_period_its_alerts_are_derived_from(declared: Recorder) -> None:
+    minute, *rest = the_one(declared, CRONJOB)['spec']['schedule'].split()
+
+    assert minute.isdecimal()
+    assert rest == ['*'] * 4
+    assert qui.rules_job(qbittorrent_app.NAME).period == dt.timedelta(hours=1)
 
 
 # -- refusals --------------------------------------------------------------------

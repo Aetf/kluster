@@ -57,7 +57,14 @@ POLICY = Policy(
     interval_minutes=60,
     dry_run=True,
     default_ratio=4,
-    trackers={'tracker.example': Tracker(ratio=1.0), 'odd"name.example': Tracker(ratio=2.5, or_seed_days=30)},
+    trackers={
+        # Under the next one's host and ahead of it in the policy, whose first
+        # key that fits holds.
+        'own.tracker.example': Tracker(ratio=8),
+        'tracker.example': Tracker(ratio=1.0),
+        'slow.example': Tracker(ratio=5, or_seed_days=30),
+        'odd"name.example': Tracker(ratio=2.5),
+    },
 )
 
 
@@ -67,6 +74,7 @@ def declare(exposure: Exposure = SERVER, watch: Exposure = WATCH) -> Qbittorrent
         exposure=exposure,
         seedwatch_exposure=watch,
         policy=POLICY,
+        rules_dry_run=True,
         client=CLIENT,
         client_secret=CLIENT_SECRET,
         issuer=sso_portal.ISSUER,

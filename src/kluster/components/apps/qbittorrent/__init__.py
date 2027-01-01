@@ -398,15 +398,17 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
 
     `exposure` is the server's row of the census, the route its page and its
     API are at and its peer port, and `seedwatch_exposure` seedwatch's, one
-    route; `policy` is seedwatch's, as the operator sets it. `client` is the
-    page's row of `conventions.sso.CLIENTS`, `client_secret` what the portal's
-    component drew for it, and `issuer` the portal's. `image`, `qui_image` and
-    `seedwatch_image` are the pins they run, `api_key` the ciphertext the
-    program read for `conventions.sealed.QBITTORRENT_API_KEY`, `writer_key` the
-    namespace's sealed writer key as the program read it, which both claims'
-    repositories take, and `fronts` what the program read for `expose`. The
-    providers arrive in `opts`: the Kubernetes provider for the cluster's
-    objects, the Cloudflare one for its records, and the random one.
+    route; `policy` is seedwatch's, as the operator sets it, and the page's
+    rules are rendered from it, which only say what they would do under
+    `rules_dry_run`. `client` is the page's row of `conventions.sso.CLIENTS`,
+    `client_secret` what the portal's component drew for it, and `issuer` the
+    portal's. `image`, `qui_image` and `seedwatch_image` are the pins they run,
+    `api_key` the ciphertext the program read for
+    `conventions.sealed.QBITTORRENT_API_KEY`, `writer_key` the namespace's
+    sealed writer key as the program read it, which both claims' repositories
+    take, and `fronts` what the program read for `expose`. The providers arrive
+    in `opts`: the Kubernetes provider for the cluster's objects, the
+    Cloudflare one for its records, and the random one.
     """
 
     namespace: ApplicationNamespace
@@ -427,6 +429,7 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
         exposure: Exposure,
         seedwatch_exposure: Exposure,
         policy: Policy,
+        rules_dry_run: bool,
         client: conventions.sso.Client,
         client_secret: pulumi.Input[str],
         issuer: conventions.sso.Issuer,
@@ -511,7 +514,10 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
             client=client,
             client_secret=client_secret,
             issuer=issuer,
+            policy=policy,
+            dry_run=rules_dry_run,
             image=qui_image,
+            python_image=image,
             opts=self.child_opts(),
         )
         expose(

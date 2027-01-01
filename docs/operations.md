@@ -7912,6 +7912,7 @@ reads it from outside.
 | The metrics stores' backups, hourly | The cluster: a CronJob per store, in `monitoring` (storage.md §5) | The `vm` writer key, sealed | The family's rules (§6.2), then the cluster's check-in |
 | The volume and VNIC metrics, pulled hourly into the history store | The cluster: a CronJob in `monitoring` | The OCI metrics reader's key, sealed (credentials.md §3) | The family's rules (§6.3), then the cluster's check-in |
 | The authentication canary, every five minutes | The cluster: the CronJob `auth-canary`, which Authelia's component declares, in a namespace of its own, `auth-canary`; it requests the canary's protected path with no credential and fails on anything but a refusal (declarative/cluster-infra.md §2) | None: it presents none | The family's rules (§10.2), whose failed alert is any answer but a refusal; then the cluster's check-in |
+| What `qui` runs against the rules it was given, hourly | The cluster: the CronJob `qui-rules` in `qbittorrent`, which signs in to `qui` and reads back its rules and the server they run on (declarative/workloads.md §4) | The password of `qui`'s local account, drawn by the program | The family's rules (§10.7), then the cluster's check-in |
 | The state table's upkeep, daily: the census, the prune of the rows the retention rule expires, and the ceiling | The cluster: the CronJob `state-upkeep` in a namespace of its own, a free pod, as the role `upkeep` (state-backend.md §2). It is no device's job: it deletes rows of the live table and checks the box, and a check never runs on what it watches. What it holds reads and deletes rows that an unmerged ref's runs already read and write (threat-model.md §3.1) | The `upkeep` client bundle, sealed (credentials.md §3) | The family's rules (state-backend.md §7.6), then the cluster's check-in |
 | State-backend dump age, hourly | The cluster: the CronJob `state-backend-dumps` in `monitoring`, listing `pulumi-state/` (state-backend.md §6) | The list-only `B2 freshness key (state dumps)`, sealed | The family's rules (state-backend.md §6), then the cluster's check-in |
 | State-backend server certificate's expiry, hourly | The cluster: the CronJob `state-backend-certificate` in `monitoring`, reading the leaf off a Postgres STARTTLS handshake with the appliance (state-backend.md §6) | None: the box sends its certificate before anything authenticates | The family's rules (state-backend.md §6), then the cluster's check-in |
@@ -8534,6 +8535,7 @@ stands outside this document, `BackupStale`'s, in cluster/storage.md §5.
 | §10.3 here, an entry each | `PortalServerErrors`; `PortalSignInFailures`; `PortalSecondFactorFailed` |
 | §10.4 here, an entry each | `HathOffline`; `HathStartFailed`; `HathServerUnreachable`; `HathNoTraffic` |
 | §10.5 here | `MailQueueStuck` |
+| §10.7 here | `QuiRulesStale`, `QuiRulesFailed` |
 | §11.1 here | `NodeGpuUnavailable` |
 | §12.1 here, an entry each | `BackupEmpty`; `BackupFilesUnread` |
 | §12.2 here | `ClaimPending` |
@@ -10906,7 +10908,8 @@ reached the archive's end: one the store cut short still holds rows
 
 What to do when an application's own alerts fire: those on its
 scheduled jobs, which report on themselves, and those on its metrics.
-§10.6 and §10.7 are what an application asks of the operator with no alert.
+§10.6, and §10.7 but for its rules, are what an application asks of the
+operator with no alert.
 Each alert is declared by its application's component, in a namespace the
 component declares: a scheduled job's beside the scheduled-job family's
 rules over it (§4), and a metric's through `scraped`, beside the
@@ -11916,9 +11919,10 @@ password as HTTP Basic:
 
 **Trigger**: someone is to be given the torrents' page or to lose it, a
 program is to call the torrent server or the key it calls with is to be taken
-back, or `qui` does not start. No alert leads here for those: a `qui` that is
-not ready is its Deployment's (`WorkloadShort`, §13.3), and one that answers
-errors its route's (`RouteErrors`, §13.6).
+back, or `qui` does not start; and the alerts on its rules, `QuiRulesFailed`
+and `QuiRulesStale`, at the end of this section. A `qui` that is not ready is
+its Deployment's (`WorkloadShort`, §13.3), and one that answers errors its
+route's (`RouteErrors`, §13.6).
 
 `https://bt.unlimited-code.works` opens `qui`, the torrents' page, from
 anywhere. Under `/api/v2` of the same name the torrent server's own API
@@ -12005,6 +12009,141 @@ its health and the description of its API. Read from outside the home:
     for p in api/instances proxy/x/api/v2/app/version api/v2/app/version api/v2/torrents/info; do curl -s -o /dev/null -w "%{http_code} $p\n" "https://bt.unlimited-code.works/$p"; done
 
 It prints `401` for `proxy` and `403` for each other.
+
+**A `qui` that does not start says at which step.** Its pod's first
+container, `set-up`, makes the account, adds the server and sets each rule.
+The last line of its log names the step it failed at, and the line before it
+what `qui` answered:
+
+    mise x -- kubectl -n qbittorrent logs deploy/qui -c set-up --tail=20
+
+-   **`QuiRulesFailed`, `QuiRulesStale`**, both `routine`, are the
+    scheduled-job family's two alerts on the CronJob `qui-rules`, from its
+    `ScheduledJob`, `kluster.components.apps.qbittorrent.qui.rules_job`.
+    `QuiRulesFailed`: the last run, scheduled after the last success, has
+    not succeeded, tried again for about five minutes. `QuiRulesStale`: none
+    has succeeded for an hour and a half. What `qui` runs is then not what
+    the program gave it, or was not read.
+    1.  Read the runs' logs. The Job of a failed run holds a pod for each
+        time it was tried:
+        `mise x -- kubectl -n qbittorrent logs -l app.kubernetes.io/name=qui-rules --tail=20 --prefix`.
+        -   **A line `FAIL:`** names a rule that was changed, added or
+            taken away, or the server. Somebody signed in changed it on the
+            page. Where nobody of `bt-users` knows of it, end the sessions
+            and draw the key again, as above.
+        -   **A traceback that ends in `429`** is the local account held off:
+            somebody guesses at `qui`'s login, whose tries are counted for
+            everybody together. They open nothing, and a sign-in through the
+            portal goes on working. `qui` writes no line of them. From
+            outside the home they pass Cloudflare's proxy, whose security
+            analytics of the zone show who asks for `/api/auth/login`, and
+            whose rules can bar that address.
+        -   **Any other traceback** is a `qui` that does not answer, or
+            answers otherwise, as after a move of its image: its pod, and
+            its log.
+    2.  Give `qui` its rules again. A new pod has them, and nothing else
+        that was changed there:
+        `mise x -- kubectl -n qbittorrent rollout restart deploy/qui`.
+        A rule that is to stay changed is changed in `SEEDWATCH_POLICY`
+        (`kluster.stacks.apps`), which seedwatch reads as well.
+    3.  Confirm by a run by hand, whose log ends in the `passed:` line:
+
+            JOB=qui-rules-manual-$(date +%s)
+            mise x -- kubectl -n qbittorrent create job --from=cronjob/qui-rules "$JOB"
+            mise x -- kubectl -n qbittorrent wait --for=condition=Complete "job/$JOB" --timeout=10m && mise x -- kubectl -n qbittorrent logs "job/$JOB"
+
+        The alerts resolve at the next scheduled run.
+
+**While `qui` only says what it would delete, it is read against seedwatch**,
+on the day it lands, a week later and a week after that, before it deletes
+in seedwatch's place. Each time seedwatch's page has made a pass within the
+hour. The commands ask both servers through a `port-forward` each and change
+nothing:
+
+    kub() { mise x -- kubectl -n qbittorrent "$@"; }
+    mise x -- kubectl -n qbittorrent port-forward deploy/qui 7476 >/dev/null & QUI=$!
+    mise x -- kubectl -n qbittorrent port-forward deploy/seedwatch 8490 >/dev/null & WATCH=$!
+    for port in 7476 8490; do curl -s -o /dev/null --retry 20 --retry-delay 1 --retry-connrefused "http://127.0.0.1:$port/" || echo "nothing answers at $port"; done
+    SECRET=$(kub get deploy qui -o jsonpath='{.spec.template.spec.initContainers[0].env[?(@.name=="ACCOUNT_PASSWORD")].valueFrom.secretKeyRef.name}')
+    kub get secret "$SECRET" -o jsonpath='{.data.account-password}' | base64 -d > "${XDG_RUNTIME_DIR:?}/qui"
+    mise x uv -- uv run python - "$XDG_RUNTIME_DIR/qui" <<'EOF'
+    import json, pathlib, sys, urllib.request
+
+    cookie = ''
+
+    def ask(url, body=None):
+        global cookie
+        headers = {'Content-Type': 'application/json', 'X-Requested-With': 'a-reading', 'Cookie': cookie}
+        data = None if body is None else json.dumps(body).encode()
+        with urllib.request.urlopen(urllib.request.Request(url, data, headers), timeout=120) as answer:
+            cookie = (answer.headers['Set-Cookie'] or cookie).split(';')[0]
+            return json.load(answer)
+
+    def would_delete(rule, action):
+        conditions = {'schemaVersion': '1', 'delete': action}
+        found = ask(QUI + '/api/instances/1/automations/preview', {**rule, 'conditions': conditions, 'previewLimit': 10000})
+        return {it['hash'] for it in found['examples']}
+
+    QUI = 'http://127.0.0.1:7476'
+    held = {it['hash']: it for it in ask('http://127.0.0.1:8490/api/report')['report']['torrents']}
+    dropped = {it for it, torrent in held.items() if torrent['status'] == 'unreferenced' and 'Keep' not in torrent['tags']}
+    ask(QUI + '/api/auth/login', {'username': 'rules', 'password': pathlib.Path(sys.argv[1]).read_text()})
+    rules = ask(QUI + '/api/instances/1/automations')
+    marks = [it for it in rules if 'tags' in it['conditions']]
+    found = set()
+    for rule in marks:
+        # Asked as a deletion, the condition lists what is marked already too.
+        found |= would_delete(rule, {'enabled': True, 'mode': 'delete', 'condition': rule['conditions']['tags'][0]['condition']})
+    waiting = set()
+    for rule in rules:
+        if rule not in marks:
+            waiting |= would_delete(rule, rule['conditions']['delete'])
+    ask(QUI + '/api/auth/logout', {})
+    print(f'dropped by the library: {len(dropped)} to seedwatch, {len(found)} to qui')
+    for title, torrents in (
+        ('only to seedwatch', dropped - found),
+        ('only to qui', found - dropped),
+        ('qui would delete, and seedwatch has not', waiting),
+    ):
+        seen = [held.get(it, {'name': it, 'status': 'newer than the report', 'tags': []}) for it in torrents]
+        print(f'{title}: {len(seen)}', *sorted(f"{it['name']} [{it['status']}] {it['tags']}" for it in seen), sep='\n    ')
+    EOF
+    rm "$XDG_RUNTIME_DIR/qui"; kill $QUI $WATCH
+
+Each torrent is printed with what seedwatch takes it for, in brackets, and its
+tags. These differences are known, and `kluster.components.apps.qbittorrent.rules`
+has them with the rare ones beside them:
+
+-   **Only to seedwatch** is a torrent with a file that is neither video nor
+    music, an `.nfo`, which the library still links or the disk lacks. `qui`
+    leaves it until that is settled, which is right. So is one with the tag
+    `keep` in another case than `Keep`: `qui` holds it, and seedwatch marks it.
+-   **Only to `qui`, `[no_media]`**, is a torrent with no video or music in
+    it, which seedwatch never marks. Whether it is to go is the operator's to
+    say, before `qui` deletes: `Keep` on it holds it.
+-   **Only to `qui`, `[referenced]`, `[partial]` or `[trimmed]`**, is one of
+    two torrents or more whose files are hard links of each other, and of
+    nothing in the library. seedwatch counts a file's links and not where they
+    are, so it takes them for the library's. `qui` is right, and it may go: a
+    deletion takes the files of that torrent alone, and the other one keeps
+    them under its own names and goes on seeding. It is this, and no fault,
+    where nothing under `Media` is the same file. The command counts what is,
+    for one of the torrent's video files:
+
+        mise x -- kubectl -n qbittorrent exec deploy/qbittorrent -- sh -c 'inode=$(stat -c %i "$1") && found=$(find /mnt/nas/Media -inum "$inode") && printf %s "$found" | grep -c .' sh '/mnt/nas/Downloads/<file>'
+
+    `0` is none, and `kubectl` reports `grep`'s exit code of 1 beside it. Where
+    no number is printed, nothing was read, as for a name that is mistyped.
+-   **What `qui` would delete** is empty after seedwatch's pass, which
+    deletes the same, but for a torrent whose tag is `todelete` in another
+    case than `ToDelete`. Somebody wrote that by hand, and only `qui` takes
+    it for the mark.
+
+Any other name in the lists that stands an hour later is a fault of the
+rules, and `qui` goes on deleting nothing until it is repaired. What was
+deleted in the meantime is read off the server's own log, in the dashboard
+`qBittorrent`, and not off `qui`'s: a rule that only says what it would do
+writes `removing torrent with files` all the same.
 
 ## 11. The GPU's playbooks
 

@@ -3,17 +3,19 @@
 # that `kluster.components.apps.qbittorrent.qui` declares. Shell because qui's
 # image carries no other interpreter.
 #
-# qui reads from its configuration neither an account nor the server it is the
-# page of, and takes the one from its command line and the other from its API
-# alone. So the run makes the one local account, starts qui where the pod alone
-# reaches it, signs in, adds the server, signs out and stops qui. What that
-# leaves in STATE is what the pod's other container serves from.
+# qui reads from its configuration neither an account, nor the server it is the
+# page of, nor its rules, and takes the first from its command line and the
+# others from its API alone. So the run makes the one local account, starts qui
+# where the pod alone reaches it, signs in, adds the server, sets each rule,
+# signs out and stops qui. What that leaves in STATE is what the pod's other
+# container serves from.
 #
 # It starts from nothing, whatever an earlier run left there. Each step is
 # named before it is taken, and the last line of a run that failed names the
 # one it failed at. The names are variables the pod sets: STATE, ACCOUNT,
-# ACCOUNT_PASSWORD, SERVER_NAME, SERVER_URL and QB_API_KEY, beside the ones
-# qui itself reads. No value of either secret is an argument of a command, or
+# ACCOUNT_PASSWORD, SERVER_NAME, SERVER_URL, QB_API_KEY and RULES, the directory
+# that holds each rule as qui's API takes it, beside the ones qui itself reads.
+# No value of either secret is an argument of a command, or
 # is printed.
 set -eu
 
@@ -69,6 +71,12 @@ printf '{"username":"%s","password":"%s"}' "${ACCOUNT}" "${ACCOUNT_PASSWORD}" | 
 next "adding the server ${SERVER_NAME} at ${SERVER_URL}"
 printf '{"name":"%s","host":"%s","apiKey":"%s","hasLocalFilesystemAccess":true}' \
     "${SERVER_NAME}" "${SERVER_URL}" "${QB_API_KEY}" | ask /api/instances @-
+
+for rule in "${RULES}"/rule-*.json; do
+    next "setting the rule ${rule##*/}"
+    # A state that is new gives its first server this number.
+    ask /api/instances/1/automations "@${rule}"
+done
 
 next 'signing out and stopping qui'
 ask /api/auth/logout '{}'
