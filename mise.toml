@@ -290,7 +290,7 @@ rclone = "1.76.0"
 # and need not move with it: both read and write repository format 2. It is
 # no release behind the mover's, so that what a person runs knows each thing
 # the mover wrote. Its releases are static binaries.
-restic = "0.19.1"
+restic = "0.20.0"
 # kubeseal is what `credentials` seals the cluster's sealed values with
 # (docs/credentials.md §1 rule 6): the format is a hybrid encryption of the
 # sealed-secrets controller's own, so the tool built for it does the sealing
