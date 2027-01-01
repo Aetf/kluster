@@ -17,7 +17,7 @@ FROM registry.k8s.io/etcd:${ETCD} AS etcd
 # hand. `GOTOOLCHAIN=local` makes a release that asks for a newer Go fail the
 # build rather than download a toolchain nothing pins. Static, for the musl
 # base.
-FROM docker.io/library/golang:1.27-alpine@sha256:eb61c3873c97416fff0116553fff65d67a3549f72e11d9758849a689cdd8b523 AS age
+FROM docker.io/library/golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS age
 ARG AGE_VERSION
 RUN CGO_ENABLED=0 GOTOOLCHAIN=local GOBIN=/out \
     go install -trimpath "filippo.io/age/cmd/age@v${AGE_VERSION}"
