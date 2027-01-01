@@ -16,7 +16,7 @@
 FROM docker.io/library/python:3.13-slim@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90 AS base
 
 FROM base AS build
-COPY --from=ghcr.io/astral-sh/uv:0.13.9@sha256:d3b601f0c7b118bc1753febf7c41cc80981df678445e0254284eecf84db79a7d /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f /uv /usr/local/bin/uv
 ARG SEEDWATCH_COMMIT
 ADD https://github.com/Aetf/homelab-ops/archive/${SEEDWATCH_COMMIT}.tar.gz /tmp/src.tar.gz
 RUN mkdir /app && tar -xzf /tmp/src.tar.gz -C /app --strip-components=2 \
