@@ -34,4 +34,4 @@ versions:kubernetes: v1.36.8
 versions:image-gateway-caddy: ghcr.io/aetf/homelab-containers/caddy:22@sha256:42e766d0683cd7fac172ba425c6b266cea254dc144f9a05ee1943450e21c4730
 versions:image-gateway-adguard-alice: ghcr.io/aetf/homelab-containers/adguard:22@sha256:1e95ea96b392948822f41990de628b864d45bd68c4aa9a2b4a77e31f401e0a17
 versions:image-gateway-adguard-bob: ghcr.io/aetf/homelab-containers/adguard:22@sha256:1e95ea96b392948822f41990de628b864d45bd68c4aa9a2b4a77e31f401e0a17
-versions:image-gateway-zerotier: ghcr.io/aetf/homelab-containers/zerotier:16@sha256:953ee1cf70a9777d5a39c93b9a37da93afeefae19cbd7e133be304e8c52b309d
+versions:image-gateway-zerotier: ghcr.io/aetf/homelab-containers/zerotier:22@sha256:b427d0a10dbee99113c2bea7d23338129445e59e9aadf9f466d9272adb2c75da
