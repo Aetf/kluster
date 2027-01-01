@@ -19,7 +19,11 @@ own secrets, and `CONFIG_SECRETS`, the OpenID Connect provider's key and each
 client's identifier and secret, both ported as they are; the storage
 encryption key, `conventions.sealed.AUTHELIA_STORAGE_KEY`, sealed strict from
 the escrow and read from a Secret of its own; and the connectors' values,
-`conventions.sealed.CONNECTOR_SECRETS`, in one of their own too. The server reads its own secrets
+`conventions.sealed.CONNECTOR_SECRETS`, in one of their own too. The secret of
+a client whose row says so (`conventions.sso.Client.drawn`) is drawn here
+instead, and nothing of it is sealed: the component hands the application the
+secret (`Authelia.client_secrets`) and the server its `bcrypt` digest, in a
+Secret of its own. The server reads its own secrets
 as `AUTHELIA_<key>_FILE` variables naming a mounted file each, and the
 provider's through its configuration's `secret` template function, which
 reads a mounted file the same way: the configuration, a ConfigMap, holds no
@@ -223,6 +227,7 @@ from types import MappingProxyType
 import pulumi
 import pulumi_crds as crds
 import pulumi_kubernetes as k8s
+import pulumi_random as random
 
 from kluster import conventions
 from kluster.components.apps import Backend, declared_constraints, expose, storage
@@ -345,14 +350,20 @@ def _client_key(client: conventions.sso.Client, part: str) -> str:
     return f'OIDC_CLIENTS_{client.name.upper()}_{part}'
 
 
-#: The legacy Secret of the provider's key and each client's identifier and
-#: secret, ported as it is, under the keys the legacy configuration read.
+#: The legacy Secret of the provider's key and of the identifier and secret of
+#: each client but a `drawn` one, ported as it is, under the keys the legacy
+#: configuration read.
 CONFIG_SECRETS = PortedSecret(
     name='authelia-config',
     namespace=NAMESPACE,
     keys=(
         _JWKS_KEY,
-        *(_client_key(client, part) for client in conventions.sso.CLIENTS for part in ('ID', 'SECRET')),
+        *(
+            _client_key(client, part)
+            for client in conventions.sso.CLIENTS
+            if not client.drawn
+            for part in ('ID', 'SECRET')
+        ),
     ),
 )
 
@@ -360,6 +371,7 @@ CONFIG_SECRETS = PortedSecret(
 _SECRETS_DIRECTORY = '/secrets/authelia'
 _CONFIG_SECRETS_DIRECTORY = '/secrets/authelia-config'
 _CONNECTOR_SECRETS_DIRECTORY = '/secrets/connector-secrets'
+_CLIENT_DIGESTS_DIRECTORY = '/secrets/client-digests'
 _STORAGE_KEY_DIRECTORY = '/secrets/storage-key'
 
 #: Where the configuration is mounted, and the file it lands under in its
@@ -446,7 +458,6 @@ ADMISSIONS: Mapping[str, Admission] = MappingProxyType(
         'sync': Admission(Group('users'), Factor.TWO),
         'dav': Admission(User('webdav'), Factor.ONE),
         'spool': Admission(Group('users'), Factor.ONE),
-        'bt': Admission(Group('users'), Factor.TWO),
         'library': Admission(Group('library-users'), Factor.ONE),
         'seedwatch': Admission(Group('bt-users'), Factor.TWO),
     }
@@ -808,6 +819,8 @@ class _Grant:
 class _Client:
     name: str
     id: str
+    """As the YAML value the template writes, like the secret: an expression
+    that reads a file, or the identifier itself."""
     secret: str
     grants: tuple[_Grant, ...]
     id_token: tuple[str, ...]
@@ -852,8 +865,10 @@ def _client(client: conventions.sso.Client) -> _Client:
     refresh = conventions.sso.Scope.OFFLINE_ACCESS in client.scopes
     return _Client(
         name=client.name,
-        id=_secret(_client_key(client, 'ID')),
-        secret=_secret(_client_key(client, 'SECRET')),
+        id=json.dumps(client.name) if client.drawn else _secret(_client_key(client, 'ID')),
+        secret=(
+            _secret(client.name, _CLIENT_DIGESTS_DIRECTORY) if client.drawn else _secret(_client_key(client, 'SECRET'))
+        ),
         grants=_grants(client.policy),
         id_token=tuple(claim.value for claim in client.id_token),
         pkce=client.pkce,
@@ -977,6 +992,7 @@ def _server(
     secrets: pulumi.Input[str],
     config_secrets: pulumi.Input[str],
     connector_secrets: pulumi.Input[str],
+    client_digests: pulumi.Input[str],
     storage: storage.Claim,
     redis: Store,
 ) -> k8s.core.v1.PodTemplateSpecArgs:
@@ -1067,6 +1083,7 @@ def _server(
             k8s.core.v1.VolumeMountArgs(
                 name='connector-secrets', mount_path=_CONNECTOR_SECRETS_DIRECTORY, read_only=True
             ),
+            k8s.core.v1.VolumeMountArgs(name='client-digests', mount_path=_CLIENT_DIGESTS_DIRECTORY, read_only=True),
             k8s.core.v1.VolumeMountArgs(name='storage-key', mount_path=_STORAGE_KEY_DIRECTORY, read_only=True),
             k8s.core.v1.VolumeMountArgs(name='storage', mount_path=DATA),
             k8s.core.v1.VolumeMountArgs(name='tmp', mount_path=_TMP),
@@ -1086,6 +1103,7 @@ def _server(
             'secrets': _secret_files(secrets),
             'config-secrets': _secret_files(config_secrets),
             'connector-secrets': _secret_files(connector_secrets),
+            'client-digests': _secret_files(client_digests),
             'storage-key': _secret_files(conventions.sealed.AUTHELIA_STORAGE_KEY.name),
             'storage': storage,
             'tmp': k8s.core.v1.EmptyDirVolumeSourceArgs(size_limit=_TMP_SIZE),
@@ -1285,7 +1303,7 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
     carry. `gated` is each namespace whose routes the gate guards, which the
     grant names beside the canary's. `fronts` is what the program read for
     `expose`. The providers arrive in `opts`: the Kubernetes provider for the
-    cluster's objects and the Cloudflare one for its record.
+    cluster's objects, the Cloudflare one for its record, and the random one.
     """
 
     namespace: ApplicationNamespace
@@ -1293,6 +1311,10 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
     secrets: crds.bitnami.v1alpha1.SealedSecret
     config_secrets: crds.bitnami.v1alpha1.SealedSecret
     connector_secrets: crds.bitnami.v1alpha1.SealedSecret
+    client_secrets: Mapping[str, pulumi.Output[str]]
+    """The secret of each `drawn` client, by the client's name, which the
+    program hands the application."""
+    client_digests: k8s.core.v1.Secret
     storage_key: crds.bitnami.v1alpha1.SealedSecret
     config: k8s.core.v1.ConfigMap
     data: storage.Claim
@@ -1352,6 +1374,28 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
             conventions.sealed.CONNECTOR_SECRETS,
             ciphertext=connector_secrets,
             opts=behind,
+        )
+        drawn = {
+            client.name: random.RandomPassword(
+                f'{name}-client-{client.name}',
+                # Within the 72 bytes `bcrypt` reads of a password, and in
+                # characters that a header and a form carry as they are.
+                length=64,
+                special=False,
+                opts=self.child_opts(),
+            )
+            for client in conventions.sso.CLIENTS
+            if client.drawn
+        }
+        self.client_secrets = {client: secret.result for client, secret in drawn.items()}
+        # The digest that the state keeps beside the password, so it is one
+        # value for as long as the password is.
+        self.client_digests = k8s.core.v1.Secret(
+            f'{name}-client-digests',
+            metadata=k8s.meta.v1.ObjectMetaArgs(namespace=namespace),
+            immutable=True,
+            string_data={client: secret.bcrypt_hash for client, secret in drawn.items()},
+            opts=self.child_opts(),
         )
         self.storage_key = sealed_value(
             f'{name}-storage-key', conventions.sealed.AUTHELIA_STORAGE_KEY, ciphertext=storage_key, opts=behind
@@ -1422,6 +1466,7 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
                     self.secrets.metadata.name,
                     self.config_secrets.metadata.name,
                     self.connector_secrets.metadata.name,
+                    self.client_digests.metadata.name,
                     self.data,
                     sessions,
                 ),

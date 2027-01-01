@@ -462,13 +462,14 @@ CONNECTOR_SECRETS = SealedValue(
 )
 
 
-#: qBittorrent's API key, which seedwatch sends as `Authorization: Bearer`
-#: and the server's interface holds as `WebUI\APIKey`: the one thing that admits a request to the
-#: server's API without a sign-in. Drawn here, in the form below,
-#: and sealed by `credentials derived qbittorrent-api-key generate`, so no
-#: person types or holds it. Strict, in the server's namespace, because one
-#: Secret reads it under one name, and both pods read it from that Secret: the
-#: server's init container, which writes it into the profile, and seedwatch.
+#: qBittorrent's API key, which every caller of the server's API sends as
+#: `Authorization: Bearer` and the server holds as `WebUI\APIKey`. Drawn here,
+#: in the form below, and sealed by `credentials derived qbittorrent-api-key
+#: generate`; the callers outside the cluster are given it by hand
+#: (operations.md §10.7). Strict, in the server's namespace, because one
+#: Secret reads it under one name, and each pod there reads it from that
+#: Secret: the init container of the server's, which writes it into the
+#: profile, that of its page's, which hands it to `qui`, and seedwatch.
 QBITTORRENT_API_KEY = SealedValue(
     name='qbittorrent-api-key',
     namespace='qbittorrent',

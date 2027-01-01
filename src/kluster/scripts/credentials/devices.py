@@ -74,8 +74,9 @@ the one the `dns` stack publishes. Grafana's client is carried too, its
 identifier and its secret piped in together as the legacy Secret's whole
 data (`secret_data`). One that nothing outside makes is drawn
 (`SEALED_DRAWS`): `generate` draws it in the form its consumer takes and
-seals it, so no person types or holds it, and running it again is the
-rotation. qBittorrent's API key is one.
+seals it, and shows it to nobody, and running it again is the rotation.
+qBittorrent's API key is one, which its callers outside the cluster are given
+off the Secret (operations.md §10.7).
 
 **Which stack takes a row is not an argument.** The credential authenticates
 against one thing, and the stack that talks to that thing is the only consumer

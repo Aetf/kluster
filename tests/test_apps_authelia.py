@@ -117,6 +117,7 @@ SERVICE = 'kubernetes:core/v1:Service'
 CONFIG_MAP = 'kubernetes:core/v1:ConfigMap'
 CRONJOB = 'kubernetes:batch/v1:CronJob'
 CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'
+SECRET_TYPE = 'kubernetes:core/v1:Secret'
 SEALED_SECRET = 'crds:bitnami.com/v1alpha1:SealedSecret'
 SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
@@ -134,11 +135,13 @@ LABEL = f'kluster-test={Path(__file__).stem}'
 
 
 class Generating(Autonaming):
-    """A monitor that answers a password's `result` as the random provider would, and names an object given none as the provider does."""
+    """A monitor that answers a password's `result` and `bcryptHash` as the random provider would, each naming the password, and names an object given none as the provider does."""
 
     def computed(self, args: runtime.MockResourceArgs) -> dict[str, Any]:
         outputs = super().computed(args)
-        return {**outputs, 'result': 'generated-in-state'} if args.typ == PASSWORD else outputs
+        if args.typ != PASSWORD:
+            return outputs
+        return {**outputs, 'result': f'drawn-{args.name}', 'bcryptHash': f'digest-of-drawn-{args.name}'}
 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
@@ -512,15 +515,23 @@ def test_every_secret_the_server_reads_from_a_variable_is_a_key_of_a_secret_it_m
         assert name == f'AUTHELIA_{path.rsplit("/", 1)[1]}_FILE'
 
 
-def test_the_configuration_reads_every_key_of_the_ported_configuration_secret_and_of_the_connectors(
+def digests(monitor: Recorder) -> tuple[str, dict[str, str]]:
+    """The name of the Secret of the drawn clients' digests, and what it holds."""
+    (found,) = monitor.of_type(SECRET_TYPE)
+    # The SDK marks a Secret's `stringData` secret whatever it is given.
+    return f'{found.name}-{AUTONAME_SUFFIX}', found.inputs['stringData']['value']
+
+
+def test_the_configuration_reads_every_key_of_the_ported_configuration_secret_of_the_connectors_and_of_the_digests(
     portal: Recorder,
 ) -> None:
     """A file it names that no Secret holds stops the server at its start, and a key it does not read is a client it does not register."""
     read = {secret_file(portal, path) for path in SECRET.findall(raw_configuration(portal))}
+    drawn, held = digests(portal)
 
     assert read == {
         (value.name, key) for value in (CONFIG_SECRETS, conventions.sealed.CONNECTOR_SECRETS) for key in value.keys
-    }
+    } | {(drawn, key) for key in held}
 
 
 def test_the_ported_secrets_are_declared_namespace_wide_and_the_ones_sealed_here_strict(portal: Recorder) -> None:
@@ -596,11 +607,12 @@ def test_every_client_is_rendered_from_its_census_row(portal: Recorder, client: 
     oidc = configuration(portal)['identity_providers']['oidc']
     (rendered,) = [it for it in oidc['clients'] if it['client_name'] == client.name]
 
-    for field, part in (('client_id', 'ID'), ('client_secret', 'SECRET')):
-        assert secret_file(portal, rendered[field].removeprefix('secret:')) == (
-            CONFIG_SECRETS.name,
-            f'OIDC_CLIENTS_{client.name.upper()}_{part}',
-        )
+    if not client.drawn:
+        for field, part in (('client_id', 'ID'), ('client_secret', 'SECRET')):
+            assert secret_file(portal, rendered[field].removeprefix('secret:')) == (
+                CONFIG_SECRETS.name,
+                f'OIDC_CLIENTS_{client.name.upper()}_{part}',
+            )
     assert rendered['redirect_uris'] == list(conventions.sso.redirect_uris(client))
     assert rendered['token_endpoint_auth_method'] == client.token_endpoint_auth.value
     assert rendered['scopes'] == [scope.value for scope in client.scopes]
@@ -614,6 +626,27 @@ def test_every_client_is_rendered_from_its_census_row(portal: Recorder, client: 
         }
     else:
         assert 'claims_policy' not in rendered
+
+
+@pytest.mark.asyncio(loop_scope='module')
+async def test_a_drawn_clients_application_is_handed_the_secret_the_portal_holds_the_digest_of() -> None:
+    """Each of the two reads one draw: the application the secret itself, and the portal its digest alone."""
+    monitor = await run_with(Generating(), stack='apps')
+    set_pins(VERSIONS_CONFIG)
+    async with declaring():
+        component = declare()
+    drawn = [client.name for client in conventions.sso.CLIENTS if client.drawn]
+    handed = {client: await secret.future() for client, secret in component.client_secrets.items()}
+    name, held = digests(monitor)
+    oidc = configuration(monitor)['identity_providers']['oidc']
+
+    assert drawn
+    assert sorted(handed) == sorted(drawn)
+    for client in drawn:
+        (rendered,) = [it for it in oidc['clients'] if it['client_name'] == client]
+        assert rendered['client_id'] == client
+        assert secret_file(monitor, rendered['client_secret'].removeprefix('secret:')) == (name, client)
+        assert held[client] == f'digest-of-{handed[client]}'
 
 
 @pytest.mark.parametrize('connector', conventions.sso.CONNECTORS, ids=lambda connector: connector.name)
@@ -1206,14 +1239,15 @@ EOF
 
 #: Writes a test value into every file the configuration and the server's
 #: variables read, as the pod's Secrets would: a key pair for the provider, a
-#: client identifier and a hashed secret for each client, a hashed secret for
-#: each connector, one hash for them all, which costs the most of what is
-#: written here, and an address for each connector whose own is sealed, and
+#: client identifier and a hashed secret for each client whose values are
+#: sealed, a hashed secret for each connector, one hash for them all, which
+#: costs the most of what is written here, a `bcrypt` one for each client whose
+#: secret is drawn, and an address for each connector whose own is sealed, and
 #: `TEST_SECRET` for each of the server's own secrets. The configuration's `secret` paths are
 #: rewritten to where the values are written, since the root is read-only, and
 #: so is the Redis it dials, to `REDIS_AT`.
 FILL = """set -eu
-mkdir -p /tmp/config-secrets /tmp/connector-secrets /tmp/secrets
+mkdir -p /tmp/config-secrets /tmp/connector-secrets /tmp/client-digests /tmp/secrets
 cd /tmp/config-secrets
 authelia crypto pair rsa generate --directory . >/dev/null
 mv private.pem {jwks}
@@ -1223,12 +1257,15 @@ for key in {secrets}; do printf %s "$digest" > "$key"; done
 cd /tmp/connector-secrets
 for key in {digests}; do printf %s "$digest" > "$key"; done
 for key in {redirects}; do printf %s "https://vendor.example/$key" > "$key"; done
+cd /tmp/client-digests
+digest=$(authelia crypto hash generate bcrypt --cost 10 --password a-secret --no-confirm | sed 's/^Digest: //')
+for client in {drawn}; do printf %s "$digest" > "$client"; done
 for variable in {variables}; do
   file=/tmp/secrets/$variable
   printf %s "$TEST_SECRET" > "$file"
   export "$variable=$file"
 done
-sed -e 's#{config}/#/tmp/config-secrets/#g' -e 's#{connectors}/#/tmp/connector-secrets/#g' -e "s#{redis}#$REDIS_AT#" {configuration} > /tmp/configuration.yml
+sed -e 's#{config}/#/tmp/config-secrets/#g' -e 's#{connectors}/#/tmp/connector-secrets/#g' -e 's#{clients}/#/tmp/client-digests/#g' -e "s#{redis}#$REDIS_AT#" {configuration} > /tmp/configuration.yml
 """
 
 
@@ -1255,6 +1292,8 @@ def _server_script(monitor: Recorder, then: str) -> str:
                 for it in conventions.sso.CONNECTORS
                 if it.redirects is conventions.sso.Redirects.SEALED
             ),
+            drawn=' '.join(client.name for client in conventions.sso.CLIENTS if client.drawn),
+            clients=directories[digests(monitor)[0]],
             config=directories[CONFIG_SECRETS.name],
             connectors=directories[conventions.sealed.CONNECTOR_SECRETS.name],
             redis=configuration(monitor)['session']['redis']['host'],

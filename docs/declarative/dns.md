@@ -1374,8 +1374,7 @@ which is what a page there with no sign-in of its own takes, as
 **A home side that stays open says why.** Its value is then `Ungated`, with
 the reason, as `Direct` holds the reason a name is published past the
 proxy. It is for a client that can neither follow a redirect nor present
-an account at the portal: `spool`'s is open to the printer, which has none,
-and `bt`'s to the applications that sign in at the server itself.
+an account at the portal: `spool`'s is open to the printer, which has none.
 `internet` takes no such value, so a gated row is gated there always.
 
 **A password stops at the gate, and a browser's session does not.** Behind

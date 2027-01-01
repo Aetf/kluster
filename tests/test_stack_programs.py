@@ -580,6 +580,7 @@ APPS_WORKLOAD_PINS = (
     'iptv',
     'shoko',
     'qbittorrent',
+    'qui',
     'seedwatch',
 )
 

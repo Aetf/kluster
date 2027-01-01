@@ -82,8 +82,8 @@ async def declared_fixture() -> list[Mapping[str, Any]]:
     ]
 
 
-def _backends(declared: Sequence[Mapping[str, Any]]) -> Iterator[tuple[str, Answers]]:
-    """Each cluster a declared route forwards to, with how the row serving the route's name answers."""
+def _backends(declared: Sequence[Mapping[str, Any]]) -> Iterator[tuple[str, str, Answers]]:
+    """Each cluster a declared route forwards to, with the namespace its Service is in and how the row serving the route's name answers."""
     answers = _answers()
     for route in declared:
         namespace = route['metadata']['namespace']
@@ -93,19 +93,20 @@ def _backends(declared: Sequence[Mapping[str, Any]]) -> Iterator[tuple[str, Answ
         (answered,) = {answers[name] for name in route['spec']['hostnames']}
         for gateway in route['spec']['parentRefs']:
             for backend in backends:
-                yield _cluster(gateway, namespace, backend), answered
+                yield _cluster(gateway, namespace, backend), backend.get('namespace', namespace), answered
 
 
 def test_every_route_the_program_declares_is_read_as_a_route_and_bound_by_a_latency_as_its_row_answers(
     declared: list[Mapping[str, Any]],
 ) -> None:
-    """The routes' readings read every backend a route forwards to, and the latency binds it unless its row holds a request open."""
+    """The routes' readings read every backend a route forwards to, and the latency binds it unless a row whose backend shares its namespace holds a request open."""
     backends = list(_backends(declared))
+    held = {namespace for _, namespace, answered in backends if answered is Answers.HELD_OPEN}
     budget = next(reading.budget for reading in readings.READINGS if reading.name == 'route_seconds')
 
     assert budget is not None
-    assert {answered for _, answered in backends} == set(Answers)
-    for cluster, answered in backends:
+    assert {answered for _, _, answered in backends} == set(Answers)
+    for cluster, namespace, _ in backends:
         assert _selects(readings.ROUTES, cluster), cluster
         assert not _selects(readings.EXTERNAL_AUTH, cluster), cluster
-        assert _selects(budget.scope, cluster) is (answered is Answers.SINGLE), cluster
+        assert _selects(budget.scope, cluster) is (namespace not in held), cluster

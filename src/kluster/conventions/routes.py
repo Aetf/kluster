@@ -231,9 +231,9 @@ class Route:
     """How the application answers the route's requests: a route that holds
     one open says so here, on the row. The front door's readings find such a
     route by its application's key in `EXPOSURES`, read as the namespace of
-    the Services its routes forward to, so the latency leaves out every route
-    of that application, and that key is the namespace
-    (`kluster.lib.monitoring.readings.HELD_OPEN`)."""
+    the Services its routes forward to, so that key is the namespace, and the
+    latency leaves out every route into it, another application's that runs
+    there among them (`kluster.lib.monitoring.readings.HELD_OPEN`)."""
     paths: tuple[str, ...] = ()
     """The paths the name is answered at, each matched whole, on every Gateway
     the row is on, gated or not; any other path is answered `404` there, but for
@@ -616,26 +616,22 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
             ),
             ports=(Port('stdiscosrv', 8443, Transports.TCP, internet=Balancer(), lan=Vip('syncapi')),),
         ),
-        # The torrent server's interface (rfc-008 §5.7), through the proxy
-        # behind the portal's session and at home on `lan`, open there to the
-        # applications that sign in at the server itself; it polls the
-        # server with short requests, and holds none open. And its peer port,
+        # The torrents' page, `qui`, and beside it on the name the torrent
+        # server's own API (declarative/workloads.md §4), through the proxy
+        # and at home on `lan`, with no gate: the page signs in through the
+        # portal, and the API asks for its key. The page holds its event
+        # request open until there is news. And the server's peer port,
         # through the site's forward and pinhole: inbound peer traffic lands
         # where its outbound traffic leaves, the worker's own address.
         'qbittorrent': Exposure(
-            routes=(
-                Route(
-                    'bt',
-                    internet=PROXIED,
-                    lan=Ungated('the applications that dial it sign in at the server itself'),
-                    gate=Gate.SESSION,
-                ),
-            ),
+            routes=(Route('bt', internet=PROXIED, lan=REWRITE, answers=Answers.HELD_OPEN, parts=('/api/v2',)),),
             ports=(Port('qbittorrent-peer', 53363, Transports.TCP_AND_UDP, internet=SiteForward()),),
         ),
         # seedwatch, the reaper beside that server, at home on `lan` alone,
         # behind the portal's session, since its interface deletes torrents
-        # and has no sign-in of its own.
+        # and has no sign-in of its own. Its Service is in the namespace of a
+        # route that holds a request open, so it is held to its errors alone
+        # beside it (`Route.answers`).
         'seedwatch': Exposure(routes=(Route('seedwatch', lan=REWRITE, gate=Gate.SESSION),)),
         # hath leaves and arrives on one address of its own.
         'hath': Exposure(ports=(Port('hath', 60011, Transports.TCP, internet=Dedicated()),)),

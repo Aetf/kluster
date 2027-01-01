@@ -10906,7 +10906,7 @@ reached the archive's end: one the store cut short still holds rows
 
 What to do when an application's own alerts fire: those on its
 scheduled jobs, which report on themselves, and those on its metrics.
-§10.6 is what an application asks of the operator with no alert.
+§10.6 and §10.7 are what an application asks of the operator with no alert.
 Each alert is declared by its application's component, in a namespace the
 component declares: a scheduled job's beside the scheduled-job family's
 rules over it (§4), and a metric's through `scraped`, beside the
@@ -11911,6 +11911,100 @@ password as HTTP Basic:
 3.  A path that is not on the NAS fails the deploy: the new pod waits at
     its mount, and the one that runs goes on serving the directories it
     has.
+
+### 10.7 The torrents' page and its people, and the torrent server's key
+
+**Trigger**: someone is to be given the torrents' page or to lose it, a
+program is to call the torrent server or the key it calls with is to be taken
+back, or `qui` does not start. No alert leads here for those: a `qui` that is
+not ready is its Deployment's (`WorkloadShort`, §13.3), and one that answers
+errors its route's (`RouteErrors`, §13.6).
+
+`https://bt.unlimited-code.works` opens `qui`, the torrents' page, from
+anywhere. Under `/api/v2` of the same name the torrent server's own API
+answers, for its key. The server's own page is at no name.
+`https://seedwatch.unlimited-code.works` opens seedwatch's page, at home.
+
+**Who opens either page is the portal's group `bt-users`**, with two factors,
+and nobody else: no other group opens them, `admins` among them. Whoever is in
+it deletes torrents with their files and has the server run a program, over
+everything on the NAS. So it goes to an account whose owner may do all of
+that, which today is the operator's alone. The users file gives it, as it
+gives `memory-users` (§10.3): `bt-users` is put among the account's `groups`
+there, or taken from them, and the same three commands write the file, read
+what the server made of it, and read who has the group, with `bt-users` in
+the last. It took when `bt` opens by "OpenID Connect", where an account
+without the group comes back to `bt` with an error.
+
+**Taking an account out of the group leaves its session at `qui`**, which
+asks the portal nothing more for the 30 days it lasts, and the keys it made
+in `qui`'s settings. seedwatch's page is closed to it at the next request,
+which the gate asks the portal about. A new pod of `qui` ends its sessions and
+keys, everybody's:
+
+    mise x -- kubectl -n qbittorrent rollout restart deploy/qui
+
+Whoever had the page could also read the torrent server's key, through the
+program the server runs for them. Where the account was taken out because it
+is not trusted, the key is drawn again as well (below).
+
+**The key is what every caller of the API sends**, and one key serves them
+all: `qui` and seedwatch, which read it from its Secret, and the callers
+outside the cluster, which are the app `qbRemote` on the operator's phone and,
+from its release 2027.1 on, Home Assistant. Its one source is its `generate`
+([credentials.md](credentials.md) §4). A key drawn in the server's own page
+lasts until the server next starts. Whoever enters it somewhere reads it
+with:
+
+    mise x -- kubectl -n qbittorrent get secret qbittorrent-api-key -o jsonpath='{.data.api-key}' | base64 -d
+
+-   In `qbRemote` it goes into the field for an API key, beside the address
+    `https://bt.unlimited-code.works`.
+-   Home Assistant takes a key from release 2027.1 on. An older one knows a
+    password alone, so its `qBittorrent` integration is kept off. The
+    integration has no step that changes an entry, so the entry is deleted
+    and added again: the address above, by "API key". An entity that comes
+    back under another ID is renamed to the one it had.
+
+**To take the key back**, from all of them at once:
+
+1.  Draw the next one, and land the changed `Pulumi.apps.yaml`:
+
+        mise x uv -- uv run credentials derived qbittorrent-api-key generate
+
+2.  Once `apps` has applied it, `reloader` starts the server, `qui` and
+    seedwatch again with the new key. Read that the old one is refused,
+    which prints `403`:
+
+        curl -s -o /dev/null -w '%{http_code}\n' -H 'Authorization: Bearer <old key>' https://bt.unlimited-code.works/api/v2/app/version
+
+3.  Enter the new one in `qbRemote` and in Home Assistant, as above.
+
+**The server's own page** is for what `qui` cannot do, and for when it is
+down: its search plug-ins, a setting `qui` does not show, the password
+itself.
+
+    mise x -- kubectl -n qbittorrent port-forward deploy/qbittorrent 8080:8080
+
+It is then at `http://127.0.0.1:8080`, and at no other name or port: the
+server refuses `localhost`, and a port other than its own. It takes the
+server's user and password, which open nothing else a person uses. The
+password is a long random one, since anybody on the internet can try it at the
+API, and it is changed in that page alone. Five wrong ones bar the
+`port-forward` for an hour, and a restart of the server lifts that.
+
+**A program at home that still sends a password keeps it barred** for
+everybody who comes by the worker's Gateway, an hour at a time, and no caller
+that sends the key. The server's log names the user that was tried and the
+Gateway's address, and not the program's: in the dashboard `qBittorrent`, the
+lines with `login failure`.
+
+**What is open at `bt` to somebody who signs in nowhere** is the page's files,
+its health and the description of its API. Read from outside the home:
+
+    for p in api/instances proxy/x/api/v2/app/version api/v2/app/version api/v2/torrents/info; do curl -s -o /dev/null -w "%{http_code} $p\n" "https://bt.unlimited-code.works/$p"; done
+
+It prints `401` for `proxy` and `403` for each other.
 
 ## 11. The GPU's playbooks
 

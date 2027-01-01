@@ -1,11 +1,13 @@
-"""qBittorrent, with seedwatch beside it, at the home site (rfc-008 §5.7).
+"""qBittorrent, with its page and seedwatch beside it, at the home site (rfc-008 §5.7).
 
-One server, in a namespace of its own, reached two ways: its interface by name
-through the Gateways, on `internet` behind the portal's gate and on `lan`, and
-its peer port raw, through the site's forward and pinhole to the worker's own
-address. Both are rows of the exposure the component receives, and `expose`
-declares them. seedwatch, which reaps what is done seeding through the server's
-API, runs in the same namespace (`seedwatch`), from its own exposure.
+One server, in a namespace of its own, reached two ways: its API by name
+through the Gateways, on `internet` and on `lan`, and its peer port raw,
+through the site's forward and pinhole to the worker's own address. Both are
+rows of the exposure the component receives, and `expose` declares them. The
+name opens the torrents' page, which another server serves (`qui`), and the
+paths under `API` are the torrent server's. seedwatch, which reaps what is done
+seeding through the server's API, runs in the same namespace too
+(`seedwatch`), from its own exposure.
 
 **It runs at the home site**, held there by what it declares: its bulk egress,
 since every path out of a cloud node is metered, and its peer port, which the
@@ -14,27 +16,33 @@ site's forward and pinhole land on the worker's own address
 which the home site alone reaches (`storage.NasClaim.constraints`). Its rollout is
 `Recreate`: the profile is one process's, which locks it.
 
-**What reaches the interface, and what it reaches.** The interface's "run
-external program" setting, which hardlinks a finished download into the
-library, turns it into a shell, as the server's user, for whoever is admitted
-to it. Two things admit a request: a sign-in, with the password the profile
-holds, and the API key, `conventions.sealed.QBITTORRENT_API_KEY`, sent as
-`Authorization: Bearer`, which seedwatch does. Nothing else does: no subnet
-is exempt from the sign-in, no reverse proxy is trusted, so `X-Forwarded-For`
-is never read, and a request from loopback signs in too. So a request with
-the key reaches the API wherever no gate stands in front of the interface: from
-the home and every pod of the cluster, through `lan`'s Gateway, and from the
-node the pod runs on, directly. Behind the portal's gate it does not, since a
-gated route takes the header off (`kluster.components.apps.exposure`). A row whose
-`internet` side asks the portal for no gate is refused (cluster-infra.md §2).
-A failed sign-in counts against the peer's address, and through a Gateway the
-peer is Envoy: whoever reaches the interface there and fails `_BAN_AFTER` times
-bars every client of that Gateway from signing in, for `_BAN_SECONDS`. A
-request with the key is never barred. The shell reaches the whole export
-read-write, every other application's data on it with the payloads, since the
-export squashes every client to one user; the layout cannot narrow it, because
-the hard link into `Media` takes one mount of the nearest parent of
-`Downloads` and `Media`, which is the export's root (below).
+**What reaches the API, and what it reaches.** The server's "run external
+program" setting, which hardlinks a finished download into the library, turns
+its API into a shell, as the server's user, for whoever is admitted to it. Two
+things admit a request: the API key, `conventions.sealed.QBITTORRENT_API_KEY`,
+sent as `Authorization: Bearer`, which is how every caller comes; and a
+sign-in, with the password the profile holds, at the login or as HTTP Basic at
+any path. The password is for the server's own page, which a `kubectl
+port-forward` opens and no route does (operations.md §10.7). Nothing else
+admits one: no subnet is exempt from the sign-in, no reverse proxy is trusted,
+so `X-Forwarded-For` is never read, and a request from loopback signs in too.
+
+**The API is open to the internet, by its own sign-in alone.** No gate stands
+before it, since a gated route takes the key's header off
+(`kluster.components.apps.exposure`) and a program that calls the API signs in
+at no portal. It is reached from the internet, the home and every pod of the
+cluster, through the Gateways; from the other pods of its namespace, which the
+namespace's default-deny admits; and from the node the pod runs on. So the
+password is a long random one: whoever reaches the API can try it. A failed
+sign-in counts against the peer's address, and through a Gateway the peer is
+Envoy: whoever fails `_BAN_AFTER` times there bars every client of that Gateway
+from the password, for `_BAN_SECONDS`. A request with the key is never barred.
+
+The shell reaches the whole export read-write, every other application's data
+on it with the payloads, since the export squashes every client to one user;
+the layout cannot narrow it, because the hard link into `Media` takes one mount
+of the nearest parent of `Downloads` and `Media`, which is the export's root
+(below).
 
 **What it keeps, and where** (rfc-008 §4.2):
 
@@ -82,9 +90,10 @@ and why:
 -   the interface bound on every address of the pod, plain HTTP, since the
     Gateway terminates TLS and the probes speak HTTP;
 -   the names the interface answers at: each of the route's names, and the
-    server's Service by name, which seedwatch dials. The server refuses a
-    request whose `Host` names neither, and one whose port is not its own,
-    so the Service forwards on the server's port unchanged;
+    server's Service by name, which its page and seedwatch dial. The server
+    refuses a request whose `Host` names neither nor the address it came in
+    at, and one whose port is not its own, so the Service forwards on the
+    server's port unchanged, and a `port-forward` is of that port to itself;
 -   **the API key, and a sign-in asked of every other request**: the key
     from the Secret, which the init container reads from its environment, and
     the subnet exemption, the reverse-proxy support and the loopback
@@ -121,7 +130,9 @@ from kluster import conventions
 from kluster.components.apps import Backend, BulkEgress, declared_constraints, expose, storage
 from kluster.components.apps.pod import pod
 from kluster.components.apps.qbittorrent import board
+from kluster.components.apps.qbittorrent import qui as qui_app
 from kluster.components.apps.qbittorrent import seedwatch as seedwatch_app
+from kluster.components.apps.qbittorrent.qui import Qui
 from kluster.components.apps.qbittorrent.seedwatch import Policy, Seedwatch
 from kluster.components.apps.qbittorrent.settings import FromEnvironment, OwnedSetting
 from kluster.components.apps.startup import Store
@@ -145,6 +156,7 @@ from kluster.lib.versions import ImagePin
 from putils import Component
 
 __all__ = (
+    'API',
     'BULK_EGRESS',
     'CONFIGURATION',
     'EXPORT',
@@ -175,6 +187,10 @@ USER = 1000
 #: The port the interface serves HTTP on, the server's default, which the
 #: command line states and the Service forwards on unchanged.
 HTTP_PORT = 8080
+
+#: The path every call of the server's API is under, the part of the name the
+#: server answers itself.
+API = '/api/v2'
 
 #: The server's profile directory, where its claim is mounted: the path the
 #: host service ran with, which the resume data's relative paths start from.
@@ -345,17 +361,18 @@ def owned_settings(route: Route) -> tuple[OwnedSetting, ...]:
 
 
 def _route(exposure: Exposure) -> Route:
-    """The exposure's one route row, held or not, refused where its `internet` side would publish the interface ungated."""
+    """The exposure's one route row, held or not.
+
+    It may be open to the internet with no gate: each server on it signs its
+    callers in itself, `qui` through the portal and the torrent server by its
+    key or its password.
+    """
     if len(exposure.routes) != 1:
         raise ValueError(f'qbittorrent is served at one name, and its exposure holds {len(exposure.routes)} route rows')
     (held,) = exposure.routes
     row = held.row if isinstance(held, Held) else held
     if not isinstance(row, Route):
         raise ValueError('qbittorrent is served at a route row, which the Gateways terminate TLS for')
-    if row.ungated_on_internet:
-        raise ValueError(
-            f'the route {row.host!r} reaches qbittorrent from outside with no gate, and its interface can run a program'
-        )
     return row
 
 
@@ -377,17 +394,19 @@ def _peer(exposure: Exposure) -> Port:
 
 
 class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
-    """The torrent server and seedwatch: their namespace, their claims, the server's settings, their Deployments, and their exposures.
+    """The torrent server, its page and seedwatch: their namespace, their claims, the server's settings, their Deployments, and their exposures.
 
-    `exposure` is the server's row of the census, its interface's route and its
-    peer port, and `seedwatch_exposure` seedwatch's, one route; `policy` is
-    seedwatch's, as the operator sets it. `image` and `seedwatch_image` are the
-    pins they run, `api_key` the ciphertext the program read for
-    `conventions.sealed.QBITTORRENT_API_KEY`, `writer_key` the namespace's
-    sealed writer key as the program read it, which both claims' repositories
-    take, and `fronts` what the program read for `expose`. The providers arrive
-    in `opts`: the Kubernetes provider for the cluster's objects and the
-    Cloudflare one for its records.
+    `exposure` is the server's row of the census, the route its page and its
+    API are at and its peer port, and `seedwatch_exposure` seedwatch's, one
+    route; `policy` is seedwatch's, as the operator sets it. `client` is the
+    page's row of `conventions.sso.CLIENTS`, `client_secret` what the portal's
+    component drew for it, and `issuer` the portal's. `image`, `qui_image` and
+    `seedwatch_image` are the pins they run, `api_key` the ciphertext the
+    program read for `conventions.sealed.QBITTORRENT_API_KEY`, `writer_key` the
+    namespace's sealed writer key as the program read it, which both claims'
+    repositories take, and `fronts` what the program read for `expose`. The
+    providers arrive in `opts`: the Kubernetes provider for the cluster's
+    objects, the Cloudflare one for its records, and the random one.
     """
 
     namespace: ApplicationNamespace
@@ -398,6 +417,7 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
     deployment: k8s.apps.v1.Deployment
     service: k8s.core.v1.Service
     board: k8s.core.v1.ConfigMap
+    qui: Qui
     seedwatch: Seedwatch
 
     def __init__(
@@ -407,7 +427,11 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
         exposure: Exposure,
         seedwatch_exposure: Exposure,
         policy: Policy,
+        client: conventions.sso.Client,
+        client_secret: pulumi.Input[str],
+        issuer: conventions.sso.Issuer,
         image: ImagePin,
+        qui_image: ImagePin,
         seedwatch_image: ImagePin,
         api_key: Ciphertext,
         writer_key: Ciphertext,
@@ -476,11 +500,27 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
             ),
             opts=self.child_opts(),
         )
+        server = Store(service=self.service, workload=self.deployment)
+        self.qui = Qui(
+            f'{name}-{qui_app.NAME}',
+            namespace=self.namespace,
+            namespace_name=NAME,
+            server=server,
+            api_key=_API_KEY,
+            server_tree=EXPORT,
+            client=client,
+            client_secret=client_secret,
+            issuer=issuer,
+            image=qui_image,
+            opts=self.child_opts(),
+        )
         expose(
             name,
             exposure,
             namespace=namespace,
-            backend=Backend(service=self.service.metadata.name, port=HTTP_PORT),
+            backend=Backend(service=self.qui.service.metadata.name, port=qui_app.PORT),
+            # Each part is refused by `expose` where the row has another.
+            parts={API: Backend(service=self.service.metadata.name, port=HTTP_PORT)},
             selector=LABELS,
             fronts=fronts,
             opts=self.child_opts(),
@@ -497,7 +537,7 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
             f'{name}-{seedwatch_app.NAME}',
             namespace=self.namespace,
             namespace_name=NAME,
-            server=Store(service=self.service, workload=self.deployment),
+            server=server,
             api_key=_API_KEY,
             server_tree=EXPORT,
             exposure=seedwatch_exposure,

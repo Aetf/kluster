@@ -553,6 +553,18 @@ attacks.** The controls:
     whose row asks for it, each behind its row's gate or its application's
     own sign-in, `404` to any other name of a served zone, and closes a
     handshake that names none (cluster/architecture.md §3.3);
+-   at `bt` two servers answer with no gate before either, each by its own
+    sign-in ([declarative/workloads.md](declarative/workloads.md) §4), and
+    whoever passes either has the torrent server run programs over the
+    whole of the NAS's export. `qui`, the page, takes an account of the
+    portal's group `bt-users` with two factors. It also takes, at its own
+    login, the one local account the program makes, whose password it
+    draws and gives to nobody, and a key that somebody signed in has
+    made there, which ends with the pod. The server's API, under `/api/v2`,
+    takes its key, which the callers of credentials.md §3 hold, and the
+    server's password. So that password is a long random one, and anybody
+    can try it: five wrong tries bar it for an hour for everybody who
+    comes by the same node's Gateway;
 -   at the home's IPv4 address, and over IPv6 toward the server LAN, one
     TCP port leads to the homelab host, where an sshd of its own answers it
     (physical/gateway.md §4.2 rule 10). Over IPv6 the port is open toward

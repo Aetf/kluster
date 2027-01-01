@@ -299,15 +299,26 @@ def pods(monitor: Recorder) -> Iterator[Pod]:
         yield Pod(metadata['name'], metadata['namespace'], template['spec'], template['metadata']['labels'])
 
 
+def answering(route: Mapping[str, Any], path: str) -> Mapping[str, Any]:
+    """The rule of `route` that a request for `path` is under, the longest it matches, as the Gateway API ranks them; a rule with no match takes every path."""
+
+    def under(rule: Mapping[str, Any]) -> int:
+        prefixes = [it['path']['value'] for it in rule.get('matches', [])] or ['']
+        return max((len(it) for it in prefixes if path == it or path.startswith(f'{it}/')), default=-1)
+
+    found: Mapping[str, Any] = max(route['spec']['rules'], key=under)
+    return found
+
+
 def serving(monitor: Recorder, client: Client) -> list[Pod]:
-    """Every pod the run declares that serves `client`'s name: the pods a Service selects that a route on the name forwards to."""
+    """Every pod the run declares that a browser is sent back to at `client`'s name: the pods a Service selects that a route on the name forwards one of its redirect paths to."""
     name = f'{client.host}.{client.zone}'
     backends = {
         (it.inputs['metadata']['namespace'], ref['name'])
         for it in monitor.of_type(HTTP_ROUTE)
         if name in it.inputs['spec'].get('hostnames', [])
-        for rule in it.inputs['spec']['rules']
-        for ref in rule.get('backendRefs', [])
+        for path in client.paths
+        for ref in answering(it.inputs, path).get('backendRefs', [])
     }
     selectors = [
         (it.inputs['metadata']['namespace'], cast('Mapping[str, str]', it.inputs['spec']['selector']))
@@ -328,9 +339,10 @@ def test_every_pod_that_serves_a_client_of_the_portal_reaches_the_issuers_name_a
 ) -> None:
     """The server a sign-in returns to calls the issuer by its public name, which no resolver a pod asks answers inside the cluster.
 
-    Read over every client of the census whose name a route of the run
-    serves, so a component that serves a client and forgets the alias fails
-    here whichever component it is. Each component handed a client serves one
+    A path of the name that another server answers is none of it. Read over
+    every client of the census whose name a route of the run serves, so a
+    component that serves a client and forgets the alias fails here whichever
+    component it is. Each component handed a client serves one
     of the census's, at pods a route's Service selects: one declared with a
     client of its own would escape the alias it is held to.
     """

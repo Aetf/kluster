@@ -1,11 +1,11 @@
 """qBittorrent and seedwatch, declared against mocks, the settings merge run over profiles, and both run as their pods run them.
 
-Every row here is the test's own: an interface route gated from outside and on
-`lan`, a peer port through the site's forward, and seedwatch's gated home route, each
-under a name no census row carries. So are the pins, the writer key, the API
-key's ciphertext and the key it opens to, and seedwatch's policy: what is
-held is how the component composes what it is handed, never what the census
-happens to say.
+Every row here is the test's own: the page's route on `internet` and on `lan`
+with the server's API beside it, at the host its client of the portal has, a
+peer port through the site's forward, and seedwatch's gated home route. So are
+the pins, the writer key, the API key's ciphertext and the key it opens to, and
+seedwatch's policy: what is held is how the component composes what it is
+handed, never what the census happens to say.
 
 The merge is exercised two ways: in-process, over configurations written here,
 for what it keeps and what it refuses; and as the init container runs it, in
@@ -47,18 +47,19 @@ import process_sessions
 import pytest
 import pytest_asyncio
 from apps_qbittorrent import (
-    API_KEY_CIPHERTEXT,
+    CLIENT,
+    CLIENT_SECRET,
     IMAGE,
+    PAGE_IMAGE,
     PEER,
     POLICY,
     SERVER,
     WATCH,
     WATCH_IMAGE,
-    writer_key,
+    declare,
 )
-from exposure_fronts import FRONTS
 from k8s_base_installation import VERSIONS_CONFIG
-from mock_monitor import Autonaming, Recorder, declaring, run_with
+from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
 from pod_containers import attached, create, joining, podman
 from rendered_pods import (
@@ -73,22 +74,21 @@ from rendered_pods import (
     pod_of,
     the_one,
 )
+from sso_portal import ISSUER
 
 from kluster import conventions
 from kluster.components.apps import qbittorrent as qbittorrent_app
 from kluster.components.apps.exposure import PORTAL
-from kluster.components.apps.qbittorrent import Qbittorrent, seedwatch, settings
+from kluster.components.apps.qbittorrent import qui, seedwatch, settings
 from kluster.components.apps.qbittorrent.seedwatch import Policy, policy_file
 from kluster.components.apps.qbittorrent.settings import FromEnvironment, OwnedSetting, Refused, merge
 from kluster.conventions.routes import (
     PROXIED,
     REWRITE,
     Balancer,
-    Direct,
     Exposure,
     Gate,
     Port,
-    Proxied,
     Route,
     SiteForward,
     Ungated,
@@ -100,13 +100,15 @@ from kluster.scripts.credentials import devices
 pytestmark = pytest.mark.images(pinned('qbittorrent'), pinned('auth-canary'), pinned('seedwatch'))
 
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
+SECRET = 'kubernetes:core/v1:Secret'
 SERVICE = 'kubernetes:core/v1:Service'
 CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'
 VOLUME = 'kubernetes:core/v1:PersistentVolume'
 SEALED_SECRET = 'crds:bitnami.com/v1alpha1:SealedSecret'
 SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
 
-WRITER_KEY = writer_key(qbittorrent_app.NAME)
+#: Each server of the namespace, by its Deployment.
+APPS = (qbittorrent_app.NAME, qui.NAME, seedwatch.NAME)
 
 #: The API key the Secret holds once the controller opens the ciphertext, and
 #: so the environment the merge runs in: one `credentials` draws, so the server
@@ -188,23 +190,13 @@ async def _declared(exposure: Exposure = SERVER, watch: Exposure = WATCH) -> Rec
     monitor = await run_with(Autonaming(), stack='apps')
     set_pins(VERSIONS_CONFIG)
     async with declaring():
-        _ = Qbittorrent(
-            'qbittorrent',
-            exposure=exposure,
-            seedwatch_exposure=watch,
-            policy=POLICY,
-            image=IMAGE,
-            seedwatch_image=WATCH_IMAGE,
-            api_key=API_KEY_CIPHERTEXT,
-            writer_key=WRITER_KEY,
-            fronts=FRONTS,
-        )
+        _ = declare(exposure, watch)
     return monitor
 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def declared() -> Recorder:
-    """The server and seedwatch, as the `apps` program declares them."""
+    """The server, its page and seedwatch, as the `apps` program declares them."""
     return await _declared()
 
 
@@ -336,10 +328,11 @@ def interface_route(monitor: Recorder, gateway: str, host: str) -> dict[str, Any
 
 def test_each_container_runs_the_pin_it_is_handed(declared: Recorder) -> None:
     assert init(declared)['image'] == container(declared, qbittorrent_app.NAME)['image'] == str(IMAGE)
+    assert container(declared, qui.NAME)['image'] == str(PAGE_IMAGE)
     assert container(declared, seedwatch.NAME)['image'] == str(WATCH_IMAGE)
 
 
-@pytest.mark.parametrize('app', [qbittorrent_app.NAME, seedwatch.NAME])
+@pytest.mark.parametrize('app', APPS)
 def test_each_probe_asks_a_port_the_container_listens_on(declared: Recorder, app: str) -> None:
     serving = container(declared, app)
     ports = {it['name'] for it in serving['ports']}
@@ -349,28 +342,34 @@ def test_each_probe_asks_a_port_the_container_listens_on(declared: Recorder, app
             assert serving[probe]['httpGet']['port'] in ports, probe
 
 
-@pytest.mark.parametrize('app', [qbittorrent_app.NAME, seedwatch.NAME])
+@pytest.mark.parametrize('app', APPS)
 def test_each_never_runs_beside_itself(declared: Recorder, app: str) -> None:
-    """The profile is one process's, and two reconcilers would reap the same torrents."""
+    """The profile is one process's, and two reconcilers, or two pages with the same rules, would reap the same torrents."""
     assert the_one(declared, DEPLOYMENT, app, namespace=qbittorrent_app.NAME)['spec']['strategy']['type'] == 'Recreate'
 
 
 # -- the exposures -------------------------------------------------------------
 
 
-def test_the_interface_is_gated_from_outside_and_open_at_home(declared: Recorder) -> None:
-    """Each Gateway the row sets forwards the name to the server's Service, the portal's gate on `internet`'s alone."""
-    service = the_one(declared, SERVICE, qbittorrent_app.NAME, namespace=qbittorrent_app.NAME)
-    (port,) = service['spec']['ports']
-    ports = {it['name']: it['containerPort'] for it in container(declared, qbittorrent_app.NAME)['ports']}
-    labels = deployed(declared, qbittorrent_app.NAME)['metadata']['labels']
+@pytest.mark.parametrize('gateway', [conventions.GATEWAY_INTERNET, conventions.GATEWAY_LAN])
+def test_the_name_is_the_pages_but_for_the_servers_api(declared: Recorder, gateway: str) -> None:
+    """Each Gateway the row sets forwards the path the API is under to the server, and every other to its page."""
+    answers: dict[str | None, str] = {}
+    for rule in interface_route(declared, gateway, CLIENT.host)['spec']['rules']:
+        (path,) = [it['path']['value'] for it in rule.get('matches', [])] or [None]
+        (backend,) = rule['backendRefs']
+        service = the_one(declared, SERVICE, backend['name'], namespace=qbittorrent_app.NAME)
+        (port,) = service['spec']['ports']
+        (app,) = [
+            it
+            for it in APPS
+            if service['spec']['selector'].items() <= deployed(declared, it)['metadata']['labels'].items()
+        ]
+        listened = {it['name']: it['containerPort'] for it in container(declared, app)['ports']}
+        assert listened[port['targetPort']] == port['port'] == backend['port']
+        answers[path] = app
 
-    for gateway, gated in ((conventions.GATEWAY_INTERNET, True), (conventions.GATEWAY_LAN, False)):
-        (rule,) = interface_route(declared, gateway, 'qb-ui')['spec']['rules']
-        assert rule['backendRefs'] == [{'name': service['metadata']['name'], 'port': port['port']}]
-        assert any(it['type'] == 'ExternalAuth' for it in rule.get('filters', [])) is gated, gateway
-    assert service['spec']['selector'].items() <= labels.items()
-    assert ports[port['targetPort']] == port['port']
+    assert answers == {None: qui.NAME, '/api/v2': qbittorrent_app.NAME}
 
 
 def test_the_server_takes_peers_on_the_exposures_port(declared: Recorder) -> None:
@@ -406,6 +405,25 @@ def test_seedwatchs_interface_is_reached_at_home_behind_the_portals_session(decl
     assert int(environment(container(declared, seedwatch.NAME))['PORT']) == port['port']
 
 
+# -- the page's way to the server and to the portal -----------------------------
+
+
+def test_the_page_signs_in_as_the_client_the_portal_registers(declared: Recorder) -> None:
+    """It is sent back to an address the portal registers for the client, and proves itself by what it was handed."""
+    given = environment(container(declared, qui.NAME))
+    secret = given['QUI__OIDC_CLIENT_SECRET']
+    (held,) = [
+        it.inputs['stringData']['value']
+        for it in declared.of_type(SECRET)
+        if f'{it.name}-{AUTONAME_SUFFIX}' == secret.name
+    ]
+
+    assert given['QUI__OIDC_ISSUER'] == ISSUER.url
+    assert given['QUI__OIDC_CLIENT_ID'] == CLIENT.name
+    assert given['QUI__OIDC_REDIRECT_URL'] in conventions.sso.redirect_uris(CLIENT)
+    assert held[secret.key] == CLIENT_SECRET
+
+
 # -- seedwatch's way to the server ---------------------------------------------
 
 
@@ -427,9 +445,9 @@ def test_seedwatch_starts_after_the_server_it_calls(declared: Recorder) -> None:
     assert wait['command'][-2:] == [url.hostname, str(url.port)]
 
 
-@pytest.mark.parametrize('app', [qbittorrent_app.NAME, seedwatch.NAME])
+@pytest.mark.parametrize('app', APPS)
 def test_each_pod_that_reads_the_api_key_rolls_when_it_changes(declared: Recorder, app: str) -> None:
-    """Each reads the key at its start alone, so a rotation revokes the old key only once both pods have rolled."""
+    """Each reads the key at its start alone, so a rotation revokes the old key only once every one of them has rolled."""
     spec = deployed(declared, app)['spec']
     reads = {
         given for each in [*spec.get('initContainers', []), *spec['containers']] for given in environment(each).values()
@@ -460,19 +478,27 @@ def test_the_server_answers_at_seedwatchs_name_and_at_each_of_the_routes(declare
     answered = domains.strip('"').split(';')
 
     assert dialed(declared).hostname in answered
-    assert f'qb-ui.{conventions.ZONE_PRIMARY}' in answered
+    assert f'{CLIENT.host}.{conventions.ZONE_PRIMARY}' in answered
 
 
-def test_seedwatch_stats_the_seeding_tree_at_the_path_the_server_reports_it_under(declared: Recorder) -> None:
-    """seedwatch stats each file at the server's path for it, so its mount of the tree is where the server's export puts it."""
+@pytest.mark.parametrize('app', [qui.NAME, seedwatch.NAME])
+def test_what_reads_the_seeding_tree_reads_it_at_the_path_the_server_reports_it_under(
+    declared: Recorder, app: str
+) -> None:
+    """Each reads a file at the server's path for it, so its mount of the tree is where the server's export puts it."""
     server_volume, server_path, _ = nas_volume_of(declared, qbittorrent_app.NAME)
-    watch_volume, watch_path, watch_mount = nas_volume_of(declared, seedwatch.NAME)
-    under = PurePosixPath(watch_volume['spec']['nfs']['path']).relative_to(server_volume['spec']['nfs']['path'])
+    volume, path, mount = nas_volume_of(declared, app)
+    under = PurePosixPath(volume['spec']['nfs']['path']).relative_to(server_volume['spec']['nfs']['path'])
 
-    assert watch_path == str(PurePosixPath(server_path) / under)
-    assert policy_read(declared)['scan']['downloads'] == watch_path
-    assert watch_mount.read_only is True
-    assert watch_volume['spec']['nfs']['readOnly'] is True
+    assert path == str(PurePosixPath(server_path) / under)
+    assert mount.read_only is True
+    assert volume['spec']['nfs']['readOnly'] is True
+
+
+def test_seedwatchs_policy_names_the_seeding_tree_where_it_is_mounted(declared: Recorder) -> None:
+    _, path, _ = nas_volume_of(declared, seedwatch.NAME)
+
+    assert policy_read(declared)['scan']['downloads'] == path
 
 
 def test_seedwatch_reads_its_policy_where_the_environment_says(declared: Recorder) -> None:
@@ -814,7 +840,7 @@ def test_the_server_answers_a_request_with_the_api_key_and_asks_every_other_to_s
     port = int(option(declared, 'webui-port'))
     envoy, watcher, other_pod = served.envoy, served.watcher, served.other_pod
     seedwatch_host = dialed(declared).netloc
-    interface = f'qb-ui.{conventions.ZONE_PRIMARY}'
+    interface = f'{CLIENT.host}.{conventions.ZONE_PRIMARY}'
     keyed = {'Authorization': f'Bearer {API_KEY}'}
     version = f'http://{served.pod}:{port}/api/v2/app/version'
     callers = {
@@ -918,30 +944,6 @@ def test_seedwatch_run_as_its_pod_runs_it_reconciles_against_the_server(declared
 # -- refusals --------------------------------------------------------------------
 
 
-def _refused(exposure: Exposure = SERVER, watch: Exposure = WATCH) -> None:
-    _ = Qbittorrent(
-        'qbittorrent',
-        exposure=exposure,
-        seedwatch_exposure=watch,
-        policy=POLICY,
-        image=IMAGE,
-        seedwatch_image=WATCH_IMAGE,
-        api_key=API_KEY_CIPHERTEXT,
-        writer_key=WRITER_KEY,
-        fronts=FRONTS,
-    )
-
-
-@pytest.mark.parametrize(
-    'internet',
-    [pytest.param(PROXIED, id='proxied'), pytest.param(Direct('a test of the refusal'), id='direct')],
-)
-def test_an_ungated_internet_side_on_the_servers_interface_is_refused(internet: Proxied | Direct) -> None:
-    """The server can run a program, so from outside it is behind the gate or not reached."""
-    with pytest.raises(ValueError, match='with no gate'):
-        _refused(exposure=Exposure(routes=(Route('qb-ui', internet=internet, lan=REWRITE),), ports=(PEER,)))
-
-
 @pytest.mark.parametrize(
     'row',
     [
@@ -956,7 +958,7 @@ def test_an_ungated_internet_side_on_the_servers_interface_is_refused(internet: 
 def test_a_side_that_serves_seedwatchs_interface_with_no_gate_is_refused(row: Route) -> None:
     """It deletes torrents and asks nobody who they are, so each side it is reached at is behind the gate."""
     with pytest.raises(ValueError, match='with no gate'):
-        _refused(watch=Exposure(routes=(row,)))
+        _ = declare(watch=Exposure(routes=(row,)))
 
 
 @pytest.mark.parametrize(
@@ -981,15 +983,15 @@ def test_a_side_that_serves_seedwatchs_interface_with_no_gate_is_refused(row: Ro
 )
 def test_a_peer_port_other_than_both_transports_through_the_sites_forward_is_refused(peer: Port, refusal: str) -> None:
     with pytest.raises(ValueError, match=refusal):
-        _refused(exposure=Exposure(routes=SERVER.routes, ports=(peer,)))
+        _ = declare(exposure=Exposure(routes=SERVER.routes, ports=(peer,)))
 
 
 def test_an_exposure_other_than_one_route_and_one_peer_port_is_refused() -> None:
     with pytest.raises(ValueError, match='one name'):
-        _refused(exposure=Exposure(routes=(*SERVER.routes, Route('qb-other', lan=REWRITE)), ports=(PEER,)))
+        _ = declare(exposure=Exposure(routes=(*SERVER.routes, Route('qb-other', lan=REWRITE)), ports=(PEER,)))
     with pytest.raises(ValueError, match='one raw port'):
-        _refused(exposure=Exposure(routes=SERVER.routes))
+        _ = declare(exposure=Exposure(routes=SERVER.routes))
     with pytest.raises(ValueError, match='one route row alone'):
-        _refused(
+        _ = declare(
             watch=Exposure(routes=WATCH.routes, ports=(Port('qb-w', 1, conventions.Transports.TCP, lan=Vip('qb-w')),))
         )

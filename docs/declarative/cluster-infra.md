@@ -1869,8 +1869,8 @@ All decided behavior from architecture.md §3, expressed as config:
     (fail-open was reported against early builds, cilium#47178), and
     when its target is not declared — no Service, and no grant — which
     takes a different path through the operator. Because every
-    gated app (qbittorrent Web UI included — its "run external
-    program" setting makes fail-open an RCE) rides this one mechanism,
+    gated app (syncthing's interface included, where fail-open hands
+    whoever asks the household's files) rides this one mechanism,
     fail-closed is also **verified continuously, not only at
     bootstrap**: a standing **auth canary**, which Authelia's component
     declares in a namespace of its own, `auth-canary`, which the

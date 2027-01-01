@@ -4,26 +4,33 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+import sso_portal
 from exposure_fronts import FRONTS
 
 from kluster import conventions
 from kluster.components.apps import qbittorrent as qbittorrent_app
 from kluster.components.apps.qbittorrent import Qbittorrent
 from kluster.components.apps.qbittorrent.seedwatch import Policy, Tracker
-from kluster.conventions.routes import PROXIED, REWRITE, Exposure, Gate, Port, Route, SiteForward, Ungated
+from kluster.conventions.routes import PROXIED, REWRITE, Exposure, Gate, Port, Route, SiteForward
 from kluster.lib.k8s import Ciphertext
 from kluster.lib.versions import ImagePin
 from putils import Component
 
-#: The server's interface, gated from outside and ungated at home, and its peer port.
+#: The census's client, which the program hands the page.
+CLIENT = sso_portal.client('qbittorrent')
+#: The secret the portal's component drew for it.
+CLIENT_SECRET = 'a-drawn-client-secret'
+
+#: The page, at its client's host, with the server's API beside it, and the server's peer port.
 PEER = Port('qb-peer', 41234, conventions.Transports.TCP_AND_UDP, internet=SiteForward())
 SERVER = Exposure(
-    routes=(Route('qb-ui', internet=PROXIED, lan=Ungated('an application'), gate=Gate.SESSION),), ports=(PEER,)
+    routes=(Route(CLIENT.host, internet=PROXIED, lan=REWRITE, parts=(qbittorrent_app.API,)),), ports=(PEER,)
 )
 #: seedwatch's interface, gated at home.
 WATCH = Exposure(routes=(Route('qb-watch', lan=REWRITE, gate=Gate.SESSION),))
 
 IMAGE = ImagePin('registry.example.invalid/qbittorrent', 'v9.9.9', f'sha256:{"7" * 64}')
+PAGE_IMAGE = ImagePin('registry.example.invalid/qui', 'v9.9.9', f'sha256:{"6" * 64}')
 WATCH_IMAGE = ImagePin('registry.example.invalid/seedwatch', 'v9.9.9', f'sha256:{"8" * 64}')
 
 
@@ -54,17 +61,25 @@ POLICY = Policy(
 )
 
 
-def declared() -> Sequence[Component]:
-    """The server and seedwatch beside it, for the run that declares every application component (`test_apps_placement.py`)."""
-    server = Qbittorrent(
+def declare(exposure: Exposure = SERVER, watch: Exposure = WATCH) -> Qbittorrent:
+    return Qbittorrent(
         'qbittorrent',
-        exposure=SERVER,
-        seedwatch_exposure=WATCH,
+        exposure=exposure,
+        seedwatch_exposure=watch,
         policy=POLICY,
+        client=CLIENT,
+        client_secret=CLIENT_SECRET,
+        issuer=sso_portal.ISSUER,
         image=IMAGE,
+        qui_image=PAGE_IMAGE,
         seedwatch_image=WATCH_IMAGE,
         api_key=API_KEY_CIPHERTEXT,
         writer_key=writer_key(qbittorrent_app.NAME),
         fronts=FRONTS,
     )
-    return (server, server.seedwatch)
+
+
+def declared() -> Sequence[Component]:
+    """The server, and its page and seedwatch beside it, for the run that declares every application component (`test_apps_placement.py`)."""
+    server = declare()
+    return (server, server.qui, server.seedwatch)

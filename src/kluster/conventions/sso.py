@@ -36,10 +36,12 @@ renders the address it answers at from its client (`Client.served`) and checks
 its exposure against nothing.
 
 **A client's identifier and secret are not here.** Every client is
-confidential, and both halves are sealed in the configuration of the stack that
-declares its consumer: the legacy ciphertext as it is where the consumer keeps
-its legacy namespace, sealed afresh where it does not
-(declarative/workloads.md §5).
+confidential. Both halves of one the legacy service registered are sealed in
+the configuration of the stack that declares its consumer: the legacy
+ciphertext as it is where the consumer keeps its legacy namespace, sealed
+afresh where it does not (declarative/workloads.md §5). One registered here
+first, whose two sides `apps` declares, says so (`Client.drawn`): the program
+draws its secret, and its identifier is its name.
 
 **Who may sign in is a list of groups, each with its factors, and nothing
 else.** A grant names a group and no network: the address the portal sees a
@@ -234,6 +236,12 @@ class Client:
     native: tuple[str, ...] = ()
     """Redirect addresses under a scheme of the application's own, which its
     native app answers on the device rather than any host."""
+    drawn: bool = False
+    """Whether the program draws the client's secret, where the portal's
+    component is declared, and hands it to the application's: nothing of it is
+    sealed, and a new one is drawn by replacing it in the state. The client's
+    identifier is then its name in the clear, as a connector's is: whoever
+    guesses it starts a sign-in, which the portal asks its factors for."""
 
     def __post_init__(self) -> None:
         what = f'the client {self.name!r}'
@@ -382,7 +390,8 @@ def issuer(exposure: Exposure) -> Issuer:
     return Issuer(f'https://{row.host}.{ZONE_PRIMARY}', () if held else (vip.v4, vip.v6))
 
 
-#: The two groups every client admits, each beside a group of its own.
+#: The two groups that a client admits beside a group of its own, where it is
+#: for whoever they hold.
 _ADMINS = 'admins'
 _USERS = 'users'
 
@@ -463,6 +472,20 @@ CLIENTS: tuple[Client, ...] = (
         token_endpoint_auth=TokenEndpointAuth.BASIC,
         scopes=(Scope.OPENID, Scope.PROFILE, Scope.EMAIL),
         id_token=(Claim.PREFERRED_USERNAME, Claim.NAME, Claim.EMAIL),
+    ),
+    # The torrents' page, `qui`. Whoever signs in there can have the torrent
+    # server run a program, over the whole of the NAS's export, so it admits a
+    # group of its own, and neither `admins` nor `users`, which the others
+    # share.
+    Client(
+        'qbittorrent',
+        'bt',
+        ('/api/auth/oidc/callback',),
+        policy=(Grant('bt-users', Factor.TWO),),
+        token_endpoint_auth=TokenEndpointAuth.BASIC,
+        scopes=(Scope.OPENID, Scope.PROFILE, Scope.EMAIL),
+        pkce=True,
+        drawn=True,
     ),
 )
 
@@ -599,8 +622,8 @@ def audience(exposure: Exposure) -> str:
 MEMORY_APPLICATION = 'memhub'
 
 #: Who signs a connector in to the memory service: a group of its own and
-#: nobody else, since the notes are the operator's private ones and `users`,
-#: which every `Client` admits, is wider than the operator.
+#: nobody else, since the notes are the operator's private ones and `users` is
+#: wider than the operator.
 _MEMORY_USERS = (Grant('memory-users', Factor.TWO),)
 
 #: Every agent surface the portal signs in, one row for each connector a person

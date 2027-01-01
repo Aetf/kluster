@@ -1511,8 +1511,11 @@ def _held_open() -> tuple[str, ...]:
 #: the one selection by an application: such a route's cluster is selected by
 #: the namespace of its Service, read as its application's key in
 #: `conventions.routes.EXPOSURES` (`conventions.routes.Route.answers`), so the
-#: latency leaves out every route of that application; a test holds the two
-#: together over the routes the `apps` and `k8s-base` programs declare.
+#: latency leaves out every route into that namespace, whichever Service it
+#: forwards to: the census says which route holds a request open and no
+#: Service's name, so a namespace is as fine as the two can be held together.
+#: A test holds them so over the routes the `apps` and `k8s-base` programs
+#: declare.
 _HELD = _held_open()
 HELD_OPEN = f'{_CLUSTER}!~".+/({"|".join(_HELD)})_.+"' if _HELD else ''
 

@@ -167,7 +167,8 @@ data has a durability objective beside it.
 | the WebDAV server (`dav`) | a client syncing about every 90 seconds | Interactive |
 | the discovery server | devices announcing themselves and looking each other up | Retrying |
 | hath | the H@H network | Scored by a third party |
-| golinks, spoolman's interface, Home Assistant through `haos`, the UPS card, thread-dashboard, the doors, Grafana, immich's browsing, jellyfin, shoko, qbittorrent's interface, seedwatch | a person | Interactive; immich's database by WAL archive |
+| golinks, spoolman's interface, Home Assistant through `haos`, the UPS card, thread-dashboard, the doors, Grafana, immich's browsing, jellyfin, shoko, seedwatch | a person | Interactive; immich's database by WAL archive |
+| the torrents' page and the torrent server's API (`bt`) | a person, in a browser or in an app that calls the API; Home Assistant | Interactive, held to their errors alone, and seedwatch with them, whose Service is in the same namespace; the server's settings and resume data nightly, its payloads on the NAS, and the page keeps nothing |
 | the memory service (`memory`) | an agent surface calling a tool for a person who waits on its answer | Interactive; its notes are on the NAS |
 | the library (`library`) | a person outside the home, in a browser or a file client, whose copy of one film can take hours | Interactive, held to its errors alone; it holds no data, what it shares being on the NAS |
 | emailproxy, immich's background upload, the printer, qbittorrent's peers | a client that retries: Home Assistant's mail integration and the host's jobs, the phone, the printer's host, the peers | Retrying |
@@ -510,11 +511,25 @@ per-app number:
     factors. Its pod asks no sign-in of what reaches it past the Gateways:
     the node it runs on, a `kubectl port-forward`, and the other pods of
     its namespace.
-    The Web UI **keeps its public entrance** (decided
-    2026-08-23): split-horizon exposure — Cloudflare-proxied public
-    hostname behind Authelia forward-auth on `internet-gw`, plus the
-    LAN rewrite to `lan-gw` — continuing the legacy `bt.` entry rather
-    than going rewrite-only. **The server's log is in the log store**
+    **Everybody dials one name, `bt`**, from anywhere:
+    split-horizon exposure, a Cloudflare-proxied public name on
+    `internet-gw` and the LAN rewrite to `lan-gw`. **A browser gets
+    `qui`**, a page of its own image and pod
+    (`kluster.components.apps.qbittorrent.qui`), which signs a person in
+    through the portal as the client `qbittorrent`, for the group
+    `bt-users` with two factors. **A program gets the torrent server's
+    API**, at `/api/v2` of the same name, for the server's API key: an
+    app on a phone and, from its release 2027.1 on, Home Assistant, as
+    seedwatch and `qui` do inside the cluster. So no gate stands on the row, and each server signs its
+    callers in itself. The server's own page is at no name, and a
+    `kubectl port-forward` opens it, for the server's password
+    (operations.md §10.7).
+    **`qui` keeps nothing.** It takes its account and its server by its
+    command line and its API alone, so the first container of its pod
+    gives it both at each start, and a new pod ends every session there.
+    Its secret at the portal is drawn by the program, which hands the
+    portal the digest of it: `qbittorrent` is a client the legacy service
+    never had (`conventions.sso.Client.drawn`). **The server's log is in the log store**
     ([cluster-infra.md](cluster-infra.md) §1 item 6): the server writes
     it to its container's output, and keeps no file of it. A torrent
     added by its address is logged with that address, which can have the
@@ -788,10 +803,13 @@ per-app number:
     namespace, where Grafana's Service is. Grafana then signs in through
     the portal, its roles read from the groups
     (`kluster.components.monitoring.grafana`). The client's identifier and secret
-    are not in the census: each is sealed in the configuration of the
-    stack that declares its consumer, the legacy ciphertext as it is
-    where the consumer keeps its legacy namespace and sealed afresh where
-    it does not (§5). The census carries every
+    are not in the census. Those of a client the legacy service had are
+    sealed in the configuration of the stack that declares its consumer,
+    the legacy ciphertext as it is where the consumer keeps its legacy
+    namespace and sealed afresh where it does not (§5). A client whose row
+    is `drawn` has its name for its identifier and a secret that the
+    portal's component draws: the portal reads the secret's digest, and
+    the program hands the secret to the application. The census carries every
     client the legacy authentication service carried from Wave A1 on,
     each under the name it keeps across its move, which a route row
     publishes or the `dns` stack points at the legacy VPS (rfc-008 §4.4).

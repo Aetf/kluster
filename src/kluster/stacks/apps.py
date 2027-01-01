@@ -33,7 +33,8 @@ application is wired but Grafana, which `k8s-base` declares (rfc-008 §5.5): a
 relay for each row of the census that names a device (`DEVICES`); the doors;
 and the three with a store of their own, golinks, emailproxy and spoolman. Of
 Wave C, immich, jellyfin and shoko are wired (rfc-008 §5.6), and of Wave D
-qbittorrent, with seedwatch in its namespace (rfc-008 §5.7). Of no wave are
+qbittorrent, with seedwatch and its page `qui` in its namespace (rfc-008
+§5.7). Of no wave are
 the neighboring project's CI runners, whose controller `k8s-base` declares
 (rfc-011 §4.5), and two the legacy cluster does not run. The memory service
 signs nobody in, and takes a call that carries a token of the portal's, whose
@@ -43,7 +44,9 @@ its pin. An application that signs in through the portal is handed its client of
 `conventions.sso.CLIENTS`, which is named after it as its row of
 `conventions.routes.EXPOSURES` is, and the portal's issuer, which the
 homeserver takes with the portal's workload, since its pod starts after the
-portal (`kluster.components.apps.startup.SignInPortal`); the blog is
+portal (`kluster.components.apps.startup.SignInPortal`), and a client whose
+secret the program draws (`conventions.sso.Client.drawn`) what the portal's
+component drew for it; the blog is
 handed the homeserver's client, which the Matrix delegation it serves
 names. A sealed value is a plain value of this
 stack's configuration, under the one key `conventions.sealed.CONFIG_KEY`, read out
@@ -267,6 +270,7 @@ async def main() -> None:
         opts=opts,
     )
     (discovery,) = exposures[STDISCOSRV].ports
+    torrents = conventions.sso.client_of(QBITTORRENT)
     _ = [
         Exim(
             EXIM,
@@ -435,7 +439,11 @@ async def main() -> None:
             exposure=exposures[QBITTORRENT],
             seedwatch_exposure=exposures[SEEDWATCH],
             policy=SEEDWATCH_POLICY,
+            client=torrents,
+            client_secret=portal.client_secrets[torrents.name],
+            issuer=issuer,
             image=versions.image['qbittorrent'],
+            qui_image=versions.image['qui'],
             seedwatch_image=versions.image['seedwatch'],
             api_key=sealed_ciphertext(conventions.sealed.QBITTORRENT_API_KEY, sealed),
             writer_key=_writer_key(qbittorrent.NAME, sealed),
