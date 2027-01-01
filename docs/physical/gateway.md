@@ -1875,7 +1875,7 @@ line for each name, and what the source sends is only searched for names:
     the run of `dns` (declarative/dns.md §3).
 -   **Nothing the source sends runs as a template.** Caddy runs what a
     template includes as a template too, with the delimiters of the one
-    that includes it (`funcHTTPInclude` and `NewTemplate`, Caddy 2.11.4),
+    that includes it (`funcHTTPInclude` and `NewTemplate`, Caddy 2.11.9),
     and it does so in the process that serves every name of §1. Such a
     template could read the environment and the files under the working
     directory, use memory without bound, or answer `200` with no line. So

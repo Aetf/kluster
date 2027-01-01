@@ -31,7 +31,7 @@ versions:kubernetes: v1.36.8
 # decision, held as `conventions.gateway.image_repository` -- the stack checks
 # each pin against it and refuses a mismatch by key, so the two resolvers
 # cannot drift onto two different images.
-versions:image-gateway-caddy: ghcr.io/aetf/homelab-containers/caddy:16@sha256:bcdf830a07d57c403e0210cf935a2cd7da3ffe6f06b4337db2f7b840d99451eb
+versions:image-gateway-caddy: ghcr.io/aetf/homelab-containers/caddy:22@sha256:42e766d0683cd7fac172ba425c6b266cea254dc144f9a05ee1943450e21c4730
 versions:image-gateway-adguard-alice: ghcr.io/aetf/homelab-containers/adguard:22@sha256:1e95ea96b392948822f41990de628b864d45bd68c4aa9a2b4a77e31f401e0a17
 versions:image-gateway-adguard-bob: ghcr.io/aetf/homelab-containers/adguard:22@sha256:1e95ea96b392948822f41990de628b864d45bd68c4aa9a2b4a77e31f401e0a17
 versions:image-gateway-zerotier: ghcr.io/aetf/homelab-containers/zerotier:16@sha256:953ee1cf70a9777d5a39c93b9a37da93afeefae19cbd7e133be304e8c52b309d
