@@ -84,20 +84,20 @@ versions:image-grafana: docker.io/grafana/grafana:13.4.1-distroless@sha256:f7c88
 # and the `oci` SDK, built by this repository (`docker/oci-sdk.conf`), with
 # the program a ConfigMap of the monitoring component's. The digest is the
 # image index's.
-versions:image-oci-sdk: ghcr.io/aetf/oci-sdk:2.191.0@sha256:475a520f8c5b876b4470466152aa2386be41ac6452e0705aa75d18c52b888582
+versions:image-oci-sdk: ghcr.io/aetf/oci-sdk:2.191.0@sha256:4e3a917e08713bfb454e32c49ae905d486421e155608559408e8e302b793e7ed
 # The runtime the backup-sizes reader runs in, a program of the monitoring
 # component's on the standard library alone: the same image as the OCI
 # pull's, for the interpreter on `.python-version`'s line it carries, under a
 # pin of its own, the reader's layer's, which goes with the layer
 # (`components/monitoring/backup_sizes.py`). Renovate moves it with the pin
 # above, the two being one dependency.
-versions:image-backup-sizes: ghcr.io/aetf/oci-sdk:2.191.0@sha256:475a520f8c5b876b4470466152aa2386be41ac6452e0705aa75d18c52b888582
+versions:image-backup-sizes: ghcr.io/aetf/oci-sdk:2.191.0@sha256:4e3a917e08713bfb454e32c49ae905d486421e155608559408e8e302b793e7ed
 # The runtime the worker IPv6 reconciler runs in, a program of `k8s-base` on
 # the standard library alone (`components/cilium/worker_gua_sync.py`): the
 # same image as the OCI pull's, for the interpreter on `.python-version`'s
 # line it carries, under a pin of its own. Renovate moves it with the pins
 # above, the three being one dependency.
-versions:image-worker-gua-sync: ghcr.io/aetf/oci-sdk:2.191.0@sha256:475a520f8c5b876b4470466152aa2386be41ac6452e0705aa75d18c52b888582
+versions:image-worker-gua-sync: ghcr.io/aetf/oci-sdk:2.191.0@sha256:4e3a917e08713bfb454e32c49ae905d486421e155608559408e8e302b793e7ed
 # The state backend's dump-age check, which lists the dump prefix of the
 # appliance's bucket: rclone's own image, whose busybox runs the check's
 # script, a ConfigMap of the monitoring component's (`kluster.lib.bucket`).
@@ -107,7 +107,7 @@ versions:image-state-backend-dumps: docker.io/rclone/rclone:1.76.0@sha256:7cbeec
 # Postgres client at the state backend's major, built by this repository
 # (`docker/postgres-client.conf`), with the program a ConfigMap of the
 # `state_upkeep` component's. The digest is the image index's.
-versions:image-postgres-client: ghcr.io/aetf/postgres-client:17@sha256:b26c5740cb5ef772f444d2f68a312ba55e299f7da68f6cfcf00628dd203d94f8
+versions:image-postgres-client: ghcr.io/aetf/postgres-client:17@sha256:8dba976f4055a34a88d25cdf17360acb8c541411dcb99e50a43886344e96d5f8
 # The responder that answers the node check from the home site,
 # behind `internet-gw` (`kluster.components.cilium.node_check`): the stock
 # static server, the same image as the authentication canary's target,
@@ -125,7 +125,7 @@ versions:image-issue-receiver: ghcr.io/pfnet-research/alertmanager-to-github:v0.
 # program a ConfigMap of the monitoring component's
 # (`kluster.components.monitoring.commenter`). The digest is the image
 # index's.
-versions:image-github-sdk: ghcr.io/aetf/github-sdk:2.11.0@sha256:c3fe33e0326854fce15b5bf3ba79e4492396fa181da2bc137de7c7788c081199
+versions:image-github-sdk: ghcr.io/aetf/github-sdk:2.11.0@sha256:271b70c6d7f8dcba968460f15032140c6f94601e9932f91ac84da8de52da97ff
 
 # The charts `k8s-base` installs (declarative/cluster-infra.md §1), one
 # mapping per chart. The key's `<name>` is the chart's name in its
