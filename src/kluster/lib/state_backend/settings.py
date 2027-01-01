@@ -76,8 +76,8 @@ IMAGE_BUCKET = f'{NAME}-images'
 #: major is held to (`tests/test_postgres_client.py`). The three lines are
 #: one pair for renovate's manager, which reads them in this order.
 POSTGRES_REPOSITORY = 'docker.io/library/postgres'
-POSTGRES_TAG = '17'
-POSTGRES_DIGEST = 'sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57'
+POSTGRES_TAG = '19'
+POSTGRES_DIGEST = 'sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8'
 
 #: The uid the official image runs Postgres as; the data directory, and the
 #: directory its socket is shared through, are owned by it.
@@ -197,7 +197,7 @@ SHARED_BUFFERS_MIB = 128
 #: The peak memory of the server process serving one write of a checkpoint,
 #: per byte of the value it writes, and the baseline of every server process
 #: (state-backend.md §2). Of the backend's statements the write costs most.
-WRITE_MULTIPLE = 5.8
+WRITE_MULTIPLE = 6.1
 BACKEND_BASELINE_MIB = 3
 
 #: The largest row the cap is derived for, in bytes: a bound the state

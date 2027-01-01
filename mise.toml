@@ -101,7 +101,7 @@ age = "1.4.0"
 # of a newer major writes is not guaranteed to load into the appliance's
 # server, even when it was dumped from that server -- a test holds the two
 # majors equal.
-postgres = { version = "17.12", channel = "conda-forge" }
+postgres = { version = "19.0", channel = "conda-forge" }
 # The awk the appliance's dump script runs under, so the suite judges the
 # script's parser with the interpreter the box judges it with rather than
 # whichever `awk` a host has. The box's `awk` is Fedora CoreOS's gawk, at the

@@ -376,6 +376,16 @@ oraclecloud`, x86_64), the qcow2 imports as a custom image
     directory under the new major and restores into it. At tens of MB of state, owning `pg_upgrade` machinery
     buys nothing. (The *in-cluster* CNPG databases are the opposite
     case — their major-upgrade policy is workloads.md §4.)
+-   **The data is where the image puts it.** `/var/lib/pgstate` on the box
+    is mounted as the image's one volume, `/var/lib/postgresql`. From 18
+    on the image keeps the data below it, in a directory it names for its
+    major, and refuses to start where anything is mounted at
+    `/var/lib/postgresql/data`, the volume of the majors before it
+    ([docker-library/postgres#1259](https://github.com/docker-library/postgres/pull/1259)).
+    It is laid out so that two majors can share a volume and `pg_upgrade`
+    can link the files of one into the other. The box has no use for that,
+    since it has one major in its life, but the image's own place is the one
+    that no path of the unit has to name a major for.
 -   Config: the pooler holds the box's one listener and the certificate
     check (§3), and Postgres has no network; data directory on the boot
     volume, of which the state is a small fraction (`state-backend
@@ -600,7 +610,7 @@ oraclecloud`, x86_64), the qcow2 imports as a custom image
     | Less the session entry: 2.1 × R + 3 (E·R + b) | 9.0 |
     | Less the pooler: 17 + 100 clients × 0.044 (P + N·c) | 21.4 |
     | Left for statements | 146.9 |
-    | One write: 5.8 × R + 3 (W·R + b) | 19.6 |
+    | One write: 6.1 × R + 3 (W·R + b) | 20.5 |
     | Statements at once, rounded down | 7 |
 
     Seven is the most statements CI was measured to run at once: eight
@@ -1570,14 +1580,59 @@ is the moment nobody can afford to find out later:
     above is not enough: the outgoing box and the new one each admit
     another client bundle. The steps are in §7.5, "Replacing the box",
     under "Under a new CA".
--   **§7.2 Postgres major upgrade.** Trigger: renovate major pin PR.
-    Outline: merge → `operator-stack state-backend up --force --issue N` (the run
+-   **§7.2 Postgres major upgrade.** Trigger: renovate major pin PR, which
+    moves the image's tag and digest and the workstation's client
+    (`mise.toml`, `mise.lock`). The recipe of the cluster's client,
+    `docker/postgres-client.conf`, moves in the same pull request by hand,
+    since tests hold the three to one major. The pin of the image it
+    builds, `versions:image-postgres-client`, moves in the next one, once
+    `images.yml` has published it. Until then the daily upkeep (§7.6) reaches
+    the new server through the old `psql`, which hands its statements on as
+    they are.
+
+    **Before the merge, the restore of the way back is tried** in
+    containers of the two images: an archive that the newer `pg_dump` took
+    of the newer server, into the older one. Upstream does not promise it:
+    "it is not guaranteed that `pg_dump`'s output can be loaded into a
+    server of an older major version"
+    (<https://www.postgresql.org/docs/current/app-pgdump.html>).
+
+    Outline: the rehearsal of §7.3.1, in a checkout of the pull request's
+    head, so that its scratch box is of the new major → merge →
+    `operator-stack state-backend up --force --issue N` (the run
     dumps the old box before deleting it, the new major initdb's a fresh
     data directory, and the run restores into it) → `operator-stack
     state-backend plan` answering 0. The dump is the run's own step
     rather than one the operator has to remember, because the
     replacement destroys the box it came from; it is verified as it is
     taken, and a dump that fails leaves the old box serving.
+
+    **Between the merge and the run** the workstation's client is the newer
+    one, over a box of the older major: it dumps it, restores into it and
+    queries it. The nightly dump is as before, since the box takes it with
+    the client in its own Postgres container, and the newer `pg_restore`
+    reads what that writes.
+
+    **The way back, once the new box serves**, is the revert of the pull
+    request, which leaves this section in place, and then the steps of
+    §7.5, "Replacing the box", with **step 4 run with the newer client
+    first on its `PATH`**. The revert brings the older client back, whose
+    `pg_dump` refuses the box that is to go, so a plain `up --force` ends in
+    `server version mismatch` with that box untouched. The newer client is
+    the one that a checkout of the major's merge names. From the root of
+    the primary checkout, before or after the revert is in it:
+
+    ```sh
+    jj workspace add -r <the merge of the major> .claude/workspaces/newer-client
+    mise -C .claude/workspaces/newer-client install postgres
+    newer="$(dirname "$(mise -C .claude/workspaces/newer-client which pg_dump)")"
+    mise x uv -- sh -c 'PATH="$0:$PATH" exec uv run operator-stack state-backend up --force --issue N' "$newer"
+    ```
+
+    It dumps the newer box and restores into the older one, and loses
+    nothing. The checkout goes with `jj workspace forget newer-client` and
+    `rm -rf` of its directory. Before the new box has served its stacks,
+    §7.5 has the way back.
 -   **§7.3 Rebuild / DR drill (quarterly, automated in the ops repo).** §7.2
     minus the pin bump: launch a scratch micro from a rendered Ignition,
     restore the latest age-encrypted B2 object via the **drill key**
@@ -2517,7 +2572,24 @@ From the primary checkout on `main`, with the kit at hand, since
     workflow. One that waits at `up-physical`'s approval does not end by
     itself, and is cancelled as
     [framework/ci.md](../framework/ci.md) §3.3 has it, "What a run of
-    the chain is doing".
+    the chain is doing". They have ended once this prints a count and
+    nothing after it:
+
+        mise x -- gh run list --all --workflow deploy.yml --repo Aetf/kluster --limit 100 --json databaseId,status --jq 'length, (.[] | select(.status != "completed"))'
+
+    **Then the box dumps itself once more**, now that nothing writes it:
+
+        mise x uv -- uv run state-backend ssh sudo systemctl start state-dump.service
+
+    It exits 0 once the object is in B2. From the delete to the end of the
+    restore, step 4's own dump is one file on one workstation, and this
+    object is the second copy of the same state, by the box's own `pg_dump`.
+    **Step 4 waits for it.** Where it fails, `journalctl -u
+    state-dump.service` on the box says why. A box that is replaced because
+    it cannot dump itself has its second copy from `state-backend dump`,
+    whose file is copied off the workstation. Where step 4 finds a run all
+    the same, the box dumps itself again once that run has ended, since the
+    object lacks what the run wrote.
 4.  **Replace it.** Print the time, and keep it with the other two:
 
         date -u +%Y%m%dT%H%M%SZ
@@ -2540,7 +2612,10 @@ From the primary checkout on `main`, with the kit at hand, since
 **The way back** before step 4 is a revert of what moved the box, and of
 the Fedora CoreOS pin with it where that moved too, as above. Under a new
 CA, "Giving up a new CA" below comes with it. What step 2 disabled is enabled
-again after it.
+again after it. **Once the new box serves its stacks**, the way back is a
+revert of what moved the box, a new CA excepted, and then this sequence
+again, from step 1. Where a Postgres major moved, §7.2, "The way back",
+has the form of its step 4.
 
 **Under a new CA**, the box that goes admits only leaves of the outgoing
 CA, and the one that comes only leaves of the new one, so no one client
@@ -2664,10 +2739,13 @@ terminated:
 **Where the old box still stands**, terminate nothing. What `plan`
 answered says how to go on:
 
--   **It exits 0 or 1**: the old box serves. Read the run's error, merge
-    the checkpoint's pull request where it opened one, and begin again
-    at step 1 where the box is still to be replaced. Where it is not, the
-    way back above is taken, and "Giving up a new CA" with it.
+-   **It exits 0 or 1**: the old box serves. Merge the checkpoint's pull
+    request where the run opened one, and read the run's error. One that
+    ends in `server version mismatch` says that the checkout's `pg_dump` is
+    of an older major than the box, as after the revert of a major, and
+    fails the same way each time: §7.2, "The way back", has the run with the
+    newer one. After any other error, begin again at step 1 where the box is
+    still to be replaced. Where it is not, the way back above is taken, and "Giving up a new CA" with it.
 -   **It exits 3**: the old box serves and lacks a stack: "A backend that
     lacks a stack" below.
 -   **It exits 4**: where the message says `certificate signed by unknown
@@ -2742,7 +2820,9 @@ does not hold the new bundle, item 3 of "Under a new CA" writes it before
 -   **`[3/5]`**: the dump is damaged. Leave the box standing, keep the
     file all the same, and restore the newest nightly object whose name
     carries an earlier time than the file's, since the new box writes
-    them too. Step 1 of §7.3.1 downloads it. Before another run is started,
+    them too. Step 1 of §7.3.1 downloads it. Step 3's object, where it was
+    taken, holds all that the file held. After an older one, and before
+    another run is started,
     read the log of each `deploy` run since that object's time, and adopt
     what it created, by the import that step 3 of framework/ci.md §3.3
     gives.
@@ -2775,8 +2855,9 @@ time, starts by hand:
     backend to read. `main` does not require them, and `dispatch merge`
     takes `--operator-word` with `--past` for each. An older Postgres
     major may refuse the file, which the newer `pg_dump` wrote
-    (<https://www.postgresql.org/docs/current/app-pgdump.html>); the
-    newest nightly object was written by the old box's own.
+    (<https://www.postgresql.org/docs/current/app-pgdump.html>). Step 3's
+    object, which the old box's own `pg_dump` wrote, then takes its place,
+    and holds all that the file does.
 4.  **Launch it.** `up --force --issue N` takes no dump, launches the
     box, and exits 3, which is no failure here. Where it refuses because
     the reserved address is still held, plan again once OCI reads the
