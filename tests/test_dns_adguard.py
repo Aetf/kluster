@@ -59,6 +59,8 @@ and a port nothing listens on refuses the connection:
     until a restart.
 16. `access/set` refuses a list that names one entry twice (400), in whatever
     case each is written.
+17. The `PUT` of `safebrowsing` and of `parental` refuses a body whose
+    `enabled` is absent or no boolean (400).
 
 A case catches an operation that reads a refusal as success by expecting the
 operation to raise; what the instance holds afterwards is the stand-in's doing,
@@ -561,6 +563,8 @@ class Instance:
     def _route(self, method: str, path: str, body: Any) -> object:
         if method == 'GET':
             return self._get(path)
+        if path in ('safebrowsing', 'parental') and not isinstance(body.get('enabled'), bool):
+            raise Refusal(400, "'enabled' is required")
         if path == 'filtering/set_rules':
             self.user_rules = body.get('rules')
         elif path == 'filtering/config':
