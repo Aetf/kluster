@@ -73,10 +73,12 @@ HOMELAB_HOST_EXPORTER_PORT = 9109
 #: declared from, one for each (physical/homelab-host.md §7).
 HOMELAB_HOST_POOLS = ('fast', 'nas')
 
-#: The one NFS export the host serves the worker, whole: a single filesystem
-#: with no dataset boundary under it, so a NAS claim names its path under this
-#: root and no export changes for a new path (physical/homelab-host.md §5). It
-#: squashes every client to its anonymous user, which is who a pod writes as.
+#: The root of what the host exports to the worker: a NAS claim names its path
+#: under it, and no export changes for a new path in the root's own dataset. A
+#: dataset mounted under it is exported by a line of its own, which it needs
+#: before a claim names a path in it, as immich's library has
+#: (physical/homelab-host.md §5). Every line squashes its client to its anonymous
+#: user, which is who a pod writes as.
 NAS_EXPORT = '/mnt/nas'
 
 #: The worker's size on the host's 128 GiB (125 GiB usable): what the

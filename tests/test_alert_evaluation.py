@@ -3051,10 +3051,8 @@ def _states(pool: str, state: Mapping[dt.timedelta, str | None], until: dt.timed
     ]
 
 
-def _written(
-    points: Mapping[dt.timedelta, dt.timedelta | None], until: dt.timedelta, file: str = homelab_host.KERNEL_LOG_FILE
-) -> Series:
-    """When a file the host's textfile collector serves was last written, the kernel-log counter's by default, from each time on; no sample from a `None` on."""
+def _written(points: Mapping[dt.timedelta, dt.timedelta | None], until: dt.timedelta, file: str) -> Series:
+    """When a file the host's textfile collector serves was last written, from each time on; no sample from a `None` on."""
     return _of_host(
         homelab_host.TEXTFILE_TIME,
         {at: STALE if wrote is None else timestamp(wrote) for at, wrote in points.items()},
@@ -3063,9 +3061,9 @@ def _written(
     )
 
 
-def _each_minute(until: dt.timedelta) -> dict[dt.timedelta, dt.timedelta | None]:
-    """The counter's file written every minute up to `until`."""
-    return {_minutes(n): _minutes(n) for n in range(until // _minutes(1) + 1)}
+def _on_its_clock(period: dt.timedelta, until: dt.timedelta) -> dict[dt.timedelta, dt.timedelta | None]:
+    """A file written every `period` up to `until`."""
+    return {n * period: n * period for n in range(until // period + 1)}
 
 
 def host(group: Group) -> Iterator[Case]:
@@ -3074,7 +3072,10 @@ def host(group: Group) -> Iterator[Case]:
     yield from _host_pools(group)
     yield _host_faults(group)
     yield _host_rebooted(group)
-    yield from _host_counts(group)
+    for textfile in homelab_host.TEXTFILES:
+        yield from _host_textfile(group, textfile)
+    yield _host_away(group)
+    yield from _host_snapshots(group)
     yield _host_memory(group)
     yield _host_units(group)
 
@@ -3235,49 +3236,101 @@ def _host_rebooted(group: Group) -> Case:
     )
 
 
-def _host_counts(group: Group) -> Iterator[Case]:
-    rule = group.rule('HostKernelCountsStale')
-    alert = rule['alert']
-    allowed, hold = conventions.max_age(homelab_host.KERNEL_LOG_PERIOD), _pending(rule)
-    start, stops = dt.timedelta(0), _minutes(20)
+def _host_textfile(group: Group, textfile: homelab_host.Textfile) -> Iterator[Case]:
+    """A file of the host's textfile collector: a run missed, a writer that stops, and a file the exporter never read."""
+    rule = group.rule('HostTextfileStale', writer=textfile.writer)
+    alert, period = rule['alert'], textfile.period
+    allowed, hold = conventions.max_age(period), _pending(rule)
+    start, stops = dt.timedelta(0), 20 * period
     until = stops + allowed + hold + _minutes(5)
     up = _of_host('up', {start: 1}, until)
-    # Two other files the collector serves, written on clocks of their own.
-    others = [_written(_each_minute(until), until, '/run/a.prom'), _written({start: start}, until, '/run/b.prom')]
-    late = _each_minute(until)
-    del late[_minutes(5)], late[_minutes(6)]
+    # Every other file the collector serves is written on its clock, whose
+    # freshness stands in for none of this one's.
+    others = [
+        _written(_on_its_clock(it.period, until), until, it.path) for it in homelab_host.TEXTFILES if it != textfile
+    ]
+    others.append(_written({start: start}, until, '/run/a.prom'))
+    late = _on_its_clock(period, until)
+    del late[5 * period], late[6 * period]
+    fires = [Alert(rule, subject=textfile.writer)]
     yield Case(
-        'the kernel-log counter misses two runs',
-        [up, *others, _written(late, until)],
-        [Check(_minutes(at), alert) for at in (6, 15, until // _minutes(1))],
+        f'{textfile.writer} misses two runs',
+        [up, *others, _written(late, until, textfile.path)],
+        [Check(at, alert) for at in (7 * period - MARGIN, 15 * period, until)],
     )
     yield Case(
-        'the kernel-log counter stops',
-        [up, *others, _written(_each_minute(stops), until)],
-        [
-            Check(stops + allowed + hold - MARGIN, alert),
-            Check(stops + allowed + hold + 2 * MARGIN, alert, [Alert(rule)]),
-        ],
+        f'{textfile.writer} stops',
+        [up, *others, _written(_on_its_clock(period, stops), until, textfile.path)],
+        [Check(stops + allowed + hold - MARGIN, alert), Check(stops + allowed + hold + 2 * MARGIN, alert, fires)],
     )
     yield Case(
-        'the kernel-log counter wrote nothing the exporter could read',
+        f'{textfile.writer} wrote nothing the exporter could read',
         [up, *others],
-        [Check(hold - MARGIN, alert), Check(hold + MARGIN, alert, [Alert(rule)])],
+        [Check(hold - MARGIN, alert), Check(hold + MARGIN, alert, fires)],
     )
-    # Every rule that reads the absence of a series, over a host that stopped
-    # answering.
-    yield Case(
+
+
+def _host_away(group: Group) -> Case:
+    """Every rule that reads the absence of a series, over a host that stopped answering."""
+    names = 'HostTextfileStale', 'HostPoolUnavailable'
+    rules = [rule for rule in group.rules if rule.get('alert') in names]
+    start, stops = dt.timedelta(0), _minutes(20)
+    until = (
+        stops
+        + max(conventions.max_age(it.period) for it in homelab_host.TEXTFILES)
+        + max(_pending(rule) for rule in rules)
+        + _minutes(5)
+    )
+    return Case(
         'the host does not answer',
         [
             _of_host('up', {start: 1, stops: 0}, until),
-            _written({**_each_minute(stops - _minutes(1)), stops: None}, until),
+            *(
+                _written({**_on_its_clock(it.period, stops - _minutes(1)), stops: None}, until, it.path)
+                for it in homelab_host.TEXTFILES
+            ),
             *(
                 it
                 for pool in conventions.HOMELAB_HOST_POOLS
                 for it in _states(pool, {start: 'online', stops: None}, until)
             ),
         ],
-        [Check(at, name) for at in (stops - MARGIN, until) for name in (alert, 'HostPoolUnavailable')],
+        [Check(at, name) for at in (stops - MARGIN, until) for name in names],
+    )
+
+
+def _host_snapshots(group: Group) -> Iterator[Case]:
+    """A dataset whose snapshots stop beside one that has a new one each day, and one that never had any."""
+    rule = group.rule('HostSnapshotStale')
+    allowed, daily = conventions.max_age(homelab_host.SNAPSHOT_PERIOD), homelab_host.SNAPSHOT_PERIOD
+    start, before, after = dt.timedelta(0), allowed - MARGIN, allowed + MARGIN
+    begins = before - MARGIN
+
+    def taken(dataset: str, times: Sequence[dt.timedelta]) -> Series:
+        labels = {JOB_LABEL: homelab_host.JOB, 'dataset': dataset}
+        return _named(homelab_host.NEWEST_SNAPSHOT, labels, times, begins, after)
+
+    stopped = Alert(
+        rule,
+        {'dataset': 'tank/stopped'},
+        subject='tank/stopped',
+        reading=f'最近一份是 {humanized(after)} 前的，允许 {chinese(allowed)}',
+    )
+    yield Case(
+        "one dataset's snapshots stop, another's keep on",
+        [taken('tank/stopped', [start]), taken('tank/daily', _every(daily, after))],
+        [Check(before - begins, rule['alert']), Check(after - begins, rule['alert'], [stopped])],
+    )
+    yield Case(
+        'a dataset with no snapshot',
+        [_of_host(homelab_host.NEWEST_SNAPSHOT, {start: 0}, _minutes(5), dataset='tank/never')],
+        [
+            Check(
+                _minutes(5),
+                rule['alert'],
+                [Alert(rule, {'dataset': 'tank/never'}, subject='tank/never', reading='一份快照也没有')],
+            )
+        ],
     )
 
 

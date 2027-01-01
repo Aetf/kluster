@@ -450,6 +450,43 @@ contents, so nothing is discovered mid-bootstrap:
     §3). The comment on the `fast` pool in the host's own file, which says
     what writes to that disk, names the worker's disks beside the legacy
     cluster's state;
+-   **the dataset of immich's library**, `nas/immich`, mounted at
+    `/mnt/nas/Immich` in the export (§5), made by hand and recorded the same
+    way:
+
+    ```
+    zfs create -o mountpoint=/mnt/nas/Immich nas/immich
+    ```
+
+    Every other property is the pool's. The mount point is stated because an
+    inherited one would be `/mnt/nas/immich`. The library is a dataset apart
+    for its snapshots: one of the pool's root dataset would keep every
+    deleted download as well. operations.md §10.7 moves the library onto it;
+-   **its snapshots**: `sanoid`, by one policy in `/etc/sanoid/sanoid.conf`
+    and the package's `sanoid.timer`, which runs every 15 minutes, takes the
+    snapshot that is due and prunes what the policy no longer keeps:
+
+    ```
+    [nas/immich]
+            hourly = 0
+            daily = 30
+            monthly = 3
+            yearly = 0
+            autosnap = yes
+            autoprune = yes
+    ```
+
+    The first zero is stated because the package's defaults keep 48 hourly
+    ones.
+    The service runs in UTC, so a daily snapshot is taken at the first run
+    from 23:59 UTC on, and a monthly one as the month begins. They are named
+    `autosnap_<date>_<time>_daily` and `…_monthly`, and `sanoid` prunes only
+    names of that form, so a snapshot taken by hand stays until it is
+    removed by hand (operations.md §10.8). Daily and not hourly, since a
+    snapshot an hour would add only the files that came and were destroyed
+    within one day. A snapshot holds no more space than what was deleted or
+    written over since. `sanoid` takes no part in `fast`, nor in any other
+    dataset of `nas`;
 -   the **HAOS domain's own definition** — its full XML, the file a
     host-side `virsh define` restores the machine from. This program
     declares nothing about that domain (declarative/physical.md §3), so
@@ -476,7 +513,14 @@ contents, so nothing is discovered mid-bootstrap:
     cluster's side;
 -   the NAS NFS exports extended to the worker's VLAN-7 address,
     192.168.70.10 — scoped to that host, and served over the host leg
-    rather than the untagged LAN;
+    rather than the untagged LAN: its entry on `/mnt/nas`, and a line of its
+    own for `/mnt/nas/Immich`, to that address alone, with the same options and
+    `mp` (§5):
+
+    ```
+    /mnt/nas/Immich 192.168.70.10(rw,async,no_subtree_check,all_squash,anonuid=1000,anongid=10000,mp)
+    ```
+
 -   the overlay's **whitelist**: a member that serves from a home
     subnet accepts from the controller only the overlay's own prefix,
     `allowManaged=10.144.0.0/16` in
@@ -572,8 +616,16 @@ contents, so nothing is discovered mid-bootstrap:
     container belongs to that workload and is not counted. The script writes the counts to
     `/run/kernel-log-counter/kernel-log.prom`, renamed into place, which
     the exporter's `textfile` collector serves. Each count covers one boot,
-    so a reboot starts it again at 0.
-
+    so a reboot starts it again at 0;
+-   the **snapshots' age**: `zfs-snapshot-age.timer` runs a script a minute
+    after a boot and every 15 minutes, which writes when `sanoid` last took a
+    snapshot of `nas/immich`, or 0 where it has none, to
+    `/run/zfs-snapshot-age/snapshots.prom`, renamed into place, for the
+    `textfile` collector as well, as
+    `homelab_zfs_newest_snapshot_timestamp_seconds{dataset="nas/immich"}`. A
+    snapshot taken by hand does not count. Where `zfs list` fails, so does
+    the script, and it leaves the file as it was, whose age then says so
+    (§7.6);
 -   the **A380's bind to `vfio-pci`**, the host's half of §3: a
     `modprobe.d` line that gives `vfio-pci` the card's vendor and device,
     `8086:56a5`, and a soft dependency that loads `vfio-pci` ahead of
@@ -619,6 +671,35 @@ the leg itself has `IPForward=no`), and the export admits exactly
 192.168.70.10. A pod that needs NAS data therefore schedules on the
 worker, and opening a remote path would be an explicit design change
 to both routing and the export — not a side effect of using NFS.
+
+**The export is a tree with one dataset boundary in it.** Everything under
+`/mnt/nas` is in the pool's root dataset but `Immich`, which is one of its own
+(`nas/immich`, §4), and NFS serves a dataset only to a client that an export
+of that dataset admits. So `/mnt/nas/Immich` has a line of its own, for the
+worker alone:
+
+-   **The worker finds the library by either way.** immich's volume names the
+    path `/mnt/nas/Immich`. A pod that mounts the whole export, as that of
+    `qbittorrent` does, reaches it too: the host serves NFSv4, under which a client
+    crosses into every dataset that is exported to it (`exports(5)`, under
+    `nohide`).
+-   **A client on another network of the home, whose entry is on `/mnt/nas`
+    alone, sees `Immich` as an empty directory.** One that needs the library takes an
+    entry on its line. Over SMB nothing changes, since the share is read on
+    the host.
+-   **With the dataset not mounted, immich alone is without its files.** The
+    line's `mp` exports the path only while a file system is mounted on it. A
+    new mount then finds the empty directory that is under it, by the entry on
+    `/mnt/nas`: immich does not start, for want of the files that mark its
+    storage, and a mount of a directory inside it, as of `library`, waits. A
+    mount from before waits as well, until the dataset is back.
+-   **Without `mp`, a dataset that does not mount at a boot would take down the
+    whole NFS server.** `nfs-server-generator` has the service require the mount
+    of every path that is exported without it, so every volume on the NAS would
+    wait. With it, the server starts after the local mounts, whatever came of
+    this one.
+-   **A new path in the root dataset takes no change to the export. A new
+    dataset under it takes a line, with `mp`.**
 
 ## 6. How the program reaches the host: the libvirt session
 
@@ -851,7 +932,8 @@ the NAS is failing (§5). With `fast` gone, so are both the worker's disks
 3. **Not imported.** `sudo zpool import` lists what can be imported and
    which disks it misses. Disks that are all missing are the enclosure or its
    cable, before the pool. With the disks there, `sudo zpool import <pool>`
-   brings it back. For `nas`, `findmnt /mnt/nas` then reads `zfs`. For
+   brings it back. For `nas`, `findmnt /mnt/nas` and
+   `findmnt /mnt/nas/Immich` then read `zfs`. For
    `fast` missing since the boot, what libvirt starts by itself has already
    been tried and failed, so start the storage pool on it and then the
    worker, in this order:
@@ -896,23 +978,78 @@ After the fix, `sudo systemctl restart <unit>` clears it. A unit whose run is
 no longer wanted, such as a one-off that failed, is cleared with
 `sudo systemctl reset-failed <unit>`.
 
-### 7.6 The kernel-log counter stopped
+### 7.6 A file of readings is not written
 
-**`HostKernelCountsStale`**, `routine`: for ten minutes the host has
-answered with no counts written within one and a half of the counter's
-one-minute periods: the counter wrote nothing since the boot, it stopped, or
-the exporter cannot read what it wrote. The counts then stand still, so
-`HostDiskStalled` and `HostOutOfMemory` are silent, and the kernel log is
-read directly until it is back (§7.2, §7.4).
+**`HostTextfileStale`**, `routine`, one alert per file, by the name of the
+timer that writes it: the host answers, and the file was not written within
+one and a half of the timer's periods, and that has held for a period and ten
+minutes. The timer wrote nothing since the boot, it stopped, or the exporter
+cannot read what it wrote. The alerts that read the file are then no longer to
+be believed, and what they watch is read directly until it is back:
 
-1. **The timer and its last run**: `systemctl status
-   kernel-log-counter.timer kernel-log-counter.service`. A timer that is not
-   active is started. A run that failed says why in
-   `journalctl -u kernel-log-counter.service`, and past ten minutes it raises
-   `HostUnitFailed` too (§7.5).
-2. **The file**: `ls -l /run/kernel-log-counter/kernel-log.prom`. If it was
-   written within the last two minutes, the counter works and the exporter
-   cannot read the file: `journalctl -u prometheus-node-exporter` says why.
+| Timer | File, and how often it is written | What it misleads, and where to read that |
+| --- | --- | --- |
+| the kernel-log counter, `kernel-log-counter` | `/run/kernel-log-counter/kernel-log.prom`, each minute | `HostDiskStalled` and `HostOutOfMemory` are silent, whether the file is gone or its counts stand still: the kernel log (§7.2, §7.4) |
+| the snapshots' age, `zfs-snapshot-age` | `/run/zfs-snapshot-age/snapshots.prom`, every 15 minutes | `HostSnapshotStale` is silent where the file is gone. Where it stands still, so does the time in it, and the alert fires past 36 hours even while snapshots are taken: the dataset's snapshots (§7.7, step 1) |
+
+With `<timer>` the name in the alert:
+
+1. **The timer and its last run**: `systemctl status <timer>.timer
+   <timer>.service`. A timer that is not active is started. A run that failed
+   says why in `journalctl -u <timer>.service`, and past ten minutes it can
+   raise `HostUnitFailed` too (§7.5). The snapshots' age fails where the pool
+   `nas` or its dataset is not there, which is §7.3.
+2. **The file**: `ls -l /run/<timer>/`. If it was written within the last
+   period, the timer works and the exporter cannot read the file: `journalctl
+   -u prometheus-node-exporter` says why, and `NODE_EXPORTER_ARGS` in
+   `/etc/conf.d/prometheus-node-exporter` names each file's directory.
+
+### 7.7 A dataset gets no new snapshot
+
+**`HostSnapshotStale`**, `routine`, one alert per dataset, today `nas/immich`
+alone, immich's library: the newest snapshot that `sanoid` took of it is over
+36 hours old, or it has none. What is deleted or spoiled from then on has no
+copy on the host. The originals still have a copy off site, at 12 to 48 hours'
+wait. The snapshots that are there stay good, and are pruned no further than
+to the number the policy keeps.
+
+**No other alert reports it.** `sanoid` exits 0 where `zfs snapshot` failed,
+so its service never reads `failed`, and `HostUnitFailed` stays silent. All
+that says so is a line `CRITICAL ERROR: … snapshot … failed` in its journal,
+with the reason ahead of it, from `zfs`. It exits 0 as well where it fails to
+prune, which no alert reports and which costs space alone.
+
+1. **What there is**: `zfs list -t snapshot -o name,creation,used -s creation
+   nas/immich`. A daily one from the last 24 hours means that `sanoid` works,
+   and that the file with the age stands still: §7.6, whose alert is then there
+   too.
+2. **Does the timer run?** `systemctl list-timers sanoid.timer` names its last
+   run and its next. One that is not listed is not started: `sudo systemctl
+   enable --now sanoid.timer`.
+3. **What did the last run say?** `journalctl -u sanoid.service --since -2d`.
+   `taking snapshot nas/immich@autosnap_…` with no error after it is a snapshot
+   that was made. After a `CRITICAL ERROR`:
+   -   `out of space` is a full pool: `zfs list -o name,used,avail,refer
+       nas nas/build nas/scratch nas/immich`. Free what is the largest and can
+       go, or `sudo zfs destroy nas/immich@<snapshot>` for the oldest ones,
+       whose `used` in step 1 says what each alone gives back. A pool this
+       full fails immich's uploads as well.
+   -   `dataset does not exist` is a dataset that is not there: the pool is not
+       imported (§7.3), or the dataset was renamed or destroyed.
+   -   A complaint about its configuration is `/etc/sanoid/sanoid.conf`, held
+       against §4.
+4. **Is the dataset mounted?** `findmnt /mnt/nas/Immich` reads `nas/immich`. A
+   dataset that is not mounted gets its snapshots all the same, but immich is
+   then without its library (§5): `sudo zfs mount nas/immich`, and
+   `sudo exportfs -ra`.
+5. **Take one by hand meanwhile**, if the cause takes longer to mend:
+
+       sudo zfs snapshot nas/immich@by-hand-$(date -u +%F)
+
+   It ends no alert, which counts the ones `sanoid` takes, and it stays until
+   it is removed: `sudo zfs destroy nas/immich@by-hand-<date>`.
+6. **Done when** `sudo systemctl start sanoid.service` has made step 1 print a
+   new daily one. The alert resolves within 15 minutes of it.
 
 ## 8. ssh from the internet
 

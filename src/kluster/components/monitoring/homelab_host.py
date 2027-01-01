@@ -5,9 +5,11 @@ on it. One of its own does, declared by the host's configuration management,
 at the host's leg on the cluster VLAN and at no other address
 (physical/homelab-host.md §4). It runs the collectors the host's rules read
 (`rules.HOST_RULES`) and no other. Its textfile collector serves what the
-exporter has no collector for, the NVMe commands that timed out and the
-global OOM kills: the counts the host's kernel-log counter writes each minute
-to one file, over the current boot, so each count starts again at a reboot.
+exporter has no collector for, each from a file that a timer of the host
+writes (`Textfile`, `TEXTFILES`): the NVMe commands that timed out and the
+global OOM kills, counted over the current boot, so each count starts again at
+a reboot; and when the newest snapshot of a dataset that is to have them was
+taken.
 
 **The scrape keeps the series the rules read, and nothing else** (`KEPT`), a
 state series in the states they read alone, since the exporter serves one
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 from kluster import conventions
 
@@ -32,15 +35,19 @@ __all__ = (
     'BTRFS_UNUSED',
     'JOB',
     'KEPT',
-    'KERNEL_LOG_FILE',
-    'KERNEL_LOG_PERIOD',
+    'KERNEL_LOG',
     'MEMORY_STALLED',
+    'NEWEST_SNAPSHOT',
     'NVME_INFO',
     'NVME_TIMEOUTS',
     'OOM_KILLS',
     'POOL_STATE',
+    'SNAPSHOT_AGE',
+    'SNAPSHOT_PERIOD',
+    'TEXTFILES',
     'TEXTFILE_TIME',
     'UNIT_STATE',
+    'Textfile',
     'scrape_spec',
 )
 
@@ -72,16 +79,44 @@ NVME_INFO = 'node_nvme_info'
 NVME_TIMEOUTS = 'kernel_log_nvme_command_timeouts_total'
 OOM_KILLS = 'kernel_log_global_oom_kills_total'
 
+#: When the newest snapshot of a ZFS dataset was taken, by its `dataset`, and 0
+#: where it has none. It is of the snapshots the host takes on a clock alone: one
+#: taken by hand moves it nowhere.
+NEWEST_SNAPSHOT = 'homelab_zfs_newest_snapshot_timestamp_seconds'
+
+#: How often the host takes one.
+SNAPSHOT_PERIOD = dt.timedelta(days=1)
+
 #: When a file the textfile collector serves was last written, by its `file`.
 #: The exporter serves it of a file it could read, so a file that is missing
 #: or unreadable has none.
 TEXTFILE_TIME = 'node_textfile_mtime_seconds'
 
-#: The file the kernel-log counter writes, as the exporter names it.
-KERNEL_LOG_FILE = '/run/kernel-log-counter/kernel-log.prom'
 
-#: How often the counter's timer runs it.
-KERNEL_LOG_PERIOD = dt.timedelta(minutes=1)
+@dataclass(frozen=True, kw_only=True)
+class Textfile:
+    """A file the textfile collector serves, which a timer of the host writes."""
+
+    writer: str
+    """The timer's name and its service's, without what systemd puts after the dot."""
+    path: str
+    """The file, as the exporter names it."""
+    period: dt.timedelta
+    """How often the timer has it written."""
+
+
+#: The kernel-log counter's, which holds `NVME_TIMEOUTS` and `OOM_KILLS`.
+KERNEL_LOG = Textfile(
+    writer='kernel-log-counter', path='/run/kernel-log-counter/kernel-log.prom', period=dt.timedelta(minutes=1)
+)
+
+#: The one that holds `NEWEST_SNAPSHOT`.
+SNAPSHOT_AGE = Textfile(
+    writer='zfs-snapshot-age', path='/run/zfs-snapshot-age/snapshots.prom', period=dt.timedelta(minutes=15)
+)
+
+#: Every such file a rule reads a series of.
+TEXTFILES = (KERNEL_LOG, SNAPSHOT_AGE)
 
 #: The series the scrape keeps: each metric, and the states it keeps of one
 #: that serves a series per state, `None` where the metric has no `state` the
@@ -96,6 +131,7 @@ KEPT: Mapping[str, tuple[str, ...] | None] = {
     NVME_INFO: None,
     NVME_TIMEOUTS: None,
     OOM_KILLS: None,
+    NEWEST_SNAPSHOT: None,
     TEXTFILE_TIME: None,
 }
 

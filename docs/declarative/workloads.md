@@ -293,8 +293,8 @@ in `kluster.components.apps.pod`:
     node affinity is the home site's, which alone reaches the export
     (physical/homelab-host.md §5), so every pod that mounts it lands
     there, and states the home site itself (`NasClaim.constraints`), so
-    that it is held there as a pod at home is. The export is one filesystem with no dataset boundary under
-    it, so a new path needs no census and no change to the export.
+    that it is held there as a pod at home is. A new path needs no census, and no change to the export
+    but where it is in a dataset of its own (physical/homelab-host.md §5).
 -   **`node_volume_claim(resource_name, name, row, *, namespace)`** is a
     static PersistentVolume over the dataset of the node volume `row`
     (`conventions.NODE_VOLUMES`) and its claim, for data that outlives

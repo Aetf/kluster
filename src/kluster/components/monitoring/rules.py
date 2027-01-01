@@ -210,7 +210,9 @@ what no counter moves for (`components.monitoring.logs`).
 **The homelab host is watched by the host family** (`HOST_RULES`), read off the
 node exporter it runs (`components.monitoring.homelab_host`): its root
 filesystem, its disks, its ZFS pools, its memory and its units, each before or
-as it takes a guest or the volumes on the pools with it.
+as it takes a guest or the volumes on the pools with it, and the age of the
+snapshots it takes. `HostTextfileStale` reports a file that others of them read
+and that nothing writes any more.
 `HostRootDiskRunningOut` and `HostPoolUnavailable` are `urgent`, and every
 other rule of it is `routine`. None reads a host that is down: the scraper is
 held at the home site, whose node is a guest there, and is down with it.
@@ -1658,11 +1660,26 @@ HOST_MEMORY_WINDOW = dt.timedelta(minutes=5)
 #: long an alert over one stays firing after the last it counted.
 HOST_FAULT_WINDOW = dt.timedelta(hours=1)
 
+#: The value of `HostSnapshotStale` past which the dataset has no snapshot at
+#: all, in seconds: its time then reads 0, so its age is the time since 1970.
+_NO_SNAPSHOT = 1e8
+
 #: What the loss of each of the host's pools means.
 _POOL_LOST = MappingProxyType(
     {
         'fast': 'worker 的两块盘都在这个池上：worker 停摆，重启后也起不来。',
         'nas': '挂 NAS 的应用现在都在出错。',
+    }
+)
+
+#: What it means that a file of the host's textfile collector is not written.
+_TEXTFILE_SILENT = MappingProxyType(
+    {
+        homelab_host.KERNEL_LOG: '「硬盘卡住」和「内存耗尽」两个告警读它的数，现在都不会响。',
+        homelab_host.SNAPSHOT_AGE: (
+            '「太久没有新快照」告警读它的数：文件没了它不会响，文件停着不更新，'
+            f'它过 {chinese(conventions.max_age(homelab_host.SNAPSHOT_PERIOD))}会误响。'
+        ),
     }
 )
 
@@ -1701,11 +1718,6 @@ def _root_unused_ahead() -> str:
 #: The share of its device the root filesystem has unallocated.
 _ROOT_SHARE = f'{_of_root(_of_host(homelab_host.BTRFS_UNUSED))} / {_of_root(_of_host(homelab_host.BTRFS_SIZE))}'
 
-#: When the kernel-log counter last wrote its file, by that file alone: the
-#: exporter serves the time of every file its textfile collector reads, each
-#: written on a clock of its own.
-_COUNTS_WRITTEN = _of_host(homelab_host.TEXTFILE_TIME, f'file="{homelab_host.KERNEL_LOG_FILE}"')
-
 _ROOT_READING = '未分配 {{ $value | humanizePercentage }}'
 
 
@@ -1735,6 +1747,40 @@ def _host_pool_unavailable(pool: str) -> AlertRule:
         # Past a scrape that the exporter's ZFS collector failed in.
         pending=dt.timedelta(minutes=5),
         labels={'zpool': pool},
+    )
+
+
+def _host_textfile_stale(textfile: homelab_host.Textfile) -> AlertRule:
+    """`HostTextfileStale` for one file of the host's textfile collector: not written within one and a half of its periods while the host answers.
+
+    A file that is no longer written leaves its series standing: a count that
+    stands is what a host with no fault has, and a time that stands grows old
+    whatever happens. One that is fresh is what is read, so that one its writer
+    never wrote, one the exporter cannot read and one it stopped writing are
+    one condition. The file is matched by its path, since the exporter serves
+    the time of every file it reads, each written on a clock of its own. The age
+    is the file's at the scrape, by the sample's own time: an evaluation reads
+    a sample up to a scrape interval old, which is most of what `max_age`
+    leaves over a period of a minute.
+    """
+    written = _of_host(homelab_host.TEXTFILE_TIME, f'file="{textfile.path}"')
+    return AlertRule(
+        alert='HostTextfileStale',
+        expr=(
+            f'{_HOST_ANSWERS} unless on () (max(timestamp({written}) - {written})'
+            f' <= {conventions.duration(conventions.max_age(textfile.period))})'
+        ),
+        tier=Tier.ROUTINE,
+        subject='{{ $labels.writer }}',
+        title='家里服务器的读数停了',
+        meaning=_TEXTFILE_SILENT[textfile],
+        first_step='在家里服务器上用 systemctl status 看这个定时器和上次运行。',
+        reading=None,
+        playbook=_host_playbook('7.6'),
+        # Past the first run after a boot, which clears the file and comes up to
+        # a period later, and one that a busy host delays.
+        pending=textfile.period + dt.timedelta(minutes=10),
+        labels={'writer': textfile.writer},
     )
 
 
@@ -1838,28 +1884,24 @@ HOST_RULES: tuple[AlertRule, ...] = (
         playbook=_host_playbook('7.5'),
         pending=dt.timedelta(minutes=10),
     ),
-    # A counter that stopped leaves its counts standing, as a host with no fault does.
-    # A file that is fresh is what is read, so that one it never wrote, one
-    # the exporter cannot read and one it stopped writing are one condition.
-    # The age is the file's at the scrape, by the sample's own time: an
-    # evaluation reads a sample up to a scrape interval old, which is most of
-    # what `max_age` leaves over a period of a minute. The hold is past a run
-    # that a busy host delays.
     AlertRule(
-        alert='HostKernelCountsStale',
+        alert='HostSnapshotStale',
         expr=(
-            f'{_HOST_ANSWERS} unless on () (max(timestamp({_COUNTS_WRITTEN}) - {_COUNTS_WRITTEN})'
-            f' <= {conventions.duration(conventions.max_age(homelab_host.KERNEL_LOG_PERIOD))})'
+            f'time() - max by (dataset) ({_of_host(homelab_host.NEWEST_SNAPSHOT)})'
+            f' > {conventions.duration(conventions.max_age(homelab_host.SNAPSHOT_PERIOD))}'
         ),
         tier=Tier.ROUTINE,
-        subject=None,
-        title='家里服务器内核日志计数停了',
-        meaning='「硬盘卡住」和「内存耗尽」两个告警读它的数，现在都不会响。',
-        first_step='在家里服务器上看内核日志计数器的定时器和上次运行。',
-        reading=None,
-        playbook=_host_playbook('7.6'),
-        pending=dt.timedelta(minutes=10),
+        subject='{{ $labels.dataset }}',
+        title='太久没有新快照',
+        meaning='最近一份快照之后误删或改坏的文件，在家里服务器上找不回来。',
+        first_step='在家里服务器上看 sanoid 的定时器和上次运行的日志。',
+        reading=(
+            f'{{{{ if gt $value {_NO_SNAPSHOT:.0e} }}}}一份快照也没有'
+            f'{{{{ else }}}}最近一份是 {_AGE} 前的，允许 {chinese(conventions.max_age(homelab_host.SNAPSHOT_PERIOD))}{{{{ end }}}}'
+        ),
+        playbook=_host_playbook('7.7'),
     ),
+    *(_host_textfile_stale(textfile) for textfile in homelab_host.TEXTFILES),
 )
 
 

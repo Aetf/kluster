@@ -7831,9 +7831,10 @@ silently stops running is indistinguishable from a failing one: an
 in-cluster CronJob by
 the scheduled-job rule family (the rule below) and, behind the family,
 the cluster's check-in, and the daily check by the homelab host's
-check-in (both in the alert contract). The host's kernel-log counter is
-covered by a rule of its own over the age of what it wrote,
-`HostKernelCountsStale`. The family is
+check-in (both in the alert contract). A timer of the host that writes a
+file of readings for the cluster's rules is covered by a rule of its own over
+the age of what it wrote, `HostTextfileStale`, and the host's snapshots by one
+over the age of the newest, `HostSnapshotStale`. The family is
 declared with the CronJob's facts: with the rest of the cluster's rules
 in `k8s-base` for the rows of `conventions.schedule`, and beside the
 CronJob by a component that declares both. A rule reads a CronJob only
@@ -7901,7 +7902,8 @@ reads it from outside.
 | The gateway controller's autobackup, monthly | The gateway itself: the controller's own schedule, a console setting | None | The gateway's daily check, which holds the newest autobackup to 32 days (physical/gateway.md §1.6) |
 | The gateway's weekly backup pull (`gateway-backup.timer`) | The homelab host: it keeps copies of the gateway's backups, and the gateway runs no timer of its own (physical/gateway.md §1.6) | The host's SSH access to the gateway | The daily check, which reads how fresh the copies are: a run that failed is reported at the next daily check, and a pull that stopped is reported within one of the controller's autobackup periods, plus eight days, of the stop. Both hold while the daily check runs, which its check-in watches |
 | The gateway's daily check (`check-gateway.timer`) | The homelab host: the check reads the gateway as `root` over SSH, which the cluster may not hold, and the host already reads the gateway (physical/gateway.md §1.6) | The host's SSH access to the gateway; the check-in's webhook id, in a file yadm encrypts on the host | Its findings, mailed with their playbooks, and its check-in to `timer.homelab_ops_check_gateway` after every run that delivered its findings or had none (the alert contract) |
-| The homelab host's kernel-log counter, every minute (`kernel-log-counter.timer`) | The homelab host: it counts lines of the host's own kernel log, which the host's node exporter serves; what judges the counts is the cluster's rules (physical/homelab-host.md §4, §7) | None | `HostKernelCountsStale`, once what it wrote is older than one and a half of its periods (physical/homelab-host.md §7.6), and `ScrapeTargetDown` where the host does not answer; then the cluster's check-in |
+| The homelab host's kernel-log counter, every minute (`kernel-log-counter.timer`) | The homelab host: it counts lines of the host's own kernel log, which the host's node exporter serves; what judges the counts is the cluster's rules (physical/homelab-host.md §4, §7) | None | `HostTextfileStale`, once what it wrote is older than one and a half of its periods (physical/homelab-host.md §7.6), and `ScrapeTargetDown` where the host does not answer; then the cluster's check-in |
+| The snapshots of immich's library, daily and monthly (`sanoid.timer`, every 15 minutes) | The homelab host: `sanoid` takes and prunes them on the pool that holds the library (physical/homelab-host.md §4) | None | `HostSnapshotStale`, over the age of the newest, which `zfs-snapshot-age.timer` writes every 15 minutes (physical/homelab-host.md §7.7); behind it `HostTextfileStale`, where that file is no longer written, and `ScrapeTargetDown`; then the cluster's check-in |
 | Weekly drift trigger, `drift-trigger.yml` | The ops repository: the trigger App starts runs on this repository's `main`, which acts on GitHub (framework/ci.md §3) | The trigger App's key and client id | Its alert job, for a run that failed; nothing reports one that stops (the alert contract) |
 | The drift check, `drift.yml` | This repository's CI, dispatched by the trigger: it needs `physical`'s passphrase, which threat-model.md §3.1 keeps from every unmerged ref | The CI Environments | Its own alert job |
 | State-backend rebuild drill, quarterly | The ops repository, in the `drill` Environment: its OCI user administers the `drill` compartment, and nothing an unmerged ref holds can create an instance (state-backend.md §7.3) | The `drill` Environment | Its alert job, for a run that failed; nothing reports one that stops (the alert contract) |
@@ -8533,7 +8535,8 @@ stands outside this document, `BackupStale`'s, in cluster/storage.md §5.
 | physical/homelab-host.md §7.3, an entry each | `HostPoolDegraded`; `HostPoolUnavailable` |
 | physical/homelab-host.md §7.4, an entry each | `HostMemoryPressure`; `HostOutOfMemory` |
 | physical/homelab-host.md §7.5 | `HostUnitFailed` |
-| physical/homelab-host.md §7.6 | `HostKernelCountsStale` |
+| physical/homelab-host.md §7.6 | `HostTextfileStale` |
+| physical/homelab-host.md §7.7 | `HostSnapshotStale` |
 | physical/state-backend.md §6, an entry each | `StateBackendCertificateStale`, `StateBackendCertificateFailed`; `StateBackendDumpsStale`, `StateBackendDumpsFailed`; `StateBackendCheckpointStale`, `StateBackendCheckpointFailed` |
 | physical/state-backend.md §7.6 | `StateUpkeepStale`, `StateUpkeepFailed` |
 | framework/ci.md §3.1 | `kluster/checks`, `kluster/images` |
@@ -8546,7 +8549,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | --- | --- |
 | State backend (cert/CA, PG major, rebuild, age rotation; the state table's daily upkeep, a run that failed or the job gone stale; the cluster's dump, certificate and checkpoint checks, a run that failed or a check gone stale, which §6 there routes to its playbook; a box the checkpoint on `main` does not record) | physical/state-backend.md §6 and §7 |
 | Gateway (ZeroTier container down, firmware-wiped device, UDM replacement, the uplink's own record of a window; and every finding of the daily gateway check: a machine, the boot chain, a delivered unit, the routing daemon or the offline package cache, a release offered to the gateway, an offer that could not be read, the console's update settings, a check that did not run, a check that stopped checking in, a certificate not renewing, an autobackup not copied off) | physical/gateway.md §3 |
-| The homelab host (its root filesystem running out of space, a disk that stalls, a ZFS pool degraded or missing, memory running out, a failed unit; and its kernel-log counter stopped) | physical/homelab-host.md §7 |
+| The homelab host (its root filesystem running out of space, a disk that stalls, a ZFS pool degraded or missing, memory running out, a failed unit, a dataset with no new snapshot; and a file of its readings no longer written) | physical/homelab-host.md §7 |
 | A device that holds a key the homelab host's ssh from the internet admits is lost, or the phone cannot log in from away | physical/homelab-host.md §8 |
 | Node replacement (CP node, worker VM, block volume and VIP extras; the whole cluster with the account intact) | §3 here |
 | A node that is not ready, or that booted; every cloud node out of the home's reach | §3 here, ahead of §3.1 |
@@ -10872,7 +10875,7 @@ reached the archive's end: one the store cut short still holds rows
 
 What to do when an application's own alerts fire: those on its
 scheduled jobs, which report on themselves, and those on its metrics.
-§10.6 is what an application asks of the operator with no alert.
+§10.6 to §10.8 are what an application asks of the operator with no alert.
 Each alert is declared by its application's component, in a namespace the
 component declares: a scheduled job's beside the scheduled-job family's
 rules over it (§4), and a metric's through `scraped`, beside the
@@ -11877,6 +11880,599 @@ password as HTTP Basic:
 3.  A path that is not on the NAS fails the deploy: the new pod waits at
     its mount, and the one that runs goes on serving the directories it
     has.
+
+### 10.7 immich's library, moved onto its dataset
+
+This is done once, and moves `/mnt/nas/Immich` out of the pool's root dataset
+onto `nas/immich`, where it has snapshots (physical/homelab-host.md §4). It
+goes from here once step 9 is done, and what §10.8 takes from it, the setup and
+steps 4 and 8, then moves there.
+
+The host's part is applied ahead of it, with `sanoid.timer` and
+`zfs-snapshot-age.timer` neither enabled nor started. Started early, the first
+takes the day's snapshot of a library that is half there, and the second fails
+for want of the dataset. The alert on the snapshots' age lands after it.
+
+**The data goes over in two passes, and immich is away for the second alone.**
+The first clones the whole library while immich runs. It writes no content,
+since the two trees share their blocks, but it reads the metadata of every file
+off the disks, which can take hours. The second brings over what changed since,
+and is rehearsed first, so that the time immich is away is known.
+
+**What the second pass finds.** It compares the size and the time of every
+file, to the nanosecond, and copies whole what differs.
+
+-   **A file that immich wrote while the first pass read it** can be a mixture
+    in the clone. The clone has the time that the file had before `cp` read it,
+    and the file has the later one of its last write. So the two differ, and the
+    file is copied again.
+-   **A file rewritten within the same second, at the same size,** differs in
+    the fraction of the second. `rsync` compares whole seconds unless it is told
+    `--modify-window=-1`, and would leave the old content.
+-   **What it cannot see** is a file of the same size whose old time was put
+    back. immich does that to no file it has stored.
+
+**What holds the path, and what becomes of it.** An NFS file handle names a
+file and not a path, so a mount made before step 6 follows the directory that
+is set aside. It gives no error, and a server left running would go on writing
+there.
+
+| Pod | Its mount | At the move |
+| --- | --- | --- |
+| `immich-server` | `Immich`, read and write | stopped in step 4. The pod of step 8 mounts the path anew, and so the dataset |
+| the movers of the two copies off site, `volsync-src-library-…` and `volsync-src-upload-…` | `Immich/library` and `Immich/upload`, read-only, while a copy runs | no copy runs: both sources are paused in step 4. Their claims are addresses and stay as they are, and the next copy mounts them anew |
+| `qbittorrent` | the whole export | stays, and opens nothing under `Immich`. Looked up again, that name leads to the dataset, by its line in the export |
+
+Every other volume on the NAS names another directory. The setup's `holders`
+prints the pods that have one of these now.
+
+**What else can write there**, by the path or into the directory that was set
+aside, whose files are `aetf`'s:
+
+| Writer | How it is held, or shown to be still |
+| --- | --- |
+| `qbittorrent`, whose mount of the export is writable | it saves in `Downloads` and links into `Media`, and has no reason to come here |
+| a client of the SMB share, which is the whole of `/mnt/nas`, writable | `writers` lists its open files under `Immich` |
+| an NFS client of the home's other networks, by the export's entry on `/mnt/nas` | `writers` prints the address of every client of version 4, and how many calls came by version 3, whose clients the server keeps no list of. The worker's address, `192.168.70.10`, and 0 are what is expected. Whoever has another address is asked, and `sudo cat /var/lib/nfs/rmtab` names who mounted by version 3 |
+| a session on the host, a person's or an agent's, a shell that stands in the directory among them | `writers` lists what it has open there, and where it stands. Every dispatcher is told in step 1 |
+| the clean-up of what uploads left in `upload/` (`kluster-ops#1755`) | done, or paused until step 8 is done, by the word of whoever makes it |
+
+A reading says that a writer is still now, and nothing stops one that comes
+later. So step 5 keeps its listing of the library, and step 9 deletes the
+directory that was set aside only while it still is as that listing has it.
+
+**The setup of every sitting below**, in one `bash` on the homelab host, from
+the root of the checkout, as `aetf`:
+
+```sh
+kub() { mise x -- kubectl --kubeconfig "${XDG_CONFIG_HOME:-$HOME/.config}/kube/kluster" "$@"; }
+N=/mnt/nas/Immich; D=/mnt/nas/Immich.new; W=/var/lib/build/kluster/records/library-move; mkdir -p -m 700 "$W"
+copied() { kub -n immich get replicationsource library upload -o jsonpath='{range .items[*]}{.metadata.name}: paused: {.spec.paused}, last copy: {.status.latestMoverStatus.result} {.status.lastSyncTime}, under way since: {.status.lastSyncStartTime}{"\n"}{end}' && date -u +'now: %FT%TZ'; }
+holders() { objects=$(kub get persistentvolumes,pods -A -o json) && mise x -- jq -r '([.items[] | select(.kind == "PersistentVolume" and .spec.nfs) | {key: "\(.spec.claimRef.namespace)/\(.spec.claimRef.name)", value: .spec.nfs.path}] | from_entries) as $paths | [.items[] | select(.kind == "Pod") | .metadata as $pod | .spec.volumes[]?.persistentVolumeClaim.claimName // empty | $paths["\($pod.namespace)/\(.)"] // empty | "\($pod.namespace)/\($pod.name) \(.)"] | "\(length) mounts of the NAS", (.[] | select(test(" /mnt/nas(/Immich(/.*)?)?$")))' <<<"$objects"; }
+listing() (set -o pipefail; (cd "$1" && sudo find . \( -type f -printf '%P|%y|%m|%U:%G|%T@|%s\n' -o -printf '%P|%y|%m|%U:%G|%T@|%l\n' \)) | LC_ALL=C sort > "$2" && wc -l "$2")
+writers() { local open; open=$(sudo lsof -w /mnt/nas); echo "$(wc -l <<<"$open") open on the NAS"; grep -F /mnt/nas/Immich <<<"$open"; sudo sh -c 'cat /proc/fs/nfsd/clients/*/info' | grep '^address'; awk '$1 == "proc3" { for (i = 3; i <= NF; i++) n += $i; print n + 0, "calls by version 3" }' /proc/net/rpc/nfsd; }
+compared() { while IFS= read -r f; do cmp "$N/$f" "$D/$f" && echo read; done | sort | uniq -c; }
+second_pass() { [ "$(findmnt -no SOURCE "$D")" = nas/immich ] && [ -e "$N/library/.immich" ] && sudo rsync -aHX --delete --modify-window=-1 --itemize-changes "$@" "$N/" "$D/" > "$W/changes"; echo "exit $?"; wc -l "$W/changes"; }
+```
+
+`second_pass` runs only while the dataset is mounted beside the library and the
+library is there, since it deletes from the dataset what the library lacks.
+`$W` holds the listings that step 9 needs days later, so it is in no workspace
+and in no `/tmp`: either goes with its dispatch, its session or a restart.
+
+1.  **Read that all is ready.**
+
+        copied; holders; writers
+        grep -r '^/mnt/nas/Immich ' /etc/exports.d/; systemctl is-enabled sanoid.timer zfs-snapshot-age.timer; systemctl is-active sanoid.timer zfs-snapshot-age.timer
+        findmnt -T "$N"; ls -d "$N"*; zfs list nas/immich
+        zpool status nas; systemctl list-timers --all 'zfs-scrub-monthly@nas.timer'
+        mise x uv -- uv run dispatch say all 'immich moves onto a dataset of its own: write nothing under /mnt/nas/Immich or /mnt/nas/Immich.before until I say that it is over'
+
+    -   `copied` prints `library` and `upload`, and the last copy of each is
+        `Successful` and ended within the last day. One under way does not stand
+        in the way of steps 2 and 3.
+    -   `holders` prints a count, and then `immich-server` and `qbittorrent`,
+        and a mover while a copy runs.
+    -   `writers` prints how many files are open on the NAS, where a count
+        under 2 is no reading, and then what is under `Immich`: nothing. A
+        shell that stands there is moved out, and a file that a client has open
+        is closed. The worker's is the one address, and 0 the calls by
+        version 3.
+    -   The export has the line, to `192.168.70.10` alone and with `mp`, and both
+        timers are `disabled` and `inactive`.
+    -   The pool is `ONLINE`, with every disk of it, and no scrub or resilver is
+        in progress. **The window is clear of the monthly scrub**, which starts
+        within the first hour of a month and would stretch both passes: the
+        last line says when the next one is, and step 6 is done by then.
+    -   `$N` is on `nas`, nothing else begins with its name, and `nas/immich`
+        does not exist.
+
+2.  **The first pass**, while immich runs. The dataset is mounted beside the
+    library for now, where no export admits anybody to it:
+
+        sudo zfs create -o mountpoint="$D" nas/immich; zpool get -H -o value bcloneused nas
+        [ "$(findmnt -no SOURCE "$D")" = nas/immich ] && time sudo cp -aT --reflink=auto "$N" "$D"; echo "exit $?"
+        zpool get -H -o value bcloneused nas; zfs list -o name,used,refer nas/immich
+
+    -   `bcloneused` has risen by about what the dataset refers to. Where it has
+        not, the data was copied, which takes the space twice and is as good.
+    -   The `cp` exits 0, or 1 with nothing but `No such file or directory`,
+        each for a file that immich deleted or renamed meanwhile. The
+        second pass mends those. Any other error is answered first.
+        One with no error above it is a dataset that is not mounted there, and
+        nothing was cloned.
+    -   A `cp` that was cut off is run again, by the same line, and clones
+        everything again.
+
+    **The way back from here to the end of step 5** leaves the library as it
+    is, since nothing has touched it. The dataset is destroyed, and the line
+    runs only while the dataset is beside the library and not in its place:
+
+        [ "$(findmnt -no SOURCE "$D")" = nas/immich ] && [ "$(findmnt -no SOURCE -T "$N")" = nas ] && sudo zfs destroy nas/immich && { [ ! -e "$D" ] || sudo rmdir "$D"; }
+
+    It asks nothing, and refuses a dataset that has a snapshot. From step 4 on,
+    step 8's first two blocks follow. Last, here and on every way back below,
+    the word of step 1 is taken back:
+
+        mise x uv -- uv run dispatch say all 'the move of immich is off: /mnt/nas/Immich is where it was, and can be written again'
+
+3.  **Rehearse the second pass**, with immich still running. `-n` changes
+    nothing:
+
+        time second_pass -n --stats
+        tail -n 20 "$W/changes" | grep 'Total transferred'; grep -c '^\*deleting' "$W/changes"
+        time { listing "$N" "$W/before"; listing "$D" "$W/after"; }
+
+    **The two times together are what immich will be away for**, beside some
+    five minutes for its stop, the probe and its start, and for the bytes that
+    `Total transferred file size` names. **Over half an hour, the window is put
+    off.** What answers it:
+
+    -   **A long walk** is metadata that the first pass did not leave in memory.
+        A second rehearsal right after the first shows what is left of it. One
+        that stays long is a busy pool, and is taken again at an hour when no
+        build runs.
+    -   **Much to copy** is brought over now: `time second_pass`, without the
+        `-n`, does it while immich runs, as often as it is wanted, and is
+        rehearsed again after.
+
+    The two listings differ by what changed since the pass. Step 4 follows the
+    last rehearsal at once, while the metadata is in memory.
+
+4.  **Hold what would start the server again, and then stop it.** `<issue>` is
+    the one that the move is made under:
+
+        mise x uv -- uv run dispatch hold <issue> 'immich is stopped while its library moves onto its dataset; lifted when it runs again'
+        mise x -- gh run list --all --workflow deploy.yml --repo Aetf/kluster --limit 100 --json databaseId,status,conclusion --jq 'length, .[0].conclusion, (.[] | select(.status != "completed"))'
+        copied
+        [ -z "$(kub -n immich get replicationsource library upload -o jsonpath='{.items[*].status.lastSyncStartTime}')" ] && kub -n immich patch replicationsource library upload --type merge -p '{"spec":{"paused":true}}'; copied | tee "$W/copied"
+
+    -   **What would start the server is an apply of `apps` that changes its
+        Deployment**, which gives it its declared count. One that changes
+        neither the Deployment nor a source leaves the count and the pause
+        as they are, since the chain refreshes nothing of `apps`. So `main` held
+        is enough: nothing lands but a pull request that names `<issue>`, and
+        none of those is queued meanwhile.
+    -   **What the hold lets by leaves both alone**: a bump that merges by
+        itself has an empty preview, and a failed deploy, whose repair may land,
+        is none where the last run was a success. No `apps` run is made from a
+        checkout meanwhile.
+    -   **A run made before the hold goes on**, so the second line is taken
+        again until it prints the count and `success` alone. A count of 0 is no
+        reading, and a `failure` is mended first, since its repair would come
+        under the hold.
+    -   **Both sources are paused**, though no copy can delete what an earlier
+        one kept. A copy of a library that is half there would be that day's
+        snapshot, and the good one of the same day gives way to it. And the
+        first copy that finds the dataset reads all of it (step 8), which is
+        not to begin before somebody has looked at immich.
+    -   **They are paused only where no copy is under way**, and one that is is
+        waited for, and the two lines taken again. A pause ends the mover's pod
+        by a kill, which leaves its lock in the repository, and no copy
+        succeeds after that until the lock is cleared. Where one was cut off
+        all the same, that is done by `BackupStale`'s step for a lock that a
+        killed copy left (cluster/storage.md §5), ahead of anything below.
+    -   `copied` then prints `paused: true` twice, and last copies that are
+        `Successful` and from the last day. `$W/copied` keeps their times for
+        step 9.
+    -   **A copy that comes due while they are paused**, at 11:00 UTC, shows as
+        under way since then, though no pod of it runs: VolSync has begun it,
+        and it waits for the sources to be resumed. It is left alone, and is
+        no reason to resume them.
+
+    Only then, since immich is away from here on:
+
+        kub -n immich scale deployment/immich-server --replicas=0
+        kub -n immich wait --for=delete pod -l app.kubernetes.io/name=immich-server --timeout=5m; holders; writers
+
+    `holders` prints `qbittorrent` alone, and `writers` nothing under `Immich`,
+    no address but the worker's and no call by version 3. The stop raises `RouteErrors` where
+    somebody opens immich meanwhile. `BackupStale` fires 36 hours after the
+    last copy, which a sitting that ends the same day does not meet. immich's
+    other pods stay: none mounts the NAS.
+
+5.  **The second pass, and the comparison** of every name, its kind, mode,
+    owner, group and time, the size of a file and the target of a link:
+
+        time second_pass; grep -c '^\*deleting' "$W/changes"
+        listing "$N" "$W/before"; listing "$D" "$W/after"; cmp "$W/before" "$W/after" && cp "$W/before" "$W/moved" && echo same
+        grep -c '^>f' "$W/changes"; sed -n 's/^>f[^ ]* //p' "$W/changes" | compared
+        grep '^library/.*|f|' "$W/before" | shuf -n 200 | cut -d'|' -f1 | compared
+        for d in profile backups; do diff -r "$N/$d" "$D/$d" && echo "same $d"; done
+
+    The pass exits 0, and its count of changes is near the rehearsal's. The
+    listings' counts are equal and not zero, and then `same`. What differs,
+    `diff "$W/before" "$W/after" | head` says, and it is another `second_pass`
+    that mends it, or step 2's way back.
+
+    **The last three lines read content**, which the listings do not show: every
+    file that this pass wrote, 200 of the originals, and the two directories
+    that are neither copied off site nor made again. A file of the first
+    pass shares its blocks with the library's own, so a sample of the originals
+    is enough here, and the first copy off site reads all of them (step 9).
+    The first prints a count and then as many `read`, the second `200 read`, and
+    the third `same` twice.
+    A name with a line break or a `|` in it can be reported as missing, and is
+    compared by hand. The sample passes over one with a line break.
+
+    `$W/moved` is the library as it was moved, which step 9 needs.
+
+6.  **Swap the two, and reload the export**, so that the server serves the path
+    from the dataset:
+
+        sudo mv -T "$N" "$N.before" && sudo zfs set mountpoint="$N" nas/immich && { [ ! -e "$D" ] || sudo rmdir "$D"; }
+        findmnt -no SOURCE "$N"; ls "$N"; ls "$N.before"
+        grep '^nas/immich' /etc/zfs/zfs-list.cache/nas
+        sudo exportfs -ra && sudo exportfs -s | grep '^/mnt/nas'
+
+    They print `nas/immich`, the same directories twice, and the dataset's row,
+    with `/mnt/nas/Immich` in it, in the cache that mounts it at a boot. Without
+    that row it is not mounted there after a restart: `systemctl status
+    zfs-zed`, which writes it. The last prints a line for each entry on
+    `/mnt/nas`, and one for `/mnt/nas/Immich`, to `192.168.70.10`, with
+    `mountpoint` among its options.
+
+    **Where `zfs set` is refused as `busy`**, something holds `$D`, such as a
+    shell that stands in it: `sudo lsof -w "$D"` names it. The library is then
+    at `$N.before` and nothing is at `$N`. Nothing is lost, and the line is
+    taken up from its `sudo zfs set`, since the `mv` is done, or the way back is
+    taken.
+
+    **The way back, from here to the end of step 7**, while nothing has written
+    to the dataset, puts it beside the library again:
+
+        [ -e "$N.before/library/.immich" ] && { [ "$(findmnt -no SOURCE "$D")" = nas/immich ] || { sudo exportfs -f && sudo zfs set mountpoint="$D" nas/immich && { [ ! -e "$N" ] || sudo rmdir "$N"; }; }; } && sudo mv -T "$N.before" "$N" && sudo exportfs -ra && findmnt -no SOURCE -T "$N"
+
+    It prints `nas`. It leaves the dataset alone where the swap never moved it.
+    A `busy` here is something that holds `$N`: a client's request that came
+    between, after which the line is run again, or what `sudo lsof -w "$N"`
+    names. Step 8's first two blocks follow and step 2's message, or step 5
+    again.
+
+7.  **Read the library from a pod, ahead of the server.** The probe is a pod
+    of the server's image with the server's claim, which reads and ends:
+
+        kub -n immich get deployment immich-server -o json | mise x -- jq '{apiVersion: "v1", kind: "Pod", metadata: {name: "library-probe"}, spec: (.spec.template.spec | {affinity, tolerations, securityContext, automountServiceAccountToken: false, restartPolicy: "Never", volumes: [.volumes[] | select(.name == "library")], containers: [.containers[] | select(.name == "server") | {name, image, securityContext, volumeMounts: [.volumeMounts[] | select(.name == "library")], command: ["sh", "-c", "df -h /data && ls -l /data/library/.immich"]}]})}' | kub -n immich create -f -
+        kub -n immich wait pod/library-probe --for=jsonpath='{.status.phase}'=Succeeded --timeout=3m
+        kub -n immich logs library-probe; kub -n immich delete pod library-probe
+
+    **`Used` is what tells the two trees apart**, since both hold the marker:
+    it is step 2's size of the dataset, under 1 TB, and not the 31 TB of the
+    pool's root dataset. The worker can remember for a minute what the path
+    led to, so a probe that shows the old one is made again after that, and
+    step 6 before it. The marker `library/.immich` is listed.
+
+    A probe that stays in `ContainerCreating` says why in `kub -n immich
+    describe pod library-probe`. It is deleted whatever came of it.
+
+8.  **Start immich, and look.**
+
+        kub -n immich scale deployment/immich-server --replicas=1
+        kub -n immich rollout status deployment/immich-server --timeout=10m
+
+    An old photo opens at its full size, and a new one is uploaded and found
+    under `$N` and not under `$N.before`. **Only then what was held is given
+    back:**
+
+        kub -n immich patch replicationsource library upload --type merge -p '{"spec":{"paused":false}}'
+        mise x uv -- uv run dispatch hold <issue> --lift 'immich runs again'
+
+    **The next copy off site reads the whole library again.** restic reads
+    every file whose `inode` or change time is not as its last snapshot has it
+    (`fileChanged`, `internal/archiver/archiver.go`, 0.19.1), and the
+    clone gave each file new ones. It sends no content, since the repository has
+    all of it, and writes the trees anew, some 22 MB. A single reader had
+    44 MB/s from the disks, by which 750 GB are about 5 hours. `BackupStale`
+    fires 36 hours after the end of the copy before, so one that begins at the
+    next 11:00 UTC has until about 23:00. Over that, the alert is this copy's,
+    and resolves as it ends. The copies after it are short again.
+
+    Then the snapshots begin:
+
+        sudo systemctl enable --now sanoid.timer && sudo systemctl start sanoid.service
+        zfs list -t snapshot -o name,creation nas/immich
+        sudo systemctl enable --now zfs-snapshot-age.timer && sudo systemctl start zfs-snapshot-age.service && cat /run/zfs-snapshot-age/snapshots.prom
+
+    The list has a daily and a monthly one from this minute, and the gauge
+    reads the time of the newest. Last, the word of step 1 is taken back:
+
+        mise x uv -- uv run dispatch say all 'immich is on its dataset, and /mnt/nas/Immich can be written again; /mnt/nas/Immich.before is still to be left alone'
+
+    **The way back, from here on**: what immich wrote since is on the dataset
+    alone, so the tree that goes back is the dataset's and not the one set
+    aside. It takes the two passes the other way: `cp -aT --reflink=auto` from
+    `$N` to `$N.back` while immich runs, step 4, and then
+
+        sudo systemctl disable --now sanoid.timer zfs-snapshot-age.timer
+        [ "$(findmnt -no SOURCE "$N")" = nas/immich ] && sudo rsync -aHX --delete --modify-window=-1 "$N/" "$N.back/" && listing "$N" "$W/dataset" && listing "$N.back" "$W/back" && cmp "$W/dataset" "$W/back" && echo same
+        sudo exportfs -f && sudo zfs set mountpoint="$D" nas/immich && { [ ! -e "$N" ] || sudo rmdir "$N"; } && sudo mv -T "$N.back" "$N" && sudo exportfs -ra && findmnt -no SOURCE -T "$N"
+
+    The last line is run only after `same`, and prints `nas`. Step 7, whose
+    `Used` is then the 31 TB, and this step without the snapshots follow, and
+    then step 2's message. The dataset is destroyed by hand once that has stood,
+    with its snapshots.
+
+9.  **Delete the directory that was set aside**, and only after this:
+
+    -   a daily snapshot is there, step 8's or a later one;
+    -   the first copy of each source after step 8 is `Successful`, by `copied`,
+        and what differs between it and the last one before the move is
+        accounted for, by the comparison below;
+    -   immich has served for a day with no photo missing.
+
+    **The comparison of every byte.** That copy read each original whole (step
+    8), and `restic diff` sets it against the last one before the move. It reads
+    trees alone, so it answers at once. How much the copy added says nothing
+    of it: a damaged photo adds as little as a new one. It is run for each of
+    the two repositories, in a shell of its own with the setup of the archive
+    bucket's runbook (§12), for `R=library` and for `R=upload`, and then:
+
+    ```sh
+    O=/mnt/nas/Immich.before/$R; cat /var/lib/build/kluster/records/library-move/copied; rs snapshots
+    compared_with_before() { local n=0 l k p; while IFS= read -r l; do [[ $l =~ ^([-+MT])\??\ +(/.*[^/])$ ]] || continue; k=${BASH_REMATCH[1]} p=${BASH_REMATCH[2]}; if [[ $k == [MT] && $p != *.xmp ]]; then echo "changed: $p"; elif [ ! -e "$O$p" ]; then n=$((n + 1)); elif [ ! -e "$L$p" ]; then echo "gone: $p"; elif cmp -s "$O$p" "$L$p" || [[ $p == *.xmp && $L$p -nt $O$p ]]; then n=$((n + 1)); else echo "differs: $p"; fi; done <<<"$1"; echo "$n settled"; }
+    arrived_since() { rs ls --json --recursive "$1" / > "$D/ls" && mise x -- jq --raw-output0 'select(.type == "file") | .path' "$D/ls" | LC_ALL=C sort -z > "$D/copied" && find "$O" -type f -printf '/%P\0' | LC_ALL=C sort -z > "$D/aside" && echo "$(tr -cd '\0' < "$D/copied" | wc -c) in the copy, $(tr -cd '\0' < "$D/aside" | wc -c) set aside" && LC_ALL=C comm -z -13 "$D/copied" "$D/aside" | while IFS= read -r -d '' p; do if cmp -s "$O$p" "$L$p" || [[ $p == *.xmp && $L$p -nt $O$p ]]; then echo same; else echo "by hand: $p"; fi; done | sort | uniq -c; }
+    a=<the last before the move>; b=<the first after step 8>
+    grep -vc '|' /var/lib/build/kluster/records/library-move/moved; arrived_since "$a"
+    d=$(rs diff "$a" "$b") && tail -n 8 <<<"$d" && compared_with_before "$d"
+    ```
+
+    `copied` has the end of the last copy before the move, in UTC, and the list
+    of snapshots is in local time. Where the first one after step 8 has given
+    way to a later one of its day, that one is taken.
+
+    **`grep` counts the names with a line break**, which the `diff` prints on two
+    lines and the function below it does not read. It prints 0, or those files
+    are compared by hand, `find "$O" -name $'*\n*'`.
+
+    **`arrived_since` compares what came, or was renamed, after the last copy
+    before the move**: each file that was set aside and that the copy does not
+    have under its name. No copy off site has such a file as it was, so the
+    directory that was set aside is the one place that does, and the `diff`
+    cannot judge it. It prints how many files the copy and the directory have,
+    neither of them 0, and then how many are the `same`, a sidecar that immich has
+    written again since among them. One `by hand` is missing from its place, or
+    differs, and is accounted for as `gone` and `differs` below are.
+
+    **The `diff` judges every other file.** The summary of `restic` comes
+    first, and without it there is no reading. A line is settled where the file
+    was not set aside, since immich had deleted or renamed it ahead of the
+    stop, or it came after the move; or where both trees have the same content;
+    or where it is a sidecar that immich has written again since. Every other is
+    printed, and nothing is deleted before each is accounted for, and each `by
+    hand`:
+
+    -   **`gone`** is a file that the dataset no longer has. One that was
+        renamed since, or moved out of `upload`, is under its new path after a
+        `+` in the `diff` of `library`, and the two paths have no line in
+        common that would show a damage, so they are compared by hand, `cmp
+        "$O<path>" /mnt/nas/Immich/library/<new path>`. One that was deleted in
+        immich is known to whoever did it. Any other is copied back: `cp -a
+        "$O<path>" "$L<path>"`.
+    -   **`changed` is a photo or a video whose content is not what was copied,
+        and `differs` a file that the two trees hold differently. Either is a
+        stop.** immich writes to no original once it is stored. Nothing is
+        deleted, and `cmp "$O<path>" "$L<path>"` says which it is:
+        -   **They differ**: the clone is damaged, and the directory that was set
+            aside has the file as it was. That one is looked at, and copied over
+            the other: `cp -a "$O<path>" "$L<path>"`. One damaged file puts the whole
+            clone in doubt, so both trees are read whole, for hours, which names
+            every other one: `sudo rsync -aHXnc --itemize-changes
+            /mnt/nas/Immich.before/ /mnt/nas/Immich/ | grep '^>fc'`.
+        -   **They are the same**: the file was changed ahead of the stop, and
+            not by the move. What it was is in the last copy before, and comes
+            back by the bucket's runbook.
+
+        After the next copy the comparison is made again, from the same
+        snapshot before the move to the newest, and passes with no such line.
+
+    **It leaves out what is not copied off site**: `thumbs/` and
+    `encoded-video/`, which immich makes again, and `profile/` and `backups/`.
+    Step 5 is the comparison of those, by the listings of all four and the
+    content of the last two.
+
+    **The directory is then held against the listing that step 5 kept.** A
+    rename leaves every entry as it was, so what differs was written after it,
+    by one of the writers above, and is nowhere else:
+
+        listing "$N.before" "$W/last" && cmp "$W/moved" "$W/last" && echo untouched
+
+    Where it does not print `untouched`, nothing is deleted. `diff "$W/moved"
+    "$W/last"` names what came or changed, and each is looked at, and copied
+    into its place under `$N` by hand where it is to be kept. That done, `mv
+    "$W/last" "$W/moved"` has the directory as it now is, and the line is run
+    again.
+
+    After `untouched` comes the deletion, which has no way back. It asks for
+    all of it once more: that the dataset is what is mounted at `$N`, and that
+    the directory is still as it was moved:
+
+        [ "$(findmnt -no SOURCE "$N")" = nas/immich ] && listing "$N.before" "$W/last" && cmp "$W/moved" "$W/last" && sudo rm -rf --one-file-system "$N.before" && rm -r "$W" && echo deleted
+
+    It gives back little space, since what both trees hold stays. From then on
+    a file is deleted for good only when no snapshot holds it either.
+
+**What no run has shown**: the time either pass takes over this many files, the
+swap of the dataset's mount point, and a pod's mount of the path after it.
+
+### 10.8 immich's library, from a snapshot
+
+This is how a file, or the whole library, comes back from a ZFS snapshot of
+`nas/immich`, as many as the policy keeps (physical/homelab-host.md §4), on
+the pool the library itself is on. **What is looked in first is immich's own
+trash**, which keeps a photo for 30 days. What no snapshot holds, or what went
+with the pool, is in the archive bucket, which has `library` and `upload` for
+as far back as the database goes (cluster/storage.md §5, item 5). It is restored
+by the bucket's own runbook, in §12.
+
+The setup is that of §10.7, and
+
+```sh
+N=/mnt/nas/Immich; Z=$N/.zfs/snapshot; R=$N/.restored; A=$N/.replaced
+zfs list -t snapshot -o name,creation,used -s creation nas/immich
+```
+
+`$Z/<name>/` is the whole library as it was, read-only, with `<name>` what
+follows the `@`. The directory `.zfs` shows in no listing and opens all the
+same, on the host alone. The time in a name is in UTC, and `creation` in the
+host's own zone.
+
+**Ahead of an upgrade of immich, or of anything that rewrites its files, a
+snapshot is taken by hand**, with the server stopped (§10.7, step 4) where it
+is to match the database to the second:
+
+    sudo zfs snapshot nas/immich@before-<what>-$(date -u +%F)
+
+It stays until it is removed, `sudo zfs destroy nas/immich@<name>`, and holds
+all that is deleted meanwhile.
+
+**One file.**
+
+1.  **Find it**, by its name or a part of it:
+
+        find "$Z"/*/library "$Z"/*/upload -name '<file>*' -printf '%p %s %TF\n'
+
+    `<path>` below is what follows the snapshot's name, as
+    `library/<user>/2026/<file>`. The newest snapshot that has it is taken,
+    unless the file was spoiled and not deleted: then the newest from before
+    that. A sidecar, `<file>.xmp`, goes with it.
+
+2.  **Does immich still have its row?**
+
+        kub -n immich exec immich-db-1 -c postgres -- psql -U postgres -d app -c "select id, status, \"deletedAt\", \"originalPath\" from asset where \"originalPath\" like '%<file>'"
+
+3.  **With a row, the file goes back to its place**, and immich serves it
+    at once:
+
+        mkdir -p "$(dirname "$N/<path>")" && cp -a --reflink=auto "$Z/<name>/<path>" "$N/<path>"
+
+    The row names the place, as `/data/<path>`. Where that is another path
+    than the snapshot's, the photo was renamed since, and the row's is the
+    one it goes to. A row in the trash is restored in immich.
+
+4.  **Without a row, it is uploaded again.** immich never looks for files in
+    its own `library/`, so one put there stays unknown to it. The file is
+    copied out of the snapshot to where its owner uploads it from, the web page
+    or a phone, and immich takes it as a new photo with its own date and
+    place. immich's command-line client sends `<file>.xmp` with it, which
+    holds the description, the rating, the tags, and a corrected date or place.
+    **The albums it was in, its faces, whether it was a favorite, and its
+    comments went with the row.** They can be read
+    beside the database, at a time before the deletion (§3.8, "An
+    older point of a database is read beside it").
+
+**The whole library, as of a snapshot**, in step with the database.
+
+**`zfs rollback` is not the way.** It goes back to the newest snapshot alone,
+unless it is told to destroy every one taken since (`zfs-rollback(8)`, `-r`),
+and it throws away what the library holds now. The files are cloned out of the
+snapshot instead, while immich runs if it can, which takes as long as the first
+pass of §10.7 and no space, and leaves every snapshot.
+
+1.  **Choose the snapshot, by the time the database goes back to.** For a
+    database at `<time>`, it is the first one taken after `<time>`: every file
+    that the database names was on the NAS by then, but for one deleted or
+    renamed between the two. That one is in the snapshot before, `<earlier>`,
+    if it was there by then. Neither has, where the database looks for it, a
+    file that came after `<earlier>` and was deleted, or renamed, ahead of
+    `<name>`. A renamed one is in `<name>` under its new path, and so is one
+    that was in `upload/` at `<time>` and that immich moved into the library
+    since: `find "$Z/<name>/library" -name '<file>'`. One taken by hand with the
+    server stopped needs no `<earlier>`, for a database that goes back to that
+    stop.
+
+    **Where these snapshots do not reach**, the copies in the archive bucket
+    do, since they go back as far as the database. The files are then those of
+    the first copy taken after `<time>`, filled up from the one before, of
+    `library` and of `upload`. A file that came and went between two snapshots
+    can be in a copy too: the snapshots are taken at 00:00 UTC, and the copies
+    at 11:00.
+
+2.  **Put it together beside what is there**, inside the dataset, while immich
+    runs if it can. **Out of a snapshot**:
+
+        mkdir "$R" "$A"
+        cp -aT --reflink=auto "$Z/<name>" "$R"; echo "exit $?"
+        for d in library upload; do cp -a --reflink=auto --update=none "$Z/<earlier>/$d/." "$R/$d/"; done
+        ls -l "$R"/*/.immich
+
+    The third line adds what `<name>` lacks and writes over nothing. It also
+    brings back files that the database does not name, which immich leaves
+    alone, and it is left out where the database does not go back. The last
+    lists a marker in each directory that step 6 names, without which immich
+    does not start.
+
+    **Out of the archive bucket**, `mkdir "$R" "$A"` is all that this shell does.
+    The rest is done in two shells of their own, since the setup of the
+    bucket's runbook (§12) gives `R` another meaning: one with it for
+    `R=library`, and one for `R=upload`. In each, that runbook's steps ask for
+    all the packs and wait until they can be read, and then, `<copy>` being the
+    first after `<time>` and `<copy before>` the one before it:
+
+        rs restore "<copy>:/" --target "/mnt/nas/Immich/.restored/$R" --verify
+        rs restore "<copy before>:/" --target "/mnt/nas/Immich/.restored/$R" --overwrite never
+        chgrp -R nas "/mnt/nas/Immich/.restored/$R"; ls -l "/mnt/nas/Immich/.restored/$R/.immich"
+
+    The second adds what the first lacks, and is left out where the database
+    does not go back.
+
+3.  **Hold `main`, pause both sources and stop immich**: §10.7, step 4.
+
+4.  **Take a snapshot of what is there now**, which is the way back from all
+    of this:
+
+        sudo zfs snapshot nas/immich@before-restore-$(date -u +%F)
+
+5.  **Take the database back** to `<time>`, by §3.8, "An older point of a
+    database is read beside it", and its copy of the whole database. Only
+    where it goes back too: where the files alone were lost, it stays, and the
+    snapshot is the newest that has them.
+
+6.  **Put the clone in place, start immich, and look.**
+
+        put() { local d; for d in "$@"; do mv -T "$N/$d" "$A/$d" && mv -T "$R/$d" "$N/$d" || { echo "stopped at $d"; return 1; }; done; ls -l "$N"/*/.immich; }
+        put library upload thumbs encoded-video profile backups
+
+    Out of the archive bucket, the second line is `put library upload`. The other
+    directories stay as they are, and the thumbnails and transcodes that are
+    then missing are made again from immich's `Job Queues` page, `Missing` of
+    each of the two jobs. The list at the end has a marker in each of the
+    directories that the line above names.
+
+    §10.7's step 8 follows, but for the snapshots, which went on. Photos from
+    around `<time>` open at full size. The next copy off site reads every file
+    again, as the one after the move did (§10.7, step 8), and sends only content
+    that no copy has held. What was copied before stays in the copies of its
+    days.
+
+    **The way back**: step 3 again, the directories of `$A` put back in the
+    place of the new ones, and the database taken forward the way it went
+    back.
+
+7.  **Once it has stood**, `$A` and what is left of `$R` are deleted, `rm -rf
+    /mnt/nas/Immich/.replaced /mnt/nas/Immich/.restored`, and then the
+    snapshot of step 4, by its name.
+
+**What no run has shown**: a whole library brought back this way.
 
 ## 11. The GPU's playbooks
 
