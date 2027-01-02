@@ -271,6 +271,6 @@ versions:chart-topolvm:
 # release.
 versions:manifest-gateway-api:
   repository: kubernetes-sigs/gateway-api
-  release: v1.6.1
+  release: v1.6.3
   asset: experimental-install.yaml
-  sha256: d7fa77650e4ef28fca0411536fcb5e237deb4d50301cfded3be49d9a1b7bbd02
+  sha256: 72f549ff57416e2e1085c5be1718f5f86108aa75ac39b4bc27c1c7aef1497127
