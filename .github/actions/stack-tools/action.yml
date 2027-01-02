@@ -84,7 +84,7 @@ runs:
 
     # Of mise's tools only uv, which the environment waits for: the rest
     # install beside it, in the next step.
-    - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+    - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
       with:
         # Pinned like every tool `mise.toml` manages, and for the same reason
         # (framework/ci.md §3). This is the action's own input, and the one
